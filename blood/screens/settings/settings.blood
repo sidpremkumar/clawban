@@ -6,8 +6,6 @@ namespace screens.settings
 /// How long after the last key a text is saved, and how long a section that someone was brought to stays lit.
 priv const PAUSE_MS: i64 = 400
 priv const LIT_MS: i64 = 1400
-/// As many of a mission's stages at once as can be chosen.
-priv const MOST_STAGES: u32 = 12
 /// The long texts, which are native boxes, each in the slot after `Screen.slot`.
 pub const LONG: [str; 2] = ["captain.instructions", "dueToday.instructions"]
 const TEMPLATE: str = "links.pullRequestTemplate"
@@ -186,11 +184,7 @@ fn Screen.value(s: Screen, key: str) -> str { s.now.get_cloned_str(key) ?? "null
 fn Screen.is_on(s: Screen, key: str) -> bool { s.value(key) == "true" }
 fn Screen.is_open(s: Screen, fold: str) -> bool { s.folds.view_of().any({ one => one == fold }) }
 fn Screen.text(s: Screen, key: str) -> str { std.json.decode<str>(s.value(key)) ?? "" }
-/// 0 is no choice and counts as 2.
-fn Screen.stages(s: Screen) -> u32 {
-    let n = std.json.decode<u32>(s.value("missions.maxParallelStages")) ?? 0
-    if n == 0 { 2 } else { std.num.min(n, MOST_STAGES) }
-}
+fn Screen.stages(s: Screen) -> u64 { data.stages_at_once(std.json.decode<u32>(s.value("missions.maxParallelStages")) ?? 0) }
 
 /// Below `from`, the value at a key such as `app.dockBadge`.
 priv fn value_at(from: std.json.Value, parts: [str], i: u64) -> str {
@@ -315,6 +309,9 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
     }
     s.layers.measured(w, now_ns) || again
 }
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
 
 fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("pane").child("page") }
 fn Screen.section_id(s: Screen, section: str) -> ui.Id { s.list_id().child("rows").child("strip").child(section).child("section").child("well") }

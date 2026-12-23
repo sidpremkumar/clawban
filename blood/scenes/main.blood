@@ -87,6 +87,7 @@ priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
         settings_outs(mut s.settings[0], mut s.asks)
     }
     s.settings = if scene is .Some(.Settings) { [made_up_settings(s.theme)] } else { [] }
+    if s.settings.len() > 0 { s.settings[0].bars = s.bars }
     if s.chat.len() > 0 { for out in s.chat[0].close() { if move out is .Box { slot, order } { s.asks.push(.Box { win: .Main, slot, order: move order }) } } }
     for (id, _) in std.mem.replace(mut s.pictures, []) { s.asks.push(.DropPicture { win: .Main, id }) }
     s.chat = []
@@ -195,6 +196,7 @@ impl shell.App<Win, Msg> for Scenes {
                 s.sidebar.s.bars = bars
                 s.bars = bars
                 if s.chat.len() > 0 { s.chat[0].set_bars(bars) }
+                if s.settings.len() > 0 { s.settings[0].bars = bars }
             }
             .Sidebar { what } => {
                 s.sidebar.on(what.clone(), mut cmds)
@@ -239,7 +241,7 @@ impl shell.App<Win, Msg> for Scenes {
         s.heed() || again
     }
 
-    fn due(s: Self) -> Option<u64> { s.board.next_due() }
+    fn due(s: Self) -> Option<u64> { if s.settings.len() > 0 { s.settings[0].next_due() } else { s.board.next_due() } }
 
     fn prepare(mut s: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         if s.chat.len() > 0 { s.chat[0].prepare(s.chat_room(size.w), s.theme, measure, stops) }
