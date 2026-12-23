@@ -1,0 +1,122 @@
+/// The settings, as the user changes and reads them. They are in a file of their own, so a change of one is saved by itself and
+/// never waits for the boards. No agent, rule or watcher changes one.
+namespace engine
+
+const NOT_YET: str = "Clawban's engine can't do that yet."
+
+/// Changes the settings that `asks` change, and gives what came of each, by its place. Every other ask is left out.
+///
+/// The memory follows the disk: when a save fails that one is refused, and everybody goes on with the settings as they were.
+fn Owner.choose(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Map<u64, Result<data.Answer, data.Refused>> needs { data.BoardRules, Keeper } {
+    let out: Map<u64, Result<data.Answer, data.Refused>> = Map.new()
+    for i in 0..asks.len() {
+        // Before anything can fail over it, so that no log ever has it.
+        if asks[i].by == .User && asks[i].command is .App(.SetSecret { value: .Some(key), .. }) { o.redactor.register(key) }
+        if asks[i].command is .App(.Set { key, value }) {
+            let came: Result<(), data.Refused> = if asks[i].by == .User { try o.set(key, value, at) } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
+            out.insert(i, match came { .Ok(_) => .Ok(data.Answer { made: [], notes: [] }), .Err(why) => .Err(why.clone()) })
+        }
+    }
+    out
+}
+
+priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
+    let next: json.Kept<data.Settings> = with_setting(o.settings, key, value)?
+    // The same once more, as after an answer that got lost.
+    if next == o.settings { return }
+    if (try Keeper.save_settings(o.home, next, at)) is .Err(why) {
+        o.settings_trouble = .Some(data.Trouble { since: if o.settings_trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
+        o.tell([.Health])
+        fail why
+    }
+    o.settings = next
+    // What a service said was about the settings before.
+    if key.starts_with("grafana.") { o.stood.retain({ row => row.service != .Grafana }) }
+    if key.starts_with("rex.") { o.stood.retain({ row => row.service != .Rex }) }
+    o.tell([.Settings])
+    if o.settings_trouble.take().is_some() { o.tell([.Health]) }
+    if o.is_sidebar_new() { o.tell([.Boards]) }
+}
+
+/// `settings` with one other value, which has to be of the kind that its row in `tables` says. Everything else stays, also what
+/// this build doesn't know.
+fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> json.Kept<data.Settings> fails { data.Refused } {
+    if !tables.settings().any({ s => s.key == key }) { fail data.Refused { why: "Clawban has no such setting.", quoted: key.clone() } }
+    let bad: data.Refused = data.Refused { why: "That is no value for this setting.", quoted: key.clone() }
+    // By itself first: in the middle of the others half a value could pass for more than one.
+    let _ = json.located(value) catch { _ => fail bad }
+    let text: str = std.json.encode<json.Kept<data.Settings>>(settings)
+    try {
+        let at: json.Node = json.located(text)?
+        let is_there: bool = for name in key.split(".") {
+            let .Some(inner) = at.get(name) else {
+                // One that isn't set isn't written. Its group always is, so this was the last part of the key.
+                text = json.add(text, at, .Some(name.clone()), value)
+                break false
+            }
+            at = inner
+        } else { true }
+        if is_there { text = json.put(text, at.start, at.end, value) }
+        std.json.decode<json.Kept<data.Settings>>(text)?
+    } catch { std.json.Bad { .. } => fail bad }
+}
+
+/// The page of the settings. No key or token is in it, not even a part of one.
+fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { hooks: o.hooks.clone(), tools: o.tools.clone(), bridge: o.bridge.clone(), services: o.services(), board_actions: o.board_actions(), ready: o.ready_now(), settings: o.settings.value.clone() } }
+
+/// Those of the first board with its own, until the user set a list for all.
+priv fn Owner.board_actions(o: Owner) -> Vec<json.Kept<data.ReviewAction>> {
+    if o.settings.value.review.value.actions.is_some() { return [] }
+    for b in o.boards.value.boards { if b.value.review is .Some(review) && !review.value.actions.is_empty() { return review.value.actions.clone() } }
+    []
+}
+
+/// There is a token for Grafana, and it is for another server than the saved one.
+priv fn Owner.is_token_elsewhere(o: Owner) -> bool { (o.ready.lookup(data.GRAFANA_TOKEN) ?? false) && !data.is_same_server(o.grafana_for, o.settings.value.grafana.value.url) }
+
+/// Which secrets there are to use.
+priv fn Owner.ready_now(o: Owner) -> Map<str, bool> {
+    let out: Map<str, bool> = o.ready.clone()
+    if o.is_token_elsewhere() { out.insert(data.GRAFANA_TOKEN.clone(), false) }
+    out
+}
+
+/// A read never waits for a service, so more than the settings say is known only once somebody asked it.
+fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
+    let rex: data.ServiceState = if o.settings.value.rex.value.enabled { .Unchecked } else { .Off }
+    let grafana: data.ServiceState = if o.settings.value.grafana.value.url.is_empty() { .Off } else { .Unchecked }
+    let states: Vec<(data.Service, data.ServiceState)> = [(.T3, .Unchecked), (.Rex, rex), (.Linear, .Unchecked), (.Grafana, grafana)]
+    [if service == .Grafana && state != .Off && o.is_token_elsewhere() { data.ServiceRow { service, state: .NeedsSetup, says: "The token was entered for another address. Enter it again to use it here." } } else if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
+}
+
+/// What the foot of the sidebar shows.
+fn Owner.connections(o: Owner) -> data.Connections { data.Connections { rows: o.services(), offers_rex: o.only_rex && !o.settings.value.rex.value.enabled } }
+
+/// Takes what `set_up` found out. Whoever ran it says so here, before the answer goes out.
+pub fn Owner.has_set_up(mut o: Owner, came: SetUp) {
+    let (rows, ready, hooks, tools): (data.Connections, Map<str, bool>, Vec<data.HookRow>, Vec<data.ToolsRow>) = (o.connections(), o.ready_now(), o.hooks.clone(), o.tools.clone())
+    for row in came.services {
+        o.stood.retain({ old => old.service != row.service })
+        o.stood.push(row.clone())
+    }
+    if came.ready is .Some(now) { o.ready = now.clone() }
+    if came.grafana_for is .Some(address) { o.grafana_for = address.clone() }
+    if !came.hooks.is_empty() { o.hooks = came.hooks.clone() }
+    if came.tools.len() == 1 && !o.tools.is_empty() {
+        for i in 0..o.tools.len() { if o.tools[i].cli == came.tools[0].cli { o.tools[i] = came.tools[0].clone() } }
+    } else if !came.tools.is_empty() { o.tools = came.tools.clone() }
+    if came.only_rex is .Some(is) { o.only_rex = is }
+    if o.connections() != rows || o.ready_now() != ready || o.hooks != hooks || o.tools != tools { o.tell([.Settings]) }
+}
+
+/// Which of these `app_done` can do. By name, so that a new one is refused until somebody builds it.
+fn is_built(what: data.AppCommand) -> bool { takes_long(what) || what is .RexHook { .. } || what is .Clove { .. } }
+
+/// What of the app's own commands happens outside.
+fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fails { outside.Failed } {
+    match what {
+        .RexHook { cli, on } => outside.RexHooks.set_hook(cli, on)?
+        .Clove { folder, on } => outside.Repos.set_clove(folder, on)?
+        _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+    }
+}

@@ -45,6 +45,7 @@ pub fn tell_denied(path: str, build: str, what: data.Denial) needs { Wire } {
 /// Whether the engine keeps what came of it before it answers. The others are answered only when something outside is done, which takes
 /// long, and an engine that ended meanwhile left no word of it.
 priv fn is_remembered(command: data.Command) -> bool {
+    if command is .App(what) { return !takes_long(what) }
     !(command is .Agent(.Start { .. } | .QuickTask { .. }) || command is .Crew(.Start { .. } | .Replace { .. }) || command is .Canvas(.Draw { .. }) || command is .Card(.CreateTicket { .. }))
 }
 

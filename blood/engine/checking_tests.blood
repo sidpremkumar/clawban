@@ -1,0 +1,203 @@
+namespace engine
+
+const KEY: str = "made-up-key-1"
+const GRAFANA: str = "https://grafana.example"
+
+/// A file of keys and the services behind it. `fails` is what trying a key comes to, `cant_keep` what the file says.
+struct KeyRing {
+    secrets: Map<str, str> = Map.new(), asked: Vec<str> = []
+    /// How often something can be kept before the engine dies.
+    keeps: u64 = 99
+    fails: Option<outside.Failed> = .None, cant_keep: Option<outside.Failed> = .None
+    /// Commands that come while the browser is open.
+    meanwhile: Vec<data.AppCommand> = [], here: Vec<data.Runtime> = [.T3, .Rex]
+}
+
+layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools {
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
+        told_ring(ring, "try $name$address")?
+        "Ada"
+    }
+    fn sign_in() -> outside.SignedIn fails { outside.Failed } {
+        let commands: Vec<data.AppCommand> = Shared.with_mutex(ring) { mut d => std.mem.replace(mut d.meanwhile, []) }
+        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, signing_in)? } }
+        told_ring(ring, "sign in")?
+        outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
+    }
+    fn connect_t3() fails { outside.Failed } { told_ring(ring, "connect")? }
+    fn stands(service: data.Service) -> data.ServiceRow {
+        Shared.with_mutex(ring) { mut d => d.asked.push("look ${std.json.encode(service)}") }
+        data.ServiceRow { service, state: .NeedsSetup }
+    }
+    fn hook(cli: data.RexCli) -> data.HookState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Unreadable, why: "Not JSON." } } else { .Missing } }
+    fn set_hook(cli: data.RexCli, on: bool) fails { outside.Failed } { told_ring(ring, "hook")? }
+    fn tools(cli: data.RexCli) -> data.ToolsState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Refused, why: "Only the installed Clawban." } } else { .Installed } }
+    fn set_tools(cli: data.RexCli, on: bool) fails { outside.Failed } { told_ring(ring, "tools ${std.json.encode(cli)} $on")? }
+    fn is_here(app: data.Runtime) -> bool { Shared.with_mutex(ring) { mut d => d.here.contains(app) } }
+    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } { Shared.with_mutex(ring) { mut d => d.secrets.lookup(name).map({ move text => outside.Secret.new(text) }) } }
+    fn may_set() fails { outside.Failed } { Shared.with_mutex(ring) { mut d => if d.cant_keep is .Some(why) { fail why.clone() } } }
+    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
+        Shared.with_mutex(ring) { mut d =>
+            if d.keeps == 0 { fail outside.Failed { fault: .Unreadable, why: "Gone." } }
+            d.keeps -= 1
+            d.asked.push(if value.is_some() { "keep $name" } else { "remove $name" })
+            if value is .Some(key) { d.secrets.insert(name.clone(), key.expose()) } else { let _ = d.secrets.remove(name) }
+        }
+    }
+}
+
+priv fn told_ring(ring: Shared<std.sync.Mutex<KeyRing>>, line: str) fails { outside.Failed } {
+    Shared.with_mutex(ring) { mut d =>
+        d.asked.push(line.clone())
+        if d.fails is .Some(why) { fail why.clone() }
+    }
+}
+
+priv fn unwell(fault: outside.Fault, why: str = "It said no.") -> Option<outside.Failed> { .Some(outside.Failed { fault, why: why.clone(), quoted: "no, not $KEY" }) }
+
+priv fn holding(name: str, key: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    out.insert(name.clone(), key.clone())
+    out
+}
+
+/// Does them one after the other with a ring, and gives what each came to and the ring after them.
+priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
+    let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(move ring)
+    defer Shared.release_mutex<KeyRing>(move state)
+    let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
+    defer Shared.release_mutex<SignIns>(move signing_in)
+    let came: Vec<Result<SetUp, outside.Failed>> = []
+    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, signing_in)) } }
+    (came, Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) })
+}
+
+priv fn key(name: str, value: Option<str> = .Some(KEY)) -> data.AppCommand { .SetSecret { name: name.clone(), value: value.clone() } }
+priv fn fault_of(came: Result<SetUp, outside.Failed>) -> Option<outside.Fault> { if came is .Err(why) { .Some(why.fault) } else { .None } }
+
+test "a key is tried before it is kept, and the answer says whose it is" {
+    for (name, service) in [(data.LINEAR_KEY, data.Service.Linear), (data.GRAFANA_TOKEN, .Grafana), (data.T3_TOKEN, .T3)] {
+        let (came, ring) = at_ring([key(name, .Some(" $KEY\n"))], KeyRing {})
+        assert ring.asked == (if service == .Grafana { ["try $name$GRAFANA", "keep grafana-address", "keep $name", "keep grafana-address"] } else { ["try $name", "keep $name"] }) && ring.secrets.lookup(name) == .Some(KEY)
+        let .Ok(done) = came[0] else { assert false; return }
+        assert done.answer.notes == ["Connected as Ada."] && done.services == [data.ServiceRow { service, state: .Works, says: "Connected as Ada." }]
+        assert done.ready.clone().and_then({ move all => all.lookup(name) }) == .Some(true)
+    }
+}
+
+test "a key that is refused isn't kept, and one that can't be tried now is, as unchecked" {
+    for fault in [outside.Fault.Refused, .NotReady, .NotFound, .Unreadable, .DryRun] {
+        let (came, ring) = at_ring([key(data.LINEAR_KEY)], KeyRing { fails: unwell(fault), secrets: holding("linear-api-key", "the old one") })
+        assert fault_of(came[0]) == .Some(fault) && ring.secrets.lookup(data.LINEAR_KEY) == .Some("the old one")
+    }
+    for fault in [outside.Fault.Unreachable, .TimedOut, .Busy { until: .None }] {
+        let (came, ring) = at_ring([key(data.LINEAR_KEY)], KeyRing { fails: unwell(fault) })
+        let .Ok(done) = came[0] else { assert false; return }
+        assert done.services[0].state == .Unchecked && done.answer.notes == ["The key is saved, but couldn't be tried now: It said no."]
+        assert ring.secrets.lookup(data.LINEAR_KEY) == .Some(KEY)
+    }
+}
+
+test "what Clawban keeps no secret for, and what is no key, is refused before anything is sent" {
+    let long: str = std.text.join(["x" for _ in 0..LONGEST_KEY + 1], "")
+    let bad: Vec<data.AppCommand> = [
+        key("linear"), key(""), key("grafana-api-key "), key("other", .None), key(data.LINEAR_SIGN_IN), key(data.LINEAR_KEY, .Some(" "))
+        key(data.LINEAR_KEY, .Some("a\r\nX: b")), key(data.LINEAR_KEY, .Some("a b")), key(data.LINEAR_KEY, .Some("schlüssel")), key(data.LINEAR_KEY, .Some(long)), key(data.GRAFANA_ADDRESS)
+    ]
+    let (came, ring) = at_ring(bad, KeyRing {})
+    assert came.all({ one => fault_of(one) == .Some(.Refused) }) && ring.asked.is_empty()
+    // Grafana's token belongs to an address.
+    let (homeless, ring) = at_ring([key(data.GRAFANA_TOKEN)], KeyRing {}, " ")
+    assert fault_of(homeless[0]) == .Some(.Refused) && ring.asked.is_empty()
+}
+
+test "in a dry run, or with a file of keys nobody can read, a key is not even tried" {
+    for fault in [outside.Fault.DryRun, .Unreadable] {
+        let (came, ring) = at_ring([key(data.GRAFANA_TOKEN), .SignIn, .ConnectT3], KeyRing { cant_keep: unwell(fault) })
+        assert came.all({ one => fault_of(one) == .Some(fault) }) && ring.asked.is_empty()
+    }
+}
+
+test "no answer and no failure has the key in it, also when the service quotes it" {
+    for fault in [outside.Fault.Refused, .Unreachable] {
+        let (came, _) = at_ring([key(data.LINEAR_KEY)], KeyRing { fails: unwell(fault, "No $KEY here.") })
+        let said: str = match came[0] {
+            .Ok(done) => "${std.json.encode<data.Answer>(done.answer)} ${done.services[0].says}"
+            .Err(why) => "${why.why} ${why.quoted}"
+        }
+        assert said.contains("No [REDACTED] here.") && !said.contains(KEY)
+    }
+}
+
+test "a key is taken away, and its service says how it stands without it" {
+    let (came, ring) = at_ring([key(data.LINEAR_SIGN_IN, .None)], KeyRing { secrets: holding("linear-oauth", KEY) })
+    let .Ok(done) = came[0] else { assert false; return }
+    assert ring.asked == ["remove linear-oauth", "look \"linear\""] && done.services[0].state == .NeedsSetup
+    assert done.ready.clone().and_then({ move all => all.lookup(data.LINEAR_SIGN_IN) }) == .Some(false)
+}
+
+test "a sign-in is kept, and one that was given up keeps nothing when it comes back late" {
+    let (came, ring) = at_ring([.SignIn], KeyRing {})
+    assert ring.secrets.lookup(data.LINEAR_SIGN_IN) == .Some(KEY) && if came[0] is .Ok(done) { done.answer.notes == ["Signed in as Ada."] } else { false }
+    // Whether the browser answered after all or not, nobody hears of it.
+    for fails in [Option<outside.Failed>.None, unwell(.TimedOut)] {
+        let (late, ring) = at_ring([.SignIn], KeyRing { meanwhile: [.EndSignIn], fails: fails.clone() })
+        assert ring.secrets.is_empty() && if late[0] is .Ok(done) { done.answer.notes.is_empty() && done.services.is_empty() } else { false }
+    }
+}
+
+test "with two sign-ins only the later one is kept, and giving up without one does nothing" {
+    let (came, ring) = at_ring([.SignIn], KeyRing { meanwhile: [.SignIn] })
+    assert ring.asked == ["sign in", "keep linear-oauth", "sign in"] && if came[0] is .Ok(done) { done.answer.notes.is_empty() } else { false }
+    let (none, still) = at_ring([.EndSignIn, .SignIn], KeyRing { secrets: holding("linear-api-key", KEY) })
+    assert none.all({ one => one.is_ok() }) && still.asked == ["sign in", "keep linear-oauth"] && still.secrets.len() == 2
+}
+
+test "looking again asks every service, and T3 Code is asked once it is connected" {
+    let (came, ring) = at_ring([.Recheck, .ConnectT3], KeyRing {})
+    assert ring.asked == ["look \"t3\"", "look \"rex\"", "look \"linear\"", "look \"grafana\"", "connect", "look \"t3\""]
+    assert if came[0] is .Ok(done) { done.services.len() == 4 && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len()) } else { false }
+    let cases: Vec<(Vec<data.Runtime>, bool)> = [([data.Runtime.T3, .Rex], false), ([.Rex], true), ([.T3], false), ([], false)]
+    for (here, only) in cases {
+        let (came, _) = at_ring([.Recheck], KeyRing { here: here.clone() })
+        assert if came[0] is .Ok(done) { done.only_rex == .Some(only) } else { false }
+    }
+    let (refused, ring) = at_ring([.ConnectT3], KeyRing { fails: unwell(.NotReady) })
+    assert fault_of(refused[0]) == .Some(.NotReady) && ring.asked == ["connect"]
+}
+
+test "how the command lines stand is looked at again, and after a change that one alone" {
+    let (came, ring) = at_ring([.Recheck, .Tools { cli: .Codex, on: true }], KeyRing {})
+    let .Ok(all) = came[0] else { assert false; return }
+    let .Ok(one) = came[1] else { assert false; return }
+    assert all.hooks.map({ row => row.state }) == [.Some(.Missing), .Some(.Missing), .None] && all.hooks[2].trouble == .Some("Not JSON.")
+    assert all.tools.map({ row => row.state }) == [.Some(.Installed), .Some(.Installed), .None] && all.tools[2].trouble == .Some("Only the installed Clawban.")
+    assert one.tools == [data.ToolsRow { cli: .Codex, state: .Some(.Installed) }] && ring.asked[4] == "tools \"codex\" true"
+    let (failed, ring) = at_ring([.Tools { cli: .Claude, on: false }], KeyRing { fails: unwell(.TimedOut) })
+    assert fault_of(failed[0]) == .Some(.TimedOut) && ring.asked.len() == 1
+}
+
+test "a Grafana token is only ever beside the address it was entered for, wherever the engine dies" {
+    let both: Map<str, str> = holding(data.GRAFANA_TOKEN, "the old one")
+    both.insert(data.GRAFANA_ADDRESS.clone(), GRAFANA.clone())
+    for (keeps, token, stands) in [(0u64, "the old one", true), (1, "the old one", false), (2, KEY, false), (3, KEY, true)] {
+        let (came, ring) = at_ring([key(data.GRAFANA_TOKEN)], KeyRing { keeps, secrets: both.clone() })
+        assert came[0].is_ok() == (keeps == 3) && ring.secrets.lookup(data.GRAFANA_TOKEN) == .Some(token.clone())
+        std.test.assert_eq("after $keeps", data.is_same_server(ring.secrets.lookup(data.GRAFANA_ADDRESS) ?? "", GRAFANA), stands)
+    }
+    let (_, ring) = at_ring([key(data.GRAFANA_TOKEN, .None)], KeyRing { secrets: both })
+    assert ring.secrets.lookup(data.GRAFANA_TOKEN).is_none() && ring.secrets.lookup(data.GRAFANA_ADDRESS) == .Some(NOWHERE)
+}
+
+test "a token from before belongs to the address that is saved at the first start, and later starts note nothing" {
+    let cases: Vec<(Map<str, str>, str, str)> = [(holding(data.GRAFANA_TOKEN, KEY), GRAFANA, GRAFANA), (holding(data.GRAFANA_TOKEN, KEY), "", NOWHERE), (Map.new(), GRAFANA, NOWHERE)]
+    for (secrets, saved, noted) in cases {
+        let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(KeyRing { secrets: secrets.clone() })
+        defer Shared.release_mutex<KeyRing>(move state)
+        let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
+        defer Shared.release_mutex<SignIns>(move signing_in)
+        provide { KeyRings(state, signing_in) } { for address in [saved.clone(), "https://other.example"] { note_grafana(address)? } }
+        let ring: KeyRing = Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) }
+        assert ring.secrets.lookup(data.GRAFANA_ADDRESS) == .Some(noted.clone()) && ring.asked == ["keep grafana-address"]
+    }
+}
