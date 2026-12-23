@@ -87,9 +87,8 @@ A Sparkle key file is base64 of a 32-byte seed or, from older versions of Sparkl
 Manifests need the seed, which can't be worked out from the 96 bytes. If the build Mac has that form, `publish-update.sh`
 stops before building, in a dry run too, and says so. Then the manifests need a key of their own: make one there with
 `"$(rust/scripts/bundle-mac.sh --tool rune-update-sign)" keygen --out <file>`, put the `public_key_base64` it prints in
-`scripts/rune/manifest-key.pub`, and set `CLAWBAN_MANIFEST_KEY_FILE` to the file (for CI, in
-the runner's `.env`). Installed Rune copies trust only the key they were
-built with, so that is for before the first release.
+`scripts/rune/manifest-key.pub`, and set `CLAWBAN_MANIFEST_KEY_FILE` to the file (for CI, in the runner's
+`.env`). Installed Rune copies trust only the key they were built with, so that is for before the first release.
 
 ## A dry run
 
@@ -108,16 +107,19 @@ stops while the newest build is a Swift one.
 ## The cutover switch
 
 `rune-release.yml` runs on every push to `main`: the checks and the plan. It publishes only when the repository variable
-`CLAWBAN_RUNE_RELEASE` is `1`. [`swap-runbook.md`](swap-runbook.md) has the whole swap, step by step, with the way back from
-each. For the Mac app, in this order:
+`CLAWBAN_RUNE_RELEASE` is `1`. Only the board captain sets it, after the PR that makes the Sparkle key sign the manifests is
+merged and a [dry run](#a-dry-run) on the build Mac has passed. Agents never set it.
+
+[`swap-runbook.md`](swap-runbook.md) has the whole swap, step by step, with the way back from each. For the Mac app, in
+this order:
 
 1. Nothing to make: [the update key](#the-update-key) is the Sparkle key. The dry run below checks it.
 2. Do the [lab run with the real identity](#the-lab-run-with-the-real-identity).
-3. On the build Mac, on the cutover PR's branch: `scripts/rune/publish-update.sh --dry-run`. It must say
+3. On the build Mac, on `main`: `scripts/rune/publish-update.sh --dry-run`. It must say
    `release key SHA256:…`, the Sparkle key in `project.yml` and the Apple Development identity. The app it writes has the
    installed app's id: don't open it on a Mac whose Clawban you use.
-4. Set the variable, then merge the PR: `gh variable set CLAWBAN_RUNE_RELEASE --body 1`. Merged without the variable,
-   nothing is published until it is set and `main` gets another push.
+4. The board captain sets the variable: `gh variable set CLAWBAN_RUNE_RELEASE --body 1`. The cutover PR was merged without
+   it, so nothing is published until it is set and `main` gets another push.
 5. The first Rune build is a beta. Watch it reach a Swift copy on beta before labelling a PR `release`.
 
 To stop publishing: `gh variable delete CLAWBAN_RUNE_RELEASE`. The next run still checks and plans.
