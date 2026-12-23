@@ -34,7 +34,8 @@ lint() { blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lin
 names=() pids=()
 # step NAME COMMAND.. starts one; the results are read below, in this order.
 # Runs what it is given without the lock that `facts.py alone` left open: a test looks at what the programs it starts were given.
-own() { "$@" 9>&-; }
+# In a shell of its own, as bash would keep a copy of it for a function.
+own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
 # Whether only tests with "(timed)" in their name failed, and that beside a Rust check, which may be why.
