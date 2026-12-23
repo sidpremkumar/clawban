@@ -11,7 +11,7 @@ namespace data
     /// Of one board, or of all.
     Inbox(Option<base.Id<base.of.Board>>)
     Missions(base.Id<base.of.Board>)
-    /// Every card that waits on the user, and every agent at work.
+    /// All that waits on the user, across the boards.
     Bridge
     /// The pull requests of a board's cards, or those of a review board.
     Pulls(base.Id<base.of.Board>)
@@ -43,7 +43,7 @@ namespace data
 }
 
 @derive(std.Json, Eq) pub enum Page {
-    Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<CardRow>)
+    Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
 }
@@ -90,6 +90,23 @@ namespace data
 }
 
 @derive(std.Json, Eq) pub struct InboxRow { pub board: base.Id<base.of.Board>, pub item: InboxItem, pub needs_user: bool }
+
+/// One thing that waits on the user. They come in the order to take them: what holds up an agent or a mission, then finished
+/// and failed work, each with the longest wait first. FYIs and boards that are completed have none.
+@derive(std.Json, Eq) pub struct BridgeRow {
+    /// Whether an agent or a mission can't go on without the user.
+    pub blocking: bool, pub board: base.Id<base.of.Board>, pub board_name: str, pub since: Option<base.Moment> = .None, pub what: Waits
+}
+
+@derive(std.Json, Eq) pub enum Waits {
+    /// `requests` are those of its agent that can be answered in place.
+    Card { row: CardRow, thread: Option<base.TextId<base.of.Thread>>, requests: Vec<Request> }
+    Inbox(InboxItem)
+    /// The mission's next question. `waiting` counts all its open ones.
+    Question { mission: base.Id<base.of.Mission>, title: str, question: Question, waiting: u32 }
+    /// The mission pauses until the user lets these stages start.
+    Continue { mission: base.Id<base.of.Mission>, title: str, wave: u32, stages: Vec<str> }
+}
 
 @derive(std.Json, Eq) pub struct StageRow {
     pub card: Option<CardRow> = .None, pub stage: Stage

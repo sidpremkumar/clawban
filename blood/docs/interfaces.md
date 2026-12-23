@@ -71,13 +71,13 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,202 lines of product, 202 over, if every package there
-fills its share. The captain accepted 152 of them, and the PR that goes over says so.
+budget in `scripts/budget.txt`, but for step 5: 5,282 lines of product, 282 over, if every package
+there fills its share. The captain accepted that. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,480 | 250 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,560 | 400 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 250 | 150 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
@@ -98,14 +98,14 @@ fills its share. The captain accepted 152 of them, and the PR that goes over say
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,650 |
-| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 900 |
-| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,100 |
-| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 650 |
-| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 350 |
-| `screens.bridge` | The Bridge | the same | 8 | 900 | 350 |
-| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 250 |
-| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 425 |
+| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,610 |
+| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 875 |
+| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,075 |
+| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 635 |
+| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 340 |
+| `screens.bridge` | The Bridge | the same | 8 | 900 | 340 |
+| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 245 |
+| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 415 |
 | `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 200 |
 | `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
@@ -148,8 +148,8 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - A field nobody set isn't written. `Option<bool>` is for a flag whose absence means something, and its comment says what.
 - An unknown word in an enum (`"phase": "paused"`) makes the file unreadable, as in the Rust app: guessing would lose it.
   The kind of a Linear state isn't kept, so nothing depends on it.
-- `std.json` turns half a surrogate pair into U+FFFD. `store` refuses such a file before it reads it
-  (`has_half_pair` in `spikes/storage/boards.blood`).
+- `std.json` turns half a surrogate pair into U+FFFD unless told otherwise. `store` parses with
+  `std.json.ParseOptions { surrogates: .Reject }`, so it refuses such a file, and has no scanner of its own.
 - Keys are written in the order of their names, indented by two, as the Rust app does, so either app can read the other's
   file. The Rust app keeps `changes` as an unknown key of the file.
 - Ids and time come from `base`. An id Clawban makes is a `base.Id`; one from elsewhere is a `base.TextId`.
@@ -231,11 +231,17 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 | Program | May |
 | --- | --- |
 | The app of the same bundle | speak for `User`, and send `Quit` and `Granted` |
-| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`) |
+| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`); `Answer` and `Continue` of a mission only as the board's `Captain` or that mission's own `MissionMate` |
 | Any other, or one macOS can't name | nothing: it gets `Refused` and the connection closes |
 
-- What has no tool is the user's alone: approving a mission, merging, settings, keys. A new command for a
-  mission, a pull request or the app is, too, until someone names it in `has_tool`; whoever adds one elsewhere looks there.
+- What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
+  command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
+  too, and so is the user's word inside a record: an amendment that says it is approved, an inbox item that says it is answered.
+- **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. The engine checks
+  that `Ask.by` is one of the two, refuses all other agents, and its record says who passed it on. `Approve`, `SendBack`,
+  `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
+- `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
+  `T3` edit by an agent that changes the board's `project_folder`.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
@@ -285,9 +291,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Captain's panel, yard | `Board(id)`, `Chat` | `Board(id)`, `Chat(thread)` |
 | Missions | `Missions(board)` | `Missions(board)` |
 | Inbox and tray | `Inbox` | `Inbox(board)` |
-| Bridge | `Bridge` | `Boards`, any `Card` |
-| Pull requests, review board | `Pulls(board)`, `Pull(url)` | `Pulls(board)` |
-| Canvases | `Board(id)`, `Canvas` | `Board(id)` |
+| Bridge | `Bridge` | `Boards`, any `Card`, `Inbox` or `Missions` |
+| Pull requests, review board | `Pulls(board)`, `Pull(url)` | `Pulls(board)`, `Pull(url)` |
+| Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
 | Search, quick task, import | `Search`, `Sources` | each time it opens |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
@@ -301,6 +307,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
   stays in the screen until it is sent.
 - A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count or name in the sidebar changed.
   `engine` works that out once, by comparing the rows, and no command lists its topics by hand.
+- **A canvas and a pull request have topics of their own**, since reading one goes out to Grafana or GitHub. What a canvas shows
+  of the live board the screen takes from `Board(id)`, so a card that moves runs no query again. A pull request that changed says
+  `Pull(url)`, and `Pulls(board)` when its row did.
 - **The clock isn't an event.** A page has moments, not "3h ago". A list that depends on the time (a date passing, how long a
   card waits) is made again once a minute by the screen, from the page it has.
 - What the user is looking at goes to the engine as `AppCommand.Look`, so that nobody is notified of what they see.
@@ -327,30 +336,30 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | --- | --- |
 | `list_boards`, `board_status` | `Read.Boards`, `Read.Board` |
 | `get_board` | `Read.Board`, `Read.Inbox`, `Read.Missions` |
-| `create_board`, `update_board` | `BoardCommand.Create`, `Edit`, `SetColumns`, `EditColumn`, `Complete`, `Place` |
+| `create_board`, `update_board` | `BoardCommand.Create`, `Edit` |
 | `create_due_today_board` | `BoardCommand.DueToday` |
 | `delete_board`, `set_board_icon` | `BoardCommand.Delete`, `Edit` |
 | `show_board`, `open` | `AppCommand.Open` |
 | `list_repos`, `list_t3_projects`, `list_linear_teams`, `list_linear_projects` | `Read.Sources` |
-| `add_cards`, `update_card` | `CardCommand.Add`; `Edit`, `Move`, `MoveToBoard`, `SetParent`, `SetHandsOff`, `SetAutoMove` |
-| `import_linear_issue` | `CardCommand.ImportIssue`, `LinkIssue` |
-| `import_t3_thread`, `import_rex_session` | `AgentCommand.Import` |
-| `set_pr_labels` | `BoardCommand.Edit`, `CardCommand.Edit`, `PullAct.Labels` |
+| `add_cards`, `update_card` | `CardCommand.Add`; `Edit`, `Move`, `SetParent`, `SetAutoMove` |
+| `import_linear_issue` | `CardCommand.ImportIssue` |
+| `import_t3_thread`, `import_rex_session` | `AgentCommand.Import`, always onto a new card; only here may an agent say hands-off |
+| `set_pr_labels` | `BoardCommand.Edit` |
 | `watch_pr` | `PullCommand.Watch`, `Unwatch`; without `pr`, `Read.Board` |
 | `start_agent`, `send_to_agent`, `answer_agent` | `AgentCommand.Start`, `Send`, `Answer` |
 | `read_agent` | `Read.Chat` |
-| `detach_agent`, `settle_thread` | `AgentCommand.Detach`, `Settle` |
+| `detach_agent`, `settle_thread` | `AgentCommand.Detach`, `Settle`, which keeps the worktree |
 | `start_mate`, `set_mate` | `CrewCommand.Start`, `Seat` |
 | `tell_mate`, `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
 | `ask_board_mate` | `CrewCommand.Tell`, then `Read.Chat` until there is a reply |
 | `post_to_board`, `notify_user` | `CrewCommand.Post`, `NotifyUser` |
-| `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss`, `Withdraw` |
+| `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss`, `Withdraw`, `Discuss` |
 | `start_mission` | `MissionCommand.Propose` |
 | `mission_ask` | `MissionCommand.Ask` |
-| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`, `RequestReview`, `RequestChecks` |
+| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`; `CardCommand.Edit` for its cards; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
 | `submit_plan`, `stage_proof` | `MissionCommand.Submit`, `Prove` |
 | `review_plan`, `check_result` | `MissionCommand.Review`, `Check` |
-| `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `Delete` |
+| `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `ForMission`, `Delete` |
 | `canvas_get`, `canvas_list`, `get_canvases` | `Read.Canvas`, `Read.Board` |
 | `canvas_png` | `CanvasCommand.Draw` |
 | `link_canvas`, `unlink_canvas` | `CanvasCommand.Link`, `Unlink` |
