@@ -60,17 +60,15 @@ pub struct Search {
     found_for: Option<str> = .None
     hits: Vec<Hit> = []
     lines: Vec<Line> = []
-    /// The one the arrows are on; the first when it is gone.
-    picked: str = ""
     limit: u64 = STEP
     /// Asked for before what was typed last had been looked for. It is done with what that finds.
     waits: Option<Way> = .None
-    list: kit.Scroll
+    rows: screens.pick.Rows
 }
 
 /// `at` is where the window draws it. It opens with these words in its field.
 pub fn Search.new(at: ui.Id, words: str, now: base.Moment) -> Search {
-    let s = Search { at, now, list: kit.Scroll.new([]) }
+    let s = Search { at, now, rows: screens.pick.Rows.new() }
     s.field.set(words)
     s.field.select_all()
     s
@@ -89,11 +87,14 @@ pub fn Search.take(mut s: Search, query: str, page: data.SearchPage) {
     for card in page.plain { if s.on_show != .Some(card.board) { cards.push(.Card(card.clone())) } }
     for i in 0..std.num.min(cards.len(), CARDS) { s.hits.push(cards[i].clone()) }
     for i in 0..std.num.min(page.boards.len(), BOARDS) { s.hits.push(.Board(page.boards[i].clone())) }
+    let on = s.rows.on.clone()
     if is_new {
         s.limit = STEP
-        s.list = kit.Scroll.new([])
+        s.rows = screens.pick.Rows.new()
     }
     s.relist()
+    // Other words start at the top, with what was picked when they find it too.
+    if s.rows.on == "" && !s.rows.pick(on) && s.hits.len() > 0 { let _ = s.rows.pick(key_of(s.hits[0])) }
     if std.mem.replace(mut s.waits, .None) is .Some(way) { s.go(way) }
 }
 
@@ -107,16 +108,15 @@ priv fn Search.relist(mut s: Search) {
         if at < s.limit || at >= agents { s.lines.push(.Found { at }) }
         if at + 1 == agents && agents > s.limit { s.lines.push(.More { hidden: agents - s.limit }) }
     }
-    let sizes: Vec<f32> = [GUESS for _ in s.lines]
-    let top = s.list.first()
-    s.list.refill(sizes, top)
+    let keys: Vec<Option<str>> = [if line is .Found { at } { Option<str>.Some(key_of(s.hits[at])) } else { .None } for line in s.lines]
+    s.rows.lay(keys, GUESS)
 }
 
 priv fn title_of_part(hit: Hit) -> str { match hit { .Agent(_) => "Agents", .Card(_) => "Cards", .Board(_) => "Boards" } }
 fn key_of(hit: Hit) -> str { match hit { .Agent(card) | .Card(card) => "found-${card.id.text()}", .Board(board) => "found-board-${board.id.text()}" } }
 
 /// The place in `hits` of the one Return opens.
-fn Search.current(s: Search) -> Option<u64> { if s.hits.is_empty() { .None } else { .Some(s.hits.view_of().find_index({ hit => key_of(hit) == s.picked }) ?? 0) } }
+fn Search.current(s: Search) -> Option<u64> { s.hits.view_of().find_index({ hit => key_of(hit) == s.rows.on }) }
 
 fn Search.field_id(s: Search) -> ui.Id { s.body_id().child("ask").child("field").child("text") }
 fn Search.body_id(s: Search) -> ui.Id { s.at.child("place").child("raised").child("panel").child("body").child("all") }
@@ -161,31 +161,30 @@ pub fn Search.on(mut s: Search, what: In, mut cmds: ui.Cmds<In>) {
         }
         // The field keeps the keyboard, so Return opens what was clicked.
         .Pick { key } => {
-            s.picked = key.clone()
+            let _ = s.rows.pick(key)
             s.to_field(mut cmds)
         }
-        .Step { down } => if s.current() is .Some(at) {
-            let to = if down { std.num.min(at + 1, s.hits.len() - 1) } else if at > 0 { at - 1 } else { 0 }
-            s.picked = key_of(s.hits[to])
-            if s.hits[to] is .Agent(_) && to >= s.limit {
-                s.limit = to + 1
+        .Step { down } => {
+            // Below the last agent that is listed comes the next one.
+            if down && s.current() is .Some(at) && at + 1 == s.limit && at + 1 < s.hits.len() && s.hits[at + 1] is .Agent(_) {
+                s.limit += 1
                 s.relist()
             }
-            if s.lines.view_of().find_index({ line => line == .Found { at: to } }) is .Some(line) { s.list.reveal(line) }
+            let _ = s.rows.step(if down { .Down } else { .Up })
         }
         .Go { way } => s.go(way)
         .GoTo { key } => {
-            s.picked = key.clone()
+            let _ = s.rows.pick(key)
             s.go(.Open)
         }
         .More => {
             s.limit += STEP
             s.relist()
         }
-        .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
+        .List { what } => s.rows.list.on(what, mut cmds, { what => In.List { what } })
         .Close => s.outs.push(.Close)
     }
 }
 
 /// After a layout. True when it has to be laid out again.
-pub fn Search.measured<Msg>(mut s: Search, w: ui.Scene<Msg>) -> bool { s.list.measured(w, s.body_id().child("list")) }
+pub fn Search.measured<Msg>(mut s: Search, w: ui.Scene<Msg>) -> bool { s.rows.list.measured(w, s.body_id().child("list")) }

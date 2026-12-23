@@ -35,7 +35,11 @@ priv fn sessions_page(boards: data.Workspace, prompt: str, seen: data.Seen) -> d
     out
 }
 
-priv fn words_in(text: str) -> u64 { [word for word in text.split_whitespace()].len() }
+priv fn words_in(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.split_whitespace() { n += 1 }
+    n
+}
 
 /// The first that no card has, whatever becomes of that card.
 priv fn free_issue(boards: data.Workspace, names: Vec<str>) -> Option<str> {
@@ -63,7 +67,8 @@ priv fn issues_in(text: str) -> Vec<str> {
 
 /// Two to ten letters, a dash and up to nine digits, with no letter or digit beside them.
 priv fn bare_names(part: str) -> Vec<str> {
-    let (out, bytes): (Vec<str>, [u8]) = ([], part[..])
+    let out: Vec<str> = []
+    let bytes = std.bytes.of_str(part)
     for dash in 0..bytes.len() {
         if bytes[dash] != '-' { continue }
         let (from, to): (u64, u64) = (dash, dash + 1)
