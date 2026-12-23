@@ -49,7 +49,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
-| `work` | `outside` | yes | `outside.Programs` and `outside.Others` for real: programs on this Mac, and the files of other programs |
+| `work` | `base`, `data`, `outside` | yes | `outside.Programs`, `outside.Others` and `outside.Repos` for real: programs on this Mac, the files of other programs, and git, Clove and worktrees |
 | `store` | `base`, `data`, `files`, `json` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `store.rounds` | `base`, `data`, `files`, `json`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |

@@ -100,7 +100,7 @@ test "a repository's branches, files and default branch are git's" {
     provide { Yards } {
         let y = Yard.new()?
         defer Yard.close(move y)
-        provide { ThisMac(y.mac(), y.home.state), OtherFiles } { provide { Stage(y.cast) } { provide { Checkouts(y.home.path) } {
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
             assert outside.Repos.repo("~/app")? == outside.Repo { path: y.app.clone(), default_branch: .Some("main"), layout: .Plain, in_clove: false }
             let _ = by_hand(y.app, ["checkout", "-q", "-b", "feat/export"])?
@@ -121,7 +121,7 @@ test "a repository's branches, files and default branch are git's" {
             assert outside.Repos.repo(y.app)?.default_branch == .Some("main")
             assert outside.Repos.names(.Repos)? == [data.Named { id: y.app.clone(), name: "app" }]
             assert failure(try outside.Repos.repo(y.home.path)).fault is .NotFound && y.changes().is_empty()
-        } } }
+        }
     }
 }
 
@@ -136,7 +136,7 @@ test "a worktree is made by git or by Clove, with another name when the first is
     provide { Yards } {
         let y = Yard.new()?
         defer Yard.close(move y)
-        provide { ThisMac(y.mac(), y.home.state), OtherFiles } { provide { Stage(y.cast) } { provide { Checkouts(y.home.path) } {
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
             // Clove isn't installed, so it is git.
             let first = outside.Repos.make(y.app, "clawban/a", "main", .Clove, false)?
@@ -159,7 +159,7 @@ test "a worktree is made by git or by Clove, with another name when the first is
             assert tried.len() == 2 && tried[1].contains(" new feat/z-")
             y.say("clove new", "{\"path\":\"\"}")
             assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, false)).fault is .Unreadable
-        } } }
+        }
     }
 }
 
@@ -167,7 +167,7 @@ test "a worktree with work that is only there stays, and so does one that is in 
     provide { Yards } {
         let y = Yard.new()?
         defer Yard.close(move y)
-        provide { ThisMac(y.mac(), y.home.state), OtherFiles } { provide { Stage(y.cast) } { provide { Checkouts(y.home.path) } {
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
             let path = made(y, "clawban/a")?
             let _ = y.changes()
@@ -198,7 +198,7 @@ test "a worktree with work that is only there stays, and so does one that is in 
             outside.Repos.remove(path, .GivenUp, false)?
             assert !std.sys.Fs.exists(path)? && y.changes() == ["git -C ${y.app} worktree remove -- $path"]
             assert failure(try outside.Repos.remove(path, .GivenUp, false)).fault is .NotFound
-        } } }
+        }
     }
 }
 
@@ -206,7 +206,7 @@ test "a locked worktree, a link, a repository itself and whatever lies elsewhere
     provide { Yards } {
         let y = Yard.new()?
         defer Yard.close(move y)
-        provide { ThisMac(y.mac(), y.home.state), OtherFiles } { provide { Stage(y.cast) } { provide { Checkouts(y.home.path) } {
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
             let path = made(y, "clawban/a")?
             let link = "${y.app}.worktrees/link"
@@ -237,7 +237,7 @@ test "a locked worktree, a link, a repository itself and whatever lies elsewhere
             // Where Claude's command line puts them is fine too.
             let _ = by_hand(y.app, ["worktree", "add", "-q", "-b", "agent", "${y.app}/.claude/worktrees/agent"])?
             assert stays("~/app/.claude/worktrees/agent", .GivenUp).is_empty()
-        } } }
+        }
     }
 }
 
@@ -251,7 +251,7 @@ test "a sweep goes by a pull request that was merged with exactly the commit the
     provide { Yards } {
         let y = Yard.new()?
         defer Yard.close(move y)
-        provide { ThisMac(y.mac(), y.home.state), OtherFiles } { provide { Stage(y.cast) } { provide { Checkouts(y.home.path) } {
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
             let path = made(y, "feat/x")?
             // Squashed, and its branch deleted: no remote has this commit.
@@ -276,7 +276,7 @@ test "a sweep goes by a pull request that was merged with exactly the commit the
             let _ = y.changes()
             assert stays(path, .Merged([pull("feat/x", head)])) == "It isn't at the commit that was merged; 2 unpushed commits."
             assert (try outside.Repos.remove(path, .Merged([pull("feat/x", head)]), false)).is_err() && y.changes().is_empty()
-        } } }
+        }
     }
 }
 
@@ -284,7 +284,7 @@ test "a repository's worktrees are listed in order with their size, and why each
     provide { Yards } {
         let y = Yard.new()?
         defer Yard.close(move y)
-        provide { ThisMac(y.mac(), y.home.state), OtherFiles } { provide { Stage(y.cast) } { provide { Checkouts(y.home.path) } {
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
             let (done, dirty) = (made(y, "feat/done")?, made(y, "feat/dirty")?)
             std.sys.write_text("$dirty/new.txt", "work")?
@@ -315,7 +315,7 @@ test "a repository's worktrees are listed in order with their size, and why each
             y.say("clove rm", "{}")
             outside.Repos.remove(clone, .Merged(merged), true)?
             assert y.changes() == ["clove -C ${y.app} rm --no-teardown -- $clone", "clove -C ${y.app} rm -- $clone"]
-        } } }
+        }
     }
 }
 
@@ -324,7 +324,7 @@ test "Clove is turned on and off in a repository's t3.json" {
         let y = Yard.new()?
         defer Yard.close(move y)
         let file = "${y.app}/t3.json"
-        provide { ThisMac(y.mac(), y.home.state), OtherFiles } { provide { Stage(y.cast) } { provide { Checkouts(y.home.path) } {
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
             outside.Repos.set_clove("~/app", true)?
             assert outside.Repos.repo(y.app)?.layout is .Clove
@@ -335,7 +335,7 @@ test "Clove is turned on and off in a repository's t3.json" {
             std.sys.Fs.write(file, [0x7B, 0xFF, 0x7D])?
             assert outside.Repos.repo(y.app)?.layout is .Broken && failure(try outside.Repos.set_clove(y.app, true)).fault is .Refused
             assert std.sys.Fs.read(file)? == [0x7B, 0xFF, 0x7D]
-        } } }
+        }
     }
 }
 
