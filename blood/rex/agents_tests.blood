@@ -52,7 +52,7 @@ test "an agent starts in its board's session, with a full path and no shell" {
     provide { std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
-        let card = base.Id<base.of.Card>.parse("ABCDEF12-0000-4000-8000-000000000001") ?? panic("no id")
+        let card = id<base.of.Card>(2)
         let rest = "--env CLAWBAN_AGENT_ID=$AGENT --env CLAWBAN_BOARD_ID=${board_id().text()} --env CLAWBAN_ROLE=ROLE --env CLAWBAN_RUNTIME=rex --env CLAWBAN_TOKEN_FILE=/data/tokens/$AGENT --env PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Users/alice/.local/bin:/Users/alice/.cargo/bin:/Users/alice/.bun/bin --json -- /opt/homebrew/bin/claude --verbose -- Fix the login."
         let new = "run rex --autostart=true new clawban-web-app --window Fix login --cwd /work/web --shell=none $rest"
         let add = "run rex --autostart=true window new Fix login -s $SESSION -c /work/web --shell=none --focus=false $rest"
@@ -153,7 +153,7 @@ test "only the user's own words reach an agent that waits" {
                 for by_user in [false, true] {
                     w.answers([ok("{\"foreground\":{\"name\":\"${tool_of(cli)}\"}}"), ok("")])
                     let sent = try outside.Agents.act(thread(), told("Go on"), by_user)
-                    std.test.assert_eq("$says $by_user ${sent.is_ok()}", "$says $by_user ${goes || by_user}")
+                    std.test.assert_eq("$says $by_user", sent.is_ok(), goes || by_user)
                     assert if sent is .Err(e) { e.fault == .Busy { until: .None } && outside.asked(w.system).is_empty() } else { true }
                 }
             }
@@ -243,7 +243,7 @@ test "all panes are listed in order, without starting Rex" {
             let all = outside.Agents.threads(.None)?
             assert [one.id.text.clone() for one in all] == ["rex:block:1", "rex:block:2", "rex:block:3"]
             assert all[2].title == "w" && all[2].folder == .Some("/dev/web") && all[2].status == .Running && all[0].status == .Unknown
-            let .Some(pane) = all[2].pane else { std.test.fail_msg("no pane"); return }
+            let .Some(pane) = all[2].pane.clone() else { std.test.fail_msg("no pane"); return }
             assert pane.cli == .Codex && is_agent(pane.agent_id.text) && pane_of(w.known, all[2].id) == .Some(pane)
         } }
         for asked in outside.asked(w.system) { assert asked.starts_with("run rex --autostart=false ") }
@@ -253,7 +253,7 @@ test "all panes are listed in order, without starting Rex" {
 test "a title says something" {
     for (window, block, folder, title) in [
         ("lint", "Fix it", "/a/web", "Fix it"), ("lint", "Shell", "/a/web", "lint"), ("window:1", "zsh", "/a/web/", "web"), ("Window 2", "", "/", "session")
-    ] { std.test.assert_eq(title_of(block, window, folder, "session"), title) }
+    ] { std.test.assert_eq(title, title_of(block, window, folder, "session"), title) }
 }
 
 test "a dry run opens, tells and closes nothing, and forgets nothing" {

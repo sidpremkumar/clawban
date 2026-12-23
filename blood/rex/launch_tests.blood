@@ -3,10 +3,10 @@ namespace rex
 
 test "each command line has its own command, and a model is a name and nothing else" {
     let of = "/bin/cli"
-    assert command(.Claude, of, "claude-opus-5-5", [], "Fix login bug") == [of, "--model", "claude-opus-5-5", "--", "Fix login bug"]
-    assert command(.Codex, of, "gpt-5.4", ["-a", "never", "--profile", "dev"], "Add tests") == [of, "-m", "gpt-5.4", "--profile", "dev", "--", "Add tests"]
-    assert command(.Agy, of, "gemini-4-neon", [], "Audit PR") == [of, "--model", "gemini-4-neon", "--prompt-interactive=Audit PR"]
-    assert command(.Claude, of, "", [], "-x") == [of, "--", "-x"]
+    assert command(.Claude, of, "claude-opus-5-5", [], "Fix login bug") == [of.clone(), "--model", "claude-opus-5-5", "--", "Fix login bug"]
+    assert command(.Codex, of, "gpt-5.4", ["-a", "never", "--profile", "dev"], "Add tests") == [of.clone(), "-m", "gpt-5.4", "--profile", "dev", "--", "Add tests"]
+    assert command(.Agy, of, "gemini-4-neon", [], "Audit PR") == [of.clone(), "--model", "gemini-4-neon", "--prompt-interactive=Audit PR"]
+    assert command(.Claude, of, "", [], "-x") == [of.clone(), "--", "-x"]
     assert is_model("claude-opus-5-5") && is_model("openai/gpt-5.4:latest") && is_model("a".repeat(80))
     for bad in ["", "--dangerously-skip-permissions", "model\n--evil", "model with spaces", "a".repeat(81)] { std.test.assert_eq(bad, is_model(bad), false) }
 }
@@ -35,16 +35,16 @@ test "labels are one plain line that is no option, and a session is named after 
     ] {
         owner.board_name = name.clone()
         owner.session = chosen.clone()
-        std.test.assert_eq(session_label(owner), label)
+        std.test.assert_eq(label, session_label(owner), label)
     }
 }
 
 test "programs are told apart, and one that ended is none" {
     let version = "/u/.local/share/claude/versions/2.1.0"
     for (name, path, cli, is_it) in [
-        ("Claude", "/x", data.RexCli.Claude, true), ("codex-aarch64", "/x", .Codex, true), ("node", "/opt/bin/antigravity", .Agy, true), ("2.1.0", version, .Claude, true)
+        ("Claude", "/x", data.RexCli.Claude, true), ("codex-aarch64", "/x", .Codex, true), ("node", "/opt/bin/antigravity", .Agy, true), ("2.1.0", version.clone(), .Claude, true)
         ("2.1.0", version, .Codex, false), ("claudette", "/x", .Claude, false), ("zsh", "/bin/zsh", .Claude, false), ("", "", .Claude, false)
-    ] { std.test.assert_eq("$name ${Program { name: name.clone(), path: path.clone() }.is(cli)}", "$name $is_it") }
+    ] { std.test.assert_eq(name, Program { name: name.clone(), path: path.clone() }.is(cli), is_it) }
     assert !Program { exit: .Some(0), name: "claude" }.is(.Claude)
 }
 

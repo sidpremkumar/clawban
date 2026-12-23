@@ -61,6 +61,23 @@ test "a file that could be somebody else's says nothing" {
     }
 }
 
+test "a link in place of the folder is neither read nor cleared" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        w.states.save(state_file(AGENT, BLOCK), state("completed"))?
+        assert said(w.states, w.secrets, AGENT, BLOCK).is_some()
+        let home = std.sys.Fs.resolve(w.home.path())?
+        std.sys.Fs.symlink("$home/states", "$home/linked")?
+        let linked = files.Folder.open("$home/linked")?
+        assert said(linked, w.secrets, AGENT, BLOCK) == .None
+        let later = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.days(30))
+        assert if (try clear_old(linked, later)) is .Err(e) { e.why == .NotAFile } else { false }
+        assert if (try forget(w.known, linked, pane())) is .Err(e) { e.why == .NotAFile } else { false }
+        assert said(w.states, w.secrets, AGENT, BLOCK).is_some()
+    }
+}
+
 test "a state file goes with its agent, or after a week" {
     provide { std.sys.Host } {
         let w = World.new([])?

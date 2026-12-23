@@ -23,7 +23,8 @@ fn owner(seat: outside.PaneRole = .Captain) -> outside.PaneOwner {
     }
 }
 
-fn board_id() -> base.Id<base.of.Board> { base.Id<base.of.Board>.parse("ABCDEF12-0000-4000-8000-000000000000") ?? panic("no id") }
+fn id<K>(n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0x4000, lo: n } } }
+fn board_id() -> base.Id<base.of.Board> { id<base.of.Board>(1) }
 
 /// A session with these panes in one window.
 fn session(blocks: Vec<str>) -> outside.Ran {
@@ -70,3 +71,7 @@ fn World.close(move w: World) needs { std.sys.Fs } {
     Shared.release_mutex<keys.Redactor>(move secrets)
     let _ = try std.r#test.TempDir.close(move home)
 }
+
+/// The agent, where it was seen.
+fn seen(sight: outside.Sight) -> Option<data.Agent> { if sight is .Seen(agent) { .Some(agent.clone()) } else { .None } }
+fn fault(sight: outside.Sight) -> Option<outside.Fault> { if sight is .Unread(why) { .Some(why.fault) } else { .None } }

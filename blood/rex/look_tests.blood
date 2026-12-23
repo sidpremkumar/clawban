@@ -1,32 +1,7 @@
 namespace rex
 
-/// Rex answers a question only when the time for it is up, or not at all for one that has no time left.
-layer Hangs(asked: Shared<std.sync.Mutex<Vec<outside.Run>>>): outside.Programs needs { std.sys.Clock } {
-    fn find(tool: str) -> Option<str> { .None }
-    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
-        Shared.with_mutex(asked) { mut all => all.push(what.clone()) }
-        std.sys.Clock.sleep(std.time.Duration { ns: (what.timeout_ms * MS).to_i64() })
-        fail outside.Failed { fault: .TimedOut, why: "It took too long." }
-    }
-    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { 0 }
-    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
-    fn stop(program: u64) {}
-}
-
-/// Every answer takes four seconds.
-layer Slow: outside.Programs needs { outside.Programs, std.sys.Clock } {
-    fn find(tool: str) -> Option<str> { outside.Programs.find(tool) }
-    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
-        std.sys.Clock.sleep(std.time.Duration { ns: 4_000_000_000 })
-        outside.Programs.run(what)?
-    }
-    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { outside.Programs.follow(what)? }
-    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { outside.Programs.next_line(program, wait_ms)? }
-    fn stop(program: u64) { outside.Programs.stop(program) }
-}
-
 /// What is to be seen of the one pane of a [[World]].
-fn World.sees(w: World) -> Option<data.Agent> needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+fn World.sees(w: World) -> outside.Sight needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     look(w.known, w.states, w.secrets, [thread()])?[0].clone()
 }
 
@@ -48,7 +23,7 @@ test "an agent is doing what its hook said last, as long as its program runs" {
             if !file.is_empty() { w.states.save(state_file(AGENT, BLOCK), file)? }
             Shared.with_mutex(w.system) { mut s => s.ran = [session([BLOCK, "block:02"]), runs()] }
             provide { outside.FakeSystem(w.system) } {
-                let .Some(agent) = w.sees()? else { std.test.fail_msg("gone"); return }
+                let .Some(agent) = seen(w.sees()?) else { std.test.fail_msg("gone"); return }
                 std.test.assert_eq(file, agent.status == status, true)
                 assert (agent.waiting_request.clone() ?? "") == request && (agent.last_message.clone() ?? "") == message
                 assert file.is_empty() || agent.updated_at == then
@@ -74,7 +49,7 @@ test "a program that ended is never running, and keeps the time of its end after
                 std.sys.Clock.TestControl.advance(std.time.Duration { ns: 7_000 * MS.to_i64() })
                 let end: Option<base.Moment> = .Some(base.Moment { ms: 7_000 })
                 for _ in 0..2 {
-                    let .Some(agent) = w.sees()? else { std.test.fail_msg("gone"); return }
+                    let .Some(agent) = seen(w.sees()?) else { std.test.fail_msg("gone"); return }
                     std.test.assert_eq(exit, agent.status == status, true)
                     assert (agent.failure.clone() ?? "") == failure && agent.updated_at == end
                     assert if status == .Completed { agent.last_finished_at == end } else { agent.failed_at == end }
@@ -92,15 +67,21 @@ test "a pane that is gone is told from a Rex that doesn't answer" {
         let cases: Vec<(Vec<outside.Ran>, Option<outside.Fault>)> = [
             ([session([])], .None), ([no("Session not found")], .None), ([session([BLOCK]), no("unknown block: not found")], .None)
             ([no("could not connect to the server")], .Some(.Unreachable)), ([ok(r#"{"session_id":"#)], .Some(.Unreadable)), ([ok("{}")], .Some(.Unreadable))
-            ([], .Some(.NotReady))
         ]
-        for (ran, fault) in cases {
+        for (ran, why) in cases {
             let w = World.new(ran)?
             defer World.close(move w)
             provide { outside.FakeSystem(w.system) } {
-                let seen = try w.sees()
-                assert if seen is .Err(e) { fault == .Some(e.fault) } else if seen is .Ok(agent) { fault.is_none() && agent.is_none() } else { false }
+                let sight = w.sees()?
+                assert if why.is_none() { sight == .Gone } else { fault(sight) == why }
             }
+        }
+        // Without Rex there is nothing to look at. One it was never told of isn't gone.
+        let w = World.new([])?
+        defer World.close(move w)
+        provide { outside.FakeSystem(w.system) } {
+            assert if (try w.sees()) is .Err(e) { e.fault == .NotReady } else { false }
+            assert fault(look(w.known, w.states, w.secrets, [thread("block:09")])?[0]) == .Some(.NotReady)
         }
     }
 }
@@ -111,7 +92,7 @@ test "when Rex can't say whether a program runs, neither does Clawban" {
             let w = World.new([session([BLOCK]), no("no")])?
             defer World.close(move w)
             if !file.is_empty() { w.states.save(state_file(AGENT, BLOCK), file)? }
-            provide { outside.FakeSystem(w.system) } { assert w.sees()?.map({ move agent => agent.status }) == .Some(status) }
+            provide { outside.FakeSystem(w.system) } { assert seen(w.sees()?).map({ move agent => agent.status }) == .Some(status) }
         }
     }
 }
@@ -122,30 +103,76 @@ test "panes in the same session need one look at it, and come in the order asked
         defer World.close(move w)
         for block in ["block:02", "block:03"] { know(w.known, pane(block)) }
         provide { outside.FakeSystem(w.system) } {
-            let seen = look(w.known, w.states, w.secrets, [thread("block:03"), thread("block:02"), thread()])?
-            assert [agent.is_some() for agent in seen] == [true, false, true]
+            let all = look(w.known, w.states, w.secrets, [thread("block:03"), thread("block:02"), thread()])?
+            assert seen(all[0]).is_some() && all[1] == .Gone && seen(all[2]).is_some()
         }
         assert outside.asked(w.system).len() == 3
     }
 }
 
-test "a Rex that hangs ends the look after five seconds, and one that is slow after fifteen" {
+/// A Rex in which each session has one pane with the same number. Session 1 hangs or, with `rubbish`, says something nobody can read;
+/// the others take `slow_ms` for an answer.
+layer Many(asked: Shared<std.sync.Mutex<Vec<str>>>, slow_ms: u64, rubbish: bool): outside.Programs needs { std.sys.Clock } {
+    fn find(tool: str) -> Option<str> { .None }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        Shared.with_mutex(asked) { mut all => all.push(std.text.join(what.args, " ")) }
+        let is_look = what.args[1] == "session"
+        let number = what.args[if is_look { 3 } else { 5 }][8..].clone()
+        if number == "01" && rubbish { return ok("<html>") }
+        let wait_ms = if number == "01" { what.timeout_ms + 1 } else { slow_ms }
+        std.sys.Clock.sleep(std.time.Duration { ns: (std.num.min<u64>(wait_ms, what.timeout_ms) * MS).to_i64() })
+        if wait_ms > what.timeout_ms { fail outside.Failed { fault: .TimedOut, why: "It took too long." } }
+        if !is_look { return runs() }
+        ok("{\"session_id\":\"session:$number\",\"windows\":[{\"window_id\":\"$WINDOW\",\"blocks\":[{\"block_id\":\"block:$number\"},{\"block_id\":\"block:${number}a\"}]}]}")
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { 0 }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+fn in_session(number: str, block: str) -> data.RexPane {
+    let one = pane("block:$block")
+    one.session_id.text = "session:$number"
+    one
+}
+
+test "a session that hangs or talks rubbish leaves the news of all others alone, and costs its time once" {
     provide { std.sys.Host } {
-        let w = World.new([session([BLOCK, "block:02", "block:03", "block:04"]), runs(), runs(), runs(), runs()])?
-        defer World.close(move w)
-        for block in ["block:02", "block:03", "block:04"] { know(w.known, pane(block)) }
-        let asked = Shared.new_mutex<Vec<outside.Run>>([])
-        provide { std.sys.Clock.Test } {
-            provide { Hangs(asked) } { assert if (try w.sees()) is .Err(e) { e.fault == .TimedOut } else { false } }
-            assert std.sys.Clock.now() == 5_000 * MS
+        for rubbish in [false, true] {
+            let w = World.new([])?
+            defer World.close(move w)
+            let asked = Shared.new_mutex<Vec<str>>([])
+            defer Shared.release_mutex<Vec<str>>(move asked)
+            for (number, block) in [("01", "01"), ("01", "01a"), ("02", "02")] { know(w.known, in_session(number, block)) }
+            provide { std.sys.Clock.Test } { provide { Many(asked, 1, rubbish) } {
+                let sights = look(w.known, w.states, w.secrets, [thread("block:01"), thread("block:01a"), thread("block:02")])?
+                let why: Option<outside.Fault> = .Some(if rubbish { .Unreadable } else { .TimedOut })
+                assert fault(sights[0]) == why && fault(sights[1]) == why && seen(sights[2]).map({ move agent => agent.status }) == .Some(.Running)
+                assert std.sys.Clock.now() < 5_100 * MS
+            } }
+            assert Shared.with_mutex(asked) { mut all => all.len() } == 3
         }
-        assert Shared.with_mutex(asked) { mut all => all.len() == 1 && all[0].reads }
-        provide { std.sys.Clock.Test, outside.FakeSystem(w.system) } { provide { Slow } {
-            let seen = try look(w.known, w.states, w.secrets, [thread(), thread("block:02"), thread("block:03"), thread("block:04")])
-            assert if seen is .Err(e) { e.fault == .TimedOut } else { false }
-            assert std.sys.Clock.now() <= 16_000 * MS
+    }
+}
+
+test "however slow Rex is, every pane has its turn within a few looks" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let asked = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move asked)
+        let numbers: Vec<str> = ["01", "02", "03", "04", "05"]
+        for number in numbers { know(w.known, in_session(number, number)) }
+        let turns: Map<str, u32> = Map.new()
+        provide { std.sys.Clock.Test } { provide { Many(asked, 2_000, false) } {
+            for _ in 0..6 {
+                let start = std.sys.Clock.now()
+                let sights = look(w.known, w.states, w.secrets, [thread("block:$number") for number in numbers])?
+                assert std.sys.Clock.now() - start <= (LOOK_MS + COMMAND_MS) * MS && fault(sights[0]) == .Some(.TimedOut)
+                for i in 1..numbers.len() { if seen(sights[i]).is_some() { turns.insert(numbers[i].clone(), (turns.lookup(numbers[i]) ?? 0) + 1) } }
+            }
         } }
-        Shared.release_mutex<Vec<outside.Run>>(move asked)
+        for i in 1..numbers.len() { assert (turns.lookup(numbers[i]) ?? 0) >= 3 }
     }
 }
 
@@ -155,8 +182,8 @@ test "a dry run looks, and Rex's words come without secrets" {
         defer World.close(move w)
         Shared.with_mutex(w.secrets) { mut redactor => redactor.register("a-registered-secret") }
         provide { outside.FakeSystem(w.system) } { provide { outside.DryRun } {
-            assert w.sees()?.map({ move agent => agent.status }) == .Some(.Running)
-            assert if (try w.sees()) is .Err(e) { e.quoted == "bad key [REDACTED]" } else { false }
+            assert seen(w.sees()?).map({ move agent => agent.status }) == .Some(.Running)
+            assert if w.sees()? is .Unread(why) { why.quoted == "bad key [REDACTED]" } else { false }
         } }
     }
 }

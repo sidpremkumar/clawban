@@ -21,7 +21,7 @@ const REX_APP: str = "com.superlogical.rex"
 
 pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places): outside.Agents
     needs { outside.Programs, outside.Desktop, std.sys.Clock, std.sys.Fs, std.sys.Random } {
-    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { outside.Failed } { look(state, places.states, secrets, threads)? }
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } { look(state, places.states, secrets, threads)? }
     /// Rex has no mark for what is new.
     fn news(since: str) -> outside.AgentNews fails { outside.Failed } { outside.AgentNews { stamp: "", threads: .None } }
     fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } { start(state, secrets, places, launch)? }
@@ -190,7 +190,7 @@ fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<k
 
 /// How many panes there are in the window of this one, with it; 0 when it is gone.
 priv fn beside(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane) -> u64 needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    for window in inspect(secrets, pane.session_id.text, std.sys.Clock.now() + LOOK_MS * MS)? ?? [] { if window.has(pane.block_id.text) { return window.blocks.len() } }
+    for window in inspect(secrets, pane.session_id.text, std.sys.Clock.now() + LOOK_MS * MS)? { if window.has(pane.block_id.text) { return window.blocks.len() } }
     0
 }
 
@@ -243,7 +243,7 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     let all: Vec<(str, str, str, data.Thread)> = []
     for (session, session_name) in sessions(read_rex(secrets, ["ls", "--json"], until)?)? {
         // One that ended meanwhile is left out.
-        for window in inspect(secrets, session, until)? ?? [] {
+        for window in inspect(secrets, session, until)? {
             for block in window.blocks {
                 let program = program_of(secrets, session, block.id, until) catch { e => if e.fault is .TimedOut | .NotReady { fail e } else { Program {} } }
                 let id = base.TextId<base.of.RexBlock> { text: block.id.clone() }
