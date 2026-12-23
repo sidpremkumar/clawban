@@ -12,14 +12,13 @@ test "the installed app's folder is refused however it is written" {
         let installed = dir.join("Library/Application Support/Clawban")?
         std.sys.Fs.make_dir_all(installed)?
         let link = dir.join("elsewhere")?
-        std.sys.Fs.symlink(installed, link)?
-        let dangling = dir.join("dangling")?
-        std.sys.Fs.symlink("$installed/later", dangling)?
+        for (to, name) in [(installed.clone(), "elsewhere"), ("$installed/later", "dangling"), (dir.join("dangling")?, "chain"), (dir.join("not yet")?, "free"), (dir.join("loop")?, "loop")] { std.sys.Fs.symlink(to, dir.join(name)?)? }
         let other_case = dir.join("Library/application support/CLAWBAN/new")?
         for path in [installed.clone(), "$installed/", "$installed/canvases", other_case, link.clone(), "$link/deeper/still"] {
             assert refused(path) == "installed"
         }
-        assert refused(dangling) != "taken"
+        // Where a link leads counts, also when nothing is there yet.
+        for (name, want) in [("dangling", "installed"), ("dangling/more", "installed"), ("chain", "installed"), ("free", "taken"), ("loop", "disk"), ("loop/more", "disk")] { std.test.assert_eq(name, refused(dir.join(name)?), want) }
         for path in ["$installed/../Clawban", "data", "", "/", "/a\0b"] { assert refused(path) == "not absolute" }
         assert refused("$installed-Dev") == "taken"
         assert std.sys.Fs.list(installed)?.is_empty()
@@ -56,14 +55,15 @@ test "a program counts where it really lies, and another's folder is never the i
         defer std.r#test.TempDir.close_quiet(move dir)
         let app = std.sys.Fs.resolve(dir.path())?
         files.Folder.open("$app/A.app/Contents/MacOS")?.save("clawban-mcp", "x")?
-        std.sys.write_text("$app/A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>com.example.made-up</string>")?
+        for (name, text) in [("A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>com.example.made-up</string>"), ("alone", "")] { std.sys.write_text("$app/$name", text)? }
         let program = "$app/A.app/Contents/MacOS/clawban-mcp"
         std.sys.Fs.symlink(program, "$app/link")?
         for path in ["$app/link", program.clone()] { assert bundle_of(path)? == .Some((program.clone(), "<key>CFBundleIdentifier</key><string>com.example.made-up</string>")) }
-        assert bundle_of("$app/no-such")?.is_none() && bundle_of("$app/A.app/Contents/Info.plist")?.is_none()
-        assert (try installed_app("$app/Gone.app/Contents/MacOS/a")) is .Err(.NoInfo) && !std.sys.Fs.exists("$app/Gone.app")? // Taken away meanwhile.
+        assert bundle_of("$app/A.app/Contents/Info.plist")?.is_none()
+        for gone in ["", "$app/no-such", "$app/no/such", "$program/no", "$app/Gone.app/Contents/MacOS/a"] { assert (try Place.for_program(gone, .None, app)) is .Err(.NoInfo) && (try Place.for_program(gone, .Some("$app/data"), app)) is .Err(.NoInfo) && (try installed_app(gone)) is .Err(.NoInfo) }
+        assert !std.sys.Fs.exists("$app/Gone.app")? // Taken away meanwhile.
         let own = "$app/Library/Application Support/Clawban"
-        for path in [program, "$app/link", "$app/no-such", ""] {
+        for path in [program, "$app/link", "$app/alone"] {
             assert installed_app(path)?.is_none() && Place.for_program(path, .None, app)?.path() == "$own-BloodDev" && Place.for_program(path, .Some("$app/data"), app)?.path() == "$app/data"
             assert (try Place.for_program(path, .Some(own.clone()), app)) is .Err(.InstalledApp)
         }

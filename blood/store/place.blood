@@ -8,7 +8,7 @@ pub enum BadPlace {
     NotAbsolute
     /// The installed Clawban's own folder, or something in it.
     InstalledApp
-    /// The program lies in an app whose `Info.plist` can't be read, so nobody knows whether that is the installed one.
+    /// The program lies nobody knows where, or in an app whose `Info.plist` can't be read, which may be the installed one.
     NoInfo
     /// It can't be looked at.
     Disk { why: str }
@@ -18,7 +18,7 @@ pub fn BadPlace.text(e: BadPlace) -> str {
     match e {
         .NotAbsolute => "The data folder has to be a full path without \"..\"."
         .InstalledApp => "The data folder is the installed Clawban's own, which this build must not write to."
-        .NoInfo => "Clawban can't read its own Info.plist, so it doesn't know which data folder is its own. Open Clawban again. If that doesn't help, install it again."
+        .NoInfo => "Clawban can't tell which app it is part of, so it doesn't know which data folder is its own. Open Clawban again. If that doesn't help, install it again."
         .Disk { why } => "The data folder can't be looked at: $why."
     }
 }
@@ -31,7 +31,8 @@ pub fn Place.path(p: Place) -> str { p.path.clone() }
 /// Any folder but the installed app's. Both a link's own path and where it leads are checked.
 pub fn Place.new(path: str) -> Place needs { std.sys.Fs } fails { BadPlace } {
     let place = plain(path)?
-    let real = resolved(place.path) catch { e => fail .Disk { why: said(e.kind) } }
+    // Also of what isn't there yet, and of a link that leads to such a place: something could be written through it.
+    let real = std.sys.Fs.resolve(place.path) catch { e => fail .Disk { why: said(e.kind) } }
     if is_installed(place.path) || is_installed(real) { fail .InstalledApp }
     place
 }
@@ -54,7 +55,8 @@ pub fn Place.for_program(program: str, told: Option<str>, home: str) -> Place ne
 
 pub fn Place.of_the_installed_app(home: str) -> Place fails { BadPlace } { plain("${plain(home)?.path}/$SUPPORT/Clawban")? }
 
-/// The installed app's bundle, if `program` is one of its programs.
+/// The installed app's bundle, if `program` is one of its programs. `.None` is certain: another app's, or none's. It fails with `NoInfo`
+/// when that can't be told.
 pub fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } fails { BadPlace } {
     let (real, info) = bundle_of(program)? ?? return .None
     app_of(real, info)
@@ -62,12 +64,12 @@ pub fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } fails { B
 
 /// Where `program` really lies, past every link, and the `Info.plist` of the bundle whose program it is. `.None` when it is none's.
 pub fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } fails { BadPlace } {
-    // Blood says so of a program that is gone too, as in the middle of an update.
-    let real = std.sys.Fs.resolve(program) ?? program.clone()
+    // macOS may not say where a program lies that was taken away while it ran, as an update does. `resolve` also answers for one that
+    // isn't there.
+    let real = std.sys.Fs.resolve(program) ?? fail .NoInfo
+    if program.is_empty() || !(std.sys.Fs.exists(real) ?? false) { fail .NoInfo }
     let programs = std.path.parent(real) ?? return .None
     if !programs.ends_with(".app/Contents/MacOS") { return .None }
-    // To open a folder that isn't there would make it.
-    if !(std.sys.Fs.exists(programs) ?? false) { fail .NoInfo }
     let bytes: Option<Vec<u8>> = try { files.Folder.open(std.path.parent(programs) ?? "")?.load("Info.plist", 65_536)? } catch { files.Failed { .. } => .None }
     let info: str = std.text.from_utf8(bytes ?? fail .NoInfo) ?? fail .NoInfo
     if id_in(info).is_none() { fail .NoInfo }
@@ -106,19 +108,6 @@ priv fn is_installed(path: str) -> bool {
         if std.text.lower(names[i - 1]) == "application support" && std.text.lower(names[i]) == "clawban" { return true }
     }
     false
-}
-
-/// `path` with the links in the part of it that is there followed. A link that leads nowhere fails: something could still be
-/// written through it.
-priv fn resolved(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let head = path.clone()
-    let rest = ""
-    while !std.sys.Fs.exists(head)? {
-        let above = std.path.parent(head) catch { NotFound { .. } => break }
-        rest = "${head[above.len()..head.len()]}$rest"
-        head = above
-    }
-    "${std.sys.Fs.resolve(head)?}/$rest"
 }
 
 /// macOS's reason, without a path.

@@ -103,7 +103,7 @@ priv fn asked(whats: Vec<str>, script: Vec<Plays>, first_token: str, token_file:
         folder.save("pane", std.bytes.of_str(text))?
         .Some(std.path.join(dir.path(), "pane"))
     } else { .None }
-    let finder: Finder = Finder { opens: opens.clone(), ..Finder.new(Env { token_file: own, ..env_in(dir.path()) }, "")? }
+    let finder: Finder = Finder { opens: opens.clone(), ..Finder.new(Env { token_file: own, ..env_in(dir.path()) }, "/usr/bin/true")? }
     provide { Watched(seen, folder, port) } {
         let bridge: Bridge = Bridge { app: App { finder, patience: SOON }, context: context(env_in("")) }
         scope {
@@ -195,7 +195,7 @@ test "the protocol: what it is, what it doesn't know, and nothing for a notifica
 }
 
 priv fn place_of(env: Env) -> str needs { std.sys.Fs } {
-    let f: Finder = Finder.new(env, "/usr/local/bin/clawban-mcp") catch { Trouble { why } => return why }
+    let f: Finder = Finder.new(env, "/usr/bin/true") catch { Trouble { why } => return why }
     assert f.opens.is_none()
     "${f.folder}/${f.name}"
 }
@@ -253,7 +253,7 @@ test "a link counts for the bridge that it leads to" {
         }
         // An app that can't say which one it is: no folder, and nothing is opened.
         std.sys.Fs.remove("$base/A.app/Contents/Info.plist")?
-        assert (try Finder.new(Env { home: base.clone() }, "$base/clawban-mcp")) is .Err(why) && why.why.contains("can't read its own Info.plist") && !std.sys.Fs.exists("$base/Library")?
+        assert (try Finder.new(Env { home: base.clone() }, "$base/clawban-mcp")) is .Err(why) && why.why.contains("can't tell which app it is part of") && !std.sys.Fs.exists("$base/Library")?
     }
 }
 
