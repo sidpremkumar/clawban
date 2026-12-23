@@ -17,9 +17,6 @@ pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker, user_home
     }
 }
 
-/// For whoever asks once more when nobody knows any longer.
-fn not_known() -> data.Reply { .Refused(data.Refused { why: NOT_KNOWN, may_have_happened: true }) }
-
 priv fn page_of(home: str, canvas: base.TextId<base.of.Canvas>) -> str needs { Keeper, std.sys.Fs } fails { outside.Failed } {
     let page: Option<Vec<u8>> = try { Keeper.folder(home, .Canvases)?.load("${canvas.text}.html", MOST_BYTES)? } catch {
         data.Refused { why, .. } => fail undrawn(why)
