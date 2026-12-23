@@ -88,19 +88,19 @@ test "Claude's folder is the one set in T3, then the environment's, then the usu
     }
 }
 
-test "a linked skill is found where the link leads, and no second link is followed" {
+test "a linked skill is found where the link leads, and only Markdown is read there" {
     let system = folder_of([
-        ("/dots/tidy/SKILL.md", skill("", "Tidy up")), ("/dots/twice/SKILL.md", skill("twice", "Not read")), ("/dots/ship.md", "Ship it"), ("/dots/key.pem", "Not a command"), ("/dots/all/one/SKILL.md", skill("one", "In a linked folder")),
+        ("/dots/tidy/SKILL.md", skill("", "Tidy up")), ("/dots/real/twice.md", skill("twice", "Linked again")), ("/dots/ship.md", "Ship it"), ("/dots/key.pem", "Not a command"), ("/dots/all/one/SKILL.md", skill("one", "In a linked folder")),
         ("/h/.claude/skills/own/SKILL.md", skill("own", "A plain one")), ("/h/.claude/commands/mine.md", "Own"), ("/h/.agents/x", ""),
     ])
-    for (folder, name, to) in [("/h/.claude/skills", "linked", "/dots/tidy"), ("/h/.claude/skills", "nowhere", ""), ("/h/.claude/skills", "twice", "/dots/twice"), ("/h/.claude/commands", "go.md", "/dots/ship.md"), ("/h/.claude/commands", "key.md", "/dots/key.pem"), ("/h/.codex/skills", "one", "/dots/all/one")] {
+    for (folder, name, to) in [("/h/.claude/skills", "linked", "/dots/tidy"), ("/h/.claude/skills", "nowhere", ""), ("/h/.claude/skills", "twice", "/dots/twice"), ("/dots/twice", "SKILL.md", "/dots/real/twice.md"), ("/h/.claude/skills", "odd", "/dots/odd"), ("/dots/odd", "SKILL.md", "/dots/key.pem"), ("/h/.claude/commands", "go.md", "/dots/ship.md"), ("/h/.claude/commands", "key.md", "/dots/key.pem"), ("/h/.codex/skills", "one", "/dots/all/one")] {
         system.links.push("$folder/$name")
         let all = system.folders.lookup(folder) ?? []
         if to != "" { all.push(outside.Found { name: name.clone(), is_folder: true, bytes: 0, changed_at: base.Moment { ms: 0 }, leads_to: .Some(to.clone()) }) }
         system.folders.insert(folder.clone(), all)
     }
-    for link in ["/dots/twice/SKILL.md", "/h/.codex/skills"] { system.links.push(link.clone()) }
-    assert offered_in(move system, .None, .Rex, "/h/.claude") == ["own: A plain one", "linked: Tidy up", "one: In a linked folder", "/mine: Own", "/go: Ship it"]
+    system.links.push("/h/.codex/skills")
+    assert offered_in(move system, .None, .Rex, "/h/.claude") == ["own: A plain one", "linked: Tidy up", "twice: Linked again", "one: In a linked folder", "/mine: Own", "/go: Ship it"]
 }
 
 test "a skill's text gives its fields and its first words" {
@@ -114,7 +114,7 @@ test "a skill's text gives its fields and its first words" {
 }
 
 test "what a skill's file says is cut and cleaned, and one with an odd name isn't offered" {
-    for (text, want) in [("a\u{1b}[31mb\nc", "a [31mb c"), ("x\u{202e}y\u{2066}z\u{85}!", "x y z !"), ("Ünï 🦞", "Ünï 🦞"), ("0123456789", "0123456789"), ("0123456789é", "012345678…"), ("", "")] {
+    for (text, want) in [("a\u{1b}[31mb\nc\td", "a[31mb c d"), ("x\u{202e}y\u{2066}z\u{85}\u{61c}\u{200e}\u{200f}!", "xyz!"), ("Ünï 🦞", "Ünï 🦞"), ("0123456789", "0123456789"), ("0123456789é", "012345678…"), ("", "")] {
         std.test.assert_eq(text, shown(text, 10), want.clone())
     }
     let long = std.text.join(["é" for i in 0..130], "")

@@ -51,7 +51,11 @@ namespace data
 }
 
 /// The last thing the user typed to an agent in the agent's own app. Another `id` than before is another message.
-@derive(std.Json, Eq) pub struct Said { pub id: str, pub text: str }
+@derive(std.Json, Eq) pub struct Said {
+    pub id: str, pub text: str
+    /// It answers a question or an approval. T3 keeps some answers as a message; of the others there is none, and what comes next isn't one.
+    pub is_answer: bool = false
+}
 
 /// What the user typed to an agent themselves. `Nothing` is an answer too: whatever comes after it is new.
 @derive(std.Json, Eq) pub enum Typed { Nothing, Last { said: Said } }

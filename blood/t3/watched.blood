@@ -25,6 +25,10 @@ WHERE thread_id = ?1 AND (?2 = '' OR ordinal < CAST(?2 AS INTEGER)) ORDER BY ord
 const RESIZED: str = "SELECT turn_item_id, ordinal, lower(type), lower(trim(status)), updated_at, payload_json FROM orchestration_v2_projection_turn_items
 WHERE thread_id = ?1 AND updated_at >= ?2"
 
+/// How the id of a message begins that answers a question or an approval. T3 writes the colon after the word as `%3A`.
+const ANSWER: str = "turn-item:message:async-answer%3A"
+const FEEDBACK: str = "turn-item:message:approval-feedback%3A"
+
 /// Where an item's text can be.
 const TEXT_KEYS: [str; 8] = ["text", "input", "output", "diffStr", "prompt", "result", "summary", "message"]
 /// Text is about this many bytes per token.
@@ -47,7 +51,10 @@ pub fn Db.said(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>, mask: |str
     let found: Map<str, data.Typed> = Map.new()
     for row in db.rows(TYPED, [ids_of(threads)]) catch { why => return none_of(threads, why)? } {
         let text: str = row.text(2) ?? ""
-        if row.text(1) is .Some(id) { found.insert(row.text(0) ?? "", data.Typed.Last { said: data.Said { id, text: if text.trim() == "" { "" } else { mask(text) } } }) }
+        if row.text(1) is .Some(id) {
+            let is_answer = id.starts_with(ANSWER) || id.starts_with(FEEDBACK)
+            found.insert(row.text(0) ?? "", data.Typed.Last { said: data.Said { id, text: if text.trim() == "" { "" } else { mask(text) }, is_answer } })
+        }
             else if !row.flag(4) { found.insert(row.text(0) ?? "", data.Typed.Nothing) }
     }
     [found.lookup(t.text) for t in threads]

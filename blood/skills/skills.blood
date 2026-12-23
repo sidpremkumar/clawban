@@ -97,9 +97,20 @@ priv fn commands_in(folder: str, from: data.SkillFrom) -> Vec<data.Named> needs 
     out
 }
 
-/// The skill that `file` right in `folder` describes, where a link isn't followed again, unless it isn't for the user to call. With `fixed` it is always called `name`.
+/// The beginning of `file` right in `folder`. One that is refused may be a link, and then the Markdown file it leads to is read.
+priv fn first_of(folder: str, file: str) -> Option<outside.Part> needs { outside.Others } {
+    outside.Others.part("$folder/$file", folder, 0, MOST_BYTES) catch { outside.Failed { .. } => {
+        for (name, at) in entries(folder) ?? [] {
+            if name != file || at == "$folder/$file" || !at.ends_with(".md") { continue }
+            return outside.Others.part(at, std.path.parent(at) ?? "/", 0, MOST_BYTES) catch { outside.Failed { .. } => .None }
+        }
+        .None
+    } }
+}
+
+/// The skill that `file` right in `folder` describes, unless it isn't for the user to call. With `fixed` it is always called `name`.
 priv fn skill_at(folder: str, file: str, name: str, fixed: bool, of: data.SkillOf) -> Option<data.Named> needs { outside.Others } {
-    let part = (outside.Others.part("$folder/$file", folder, 0, MOST_BYTES) catch { outside.Failed { .. } => .None })?
+    let part = first_of(folder, file)?
     let (fields, body) = front_of(std.text.from_utf8_lossy(part.bytes))
     if std.text.ascii_lower_str(fields.lookup("user-invocable") ?? "") == "false" { return .None }
     let own = fields.lookup("name") ?? ""
@@ -110,23 +121,18 @@ priv fn skill_at(folder: str, file: str, name: str, fixed: bool, of: data.SkillO
     .Some(data.Named { id: called.clone(), more: shown(more, LONGEST_DESCRIPTION), name: called, skill: .Some(of) })
 }
 
-/// `text` on one line, without control characters or marks that turn the direction of writing, and cut after `most` characters.
+/// `text` on one line, as [[base.printable]] leaves it, and cut after `most` characters.
 fn shown(text: str, most: u64) -> str {
-    let b: [u8] = text
-    let out: Vec<u8> = []
+    let line = base.printable(text).replace("\n", " ").replace("\t", " ")
+    let (out, cut) = ("", "")
     let left = most
-    let at: u64 = 0
-    while at < b.len() {
-        let c = b[at]
-        let length: u64 = if c < 0x80 { 1 } else if c < 0xe0 { 2 } else if c < 0xf0 { 3 } else { 4 }
-        let hidden = c < 0x20 || c == 0x7f || c == 0xc2 && b[at + 1] < 0xa0
-            || c == 0xe2 && (b[at + 1] == 0x80 && b[at + 2] >= 0xa8 && b[at + 2] <= 0xae || b[at + 1] == 0x81 && b[at + 2] >= 0xa6 && b[at + 2] <= 0xa9)
-        if left == 1 && at + length < b.len() { return "${std.text.from_utf8_lossy(out)}…" }
-        if hidden { out.push(0x20) } else { for i in at..at + length { out.push(b[i]) } }
+    for c in line.chars() {
+        if left == 0 { return "$cut…" }
+        if left == 1 { cut = out.clone() }
+        std.text.push_char(mut out, c)
         left -= 1
-        at += length
     }
-    std.text.from_utf8_lossy(out)
+    out
 }
 
 /// The plain `key: value` lines between the `---` that opens `text` and the next one, and what follows. Nested values are left out.

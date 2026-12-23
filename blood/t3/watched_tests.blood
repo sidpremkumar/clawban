@@ -23,10 +23,14 @@ test "only what the user typed is what they said, also without words" {
             ("", "a", "Hello [REDACTED]"), (item("c", 3, "user_message", words("user", "And one more")), "c", "And one more"),
             // Only a picture, and only blanks.
             (item("d", 4, "user_message", "{\"createdBy\":\"user\",\"text\":\"\",\"attachments\":[{\"type\":\"image\"}]}"), "d", ""), (item("e", 5, "user_message", words("user", "  ")), "e", ""),
+            // Answers count too, and are marked. The last one only sounds like one.
+            (item("turn-item:message:async-answer%3Ar-1", 6, "user_message", words("user", "Blue")), "turn-item:message:async-answer%3Ar-1", "Blue"),
+            (item("turn-item:message:approval-feedback%3Ar-2", 7, "user_message", words("user", "Not that")), "turn-item:message:approval-feedback%3Ar-2", "Not that"),
+            (item("turn-item:message:m-async-answer%3A", 8, "user_message", words("user", "Go on")), "turn-item:message:m-async-answer%3A", "Go on"),
         ] {
             write_once("${home.path()}/state.sqlite", more)?
             let got = db.said([thread("t"), thread("new"), thread("odd"), thread("u")]) { text => text.replace("hunter2", "[REDACTED]") }?
-            assert got == [.Some(data.Typed.Last { said: data.Said { id: id.clone(), text: text.clone() } }), .Some(data.Typed.Nothing), .None, .None]
+            assert got == [.Some(data.Typed.Last { said: data.Said { id: id.clone(), text: text.clone(), is_answer: text == "Blue" || text == "Not that" } }), .Some(data.Typed.Nothing), .None, .None]
         }
         db.close()
     }
