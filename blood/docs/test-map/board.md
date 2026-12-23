@@ -194,7 +194,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `a_card_the_bar_shows_has_a_ring` | later: step 8: the bar over the board, with its counts and popovers |
 | `mac/src/screens/board/tests.rs` `a_card_a_notification_is_about_has_a_ring` | later: step 8: notifications |
 | `mac/src/screens/board/tests.rs` `another_board_starts_without_the_search` | later: step 8: the search, the new-card sheet, the counts and the demo |
-| `mac/src/screens/board/tests.rs` `no_kind_of_column_is_amber_or_red_by_itself` | later: step 6: the kinds of columns and their first colours are stored data |
+| `mac/src/screens/board/tests.rs` `no_kind_of_column_is_amber_or_red_by_itself` | `screens/theme/theme_tests.blood` "no kind of column is amber or red by itself" |
 | `mac/src/screens/board/tool_tests.rs` `the_boards_tools_are_in_the_windows_toolbar_while_the_board_is_on_show` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `the_tools_fit_the_smallest_window` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `what_a_columns_plus_makes_goes_into_that_column` | later: step 8: what is picked from the plus's menu |

@@ -94,3 +94,10 @@ test "a kind of column has the user's colour, and the theme's where that is none
         for i in 1..all.len() { assert !all[..i].any({ other => role_shade(other, t) == role_shade(all[i], t) }) }
     }
 }
+
+test "no kind of column is amber or red by itself" {
+    for theme in kit.built_in_themes() { for mode in [base.LookMode.Light, .Dark] {
+        let t = kit.Theme.of(palette(theme.id, mode, Known {}, false))
+        for role in [data.ColumnRole.Triage, .Backlog, .Todo, .InProgress, .Review, .Done, .Canceled] { assert role_shade(role, t) != t.shade(.Amber) && role_shade(role, t) != t.shade(.Red) }
+    } }
+}
