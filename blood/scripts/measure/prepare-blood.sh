@@ -22,9 +22,12 @@ set_key CFBundleName -string "Blood two screens"
 set_key CFBundleExecutable -string blood-two-screens
 set_key CFBundlePackageType -string APPL
 set_key NSHighResolutionCapable -bool true
+# 3a and 3b each take their word out here once their screen is real; empty when both are.
+stand_ins="board and chat"
+[ -z "$stand_ins" ] || set_key MeasuredStandIns -string "$stand_ins"
 # Figures of a build with changes that aren't in the commit must say so.
 changed="$([ -z "$(git status --porcelain -- .)" ] || echo ", changed since")"
-set_key MeasuredSource -string "scenes at $(git rev-parse --short HEAD)$changed, $(blood --version | cut -d' ' -f1,2)"
+set_key MeasuredSource -string "scenes at $(git rev-parse --short HEAD)$changed, $(blood --version | cut -d' ' -f1,2)${stand_ins:+, $stand_ins only stand-ins}"
 # Without the hardened runtime, as probe.m is loaded into it.
 codesign --force --sign - "$app" 2>/dev/null
 codesign --verify "$app"
