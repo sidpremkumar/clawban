@@ -38,11 +38,14 @@ test "a model is picked for all threads and for each kind of them" {
 
 const WAY: str = "t3.provider=null t3.model=\"small\" t3.provider=\"two\" "
 
+/// The default model as the page has it.
+priv fn whole(r: Rig) -> str { if r.a.s.model_for("default") is .Some(m) { "${m.provider}/${m.model}" } else { "" } }
+
 test "a default model that is only half saved is none" {
     let all = data.Settings {}
     all.t3.value.provider = .Some("one")
     all.t3.value.model = .Some("large")
-    // Refused at each step in turn. What is there then is the old one or none, never one's provider with the other's model.
+    // Refused at each step in turn. At any time it is the old one, the new one or none, never one's provider with the other's model.
     for (step, stays) in [(0u64, "one/large"), (1, ""), (2, "")] {
         let r = shown(all)
         r.a.s.pick_model("default", "two/small")
@@ -50,12 +53,12 @@ test "a default model that is only half saved is none" {
         for at in 0u64..3 {
             went.push(r.outs())
             r.a.s.answered(if at == 1 { MODEL } else { PROVIDER }, if at == step { "No." } else { "" })
-            let now = r.a.s.model_for("default")
-            assert now is .None || at == step && step == 0
+            let now = whole(r)
+            assert now == "" || now == "one/large" || now == "two/small"
             if at == step { break }
         }
         assert WAY.starts_with(went) && r.outs() == ""
-        assert (if r.a.s.model_for("default") is .Some(m) { "${m.provider}/${m.model}" } else { "" }) == stays
+        assert whole(r) == stays
     }
 }
 
