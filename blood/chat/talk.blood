@@ -15,6 +15,12 @@ pub struct Talk {
     pub has_older: bool = false
     asked_older: bool = false
     items: Vec<Item> = []
+    /// What the user sent and answered that no page has yet, and which of a page's messages were found to be one of them.
+    sent: Vec<Sent> = []
+    found: Vec<str> = []
+    answers: Vec<Answered> = []
+    /// Counts what was sent, for its id.
+    count: u64 = 0
     /// The number of `items[0]`. It goes down as older items come in, so that every item keeps its own.
     first: u64 = 4_294_967_296
     rows: Vec<Row> = []
@@ -34,7 +40,7 @@ pub struct Talk {
     asked: Option<u64> = .None
     asked_for: str = ""
     own: ui.TextField = ui.TextField {}
-    picked: Option<u64> = .None
+    picked: Vec<u64> = []
     aside: bool = false
 }
 
@@ -101,7 +107,7 @@ fn Talk.under(c: Talk, ix: u64) -> f32 {
 }
 
 /// About how high a row will be. The layout corrects it once the row is near.
-priv fn Talk.guess(c: Talk, r: Row) -> f32 {
+fn Talk.guess(c: Talk, r: Row) -> f32 {
     let w = if c.laid_for.w > 0.0 { c.laid_for.w } else { GUESS }
     let bytes: u64 = match c.item(r.seq).body {
         .Words { who, text, .. } => if who is .Agent { (r.to - r.from).to_u64() } else { std.num.min(text.len(), 900) }
@@ -116,7 +122,7 @@ priv fn joins(rows: [Row], items: [Item], at: u64) -> bool {
     rows.len() > 0 && at > 0 && items[at].is_work() && items[at - 1].is_work()
 }
 
-priv fn Talk.all_rows(c: Talk) -> Vec<Row> {
+fn Talk.all_rows(c: Talk) -> Vec<Row> {
     let rows: Vec<Row> = []
     for i in 0..c.items.len() {
         if joins(rows, c.items, i) { rows[rows.len() - 1].count += 1 } else { rows.append_copy(rows_of(c.items[i], c.first + i)) }
@@ -125,7 +131,7 @@ priv fn Talk.all_rows(c: Talk) -> Vec<Row> {
 }
 
 /// Takes other rows. One that was there keeps its height, and the one at the top of the view its place.
-priv fn Talk.take_rows(mut c: Talk, move rows: Vec<Row>) {
+fn Talk.take_rows(mut c: Talk, move rows: Vec<Row>) {
     let held = c.scroll.at_end()
     let edge = c.rows[c.scroll.first()]
     let sizes: Vec<f32> = []
@@ -176,7 +182,7 @@ pub fn Talk.put(mut c: Talk, move item: Item) {
 }
 
 /// Where an item is. What changes is nearly always among the last few, but a call may end long after it began.
-priv fn Talk.find(c: Talk, id: str) -> Option<u64> {
+fn Talk.find(c: Talk, id: str) -> Option<u64> {
     let n = c.items.len()
     for i in 0..n { if c.items[n - 1 - i].id == id { return .Some(n - 1 - i) } }
     .None
@@ -280,6 +286,8 @@ fn Item.said(i: Item, name: str) -> str {
 pub fn Talk.older(mut c: Talk, move items: Vec<Item>, more: bool) {
     c.has_older = more
     c.asked_older = false
+    // The engine may have cut elsewhere since.
+    items.retain { i => c.find(i.id) is .None }
     let n = items.len()
     if n == 0 { return }
     let was = std.mem.replace(mut c.items, move items)
@@ -350,9 +358,9 @@ fn Talk.seek_question(mut c: Talk) {
     let (seq, all): (Option<u64>, str) = (.None, "")
     for i in 0..c.items.len() {
         let at = c.items.len() - 1 - i
-        if c.items[at].state is .Waiting && c.items[at].body is .Question { text, choices, .. } {
+        if c.items[at].state is .Waiting && c.items[at].body is .Question { text, choices, url, .. } {
             seq = .Some(c.first + at)
-            all = text.clone()
+            all = "$text\n$url"
             for choice in choices { all.push("\n${choice.label}\n${choice.says}") }
             break
         }
@@ -360,7 +368,7 @@ fn Talk.seek_question(mut c: Talk) {
     if c.asked == seq && c.asked_for == all { return }
     c.asked = seq
     c.asked_for = move all
-    c.picked = .None
+    c.picked = []
     c.own = ui.TextField {}
     c.aside = false
 }
