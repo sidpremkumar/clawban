@@ -4,6 +4,12 @@ namespace shell
 
 priv struct PageSaid { host: u64, slot: u32, it: kit.WebEvent }
 
+/// `text` has what kind of element it is, where, and its words, on a line each.
+priv fn picked(text: str) -> kit.WebEvent {
+    let parts = text.split("\n")
+    if parts.len() == 3 { .Picked(kit.WebPart { tag: parts[0].clone(), at: parts[1].clone(), words: parts[2].clone() }) } else { .Refused { what: "a part of a page" } }
+}
+
 /// The oldest thing a page did that nobody has heard of yet.
 priv fn next_page_event() -> Option<PageSaid> needs { Native } {
     let head: [u64; 4] = [0; 4]
@@ -16,7 +22,8 @@ priv fn next_page_event() -> Option<PageSaid> needs { Native } {
         2 => .Failed { why: text }
         3 => .Said { text }
         4 => .Link { url: text }
-        _ => .Refused { what: text }
+        5 => .Refused { what: text }
+        _ => picked(text)
     }
     .Some(PageSaid { host: head[1], slot: head[2].to_u32(), it: move it })
 }

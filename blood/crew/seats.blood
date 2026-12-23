@@ -15,7 +15,7 @@ priv fn board_of(boards: data.Workspace, id: base.Id<base.of.Board>) -> data.Boa
 priv fn missions_for(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> Vec<data.Mission> {
     let out: Vec<data.Mission> = []
     for kept in boards.missions.lookup(board.text()) ?? [] {
-        let is_open: bool = !(kept.value.phase is .Done | .Cancelled)
+        let is_open: bool = kept.value.phase.is_open()
         if (if seat is .MissionMate(id) { kept.value.id == id } else { is_open }) { out.push(kept.value.clone()) }
     }
     out
@@ -37,7 +37,7 @@ pub fn seat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
     let missions: Vec<data.Mission> = missions_for(boards, id, seat)
     let mission: str = ""
     if seat is .MissionMate(_) {
-        if missions.is_empty() || missions[0].phase is .Done | .Cancelled { fail no("That mission is over or no longer exists.") }
+        if missions.is_empty() || !missions[0].phase.is_open() { fail no("That mission is over or no longer exists.") }
         mission = missions[0].title.clone()
     }
     if board.rex.is_none() && board.t3.is_none() { fail no("Link the board to a project or repo in Board Settings first.") }

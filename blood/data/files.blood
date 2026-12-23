@@ -149,7 +149,7 @@ pub fn Workspace.seats_on(w: Workspace, id: base.Id<base.of.Board>) -> Vec<(Seat
         if board.value.minion is .Some(one) { out.push((.Minion, one.value.clone())) }
     }
     for mission in w.missions.lookup(id.text()) ?? [] {
-        if mission.value.phase is .Done | .Cancelled { continue }
+        if !mission.value.phase.is_open() { continue }
         if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) { out.push((.MissionMate(mission.value.id), mate.value.clone())) }
     }
     out

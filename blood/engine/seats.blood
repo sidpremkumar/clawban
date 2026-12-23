@@ -190,7 +190,7 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
         let is_asked: bool = o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked })
         if was.is_some() && !wanted.replace { return if is_asked { .Asked("Somebody has that seat by now. Nothing was started.") } else { .NotNeeded } }
         if !is_asked {
-            if seat is .MissionMate(id) && !(the_mission(o.boards.value, id) is .Some(m) && !(m.phase is .Done | .Cancelled)) { return .NotNeeded }
+            if seat is .MissionMate(id) && !(the_mission(o.boards.value, id) is .Some(m) && m.phase.is_open()) { return .NotNeeded }
         }
         how = wanted.clone()
         // What a mission's first mate is told the rules say with the start.

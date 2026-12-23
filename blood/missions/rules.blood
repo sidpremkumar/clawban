@@ -29,7 +29,7 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str {
         let .Ok(found) = try find(boards, mission) else { return "" }
         let m: view data.Mission = boards.missions.values_view()[found.list][found.at].value
-        if m.phase == .Proposed || !is_open(m.phase) { return "" }
+        if m.phase == .Proposed || !m.phase.is_open() { return "" }
         mate_prompt(m, site_of(boards, found.board, settings, seen), settings.captain.value.instructions, true)
     }
 }
@@ -151,7 +151,7 @@ priv fn may_leave(boards: data.Workspace, card: base.Id<base.of.Card>, to: Optio
     let .Ok(found) = try find(boards, id) else { return }
     if to == .Some(id) { return }
     let m: view data.Mission = boards.missions.values_view()[found.list][found.at].value
-    if to.is_some() && is_open(m.phase) { fail no("That card belongs to another open mission; take it out of that one first.", m.title) }
+    if to.is_some() && m.phase.is_open() { fail no("That card belongs to another open mission; take it out of that one first.", m.title) }
     check_leave(m, card)?
 }
 
@@ -359,7 +359,7 @@ priv fn show_live(mut boards: data.Workspace, settings: data.Settings, board: ba
     let m: view data.Mission = all[found.at].value
     // Also when it is live already: that is how a start that failed is tried again. The engine lets none begin beside one that
     // is under way, nor within 5 minutes of one that failed.
-    if m.phase != .Proposed && is_open(m.phase) && !has_mate(m) {
+    if m.phase != .Proposed && m.phase.is_open() && !has_mate(m) {
         let told: str = mate_prompt(m, site_of(boards, b, settings, now.seen), settings.captain.value.instructions, true)
         out.next.push(.Crew(.Start { board, seat: .MissionMate(id), how: mate_start(told) }))
     }
@@ -531,7 +531,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             step.tell(m, finished_anyway(m))
         }
         .Cancel { delete_unstarted, .. } if m.phase != .Proposed => {
-            if !is_open(m.phase) { need(m, .Build)? }
+            if !m.phase.is_open() { need(m, .Build)? }
             let (cards, text) = cancel(mut m, step.site, delete_unstarted, step.now.seen.at)
             for one in cards { step.next.push(one.clone()) }
             step.tell(m, text)
