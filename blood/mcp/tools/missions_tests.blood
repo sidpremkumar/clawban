@@ -183,11 +183,13 @@ test "a question the user answered in the chat is named by its place, its id or 
     for (name, id) in [("\"q2\"", 6u64), ("2", 6), ("2.0", 6), ("\"which WOOD\"", 6), ("\"${n<base.of.Question>(5).text()}\"", 5), ("\" Q1 \"", 5)] {
         assert p.captain("update_mission", "{\"decided\":[{\"question\":$name,\"answer\":\"Yes\"},{\"question\":$name,\"answer\":\"No\"}]}").asked() == [.Answer { mission: m.id, question: n<base.of.Question>(id), answer: "Yes" }]
     }
-    for name in ["\"Q3\"", "0", "2.5", "\"?\""] {
+    for name in ["\"Q3\"", "0", "\"?\""] {
         let did: Did = p.captain("update_mission", "{\"decided\":[{\"question\":$name,\"answer\":\"Yes\"}]}")
         // The questions are an agent's words, so they are marked.
         assert did.why.starts_with("No waiting question \"") && did.why.contains("Waiting: Q1 <") && did.why.contains("How deep?") && did.asks.is_empty()
     }
+    let part: Did = p.captain("update_mission", r#"{"decided":[{"question":2.5,"answer":"Yes"}]}"#)
+    assert part.why.contains("`question` must be") && part.asks.is_empty()
     assert p.captain("update_mission", r#"{"decided":[{"question":"Q1","answer":" "}]}"#).why == "Each of `decided` needs the user's `answer`."
     assert plot([row(planned(1, "Beds"))]).captain("update_mission", r#"{"decided":[{"question":"Q1","answer":"a"}]}"#).why == "No question cards wait on the user for \"Beds\"."
 }
