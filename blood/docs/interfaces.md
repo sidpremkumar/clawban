@@ -91,7 +91,7 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,300 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,650 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
 | `themes` | T3 Code's theme as our tones | `json`, `data`, `outside`, `files` | 6 | 500 | 200 |
@@ -140,6 +140,7 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   - A page says the same for any `seen.at`. Each rules package has a test for that.
 - **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues` and
   `Noticed.IssuePushed`; `Noticed.Synced` is `BoardRules`'. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
+  - `Issues` names the team and project it was read for. With another link on the board by now, or none, the rules drop it.
   - A pass reads Linear first, then says `Issues` once. What has to be sent comes back in `Outcome.next` as a `PushIssue` for each
     card, and is sent after the save, one after the other. How each went comes back as `IssuePushed`.
   - After `Went.Refused` the next one still goes. After `NotSent` or `Unknown` the rest isn't sent: each comes back as `NotSent`.
@@ -407,6 +408,11 @@ shows both keeps them apart, and `mcp` marks the second as data.
   as `Request.redirects` says, which is never unless somebody asks for it.
 - `Programs.find` gives the path of a program for a pane of Rex to start, and only a copy that nobody else can have changed.
 - A file that grows, such as an agent's transcript, is read with `Others.part`. Its `file` says when the path leads to another one.
+- A worktree is removed only by `Repos.remove`, which checks everything right before. Ask `Repos.can_remove` before the pane of the
+  agent in it is closed. Both take a `Going`: `Merged` with the pull requests of its branch for a sweep and whatever Clawban does by
+  itself, `GivenUp` for the user's own hand. The one exception: Clawban may say `GivenUp` by itself within the same start, for the
+  path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may be running in there, so the
+  worktree stays. `steps` is true only when the user has approved them.
 - A pane's agent gets a `PaneOwner`, with its card or its mission in the role: the engine makes its id and its token first, passes only the token's file, and lets the token
   work once `start` has given the pane.
 - No function here reads the time. Pass a `base.Moment` in.

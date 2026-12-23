@@ -19,7 +19,7 @@ priv fn watch_pull(
         fail no_for("That board watches $WATCHES pull requests already. Stop watching some first.", boards.boards[b].value.name)
     }
     new.value.thread_id = thread
-    for card in boards.cards { if card.value.board_id == id && has_pull(card.value, pull) { new.value.card_id = .Some(card.value.id); break } }
+    for card in boards.cards { if card.value.board_id == id && !card.value.pending_archive && has_pull(card.value, pull) { new.value.card_id = .Some(card.value.id); break } }
     let reason: str = first_chars(one_line(why ?? ""), WHY_LIMIT)
     if !reason.is_empty() { new.value.why = .Some(reason) }
     watched.push(new)
