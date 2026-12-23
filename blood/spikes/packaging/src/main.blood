@@ -1,0 +1,121 @@
+/// A window with the app's version, what its updater is doing, and the last link it was sent.
+namespace packaging
+
+@derive(Copy, Eq)
+pub enum Msg {
+    /// The window is open.
+    Opened
+    /// The native side has events.
+    Native
+    Check
+}
+
+pub struct State {
+    version: str
+    status: str = "Starting"
+    link: str = "none"
+    /// Appended to when the lab names a file.
+    log: str = ""
+    opened: bool = false
+    hands: packaging.Hands = .None
+    data: str = ""
+}
+
+/// Adds a line to the lab's log. Whether it could: an app must not stop because a log is full.
+fn say(state: packaging.State, line: str) -> bool needs { std.sys.Fs } {
+    if state.log.is_empty() { return false }
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open(state.log, std.sys.OpenHow.Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, "${state.version} blood $line\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+fn draw(s: packaging.State, mut v: ui.View<packaging.Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(28.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
+        v.text("version", "Clawban ${s.version}", title)
+        v.text("what", "Packaging trial, written in Blood", muted)
+        v.text("status", s.status, ui.StyleId.none())
+        v.text("link", "Last link: ${s.link}", muted)
+        v.text("data", s.data, muted)
+        ui.kit.button(mut v, "check", "Check for Updates…", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .Check)
+    }
+}
+
+fn update(mut state: packaging.State, msg: packaging.Msg) needs { packaging.Native, std.sys.Fs } {
+    match msg {
+        .Opened => {
+            state.opened = true
+            let _ = say(state, "window open after ${Native.uptime_ms()} ms")
+            Native.updater_start(match state.hands { .None => 0, .Install => 1, .Download => 2 })
+        }
+        .Check => Native.updater_check()
+        .Native => {
+            while next_line() is .Some(line) {
+                let event = parse_event(line)
+                let text = describe(event)
+                let _ = say(state, text)
+                match event {
+                    .Link { url } => state.link = link_target(url) ?? "ignored"
+                    .UpdaterReady => {
+                        state.status = "Ready to check for updates"
+                        if !(state.hands is .None) { Native.updater_check() }
+                    }
+                    _ => state.status = move text
+                }
+            }
+        }
+    }
+}
+
+/// How the made-up data file looks from inside the app.
+fn data_line(folder: str) -> str needs { std.sys.Fs } {
+    if folder.is_empty() { return "No data folder" }
+    let text = std.sys.Fs.read_text(std.path.join(folder, "workspace.json")) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => return "No data file"
+    }
+    "Data file: ${text.len()} bytes"
+}
+
+fn run_window(hands: packaging.Hands) -> u8 needs { packaging.Native, ui.WindowHost, std.sys.Fs, std.sys.Env } {
+    let events = Native.start()
+    let version = info("CFBundleShortVersionString")
+    let state = packaging.State {
+        version: if version.is_empty() { "outside a bundle" } else { version }
+        log: std.sys.Env.var("CLAWBAN_LAB_LOG") ?? ""
+        data: data_line(std.sys.Env.var("CLAWBAN_HOME") ?? "")
+        hands
+    }
+    let r = ui.app.Runner.open<ui.app.Main, packaging.Msg>()
+    defer r.close()
+    while r.next(
+        mut state,
+        { s, mut sh =>
+            sh.window(ui.app.MAIN, "Clawban Lab", 460.0, 300.0)
+            if !s.opened { sh.at("opened", 1, .Opened) }
+            sh.fd(events, .Native)
+        },
+        { _, s, mut v => draw(s, mut v) },
+        { mut s, move msg, mut _cmds => update(mut s, msg) },
+    ) {}
+    let _ = say(state, "quit")
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, packaging.Native, ui.WindowHost } {
+        // The lab's stand-in for a Blood app that knows nothing of the Rust app's updater.
+        let plain = info("ClawbanLabPlain") == "YES"
+        match if plain { packaging.Start.Window { hands: .None } } else { parse_start(std.os.args()) } {
+            .Warm => 0
+            .BadJob => 2
+            .TakeOver { job } => take_over(job)
+            .Window { hands } => run_window(hands)
+        }
+    }
+}

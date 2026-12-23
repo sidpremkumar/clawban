@@ -1,0 +1,33 @@
+/// The other half of the Rust app's updater. It downloads and checks an update, then starts the *new* app with
+/// `--apply-update` and quits; the new app has to put itself in place. A Blood app that ignores this passes every check
+/// and is never installed.
+namespace packaging
+
+/// As long as `rune-update` waits for the app it replaces.
+priv const OLD_APP_SECONDS: u32 = 30
+
+/// The exit status: 0 when the new app is installed and, if asked, running.
+pub fn take_over(job: packaging.Job) -> u8 needs { packaging.Native, std.sys.Fs } {
+    if Native.wait_exit(job.wait, OLD_APP_SECONDS) != 0 { return 1 }
+    if Native.swap(job.staged, job.dest) != 0 {
+        // Nothing has moved. Open what is installed, rather than leave the user without an app.
+        if job.relaunch { let _ = Native.open_app(job.dest, !job.no_activate) }
+        return 1
+    }
+    // The old app is now where the new one was. It is deleted only once the new one is known to start.
+    if job.relaunch && Native.open_app(job.dest, !job.no_activate) != 0 {
+        if Native.swap(job.staged, job.dest) == 0 { let _ = Native.open_app(job.dest, !job.no_activate) }
+        return 1
+    }
+    let _ = remove(std.path.join(job.updates, "staged-bundle.json"))
+    if !job.ready_dir.is_empty() && job.staged.starts_with("${job.ready_dir}/") { let _ = remove(job.ready_dir) }
+    0
+}
+
+/// Leftovers in a cache folder do no harm, so nothing depends on the answer: whether it is gone.
+fn remove(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove_tree(path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
