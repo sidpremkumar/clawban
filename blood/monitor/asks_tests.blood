@@ -23,9 +23,7 @@ test "what an agent asks is said once it waits, also after a start, again only w
         for i in 0..steps.len() {
             let (is_waiting, ids, said) = steps[i].clone()
             h.known.chats = [a_chat(ids)]
-            let on: data.Workspace = if is_waiting { there.clone() } else { busy.clone() }
-            h.night.boards = on.clone()
-            let _ = h.round(on, i.to_i64() * 100)?
+            let _ = if is_waiting { h.round(there, i.to_i64() * 100)? } else { h.round(busy, i.to_i64() * 100)? }
             std.test.assert_eq("step $i", h.asks(), said)
         }
         assert h.known.asked.count({ line => line == "agents.chat t-1" }) == 6 && !h.known.asked.any({ line => line == "agents.chat r-1" })
