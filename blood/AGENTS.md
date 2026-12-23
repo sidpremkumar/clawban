@@ -43,6 +43,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
 | `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real |
+| `monitor` | `base`, `data`, `json`, `outside` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers |
 | `prompts` | nothing | no | The sections that the captain's and a mission mate's prompts share |
 | `rules` | `base`, `data`, `json`, `prompts` | no | What a command does to boards, cards, the inbox and canvases, what their pages say, and what a captain and a minion are told when they start: `rules.Rules` |
 | `engine` | `base`, `data`, `files`, `json` | no | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |

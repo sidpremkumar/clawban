@@ -11,12 +11,12 @@ priv fn is_active(status: data.AgentStatus) -> bool { status is .Preparing | .Qu
 
 /// It can't go on until the user answers. A T3 agent that waits without a request watches something, such as its checks.
 priv fn needs_input(agent: data.Agent) -> bool {
-    agent.pending_request_count > 0 || agent.waiting_request.is_some() || (runtime_of(agent) == .Rex && agent.status == .Waiting)
+    agent.pending_request_count > 0 || agent.waiting_request.is_some() || (agent.runs_in() == .Rex && agent.status == .Waiting)
 }
 
 /// At work, or waiting for something it started.
 priv fn is_working(agent: data.Agent) -> bool {
-    is_active(agent.status) || agent.background_work.is_some() || (runtime_of(agent) == .T3 && agent.status == .Waiting && !needs_input(agent))
+    is_active(agent.status) || agent.background_work.is_some() || (agent.runs_in() == .T3 && agent.status == .Waiting && !needs_input(agent))
 }
 
 priv fn is_paused(agent: data.Agent) -> bool { if agent.loop_guard is .Some(guard) { guard.value.paused_at.is_some() } else { false } }

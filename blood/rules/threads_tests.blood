@@ -82,9 +82,16 @@ test "a session has an issue if that is asked for, else if the board says so" {
     }
 }
 
+/// A coordinator in Rex as an old file has it: only its pane says so.
+priv fn an_old_one(id: str) -> data.Coordinator {
+    let pane: data.RexPane = data.RexPane { agent_id: base.TextId<base.of.Agent> { text: "a" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude, session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .None }
+    data.Coordinator { instructions_version: .Some(3), rex: .Some(json.keep(pane)), started_at: NOW, thread_id: text_of(id) }
+}
+
 test "a thread that somebody has, or that nobody read, is not taken" {
     let w: data.Workspace = world()
     w.boards[1].value.captain = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: text_of("mcp:mate-1") }))
+    w.boards[1].value.minion = .Some(json.keep(an_old_one("pane-1")))
     let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
     w.cards[i].value.agent = .Some(json.keep(an_agent("mcp:ABC-1", .Idle)))
     let rex: u64 = with_card(mut w, 2, GARDEN, 0, "Pane")
@@ -97,13 +104,13 @@ test "a thread that somebody has, or that nobody read, is not taken" {
     lost.project = .Some(a_place("p-9").project_id)
     let pane: data.Thread = a_thread("block:1", .Idle, [])
     pane.runtime = .Rex
-    let threads: Vec<data.Thread> = [a_thread(id, .Idle, []) for id in ["mate-1", "abc-1", "free-1", "freed-1"]]
+    let threads: Vec<data.Thread> = [a_thread(id, .Idle, []) for id in ["mate-1", "abc-1", "free-1", "freed-1", "pane-1"]]
     threads.push(lost)
     threads.push(pane)
     let mine: Option<base.Id<base.of.Card>> = .Some(n<base.of.Card>(1))
     let cases: Vec<(str, Option<base.Id<base.of.Card>>, u64, str)> = [
         ("mate-1", .None, GARDEN, "That thread coordinates a board, so it can't be on a card. [House]"), ("abc-1", .None, HOUSE, "That thread is on a card already. [Water]")
-        ("free-1", .None, GARDEN, ""), ("freed-1", .None, GARDEN, ""), ("abc-1", mine, GARDEN, ""), ("free-1", mine, HOUSE, "That card no longer exists.")
+        ("free-1", .None, GARDEN, ""), ("pane-1", .None, GARDEN, ""), ("freed-1", .None, GARDEN, ""), ("abc-1", mine, GARDEN, ""), ("free-1", mine, HOUSE, "That card no longer exists.")
         ("abc-1", .Some(n<base.of.Card>(2)), GARDEN, "That thread is on a card already. [Water]"), ("abc-1", .None, 9, "That board no longer exists.")
         ("lost", .None, GARDEN, "Clawban hasn't read that thread's project, so nothing was changed.")
         ("block:1", .None, GARDEN, "Clawban hasn't read that Rex pane, so nothing was changed.")
@@ -179,7 +186,7 @@ test "a pane of the user's gets a card of its own, once, and always hands-off" {
     let .Some(agent) = card.agent.clone() else { assert false; return }
     let .Some(pane) = agent.value.rex.clone() else { assert false; return }
     assert place.value.repo_path == "/work/trailhead" && place.value.repo_title == "trailhead" && agent.value.worktree_path == .Some("/work/trailhead")
-    assert agent.value.thread_id == text_of("rex:block:1") && runtime_of(agent.value) == .Rex && agent.value.status == .Running
+    assert agent.value.thread_id == text_of("rex:block:1") && agent.value.runs_in() == .Rex && agent.value.status == .Running
     assert pane.value.agent_id.text == "cb_00000000000000010000000000000001" && pane.value.worktree_kind == .None && pane.value.cli == .Codex
 
     // What is wrong with the pane, and what is said.
