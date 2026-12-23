@@ -268,6 +268,32 @@ test "a team's board asks Linear once it is connected, and shows what there is t
     assert sent.contains("Mooring") && sent.contains("\"p1\"") && !sent.contains("Doing")
 }
 
+test "a list that failed is asked for again with Try Again or for another team, and says so until it is there" {
+    let r = rig_new(data.Settings {})
+    r.press("Linear")
+    r.a.s.linear(true)
+    r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t1", name: "Boats" }, data.Named { id: "t2", name: "Docks" }]))
+    r.settle()
+    r.press("Team")
+    r.press("Boats")
+    let _ = r.outs()
+    // The projects fail, and then the states come.
+    r.a.s.heard(.LinearProjects { team: .Some("t1") }, .Err("Linear is busy."))
+    r.a.s.heard(.LinearStates { team: "t1" }, .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    r.a.s.linear(true)
+    r.settle()
+    assert r.says().contains("Linear is busy.") && r.outs() == "" && r.a.s.wrong() == ""
+    r.press("Try Again")
+    assert r.outs() == "${std.json.encode<data.Source>(.LinearProjects { team: .Some("t1") })} " && !r.says().contains("Linear is busy.")
+    r.a.s.heard(.LinearProjects { team: .Some("t1") }, .Err("Linear is busy."))
+    r.settle()
+    // Another team begins anew, without Try Again.
+    r.press("Team")
+    r.press("Docks")
+    let asks: Vec<data.Source> = [.LinearProjects { team: .Some("t2") }, .LinearStates { team: "t2" }]
+    assert r.outs() == "${std.json.encode(asks[0])} ${std.json.encode(asks[1])} " && !r.says().contains("Linear is busy.")
+}
+
 test "a day's board is asked for by its day, and says what is wrong with it" {
     let settings = data.Settings {}
     settings.due_today.value.include_overdue = true

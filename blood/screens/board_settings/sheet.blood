@@ -126,10 +126,9 @@ pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Name
     s.fresh = .Some(f)
 }
 
-/// Asks for what is missing. After trouble it waits for the user to try again.
+/// Asks for what is missing.
 priv fn Screen.ask(mut s: Screen) {
     let .Some(f) = s.fresh.clone() else { return }
-    if f.trouble != "" { return }
     for what in f.wants() {
         s.outs.push(.Ask(what.clone()))
         f.asked.push(what.clone())
@@ -323,7 +322,7 @@ priv fn Screen.on_fresh(mut s: Screen, move what: FreshIn, mut cmds: ui.Cmds<In>
             if s.menu is .Some(.Project) { f.project = if ix == 0 { .None } else { (f.projects ?? []).get_cloned(ix - 1) } }
             s.shut(mut cmds)
         }
-        .Again => f.trouble = ""
+        .Again => f.failed = []
         .Day { .. } => ()
     }
     s.fresh = .Some(f)

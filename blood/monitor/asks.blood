@@ -1,0 +1,24 @@
+/// What the agents of T3's that wait ask.
+namespace monitor
+
+/// Says it to the engine: once for each that waits, and again when it may ask something else and does. T3 has news of a thread when it
+/// asks, so this needs no time of its own. Rex takes no answers from outside, so nobody asks it.
+fn Watcher.hear_asks(mut w: Watcher, agents: Vec<OnCard>) needs { data.Engine, outside.Agents } fails { data.Gone } {
+    // As the boards have them, for the engine keeps nothing of one that doesn't wait there.
+    let waiting: Vec<OnCard> = [on.clone() for on in agents if !is_rex(on.agent) && on.agent.needs_input()]
+    let there: std.Set<str> = std.Set.new()
+    for on in waiting { let _ = there.insert(data.thread_key(on.agent.thread_id)) }
+    w.asked.retain { thread, _ => there.contains(thread) }
+    for on in waiting {
+        let key: str = data.thread_key(on.agent.thread_id)
+        let known: Option<Vec<data.Request>> = w.asked.lookup(key)
+        let is_owed: bool = if w.heard.get_view(on.card.text()) is .Some(heard) { heard.owes_asks } else { false }
+        if known.is_some() && !is_owed { continue }
+        // When it fails nothing is said, so what was known stays, and the next round asks for it.
+        let page: data.ChatPage = outside.Agents.chat(on.agent.thread_id, 1, .None) catch { outside.Failed { .. } => { continue } }
+        let _ = w.heard.modify(on.card.text(), { mut heard => heard.owes_asks = false })
+        if known == .Some(page.requests.clone()) { continue }
+        let _ = w.say(.Fleeting(.Asks { thread: on.agent.thread_id.clone(), requests: page.requests.clone() }))?
+        let _ = w.asked.put(key, page.requests)
+    }
+}

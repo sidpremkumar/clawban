@@ -14,9 +14,9 @@ struct Fresh {
     team: Option<data.Named> = .None
     /// None is all of the team's issues.
     project: Option<data.Named> = .None
-    /// What was asked of the engine and has no answer yet, and why the last one was none.
+    /// What was asked of the engine and has no answer yet, and what got none, with why. That waits for the user to try again.
     asked: Vec<data.Source> = []
-    trouble: str = ""
+    failed: Vec<(data.Source, str)> = []
     day: ui.TextField = ui.TextField {}
     overdue: bool = false
     /// The name that was filled in here. It follows the team or the day until the user writes another.
@@ -60,19 +60,23 @@ fn Fresh.pick_team(mut f: Fresh, mut d: Draft, team: data.Named) {
     f.project = .None
     f.projects = .None
     f.states = .None
+    f.failed = []
     f.suggest(mut d)
 }
+
+/// Why something of Linear's isn't there, or nothing.
+fn Fresh.trouble(f: Fresh) -> str { if f.failed.is_empty() { "" } else { f.failed[0].1.clone() } }
 
 /// An answer. One for a team that isn't the chosen one any more says nothing.
 fn Fresh.hear(mut f: Fresh, what: data.Source, came: Result<Vec<data.Named>, str>) {
     f.asked.retain({ one => one != what })
     let team = if f.team is .Some(chosen) { chosen.id.clone() } else { "" }
     if what is .LinearProjects { team: of } && of != .Some(team.clone()) || what is .LinearStates { team: of } && of != team { return }
+    f.failed.retain({ one => one.0 != what })
     let .Ok(all) = came else {
-        if came is .Err(why) { f.trouble = why.clone() }
+        if came is .Err(why) { f.failed.push((what.clone(), why.clone())) }
         return
     }
-    f.trouble = ""
     match what { .LinearTeams => f.teams = .Some(all.clone()), .LinearProjects { .. } => f.projects = .Some(all.clone()), .LinearStates { .. } => f.states = .Some(all.clone()), _ => () }
 }
 
@@ -85,14 +89,14 @@ fn Fresh.wants(f: Fresh) -> Vec<data.Source> {
         if f.projects is .None { all.push(.LinearProjects { team: .Some(team.id.clone()) }) }
         if f.states is .None { all.push(.LinearStates { team: team.id.clone() }) }
     }
-    [one.clone() for one in all if !f.asked.contains(one)]
+    [one.clone() for one in all if !f.asked.contains(one) && !f.failed.any({ bad => bad.0 == one })]
 }
 
 /// Why it can't be made as it is, or nothing.
 fn Fresh.wrong(f: Fresh, d: Draft) -> str {
     if !(f.kind is .Chores) && !f.is_connected { return NOT_CONNECTED }
     if f.kind is .Linear && f.team is .None { return "Choose a team." }
-    if f.kind is .Linear && (f.states ?? []).is_empty() { return if f.trouble == "" { "Asking Linear for the team's columns…" } else { f.trouble.clone() } }
+    if f.kind is .Linear && (f.states ?? []).is_empty() { return if f.trouble() == "" { "Asking Linear for the team's columns…" } else { f.trouble() } }
     if f.kind is .Day && base.Moment.of_day(f.day.value.trim()) is .None { return NO_DAY }
     // Such a board is made at once with its tickets, and a picture from the web would come too late.
     if f.kind is .Day && d.icon is .Image && d.address.value.trim() != "" { return "Give it an icon from the web once it is there, or choose a file." }

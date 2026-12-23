@@ -220,9 +220,9 @@ priv fn draw_team(mut v: ui.View<In>, s: Screen, f: Fresh, t: kit.Theme) {
             kit.labelled(mut v, "project", "Project", t) { mut v => draw_choice(mut v, s, .Project, f.projects, if f.project is .Some(project) { project.name.clone() } else { ALL_ISSUES }, t) }
             if f.states is .Some(states) { draw_note(mut v, "columns", "Columns: ${std.text.join([state.name.clone() for state in states], ", ")}", t) }
         }
-        if f.trouble != "" {
+        if f.trouble() != "" {
             v.row("trouble", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                draw_note(mut v, "why", f.trouble, t, .RedText)
+                draw_note(mut v, "why", f.trouble(), t, .RedText)
                 kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Fresh { what: .Again })
             }
         }
