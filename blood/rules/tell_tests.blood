@@ -90,7 +90,7 @@ test "what happens outside is passed on when the guard lets it through, and noth
     let count: u64 = 0
     let (mine, theirs): (Vec<data.Command>, Vec<data.Command>) = (about(1), about(2))
     for i in 0..mine.len() {
-        if !(theirs[i] is .Agent(_) | .Pull(.Act { .. })) || theirs[i] is .Agent(.Import { .. }) { continue }
+        if !(theirs[i] is .Agent(_) | .Pull(.Act { .. })) || theirs[i] is .Agent(.Import { .. } | .ResetLoop { .. }) { continue }
         count += 1
         let w: data.Workspace = shared_garden()
         let before: data.Workspace = w.clone()
@@ -98,7 +98,7 @@ test "what happens outside is passed on when the guard lets it through, and noth
         assert came.next == [theirs[i].clone()] && w == before
         assert !run(mut w, mine[i], .Agent).is_empty()
     }
-    assert count == 12
+    assert count == 13
     let unknown: Vec<data.Command> = [
         .Mission(.Rerun { mission: n<base.of.Mission>(1) }), .App(.SignIn), .Noticed(.Pulls([])), .Agent(.Detach { card: c(77) })
     ]
