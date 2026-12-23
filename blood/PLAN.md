@@ -78,7 +78,7 @@ Step 5 got 140 more from there, for a test of each thing an agent may not ask fo
 to the total for it, so its tests have 3,520.
 
 The captain also agreed that step 5 may end at up to 5,282 lines of product. The PR that takes it over 5,000 adds the line to
-`blood/scripts/budget.txt`; the plan's total stays.
+`blood/scripts/budget.txt`; the plan's total stays. Its tests may end at up to 3,650, by the line there: the PR with `files.Folder.append` took them over 3,520.
 
 Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays 94,000.
 

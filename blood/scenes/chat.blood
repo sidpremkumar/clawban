@@ -24,21 +24,41 @@ fn made_up_chat(works: bool) -> chat.Screen {
     s
 }
 
+/// What the chat hears of picture `id`. Without an image it stays a frame with its name.
+fn Scenes.pictured(s: Scenes, id: u64, image: Option<ui.ImageId>, w: f32, h: f32) -> Option<Msg> {
+    let at = s.pictures.view_of().find_index({ p => p.0 == id })?
+    .Some(.Chat { it: .Picture { path: s.pictures[at].1.clone(), image, w, h } })
+}
+
+/// The agent has read what it was sent, or won't any more.
+fn Scenes.done_with_pictures(mut s: Scenes) {
+    let sent = std.mem.replace(mut s.sent, [])
+    if s.chat.len() > 0 { s.chat[0].received(sent) }
+}
+
+priv fn Scenes.begin_answer(mut s: Scenes, key: str) {
+    let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { return }
+    if s.answer is .Some(_) { return }
+    s.turns += 1
+    s.answer = .Some(s.chat[0].answered(at, s.turns))
+    s.starts = true
+}
+
 /// Does what the chat asks for. True when it is drawn differently for it.
 fn Scenes.heed(mut s: Scenes) -> bool {
     if s.chat.len() == 0 { return false }
     let again = false
-    for out in s.chat[0].take() {
+    for out in move s.chat[0].take() {
         match move out {
-            .Send { chat: key, .. } | .Answer { chat: key, .. } => {
-                let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { continue }
-                if s.answer is .None {
-                    s.turns += 1
-                    s.answer = .Some(s.chat[0].answered(at, s.turns))
-                    s.starts = true
-                }
+            .Send { chat: key, pictures, .. } => {
+                s.sent.append_move(move pictures)
+                s.begin_answer(key)
             }
-            .Stop { .. } => if std.mem.replace(mut s.answer, .None) is .Some(a) { a.stop(mut s.chat[0]) }
+            .Answer { chat: key, .. } => s.begin_answer(key)
+            .Stop { .. } => if std.mem.replace(mut s.answer, .None) is .Some(a) {
+                a.stop(mut s.chat[0])
+                s.done_with_pictures()
+            }
             .Older { chat: key } => {
                 let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { continue }
                 s.pages += 1
@@ -56,8 +76,14 @@ fn Scenes.heed(mut s: Scenes) -> bool {
                 let copy: Option<Msg> = if link is .Some(url) { .Some(.Chat { it: .CopyLink { url: url.clone() } }) } else { .None }
                 s.asks.push(.Menu { win: .Main, x, y, menu: shell.text_menu<Msg>(selected, .Chat { it: .CopySelected }, .Chat { it: .CopyMessage { seq } }, move open, move copy) })
             }
-            // No pixels yet: a picture shows as a frame with its name.
-            .Picture { .. } | .DropPicture { .. } => {}
+            .Picture { path } => {
+                s.asked += 1
+                s.pictures.push((s.asked, path.clone()))
+                s.asks.push(.Picture { win: .Main, id: s.asked, path: move path, most_w: chat.MOST_W, most_h: chat.MOST_H })
+            }
+            .DropPicture { path } => if s.pictures.view_of().find_index({ p => p.1 == path }) is .Some(at) {
+                if s.pictures.try_remove(at) is .Some((id, _)) { s.asks.push(.DropPicture { win: .Main, id }) }
+            }
         }
     }
     again

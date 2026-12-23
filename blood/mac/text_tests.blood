@@ -38,14 +38,15 @@ test "a drag, a copy and a right click ask the loop for the right things" {
     assert asks.len() == 0
 }
 
-test "a click on Send right behind a paste waits for the next frame, where the button is off" {
+test "a click on Send waits for a picture that is still coming, and sends nothing when there is nothing" {
     let p = TextPage.new()
     let asks: Vec<shell.Ask<Win, Msg>> = []
     let cmds = ui.Cmds<Msg>.new()
+    p.update(.Press { on: .Send }, mut asks, mut cmds)
+    assert p.talk.len() == 3
     p.update(.Typed { heard: .PictureComing }, mut asks, mut cmds)
     p.update(.Press { on: .Send }, mut asks, mut cmds)
     assert p.talk.len() == 3
     p.update(.Typed { heard: .PastePicture { path: "/tmp/pier.png" } }, mut asks, mut cmds)
-    p.update(.Press { on: .Send }, mut asks, mut cmds)
     assert p.talk.len() == 4 && p.draft.is_empty()
 }
