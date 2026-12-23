@@ -247,15 +247,17 @@ test "a moved column goes before another one, or behind the last on show" {
     }
 }
 
-test "cards of a removed column go to the first, and a kept column keeps what it had" {
+test "cards of a removed column go to the first with their issues, and a kept column keeps what it had" {
     let w: data.Workspace = world()
     let i: u64 = with_card(mut w, 1, GARDEN, 1, "Half way")
+    w.cards[i].value.imported_from = .Some(a_link(5))
     w.boards[0].value.columns[0].extras.push(json.Extra { key: "new", raw: "1" })
     w.boards[0].value.columns[0].value.custom_color_hex = .Some("#AABBCC")
     let columns: Vec<data.ColumnDraft> = [
         data.ColumnDraft { id: .Some(col(GARDEN, 0)), name: "Next", role: .Todo }, new_column("Blocked", .Backlog), data.ColumnDraft { id: .Some(col(GARDEN, 3)), name: "Done", role: .Done }
     ]
-    assert board_does(mut w, .SetColumns { board: b(GARDEN), columns }) == ""
+    let came: data.Outcome = with_issues(mut w, .Board(.SetColumns { board: b(GARDEN), columns }), read([]), data.Settings {})?
+    assert came.next == [.Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i-5" }, role: .Todo, column: "Next" })]
     assert column_names(w.boards[0].value) == "Next,Blocked,Done" && titles(w, GARDEN, 0) == "Half way"
     assert w.boards[0].value.columns[0].extras.len() == 1 && w.boards[0].value.columns[0].value.custom_color_hex == .Some("#AABBCC")
     let .Some(last) = w.cards[i].value.last_move.clone() else { assert false; return }
@@ -328,15 +330,6 @@ test "a Linear board is read when the user asks, which happens outside" {
     let ask: data.Command = .Board(.Sync { board: b(ENG) })
     let came: data.Outcome = with_issues(mut w, ask, read([]), data.Settings {})?
     assert came.next == [ask] && w == world()
-}
-
-test "a column that goes sends its cards to the first, and their issues with them" {
-    let w: data.Workspace = world()
-    let i: u64 = with_card(mut w, 1, GARDEN, 3, "Water")
-    w.cards[i].value.imported_from = .Some(a_link(5))
-    let left: data.ColumnDraft = data.ColumnDraft { id: .Some(col(GARDEN, 0)), name: "To Do", role: .Todo }
-    let came: data.Outcome = with_issues(mut w, .Board(.SetColumns { board: n<base.of.Board>(GARDEN), columns: [left] }), read([]), data.Settings {})?
-    assert came.next == [.Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i-5" }, role: .Todo, column: "To Do" })]
 }
 
 /// What Save sends when all of a board's settings changed.
