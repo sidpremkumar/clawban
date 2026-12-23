@@ -14,13 +14,7 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
         if command is .Noticed(.Started { card, agent, worktree, .. }) { may_start(boards, settings, seen, card, .Some(agent.thread_id.clone()), .Some(worktree))? }
         // What follows from a command comes from Clawban, and the command itself was judged.
         if by is .User | .Clawban { return }
-        if command is .Card(.MoveToBoard { card, .. }) { may_leave(boards, card, .None)? }
-        let gathers: bool = match command {
-            .Card(.Edit { edits, .. }) => edits.any { edit => edit is .Mission(_) }
-            .Card(.Add { cards, .. }) => cards.any { card => card.edits.any({ edit => edit is .Mission(_) }) }
-            _ => false
-        }
-        if gathers { fail no("An agent puts cards into a mission, or takes them out, only with clawban_update_mission.", "") }
+        if command is .Card(what) { may_change(boards, what)? }
     }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
         if what is .Bridge { return .Some(.Bridge(waiting_rows(boards, settings, seen))) }
@@ -38,6 +32,18 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
         if m.phase == .Proposed || !is_open(m.phase) { return "" }
         mate_prompt(m, site_of(boards, found.board, settings, seen), settings.captain.value.instructions, true)
     }
+}
+
+/// The same for each part of several.
+priv fn may_change(boards: data.Workspace, what: data.CardCommand) fails { data.Refused } {
+    if what is .Together(all) { for one in all { may_change(boards, one)? } }
+    if what is .MoveToBoard { card, .. } { may_leave(boards, card, .None)? }
+    let gathers: bool = match what {
+        .Edit { edits, .. } => edits.any { edit => edit is .Mission(_) }
+        .Add { cards, .. } => cards.any { card => card.edits.any({ edit => edit is .Mission(_) }) }
+        _ => false
+    }
+    if gathers { fail no("An agent puts cards into a mission, or takes them out, only with clawban_update_mission.", "") }
 }
 
 /// What a step may look at besides its mission, and what follows from it.
@@ -188,7 +194,7 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                         }
                     }
                     .MateFailed { why, .. } => step.mate_failed(kept.value, why)
-                    .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, linear, step.board.name.clone()) { out.log.push(line.clone()) } }
+                    .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, step.board, linear) { out.log.push(line.clone()) } }
                     .MilestoneGone { milestone, project, .. } => milestone_gone(mut kept.value, step.board, milestone, project)
                     _ => step.poll(mut kept.value)
                 }
@@ -373,7 +379,7 @@ priv fn mate_start(told: str) -> data.Start {
 }
 
 /// Its own mate has it. Until then, or once that one is settled, the captain does.
-fn has_mate(m: data.Mission) -> bool { m.mate is .Some(mate) && !(mate.value.settled ?? false) }
+fn has_mate(m: data.Mission) -> bool { m.has_mate() }
 
 /// Tells a mission's coordinator. When it is the one who asks, it hears so in the answer instead.
 fn Step.tell(mut step: Step, m: data.Mission, text: str) {

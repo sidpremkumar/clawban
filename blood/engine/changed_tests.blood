@@ -52,3 +52,13 @@ test "a canvas and a pull request tell only of what changed in them, never of a 
     let told: Vec<data.Topic> = changed(old, merged)
     assert told.contains(.Pulls(HOME)) && told.contains(.Pull("https://example.com/pull/7")) && !told.contains(.Canvas(base.TextId<base.of.Canvas> { text: "beds" }))
 }
+
+test "a board tells when a message to its coordinators was given up, goes again or is forgotten, and not of one on its way" {
+    let (old, new): (data.Workspace, data.Workspace) = (boards()?, boards()?)
+    let letter: data.Letter = data.Letter { at: AT, board: HOME, id: "m", lines: [json.keep(data.LetterLine { text: "Hi" })], seat: .Captain, since: AT }
+    new.outbox = [json.keep(letter.clone())]
+    assert changed(old, new).is_empty()
+    let left: data.Workspace = boards()?
+    left.outbox = [json.keep(data.Letter { given_up: .Some("it was tried 5 times."), ..letter })]
+    for other in [old, new] { assert changed(other, left) == [.Board(HOME)] && changed(left, other) == [.Board(HOME)] }
+}

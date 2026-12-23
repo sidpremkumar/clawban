@@ -28,7 +28,7 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             let (t3, rex): (bool, bool) = (spots(there.t3, .None).any({ s => s.in_folder }), spots(.None, there.rex).any({ s => s.in_folder }))
             for spot in board_spots(edits) { if spot.in_folder != (if spot.is_rex { rex } else { t3 }) { fail only_folder() } }
         }
-        .Board(.Create { edits, .. }) | .Board(.DueToday { edits, .. }) => check_spots(board_spots(edits), [])?
+        .Board(.Create { edits, .. }) | .Board(.CreateForProject { edits, .. }) | .Board(.DueToday { edits, .. }) => check_spots(board_spots(edits), [])?
         .Agent(.Start { card, how }) => {
             let there: view data.Card = boards.cards[card_at(boards, card)?].value
             check_start(.Some(there.to_owned()), boards.boards[board_at(boards, there.board_id)?].value, how)?
@@ -66,6 +66,7 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
             .LinkIssue { card: id, .. } | .SetParent { card: id, .. } | .SetAutoMove { card: id, .. } | .SetHandsOff { card: id, .. } => id == card.id
             .DismissTurn { card: id, .. } | .MarkRead { card: .Some(id) } => id == card.id
             .PushIssue(push) => push.card == card.id
+            .Together(all) => all.any({ one => is_about(card, .Card(one.clone())) })
             .MarkRead { card: .None } | .Add { .. } | .ImportIssue { .. } | .MoveIssue { .. } => false
         }
         .Agent(what) => match what {

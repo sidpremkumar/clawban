@@ -18,9 +18,9 @@ priv struct Chosen { off: Map<str, bool>, plugins: Map<str, bool> }
 
 /// The folder T3 Code runs Claude with. `folder` is T3's own. It is the one set there, else `set` (`$CLAUDE_CONFIG_DIR`), else the usual one.
 pub fn claude_folder(folder: str, set: Option<str>, home: str) -> str needs { outside.Others } {
-    let at = parsed(text_of("$folder/userdata/settings.json"))
+    let at = json.parsed(text_of("$folder/userdata/settings.json"))
     for key in ["providerInstances", "claudeAgent", "config"] { at = if at.get_view(key) is .Some(inner) { inner.to_owned() } else { std.json.Value.Null } }
-    let path = filled(at, "homePath") ?? (set ?? "").trim().clone()
+    let path = json.filled(at, "homePath") ?? (set ?? "").trim().clone()
     if path == "" { "$home/.claude" } else if path == "~" { home.clone() } else if path.starts_with("~/") { "$home${path[1..]}" } else { path }
 }
 
@@ -56,12 +56,12 @@ priv fn chosen_in(places: SkillPlaces) -> Chosen needs { outside.Others } {
     let off: Map<str, bool> = Map.new()
     let plugins: Map<str, bool> = Map.new()
     for path in files {
-        let file = parsed(text_of(path))
+        let file = json.parsed(text_of(path))
         if file.get_view("skillOverrides") is .Some(words) {
-            for part in members_in(words) { if parsed(part.raw).as_str() is .Some(word) { off.insert(part.key.clone(), word == "off") } }
+            for key in json.keys_in(words) { if json.text_in(words, key) is .Some(word) { off.insert(key.clone(), word == "off") } }
         }
         if file.get_view("enabledPlugins") is .Some(flags) {
-            for part in members_in(flags) { plugins.insert(part.key.clone(), parsed(part.raw).as_bool() == .Some(true)) }
+            for key in json.keys_in(flags) { plugins.insert(key.clone(), if flags.get_view(key) is .Some(flag) { flag.as_bool() == .Some(true) } else { false }) }
         }
     }
     Chosen { off, plugins }
@@ -168,15 +168,14 @@ priv fn heading(text: str) -> str {
 /// The skills of the plugins that are `on` and meant for this project.
 priv fn plugin_skills(places: SkillPlaces, on: Map<str, bool>) -> Vec<data.Named> needs { outside.Others } {
     let out: Vec<data.Named> = []
-    let .Some(all) = parsed(text_of("${places.claude}/plugins/installed_plugins.json")).get_view("plugins") else { return out }
-    for part in members_in(all) {
-        let key = part.key.clone()
+    let .Some(all) = json.parsed(text_of("${places.claude}/plugins/installed_plugins.json")).get_view("plugins") else { return out }
+    for key in json.keys_in(all) {
         if on.lookup(key) != .Some(true) { continue }
         let paths = [json.text_in(p, "installPath") ?? "" for p in json.objects_in(all, key) ?? [] if json.text_in(p, "installPath").is_some() && is_meant(p, places.project)]
         if paths.is_empty() { continue }
         let at = plain_path(paths.find({ p => entries(p).is_some() }) ?? paths[0].clone())
-        let manifest = parsed(text_of("$at/.claude-plugin/plugin.json"))
-        let name = filled(manifest, "name") ?? key[..key.find("@") ?? key.len()].clone()
+        let manifest = json.parsed(text_of("$at/.claude-plugin/plugin.json"))
+        let name = json.filled(manifest, "name") ?? key[..key.find("@") ?? key.len()].clone()
         if name == "" { continue }
         for folder in folders_of(at, manifest) { for skill in skills_in(folder, name, .Plugin) { out.push(skill.clone()) } }
     }
@@ -220,15 +219,9 @@ fn plain_path(path: str) -> str {
 
 priv fn last_part(path: str) -> str { path[(path.rfind("/") catch { std.NotFound { .. } => return path.clone() }) + 1..].clone() }
 
-priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
-priv fn filled(from: std.json.Value, key: str) -> Option<str> {
-    let text = json.text_in(from, key)?
-    if text.trim() == "" { .None } else { .Some(text.trim().clone()) }
-}
 priv fn items_in(from: std.json.Value, key: str) -> Vec<std.json.Value> {
     let .Some(list) = from.get_view(key) else { return [] }
     let out: Vec<std.json.Value> = []
     if list.is_array() { for i in 0..list.len() { if list.at_view(i) is .Some(item) { out.push(item.to_owned()) } } }
     out
 }
-priv fn members_in(from: std.json.Value) -> Vec<json.Extra> { (try json.members(from.encode())).ok() ?? [] }
