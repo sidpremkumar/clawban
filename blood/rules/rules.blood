@@ -5,15 +5,22 @@ namespace rules
 
 pub layer Rules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        check_agent(boards, command, by, now.seen)?
         match command {
             .Card(what) => card_command(mut boards, what, by, now)?
             .Agent(what) => agent_command(mut boards, what, now)?
             .Board(what) => board_command(mut boards, settings, what, by, now)?
             .Inbox(what) => inbox_command(mut boards, what, by, now)?
             .Canvas(what) => canvas_command(mut boards, what, by, now)?
+            .Crew(what) => crew_command(mut boards, what, by, now)?
+            .Noticed(what) => {
+                if by != .Clawban { fail no("Only Clawban itself says what it saw.") }
+                noticed(mut boards, what, now)?
+            }
             _ => fail no("The boards don't know that command.")
         }
     }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { page_of(boards, what, seen) }
 }
 

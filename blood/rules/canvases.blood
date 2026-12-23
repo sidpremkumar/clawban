@@ -58,33 +58,33 @@ priv fn canvas_at(board: data.Board, id: base.TextId<base.of.Canvas>) -> u64 fai
 
 /// A new canvas, or the next version of the one with that id. A next version keeps what isn't given: a blank title, no
 /// summary, no word on being a favorite. An empty summary takes the old one away. Its queries are always those given.
-priv fn publish(mut boards: data.Workspace, b: u64, asked: data.Canvas, by: data.Caller, now: data.Now) -> base.TextId<base.of.Canvas> fails { data.Refused } {
-    let there: Option<u64> = boards.boards[b].value.canvases.find_index({ old => old.value.id == asked.id })
-    let new: json.Kept<data.Canvas> = json.keep(data.Canvas { id: asked.id.clone(), title: UNTITLED, updated_at: now.seen.at })
+priv fn publish(mut boards: data.Workspace, b: u64, asked: data.CanvasDraft, by: data.Caller, now: data.Now) -> base.TextId<base.of.Canvas> fails { data.Refused } {
+    let there: Option<u64> = if asked.id is .Some(id) { boards.boards[b].value.canvases.find_index({ old => old.value.id == id }) } else { .None }
+    // Ten hex digits, as Clawban's own ids are, unless it is called something.
+    let digits: str = std.text.ascii_lower_str(fresh<base.of.Message>(now, 0)?.text().replace("-", ""))
+    let new: json.Kept<data.Canvas> = json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: digits[digits.len() - 10..].clone() }, title: UNTITLED, updated_at: now.seen.at })
     if there is .Some(i) {
         new = boards.boards[b].value.canvases[i].clone()
         new.value.version += 1
         new.value.updated_at = now.seen.at
-    } else if asked.id.text.is_empty() {
-        // Ten hex digits, as Clawban's own ids are.
-        let digits: str = std.text.ascii_lower_str(fresh<base.of.Message>(now, 0)?.text().replace("-", ""))
-        new.value.id = base.TextId<base.of.Canvas> { text: digits[digits.len() - 10..].clone() }
-    } else {
+    } else if asked.id is .Some(id) {
         // Pages are kept by id alone, and macOS takes "a" and "A" for one file, and so "é" and "É". Older ids may have such
         // letters and stay as they are; a new one may not, as only plain letters are compared here.
-        if !base.names_a_canvas(asked.id.text) || !is_plain(asked.id.text) { fail no("A new canvas's id is letters from a to z, digits and dashes only.") }
+        if !base.names_a_canvas(id.text) || !is_plain(id.text) { fail no("A new canvas's id is letters from a to z, digits and dashes only.") }
         for board in boards.boards {
-            if board.value.canvases.any({ old => old.value.id.text.eq_ignore_ascii_case(asked.id.text) }) {
-                fail no_for("Another canvas already has that id. Leave the id out to make a new one.", asked.id.text)
+            if board.value.canvases.any({ old => old.value.id.text.eq_ignore_ascii_case(id.text) }) {
+                fail no_for("Another canvas already has that id. Leave the id out to make a new one.", id.text)
             }
         }
+        new.value.id = id.clone()
     }
-    let title: str = asked.title.trim()
+    let title: str = (asked.title ?? "").trim()
     if !title.is_empty() { new.value.title = title }
     if asked.summary is .Some(text) { new.value.summary = if typed(text) is .Some(line) { .Some(cap(line, 200)) } else { .None } }
     if asked.favorite is .Some(on) { new.value.favorite = flag(on) }
-    if new.value.mission_id.is_none() { new.value.mission_id = if by is .MissionMate { mission, .. } { .Some(mission) } else { asked.mission_id } }
-    new.value.queries = asked.queries.clone()
+    if new.value.mission_id.is_none() { new.value.mission_id = if by is .MissionMate { mission, .. } { .Some(mission) } else { asked.mission } }
+    new.value.queries = Map.new()
+    for (name, query) in asked.queries.entries() { new.value.queries.insert(name.clone(), json.keep(query.clone())) }
     let id: base.TextId<base.of.Canvas> = new.value.id.clone()
     if there is .Some(i) { boards.boards[b].value.canvases[i] = new } else { boards.boards[b].value.canvases.push(new) }
     id

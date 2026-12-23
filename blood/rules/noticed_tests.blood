@@ -464,16 +464,6 @@ test "a sync that went well clears the trouble of the last one, and one that did
     assert w == before
 }
 
-test "a deleted card goes once its issue is archived, and one that is still wanted stays" {
-    for is_deleted in [true, false] {
-        let w: data.Workspace = world()
-        let _ = with_synced(mut w, 1, ENG, 1, "Login")
-        if is_deleted { assert does(mut w, .Delete { card: c(1) }) == "" }
-        let _ = says_at(mut w, 1, .IssueArchived { card: c(1) })?
-        assert w.cards.is_empty() == is_deleted
-    }
-}
-
 test "what the user was told of is noted once, and a reminder is counted from when the wait began" {
     let done: data.Agent = in_t3(.Completed, [])
     done.last_finished_at = .Some(NOW)
@@ -492,4 +482,60 @@ test "what the user was told of is noted once, and a reminder is counted from wh
     assert anew.value == data.Reminder { count: 1, last_at: at_minute(6), since: at_minute(5) }
     w.cards = []
     let _ = says_at(mut w, 7, told)?
+}
+
+test "only Clawban says what it saw" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let seen: data.Command = .Noticed(.Agent { card: c(1), agent: .Some(in_t3(.Running, [])) })
+    for by in [data.Caller.User, .Agent, .Captain { board }, .Minion { board }, .MissionMate { board, mission: n<base.of.Mission>(1) }] {
+        let w: data.Workspace = followed(in_t3(.Completed, []), 0)
+        assert run(mut w, seen, by) == "Only Clawban itself says what it saw."
+    }
+    let w: data.Workspace = followed(in_t3(.Completed, []), 0)
+    assert run(mut w, seen, .Clawban) == "" && column_in(w) == 1
+}
+
+test "a seat goes to whoever started for it, unless somebody else sits there by now" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let id: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "new" }
+    let new: data.Coordinator = data.Coordinator { started_at: at_minute(1), thread_id: id.clone() }
+    let note: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "c-1", session_id: base.TextId<base.of.Thread> { text: "old" }, written_at: NOW }
+    // Who sits there, who sat there when it began, and whether the new one gets the seat.
+    let cases: Vec<(str, str, bool)> = [("", "", true), ("old", "old", true), ("other", "old", false), ("", "old", false), ("other", "", false), ("new", "old", true)]
+    for seat in [data.Seat.Captain, .Minion] {
+        for (there, was, gets) in cases {
+            let w: data.Workspace = world()
+            let held: Option<json.Kept<data.Coordinator>> = if there.is_empty() { .None } else { a_seat(there) }
+            if seat == .Minion { w.boards[0].value.minion = held } else { w.boards[0].value.captain = held }
+            let before: Option<base.TextId<base.of.Thread>> = if was.is_empty() { .None } else { .Some(base.TextId<base.of.Thread> { text: was.clone() }) }
+            let handoff: Option<data.HandoffDigest> = if was.is_empty() { .None } else { .Some(note.clone()) }
+            let why: str = run(mut w, .Noticed(.Crew { board, seat, was: before, now: new.clone(), handoff }), .Clawban)
+            assert why.is_empty() == gets && !why.contains("IT CHANGED")
+            if !gets { continue }
+            let Some(one) = sits(w, board, seat) else { assert false; return }
+            assert one.thread_id == id
+        }
+    }
+    let w: data.Workspace = world()
+    assert run(mut w, .Noticed(.Crew { board, seat: .MissionMate(n<base.of.Mission>(1)), was: .None, now: new, handoff: .None }), .Clawban) != ""
+}
+
+test "why an agent didn't start is in the inbox once, until a later start works" {
+    for hands_off in [true, false] {
+        let w: data.Workspace = world()
+        let _ = with_card(mut w, 1, GARDEN, 0, "Water")
+        w.cards[0].value.hands_off = flag(hands_off)
+        for why in ["No such branch.", "T3 isn't there."] { let _ = says_at(mut w, 1, .StartFailed { card: c(1), why: why.clone() })? }
+        let item: data.InboxItem = w.boards[0].value.inbox[0].value.clone()
+        assert w.boards[0].value.inbox.len() == 1 && item.summary == "Couldn't start: Water" && item.detail == "T3 isn't there." && item.kind == .Action && item.card_id == .Some(c(1))
+        // One from before the failure says nothing about it.
+        let old: data.Agent = in_t3(.Completed, [])
+        w.cards[0].value.agent = .Some(json.keep(old.clone()))
+        let _ = sees(mut w, old)?
+        assert asks_open(w) == 1
+        old.started_at = at_minute(2)
+        w.cards[0].value.agent = .Some(json.keep(old.clone()))
+        let _ = sees(mut w, old)?
+        assert asks_open(w) == 0
+    }
 }

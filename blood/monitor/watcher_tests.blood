@@ -226,3 +226,17 @@ test "after the Mac slept each overdue thing is done once" {
         assert asked == ["agents.news ", "agents.look [\"t-1\"]", "github.look u/7", "agents.news ", "agents.look [\"t-1\"]", "github.look u/7"]
     } }
 }
+
+test "while T3 can't say what is new, only the agents whose turn it is are looked at" {
+    let agents: Vec<data.Agent> = [an_agent("t-0", .Running)]
+    for i in 1..201 { agents.push(an_agent("t-$i", .Completed)) }
+    let known: outside.Known = outside.Known { agents: agents.clone() }
+    known.fails.push(("agents.news", outside.Failed { fault: .TimedOut, why: "T3 didn't answer." }))
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 54 }, known, true)
+        let looks: Vec<str> = m.asked.filter { line => line.starts_with("agents.look") }
+        // All once at the start, and then ten rounds.
+        assert m.count("agents.news") == 11 && looks.len() == 11
+        for i in 1..looks.len() { assert looks[i] == "agents.look [\"t-0\"]" }
+    }
+}

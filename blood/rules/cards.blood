@@ -94,8 +94,10 @@ priv fn add_cards(mut boards: data.Workspace, id: base.Id<base.of.Board>, drafts
         let .Some(title) = typed(drafts[n].title) else { fail no("Give it a title.") }
         let order: json.Order = bottom(boards, column)
         for other in new { if other.column_id == column { order.value += 1.0 } }
+        let own: base.Id<base.of.Card> = if drafts[n].id is .Some(chosen) { chosen } else { fresh<base.of.Card>(now, n)? }
+        if boards.cards.any({ old => old.value.id == own }) || new.any({ other => other.id == own }) { fail no_for("That card is there already.", title) }
         let card: data.Card = data.Card {
-            board_id: id, column_id: column, created_at: now.seen.at, id: fresh<base.of.Card>(now, n)?, sort_order: order, title, updated_at: now.seen.at
+            board_id: id, column_id: column, created_at: now.seen.at, id: own, sort_order: order, title, updated_at: now.seen.at
         }
         edit_card(mut card, drafts[n].edits, boards, by)?
         card.local_only = flag(board.linear.is_some() && drafts[n].local_only)

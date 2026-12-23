@@ -130,9 +130,9 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
         if at.ms <= now.ms { due.push(on.clone()) } else if rides_along(last, at, now) { early.push(on.clone()) }
     }
     if due.is_empty() { return }
+    if !rex { w.hear_news(agents, due) }
     due.append_move(move early)
     if !rex {
-        w.hear_news(agents)
         due = w.worth_it(agents, due, now)
         if due.is_empty() { return }
     }
@@ -167,9 +167,14 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
     }
 }
 
-/// Asks T3 which threads it wrote to since the last time. When it can't say, any may be new.
-fn Watcher.hear_news(mut w: Watcher, agents: Vec<OnCard>) needs { outside.Agents } {
-    let news: outside.AgentNews = outside.Agents.news(w.stamp) ?? outside.AgentNews { stamp: w.stamp.clone(), threads: .None }
+/// Asks T3 which threads it wrote to since the last time. When it doesn't know since when, any may be new. When it doesn't answer,
+/// only those whose turn it is are looked at, as all of them each round would be the most work just when T3 is in trouble.
+fn Watcher.hear_news(mut w: Watcher, agents: Vec<OnCard>, due: Vec<OnCard>) needs { outside.Agents } {
+    let answer: Option<outside.AgentNews> = try { .Some(outside.Agents.news(w.stamp)?) } catch { outside.Failed { .. } => .None }
+    let .Some(news) = answer else {
+        for on in due { let _ = w.looks.modify(on.card.text(), { mut look => look.seen_at = .None }) }
+        return
+    }
     w.stamp = news.stamp.clone()
     for on in agents {
         let is_new: bool = if news.threads is .Some(threads) { threads.contains(on.agent.thread_id) } else { true }

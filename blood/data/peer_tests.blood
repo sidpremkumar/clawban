@@ -21,12 +21,11 @@ priv fn card_edit(edit: CardEdit) -> Command { .Card(.Edit { card: card(), edits
 priv fn due_today(edit: BoardEdit) -> Command { .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [edit.clone()] }) }
 priv fn act(what: PullAct) -> Command { .Pull(.Act { pull: "p", act: what.clone() }) }
 priv fn note() -> Command { .Inbox(.Add { board: board(), item: InboxDraft { detail: "", id: item(), kind: .Decision, summary: "Ship?" } }) }
-priv fn amend(status: AmendmentStatus) -> Command {
-    .Mission(.Amend { mission: mission(), amendment: Amendment { reason: "r", seq: 1, status, summary: "s" } })
+priv fn amend() -> Command {
+    .Mission(.Amend { mission: mission(), amendment: AmendmentDraft { reason: "r", summary: "s" } })
 }
-priv fn submit(continued: Option<base.Moment>) -> Command {
-    let id: base.Id<base.of.Stage> = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 8, lo: 1 } }
-    .Mission(.Submit { mission: mission(), plan: "p", stages: [Stage { brief: "b", id, title: "t", continued_at: continued }], edits: [] })
+priv fn submit() -> Command {
+    .Mission(.Submit { mission: mission(), plan: "p", stages: [StageDraft { brief: "b", id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 8, lo: 1 } }, title: "t" }], edits: [] })
 }
 priv fn asks(by: Caller, command: Command) -> Call { .Act(Ask { change: "c", by, command: command.clone() }) }
 
@@ -56,7 +55,6 @@ test "only the app speaks for the user, and only the MCP server for agents" {
 }
 
 test "an agent gets only what a tool does" {
-    let now: Option<base.Moment> = .Some(base.Moment { ms: 1 })
     let open: Vec<Command> = [
         new_board(.Rex(.Some(rex(false, false)))), due_today(.Name("Garden")),
         board_edit(.PrLabels(["a"])), .Board(.Delete { board: board() }),
@@ -67,13 +65,21 @@ test "an agent gets only what a tool does" {
         .Agent(.Import { board: board(), thread: thread(), card: .None, column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
         .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
-        submit(.None), amend(.Pending), note(), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Continue { mission: mission(), stage: .None }])),
+        submit(), amend(), note(), .Inbox(.Discuss { board: board(), item: item(), on: true }),
         .Inbox(.Answer { board: board(), item: item(), answer: "a", on_own: false }), .Inbox(.Dismiss { board: board(), item: item(), on_own: true }),
         .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
     ]
     for command in open { assert command.has_tool() }
 
+    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .None })
+    assert told.has_tool()
+
     let refused: Vec<Command> = [
+        .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), skip_review: true }])),
+        .Mission(.Together([.Together([])])),
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(.AllMerged) }),
+        .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
         due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
         .Board(.Complete { board: board(), done: true }),
         .Board(.Place { board: board(), before: .None, section: .None }),
@@ -129,8 +135,6 @@ test "an agent gets only what a tool does" {
         .Mission(.SyncToLinear { mission: mission(), on: true }),
         .Mission(.RequestReview { mission: mission() }),
         .Mission(.RequestChecks { mission: mission(), by: .Mate }),
-        submit(now),
-        amend(.Approved),
         .Inbox(.Discuss { board: board(), item: item(), on: false }),
         .Canvas(.Favorite { board: board(), canvas: canvas(), on: true }),
         act(.Comment { text: "t" }),
@@ -156,10 +160,34 @@ test "an agent gets only what a tool does" {
     }
 }
 
+test "a draft has no room for the user's word, or for what only the rules know" {
+    let at: str = "\"2026-03-01T09:00:00Z\""
+    let sly: Vec<(Command, str, str)> = [
+        (submit(), "\"title\":", "\"continued_at\":$at,\"continuedAt\":$at,\"continued_by\":\"user\",\"continuedBy\":\"user\",\"proof\":\"Saw it\",\"title\":")
+        (amend(), "\"summary\":", "\"status\":\"approved\",\"approved_at\":$at,\"approvedAt\":$at,\"seq\":7,\"summary\":")
+    ]
+    for (command, before, more) in sly {
+        let plain: str = std.json.encode<Command>(command)
+        let text: str = plain.replace(before, more)
+        assert text != plain && std.json.decode<Command>(plain)? == command
+        // The words are lost on the way in: what the rules get is the plain draft.
+        assert std.json.decode<Command>(text)? == command
+    }
+}
+
 test "whoever adds an inbox item can't say what became of it" {
     let sent: str = std.json.encode<Command>(note())
     for key in ["resolved_at", "reviewed_at", "notified_at", "discussed_at", "user_spoke_at", "resolution", "resolved_by", "resolved_on_own", "resolvedAt"] {
         let forged: str = sent.replace("\"summary\":", "\"$key\":\"2026-03-14T12:00:00Z\",\"summary\":")
         assert forged != sent && std.json.decode<Command>(forged)? == note()
+    }
+}
+
+test "whoever publishes a canvas can't say which version it is, or when" {
+    let publish: Command = .Canvas(.Publish { board: board(), canvas: CanvasDraft { id: .Some(canvas()), title: .Some("Plan") }, html: "<p>" })
+    let sent: str = std.json.encode<Command>(publish)
+    for extra in ["\"version\":7", "\"updated_at\":\"2026-03-14T12:00:00Z\"", "\"updatedAt\":\"2026-03-14T12:00:00Z\""] {
+        let forged: str = sent.replace("\"title\":", "$extra,\"title\":")
+        assert forged != sent && std.json.decode<Command>(forged)? == publish
     }
 }

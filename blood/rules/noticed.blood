@@ -7,17 +7,14 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
     match what {
         .Agent { card, agent } => agent_seen(mut boards, card_at(boards, card)?, agent, now.seen.at, mut out)?
         .Pulls(pulls) => pulls_read(mut boards, pulls, now, mut out)?
+        .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
+        .StartFailed { card, why } => start_failed(mut boards, card_at(boards, card)?, why, now.seen.at)?
         .Synced { board, trouble } => {
             let b: u64 = board_at(boards, board)?
             let Some(link) = boards.boards[b].value.linear.clone() else { return out }
             if trouble.is_none() { link.value.last_synced_at = .Some(now.seen.at) }
             link.value.last_sync_error = trouble.clone()
             boards.boards[b].value.linear = .Some(link)
-        }
-        .IssueArchived { card } => {
-            let i: u64 = card_at(boards, card)?
-            // Only a card on its way out waited for that.
-            if boards.cards[i].value.pending_archive { let _ = boards.cards.try_remove(i) }
         }
         .Told { board, items, card } => {
             let b: u64 = board_at(boards, board)?
@@ -31,6 +28,39 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
         _ => fail no("The boards don't know that command.")
     }
     out
+}
+
+/// Whoever took a seat has it, unless somebody else sat down there while it started.
+priv fn seated(
+    mut boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, was: Option<base.TextId<base.of.Thread>>, new: data.Coordinator, handoff: Option<data.HandoffDigest>
+) -> Vec<data.Command> fails { data.Refused } {
+    if seat is .MissionMate(_) { fail no("A mission's own mate is its mission's to seat.") }
+    let b: u64 = board_at(boards, board)?
+    let there: Option<base.TextId<base.of.Thread>> = if sits(boards, board, seat) is .Some(one) { .Some(one.thread_id.clone()) } else { .None }
+    // Said twice, it has the seat already.
+    if there != was && there != .Some(new.thread_id.clone()) { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
+    take_seat(mut boards.boards[b].value, seat, new, handoff)
+}
+
+const NOT_STARTED: str = "Couldn't start: "
+
+priv fn open_start(board: data.Board, card: base.Id<base.of.Card>) -> Option<u64> {
+    board.inbox.find_index { item => item.value.resolved_at.is_none() && item.value.card_id == .Some(card) && item.value.summary.starts_with(NOT_STARTED) }
+}
+
+/// Nothing on a card can hold why its agent didn't start, so the inbox does, once for a card. On a hands-off card too: the user
+/// started that one.
+priv fn start_failed(mut boards: data.Workspace, i: u64, why: str, at: base.Moment) fails { data.Refused } {
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    let id: base.Id<base.of.Card> = boards.cards[i].value.id
+    if open_start(boards.boards[b].value, id) is .Some(n) {
+        boards.boards[b].value.inbox[n].value.detail = why.clone()
+        return
+    }
+    boards.boards[b].value.inbox.push(json.keep(data.InboxItem {
+        card_id: .Some(id), created_at: at, detail: why.clone(), id: base.TextId<base.of.InboxItem> { text: "start-${first_chars(id.text(), 8)}-${at.ms / 1000}" }
+        kind: .Action, reviewed_at: .Some(at), summary: cap(one_line("$NOT_STARTED${boards.cards[i].value.title}"), SUMMARY_LIMIT)
+    }))
 }
 
 /// Counts a reminder. When the card waits for something new, the count starts over.
@@ -52,6 +82,10 @@ priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>,
     let .Some(new) = after_look(old, seen, at) else {
         boards.cards[i].value.agent = .None
         return
+    }
+    // An agent that began since shows that a later start worked.
+    if open_start(boards.boards[b].value, boards.cards[i].value.id) is .Some(n) {
+        if !is_after(.Some(boards.boards[b].value.inbox[n].value.created_at), .Some(new.started_at)) { settle(mut boards.boards[b].value, n, "Its agent started", at) }
     }
     count_run(mut new, boards.cards[i].value, mut boards.boards[b].value, at)
     kept.value = new.clone()
