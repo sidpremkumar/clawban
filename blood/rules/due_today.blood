@@ -19,7 +19,7 @@ priv fn due_today(
     // It would come only after the board is saved, or not at all.
     if picture.clone() is .Some(path) && data.is_web(path) { fail no("Give today's board an icon from the web once it is there.") }
     let board: json.Kept<data.Board> = if there is .Some(b) { boards.boards[b].clone() } else {
-        json.keep(day_board(boards, settings, day, "Due ${noon_there.short_day()}", include_overdue, edits, now)?)
+        json.keep(day_board(boards, settings, day, data.day_name(noon_there), include_overdue, edits, now)?)
     }
 
     // From here on it takes what Linear says.
@@ -82,8 +82,8 @@ priv fn day_board(
         column.value.color_hex = state_color(now.seen.states, column.value.name)
         column.value.color_from_linear = flag(column.value.color_hex.is_some())
     }
-    board.symbol = "calendar.badge.clock"
-    board.icon = .Some(json.keep(data.BoardIcon { emoji: .Some("📅") }))
+    board.symbol = data.DAY_SYMBOL
+    board.icon = .Some(json.keep(data.BoardIcon { emoji: .Some(data.DAY_ICON) }))
     board.due_today = .Some(json.keep(data.DueToday { day: day.clone(), include_overdue }))
     edit_board(mut board, .CaptainInstructions(.Some(settings.due_today.value.instructions.clone())))?
 

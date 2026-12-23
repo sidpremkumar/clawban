@@ -26,7 +26,7 @@ fn proposed(all: Vec<json.Kept<data.Mission>>, goal: str, title: Option<str>, au
     let .Some(aim) = filled(.Some(goal.clone())) else { fail no("Missing `goal`: one sentence on what done looks like.", "") }
     let open: u64 = 0
     for i in 0..all.len() {
-        if !is_open(all[i].value.phase) { continue }
+        if !all[i].value.phase.is_open() { continue }
         if search_key(all[i].value.goal) == search_key(aim) { return .Err(i) }
         open += 1
     }
@@ -101,7 +101,7 @@ fn ask(mut m: data.Mission, given: data.QuestionDraft, now: data.Now) -> Option<
 /// Records what the user decided, under the next number, and returns its place.
 fn answer(mut m: data.Mission, question: base.Id<base.of.Question>, words: str, by: Option<data.AnswerVoice>, now: base.Moment) -> u64 fails { data.Refused } {
     let .Some(said) = filled(.Some(words.clone())) else { fail no("A decision needs the user's answer.", "") }
-    let at: Option<u64> = if is_open(m.phase) { m.questions.find_index { q => q.value.id == question } } else { .None }
+    let at: Option<u64> = if m.phase.is_open() { m.questions.find_index { q => q.value.id == question } } else { .None }
     let .Some(i) = at else { fail no("That question isn't waiting any more.", "") }
     let number: u32 = m.next_decision_number()
     let asked: json.Kept<data.Question> = m.questions.remove(i) ?? json.keep(data.Question { id: question, question: "" })
@@ -259,7 +259,3 @@ fn send_back(mut m: data.Mission, now: base.Moment) {
     m.review_requested_at = .None
     m.updated_at = now
 }
-
-fn is_open(phase: data.Phase) -> bool { phase != .Done && phase != .Cancelled }
-
-fn autonomy_name(autonomy: data.Autonomy) -> str { if autonomy == .RunToEnd { "Run to the end" } else { "Pause after each stage" } }
