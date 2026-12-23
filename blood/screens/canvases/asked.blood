@@ -6,10 +6,10 @@ priv const GOOD_FOR: base.Span = base.Span { ms: 20_000 }
 /// So many questions of a page wait at once.
 priv const MOST_WAITING: u64 = 60
 
-@derive(Eq) struct Question { query: data.CanvasQuery, minutes: u32 }
-struct Answer { of: Question, at: base.Moment, found: data.Series }
+@derive(Eq) struct Query { query: data.CanvasQuery, minutes: u32 }
+struct Answer { of: Query, at: base.Moment, found: data.Series }
 /// `id` is the page's own for it. An answer for a load that is over goes nowhere.
-struct Waiting { of: Question, load: u64, id: u64 }
+struct Waiting { of: Query, load: u64, id: u64 }
 
 @derive(std.Json) struct Asks { @std.Json(rename: "type") kind: str, id: u64, name: str, range: str }
 @derive(std.Json) struct Reply {
@@ -31,7 +31,8 @@ fn Found.of(it: data.Series) -> Found {
 
 /// Anything but a question is left alone.
 fn Screen.asked(mut s: Screen, text: str) {
-    let Asks { kind, id, name, range } = std.json.decode<Asks>(text) catch { _ => return }
+    let it: Option<Asks> = try std.json.decode<Asks>(text)
+    let .Some(Asks { kind, id, name, range }) = it else { return }
     let .Some(p) = s.page else { return }
     let .Some((_, .Page(page))) = s.got else { return }
     if kind != "query" { return }
@@ -41,10 +42,10 @@ fn Screen.asked(mut s: Screen, text: str) {
         let some = if names.is_empty() { "" } else { " Declared: ${std.text.join(names, ", ")}." }
         return s.reply(Reply { id, error: .Some("No query \"$name\" was declared when this canvas was published.$some") })
     }
-    let of = Question { query: query.value.clone(), minutes: data.minutes_of(range) }
+    let of = Query { query: query.value.clone(), minutes: data.minutes_of(range) }
     let now = s.now
     if s.answers.view_of().find_index({ a => a.of == of && a.is_good(now) }) is .Some(i) { return s.reply(Reply { id, found: .Some(Found.of(s.answers[i].found)) }) }
-    if s.waiting.view_of().count({ w => w.load == load }) >= MOST_WAITING { return s.reply(Reply { id, error: .Some("This page asks too much at once.") }) }
+    if [w.id for w in s.waiting if w.load == load].len() >= MOST_WAITING { return s.reply(Reply { id, error: .Some("This page asks too much at once.") }) }
     if !s.waiting.view_of().any({ w => w.of == of }) { s.outs.push(.Ask { query: of.query.clone(), minutes: of.minutes }) }
     s.waiting.push(Waiting { of, load, id })
 }
@@ -57,7 +58,7 @@ fn Answer.is_good(a: Answer, now: base.Moment) -> bool {
 
 /// What came of an `Out.Ask`. `quoted` of a refusal is Grafana's own word, and the page shows it.
 pub fn Screen.answered(mut s: Screen, query: data.CanvasQuery, minutes: u32, came: Result<data.Series, data.Refused>) {
-    let of = Question { query: query.clone(), minutes }
+    let of = Query { query: query.clone(), minutes }
     let now = s.now
     s.answers.retain { a => a.of != of && a.is_good(now) }
     let waiting = std.mem.replace(mut s.waiting, [])

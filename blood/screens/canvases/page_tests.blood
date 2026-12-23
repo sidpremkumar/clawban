@@ -135,7 +135,7 @@ test "a page gets the columns that show, and what the agents on their cards do" 
 priv fn asking() -> Rig {
     let r = rig()
     let one = data.Canvas { id: cv("status"), title: "Status", updated_at: NOW, version: 2 }
-    for (name, expr) in [("latency", "p95"), ("traffic", "rate")] { one.queries.insert(name, json.keep(a_query(expr))) }
+    for (name, expr) in [("latency", "p95"), ("traffic", "rate")] { one.queries.insert(name.clone(), json.keep(a_query(expr))) }
     r.a.s.now = NOW
     r.a.s.came(cv("status"), .Page(data.CanvasPage { canvas: one, html: "<p>1</p>" }))
     let _ = r.a.s.heard(7, .Loaded { height: 10.0 })

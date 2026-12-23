@@ -150,8 +150,8 @@ test "a canvas is read with its page, or it says why there is none" {
         defer std.sys.Net.close_quiet(move app)
         let _ = b.ask(at.listener, app, .Hello { build: "7" })?
         let what: data.Call = .Read(.Canvas { canvas: PLAN, minutes: 0 })
-        assert is_refused(b.ask(at.listener, app, what)?, "The canvas's page isn't there any more.")
+        assert is_refused(b.ask(at.listener, app, what.clone())?, "The canvas's page isn't there any more.")
         files.Folder.open(at.dir.join("canvases")?)?.save("plan.html", std.bytes.of_str("<p>Plan</p>"))?
-        assert b.ask(at.listener, app, what)? is .Page(.Canvas(page)) && page.html == "<p>Plan</p>" && page.canvas.title == "Plan"
+        assert b.ask(at.listener, app, what.clone())? is .Page(.Canvas(page)) && page.html == "<p>Plan</p>" && page.canvas.title == "Plan"
     }
 }
