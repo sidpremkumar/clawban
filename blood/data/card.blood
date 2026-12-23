@@ -174,3 +174,23 @@ pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.
 /// Where it runs. An older file says so only by the pane.
 pub fn Agent.runs_in(agent: Agent) -> Runtime { agent.runtime ?? (if agent.rex.is_some() { .Rex } else { .T3 }) }
 pub fn Coordinator.runs_in(who: Coordinator) -> Runtime { who.runtime ?? (if who.rex.is_some() { .Rex } else { .T3 }) }
+
+/// Its run goes on, or is about to.
+pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
+
+/// It can't go on until the user answers. A T3 agent that waits without a request watches something, such as its checks.
+pub fn Agent.needs_input(agent: Agent) -> bool {
+    agent.pending_request_count > 0 || agent.waiting_request.is_some() || (agent.runs_in() == .Rex && agent.status == .Waiting)
+}
+
+/// At work, or waiting for something it started.
+pub fn Agent.is_working(agent: Agent) -> bool {
+    agent.status.is_active() || agent.background_work.is_some() || (agent.runs_in() == .T3 && agent.status == .Waiting && !agent.needs_input())
+}
+
+/// It finished and gave the work back. With a pull request that is open or merged, that is what the work goes on with.
+pub fn Agent.gave_back(agent: Agent) -> bool {
+    if !(agent.status is .Completed | .Idle) || agent.needs_input() || agent.is_working() { return false }
+    if (agent.settled ?? false) || (agent.turn_dismissed ?? false) { return false }
+    !agent.pull_requests.any({ pull => pull.value.state != .Some(.Closed) })
+}
