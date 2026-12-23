@@ -12,7 +12,7 @@
 //   move X Y · down X Y · drag X Y MS · up · click X Y [COUNT] · right X Y · wheel X Y DY [TIMES]
 //   keys (from here on the window believes that it has the keyboard; the user's app keeps it. Plain keys then bypass AppKit's
 //   key path and macOS's text input, see believe_in_keys: this shows what a view does with a key, not that one gets there) ·
-//   key CODE [cmd,shift,opt,ctrl] · type TEXT · shot NAME · ax NAME · press LABEL (through accessibility)
+//   key CODE [cmd,shift,opt,ctrl] [then TEXT] (TEXT waits already when the key is read, as on a busy Mac) · type TEXT · shot NAME · ax NAME · press LABEL (through accessibility)
 //   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
 //   a few tenths of a second behind that tree: use it before a shot)
 //   drop N (the display takes none of the next N frames) · turns MS LEAST MOST (fails unless the app looks for events that many
@@ -406,6 +406,11 @@ static void tell_seen(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification object:g_win];
 }
 
+static void letters(NSString *text, void (^each)(NSString *)) {
+    [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences
+        usingBlock:^(NSString *one, NSRange r, NSRange e, BOOL *end) { (void)r, (void)e, (void)end, each(one); }];
+}
+
 static void run_line(NSString *line) {
     NSRange space = [line rangeOfString:@" "];
     NSString *name = space.length ? [line substringToIndex:space.location] : line;
@@ -441,14 +446,18 @@ static void run_line(NSString *line) {
     else if (is(@"right")) on_main(^{ mouse(NSEventTypeRightMouseDown, a, b, 1), mouse(NSEventTypeRightMouseUp, a, b, 1); });
     else if (is(@"wheel")) evenly(MAX(1, (int)d), ^(int i) { (void)i; wheel(a, b, c); });
     else if (is(@"keys")) on_main(^{ believe_in_keys(); });
-    else if (is(@"key")) on_main(^{ key((CGKeyCode)a, flags_in(words), nil); });
+    else if (is(@"key")) {
+        NSArray<NSString *> *parts = [words componentsSeparatedByString:@" then "];
+        on_main(^{
+            key((CGKeyCode)a, flags_in(parts[0]), nil);
+            if (parts.count == 2) letters(parts[1], ^(NSString *one) { key(0, 0, one); });
+        });
+    }
     else if (is(@"type")) {
-        [words enumerateSubstringsInRange:NSMakeRange(0, words.length) options:NSStringEnumerationByComposedCharacterSequences
-            usingBlock:^(NSString *one, NSRange r, NSRange e, BOOL *end) {
-            (void)r, (void)e, (void)end;
+        letters(words, ^(NSString *one) {
             on_main(^{ key(0, 0, one); });
             usleep(8000);
-        }];
+        });
     } else stop(1, "no command ", name.UTF8String);
 }
 

@@ -136,3 +136,31 @@ test "copying and speaking take what was selected at that moment, also before a 
     s.release()
     assert s.settled(l) == "" && s.take_copied() is .None && s.take_said() is .None
 }
+
+test "a message that changes under what is selected doesn't trap, and selects nothing else" {
+    let cases: [(str, str, str); 5] = [
+        // Before, after, and what is still selected of the first text's end from its third letter on.
+        ("Hello th", "Hello there", "llo th")
+        ("See [the notes](https://example.com/a", "See [the notes](https://example.com/a)", "")
+        ("**aéééé", "**aéééé**", "")
+        ("some words", "", "")
+        ("Hello th", "Hellé th and more", "")
+    ]
+    for (before, after, want) in cases {
+        let l = laid(before, 900.0)
+        let s = Selection {}
+        s.press(1, 20.0, 5.0, 1, false)
+        s.drag(800.0, 5.0)
+        let _ = s.settled(l)
+        assert !s.is_empty()
+        let m = laid(after, 900.0)
+        // Asked before the new text is placed, it must not trap either.
+        let _ = s.said(m)
+        s.place(m, 1.0, { text, _, at => stops_of(text, at) })
+        std.test.assert_eq(after, s.copied(m), want)
+        assert s.is_empty() == want.is_empty() && (s.bands.len() == 0) == want.is_empty()
+        // The drag goes on.
+        s.drag(800.0, 5.0)
+        assert m.text.ends_with(s.settled(m))
+    }
+}

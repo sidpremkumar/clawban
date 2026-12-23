@@ -1,0 +1,164 @@
+// The box to write in, with keys that wait in the queue together, as on a busy Mac. Nothing comes on the screen or takes the
+// focus: the window is never shown, and the pasteboard is a private one. scripts/drive/box_tests.sh builds and runs it.
+// It has the real composer.m and app.m. The loop and Blood's answers are played here, in the order of `Loop.turn`: the orders,
+// then every event that the queue gives, then what the boxes heard. A plain key goes in by insertText:, as in drive.m.
+#import "../../shell/native/shell.h"
+#import <objc/runtime.h>
+
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB };
+void shell_start(void), shell_watch(uint64_t), shell_listen(void);
+void shell_composer_open(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
+void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
+void shell_composer_look(uint64_t, uint32_t, float, const float *, size_t), shell_composer_looks(uint64_t, uint32_t, const uint32_t *, size_t);
+uint64_t shell_composer_heard(uint64_t, uint32_t), shell_composer_selected(uint64_t, uint32_t);
+uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_pasted(uint64_t, uint32_t, uint8_t *, size_t);
+float shell_composer_height(uint64_t, uint32_t);
+
+static NSWindow *g_win;
+static NSTextView *g_box;
+static NSPasteboard *g_board;
+static int g_failed;
+
+// What Blood and slots.m do for these two files.
+void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
+uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (view) [g_win.contentView addSubview:view]; }
+
+static NSString *told(uint64_t (*ask)(uint64_t, uint32_t, uint8_t *, size_t)) {
+    uint8_t out[4096];
+    return [[NSString alloc] initWithBytes:out length:ask(1, 1, out, sizeof out) encoding:NSUTF8StringEncoding];
+}
+
+static void check(const char *name, NSString *have, NSString *want) {
+    bool ok = [have isEqual:want];
+    g_failed += !ok;
+    printf("%s %s%s\n", ok ? "ok  " : "FAIL", name, ok ? "" : [NSString stringWithFormat:@": %@, wanted %@", have.debugDescription, want.debugDescription].UTF8String);
+}
+
+// MARK: Keys
+
+// A view of Blood's: Space on it moves the keyboard to the box, which the loop does in the next turn.
+@interface Button : NSView
+@end
+static bool g_to_box;
+@implementation Button
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)e { g_to_box |= [e.characters isEqual:@" "]; }
+@end
+
+// "⏎" Return, "⇧" Shift-Return, "⌘" Command-Shift-Return, "⇥" Tab, "V" Command-V; anything else is that letter.
+static void press(NSString *key) {
+    NSDictionary<NSString *, NSArray<NSNumber *> *> *codes = @{ @"⏎": @[@36, @0], @"⇧": @[@36, @(NSEventModifierFlagShift)],
+        @"⌘": @[@36, @(NSEventModifierFlagShift | NSEventModifierFlagCommand)], @"⇥": @[@48, @0], @"V": @[@9, @(NSEventModifierFlagCommand)] };
+    NSArray<NSNumber *> *is = codes[key] ?: @[@0, @0];
+    [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:is[1].unsignedIntegerValue timestamp:0
+        windowNumber:g_win.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:is[0].unsignedShortValue] atStart:NO];
+}
+
+static void deliver(NSEvent *e) {
+    if (e.type != NSEventTypeKeyDown) return;
+    NSResponder *to = g_win.firstResponder;
+    if (to == g_box && [e.characters isEqual:@"V"]) [g_box paste:nil];
+    else if ((e.modifierFlags & NSEventModifierFlagCommand) && [g_win performKeyEquivalent:e]) return;
+    else if (to == g_box && e.keyCode == 0) [g_box insertText:e.characters replacementRange:NSMakeRange(NSNotFound, 0)];
+    else [to keyDown:e];
+}
+
+// MARK: The loop
+
+static uint64_t g_edits;
+// What was sent, and what a turn left to do to the box.
+static NSMutableString *g_sent;
+static NSMutableArray<dispatch_block_t> *g_orders;
+
+static void order(NSString *text, uint64_t from, uint64_t to) {
+    uint64_t edit = ++g_edits;
+    NSData *part = [[text stringByAppendingString:@"\x1f" "0\x1f\x1e"] dataUsingEncoding:NSUTF8StringEncoding];
+    [g_orders addObject:^{ shell_composer_edit(1, 1, edit, from, to, part.bytes, part.length, from + [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding], 0); }];
+}
+
+// Answers as `Draft.hear` does, from the text that was told last. Without `sendable` Return does nothing.
+static void turn(bool sendable) {
+    if (g_to_box) shell_composer_focus(1, 1);
+    g_to_box = false;
+    for (dispatch_block_t work in g_orders) work();
+    [g_orders removeAllObjects];
+    shell_listen();
+    for (NSEvent *e; (e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES]);) deliver(e);
+    static NSString *text;
+    static uint64_t from, to;
+    for (uint64_t what; (what = shell_composer_heard(1, 1));) {
+        uint64_t end = [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        if (what == TEXT) text = told(shell_composer_text), from = shell_composer_selected(1, 1) >> 32, to = (uint32_t)shell_composer_selected(1, 1);
+        if (what == RETURN && sendable) [g_sent appendFormat:@"[%@]", text], order(@"", 0, end);
+        if (what == STEER) [g_sent appendFormat:@"<%@>", text], order(@"", 0, end);
+        if (what == LINE) order(@"\n", from, to);
+        if (what == PASTE) order(told(shell_composer_pasted), from, to);
+        // The list's card in the place of "@p".
+        if (what == TAB) order(@"card ", to - 2, to);
+    }
+}
+
+static void look(float points, float ink) {
+    float colors[20];
+    for (int i = 0; i < 20; i++) colors[i] = i % 4 == 3 ? 1 : ink;
+    shell_composer_look(1, 1, points, colors, 20);
+}
+
+static CGFloat ink(void) { return [[g_box.textStorage attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] redComponent]; }
+
+int main(void) {
+    @autoreleasepool {
+        shell_start();
+        NSApp.activationPolicy = NSApplicationActivationPolicyProhibited;
+        g_board = [NSPasteboard pasteboardWithUniqueName];
+        method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)), imp_implementationWithBlock(^(id c) { (void)c; return g_board; }));
+        // Not deferred: an event finds its window by a number that a deferred one has only once it is shown.
+        g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        g_win.releasedWhenClosed = NO;
+        shell_watch(1);
+        g_sent = [NSMutableString new], g_orders = [NSMutableArray new];
+        shell_composer_open(1, 1);
+        g_box = ((NSScrollView *)g_win.contentView.subviews.lastObject).documentView;
+        Button *button = [Button new];
+        [g_win.contentView addSubview:button];
+        look(12.5, 0);
+
+        // `keys` all wait when the first is read. `sent` is what went out by then, and `text` what is left in the box.
+        struct { const char *name; NSString *keys, *sent, *text; bool from_button, list, nobody; } cases[] = {
+            { "Return sends what was typed before it, and not what came after", @"a⏎b", @"[a]", @"b", 0, 0, 0 },
+            { "so does steering", @"a⌘b⏎c", @"<a>[b]", @"c", 0, 0, 0 },
+            { "with nobody to send to, Return holds nothing up", @"a⏎b⏎c", @"", @"abc", 0, 0, 1 },
+            { "Shift-Return, a letter and a paste stay in their order", @"⇧xV", @"", @"\nxPaste", 0, 0, 0 },
+            { "two pastes and what is between them", @"VxVy", @"", @"PastexPastey", 0, 0, 0 },
+            { "Tab takes the list's card for what was typed before it", @"see @p⇥x", @"", @"see card x", 0, 1, 0 },
+            { "a press that moves the keyboard to the box, with letters behind it", @" xyz", @"", @"xyz", 1, 0, 0 },
+        };
+        [g_board clearContents], [g_board setString:@"Paste" forType:NSPasteboardTypeString];
+        for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+            [g_win makeFirstResponder:cases[i].from_button ? (NSView *)button : g_box];
+            g_box.string = @"", [g_box didChangeText];
+            [g_sent setString:@""];
+            shell_composer_list(1, 1, cases[i].list);
+            turn(true);
+            NSString *keys = cases[i].keys;
+            for (NSUInteger k = 0; k < keys.length; k++) press([keys substringWithRange:NSMakeRange(k, 1)]);
+            for (int n = 0; n < 12; n++) turn(!cases[i].nobody);
+            check(cases[i].name, [NSString stringWithFormat:@"%@ %@", g_sent, g_box.string], [NSString stringWithFormat:@"%@ %@", cases[i].sent, cases[i].text]);
+        }
+
+        [g_board clearContents], [g_board setString:@"one\x1etwo\x1fthree\ufffc" forType:NSPasteboardTypeString];
+        g_box.string = @"";
+        bool dropped = [g_box readSelectionFromPasteboard:g_board type:NSPasteboardTypeString];
+        check("dropped text comes without the signs that mean something to Blood", dropped ? g_box.string : @"nothing", @"onetwothree");
+        while (shell_composer_heard(1, 1)) {}
+        float low = shell_composer_height(1, 1);
+        look(20, 1), shell_composer_looks(1, 1, NULL, 0);
+        bool heard = shell_composer_heard(1, 1) == TEXT;
+        check("another theme and zoom reach a half-written draft, and its height is told",
+            [NSString stringWithFormat:@"ink %.0f, higher %d, told %d", ink(), shell_composer_height(1, 1) > low, heard], @"ink 1, higher 1, told 1");
+        [g_board releaseGlobally];
+    }
+    if (g_failed) printf("%d failed\n", g_failed);
+    return g_failed > 0;
+}

@@ -119,8 +119,15 @@ Blood has two tests that Rust needs none of, because the text is AppKit's and th
 edit reached it is old", and "a new line in place of what is selected, and undo has nothing after a send".
 
 The case `scripts/drive/cases/mac/write.txt` plays the box in a window that only believes it has the keyboard. It shows what
-the box does once a key has reached it. It doesn't prove real focus, plain keys on their way through AppKit, or macOS's text
-input (dead keys, input methods). `scripts/drive/cases/mac/accent.txt` is for real focus and a dead key, and hasn't been played.
+the box does once a key has reached it, and that no key is lost when the focus moves into the box. It doesn't prove real focus,
+plain keys on their way through AppKit, or macOS's text input (dead keys, input methods). `accent.txt` and `accent-long.txt`
+beside it do, except for input methods. Neither has been played yet.
+
+`scripts/drive/box_tests.sh` runs the box (`shell/native/composer.m`) and the event queue (`shell/native/app.m`) without a
+window on the screen, with keys that wait together: Return, Shift-Return, Tab, pasting, and letters behind a press that moves
+the keyboard into the box. It also covers signs in dropped text, and a theme change under a half-written draft. The loop and
+Blood's answers are played there, so "a click on Send in the same turn as a letter comes after the letter" in
+`shell/boxes_tests.blood` covers the loop's own order. `scripts/check.sh` doesn't run it.
 
 | Rust test | Blood |
 | --- | --- |

@@ -4,18 +4,18 @@ namespace shell
 priv enum Side { Left, Right }
 
 @derive(Copy)
-priv enum Wrote { In { win: Side, ends: bool } }
+priv enum Wrote { In { win: Side, ends: bool }, Send }
 
 /// Two windows with a box each. Writing moves the keyboard to the box's window, and Escape ends that window.
-priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], prepared: u64 = 0 }
+priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], sent_after: Vec<u64> = [], prepared: u64 = 0 }
 
 impl App<Side, Wrote> for Desk {
     fn theme(a: Self) -> view kit.Theme { a.theme }
     fn menus(_a: Self) -> Menu<Wrote> { Menu.new<Wrote>() }
     fn windows(a: Self) -> Vec<Spec<Side>> { [Spec { win, title: "", w: 300.0, h: 200.0 } for win in a.open] }
-    fn draw(_a: Self, win: Side, mut v: ui.View<Wrote>) { v.button("write", "Write", .In { win, ends: false }) }
+    fn draw(_a: Self, _win: Side, mut v: ui.View<Wrote>) { v.button("write", "Write", .Send) }
     fn update(mut a: Self, msg: Wrote, mut cmds: ui.Cmds<Wrote>) {
-        let .In { win, ends } = msg
+        let .In { win, ends } = msg else { return a.sent_after.push(a.heard.len()) }
         a.heard.push(win)
         if ends { a.open = [w for w in a.open if w != win] } else { cmds.focus(ui.key("write")) }
     }
@@ -51,6 +51,18 @@ test "what is done in a box goes to the window it is in, and to none once that h
     l.hear_box(.Right, 1, .Return)
     l.hear_box(.Left, 1, .Return)
     assert l.seat.app.heard == [.Right, .Right, .Left]
+}
+
+test "a click on Send in the same turn as a letter comes after the letter" {
+    provide { ui.WindowHost, Native } {
+        let l = desk()
+        l.panes[0].seen = false
+        // The pointer moves over the button, at its top left, and presses and releases.
+        let click: Vec<ui.engine.HostEvent> = []
+        for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { click.push(ui.engine.HostEvent { kind, mods: 0, a: 160, b: 160, t_ns: 0 }) }
+        l.answer(0, [(1, .Return)], click)
+        assert l.seat.app.heard == [.Left] && l.seat.app.sent_after == [1]
+    }
 }
 
 test "text is laid out when the app or the window's size changed, and not for a frame in which neither did" {

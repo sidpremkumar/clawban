@@ -42,16 +42,33 @@ static bool take_right_click(NSEvent *e) {
     return true;
 }
 
+// Blood reads all that waits at once, but the loop answers only once it has. So what comes after a press that needs an answer
+// first waits in the queue: the press may move the keyboard to another box, or send or change what is typed in.
+static bool g_held;
+void shell_hold(void) { g_held = true; }
+void shell_listen(void) { g_held = false; }
+
+// Keys typed into a native text box can come all at once. The box holds the rest back itself where it has to.
+static bool needs_answer(NSEvent *e) {
+    if (e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeLeftMouseUp) return true;
+    return e.type == NSEventTypeKeyDown && ((e.modifierFlags & NSEventModifierFlagCommand) || ![e.window.firstResponder isKindOfClass:NSTextView.class]);
+}
+
 // Every event leaves the queue here. A monitor would be too late: Blood drops a right click over a popover before that.
 @interface ShellApplication : NSApplication
 @end
 @implementation ShellApplication
 - (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)until inMode:(NSRunLoopMode)mode dequeue:(BOOL)dequeue {
+    bool ours = dequeue && [mode isEqual:NSDefaultRunLoopMode];
+    if (ours && g_held) return nil;
     NSEvent *e = [super nextEventMatchingMask:mask untilDate:until inMode:mode dequeue:dequeue];
+    if (ours && shell_host(e.window) && needs_answer(e)) shell_hold();
     bool right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp
         || (e.type == NSEventTypeLeftMouseDown && (e.modifierFlags & NSEventModifierFlagControl));
     // Menus read their events in another mode and keep them.
-    return right && dequeue && [mode isEqual:NSDefaultRunLoopMode] && take_right_click(e) ? nothing() : e;
+    if (!right || !ours || !take_right_click(e)) return e;
+    shell_hold();
+    return nothing();
 }
 @end
 

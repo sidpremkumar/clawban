@@ -70,12 +70,12 @@ impl<A: App<Win, Msg>, Win, Msg> ui.App<Msg> for Seat<A, Win> {
     }
 }
 
-/// Hands the app what someone did in the boxes to write in.
-priv fn Loop.hear_boxes<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { Composers } {
-    for i in 0..l.panes.len() {
-        let win = l.panes[i].win
-        for (slot, heard) in move composed(l.panes[i].shell.host_handle()) { l.hear_box(win, slot, move heard) }
-    }
+/// Hands the app what was done in a window: first in its boxes to write in, then the rest. A click ends what is read at once
+/// (`Native.listen`), so what was typed came before it, and Send finds all of it.
+fn Loop.answer<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, move boxes: Vec<(u32, kit.composer.Heard)>, events: [ui.engine.HostEvent]) needs { ui.WindowHost, Native } {
+    let win = l.panes[i].win
+    for (slot, heard) in move boxes { l.hear_box(win, slot, move heard) }
+    for ev in events { l.route(i, ev) }
 }
 
 /// The message goes to the box's own window, whose keyboard focus it may move.
@@ -344,12 +344,13 @@ pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.S
     let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
     let events: [ui.engine.HostEvent; 32] = [none; 32]
     let wait = if l.seat.changed { 0 } else { wait_ms(misses, moving, due, ui.WindowHost.now_ns()) }
+    // Every order of the last turn is done, so a key finds the box as it is to be, and the one that has the keyboard now.
+    Native.listen()
     for i in 0..l.panes.len() {
         // The first one's wait ends for an event of any window.
         let n = l.poll(i, if i == 0 { wait } else { 0 }, mut events)
-        for ev in events[0..n] { l.route(i, ev) }
+        l.answer(i, composed(l.panes[i].shell.host_handle()), events[0..n])
     }
-    l.hear_boxes()
     loop {
         let line = Native.bar_picked()
         if line < 0 { break }

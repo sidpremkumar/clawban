@@ -43,9 +43,8 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 
 @interface Composer : NSTextView
 @property NSMutableArray<NSNumber *> *events;
-@property NSMutableArray<NSEvent *> *later;
 @property NSString *pasted;
-@property bool listOpen, waiting;
+@property bool listOpen;
 // The last edit it was given.
 @property uint64_t edit;
 @property NSColor *ink, *faint, *accent, *codeBack, *blockBack;
@@ -64,34 +63,20 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
     if (item.action == @selector(redo:)) return self.undoes.canRedo;
     return [super validateUserInterfaceItem:item];
 }
+// Blood answers a key that isn't text with an edit, or sends what is there. What was typed behind it has to come after that.
 - (void)tell:(int)what {
     [self.events addObject:@(what)];
+    if (what != TEXT && what != FOCUS && what != BLUR) shell_hold();
     shell_wake();
 }
 
-// Blood answers these with an edit. Keys typed meanwhile wait, so that they come after it.
-- (void)ask:(int)what {
-    self.waiting = true;
-    [self tell:what];
-}
-
-- (void)goOn {
-    self.waiting = false;
-    while (!self.waiting && self.later.count) {
-        NSEvent *e = self.later.firstObject;
-        [self.later removeObjectAtIndex:0];
-        [self keyDown:e];
-    }
-}
-
 - (void)keyDown:(NSEvent *)e {
-    if (self.waiting) [self.later addObject:e];
-    else if (self.hasMarkedText || ![self take:e]) [super keyDown:e];
+    if (self.hasMarkedText || ![self take:e]) [super keyDown:e];
 }
 
 // Command-Return comes here before it becomes a key press.
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
-    bool mine = self.window.firstResponder == self && !self.hasMarkedText && !self.waiting && (e.keyCode == 36 || e.keyCode == 76);
+    bool mine = self.window.firstResponder == self && !self.hasMarkedText && (e.keyCode == 36 || e.keyCode == 76);
     return (mine && [self take:e]) || [super performKeyEquivalent:e];
 }
 
@@ -103,7 +88,7 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
     switch (e.keyCode) {
         case RETURN_KEY: case ENTER_KEY:
             if (command && shift && !option) [self tell:STEER];
-            else if (shift || option) [self ask:LINE];
+            else if (shift || option) [self tell:LINE];
             else [self tell:RETURN];
             return true;
         case TAB_KEY:
@@ -130,8 +115,6 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
         }
         [self.window makeFirstResponder:views[i]];
         // Blood reads keys off the queue. This one goes back to its front, before those that were typed behind it.
-        for (NSEvent *next in self.later.reverseObjectEnumerator) [NSApp postEvent:next atStart:YES];
-        [self.later removeAllObjects];
         [NSApp postEvent:e atStart:YES];
         return;
     }
@@ -142,7 +125,21 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
     NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
     if (!text.length) return;
     self.pasted = text;
-    [self ask:PASTE];
+    [self tell:PASTE];
+}
+// What is dropped, dictated or typed. Signs that mean something to Blood (`cleaned` in kit/composer) aren't for a message.
+- (void)insertText:(id)text replacementRange:(NSRange)r {
+    static NSCharacterSet *signs;
+    if (!signs) signs = [NSCharacterSet characterSetWithCharactersInString:@"\x1e\x1f\ufffc"];
+    NSString *plain = [text isKindOfClass:NSAttributedString.class] ? [text string] : text;
+    if ([plain rangeOfCharacterFromSet:signs].length) text = [[plain componentsSeparatedByCharactersInSet:signs] componentsJoinedByString:@""];
+    [super insertText:text replacementRange:r];
+}
+- (NSArray<NSPasteboardType> *)readablePasteboardTypes { return @[NSPasteboardTypeString]; }
+- (BOOL)readSelectionFromPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type {
+    NSString *text = [board stringForType:type];
+    if (text) [self insertText:text replacementRange:self.rangeForUserTextChange];
+    return text != nil;
 }
 - (void)pasteAsPlainText:(id)sender { [self paste:sender]; }
 - (void)pasteAsRichText:(id)sender { [self paste:sender]; }
@@ -262,7 +259,6 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     Composer *c = [Composer textViewUsingTextLayoutManager:NO];
     c.frame = scroll.bounds;
     c.events = [NSMutableArray new];
-    c.later = [NSMutableArray new];
     c.undoes = [NSUndoManager new];
     c.verticallyResizable = YES;
     c.autoresizingMask = NSViewWidthSizable;
@@ -312,6 +308,8 @@ void shell_composer_look(uint64_t host, uint32_t slot, float points, const float
         [(ComposerPill *)a.attachmentCell dressFor:c ink:c.ink accent:c.accent];
     }];
     c.needsDisplay = YES;
+    // Its height is another one now. The letters that are there get their colours with the looks, which come next.
+    [c tell:TEXT];
 }
 
 void shell_composer_name(uint64_t host, uint32_t slot, const uint8_t *label, size_t n, const uint8_t *hint, size_t m) {
@@ -358,7 +356,6 @@ void shell_composer_edit(uint64_t host, uint32_t slot, uint64_t edit, uint64_t f
     [c setSelectedRange:NSMakeRange(range(c.string, 0, caret).length, 0)];
     [c scrollRangeToVisible:c.selectedRange];
     if (fresh) [c.undoes removeAllActions];
-    [c goOn];
 }
 
 // Triples of where a look begins and ends and which it is, boxes first. Everything else is plain.
@@ -441,8 +438,8 @@ uint64_t shell_composer_heard(uint64_t host, uint32_t slot) {
     if (!c.events.count) return 0;
     uint64_t what = c.events.firstObject.unsignedLongLongValue;
     [c.events removeObjectAtIndex:0];
-    // Many changes at once are one: the text is read as it is now.
-    if (what == TEXT && [c.events containsObject:@(TEXT)]) return shell_composer_heard(host, slot);
+    // Many changes in a row are one: the text is read as it is now.
+    if (what == TEXT && c.events.firstObject.intValue == TEXT) return shell_composer_heard(host, slot);
     return what;
 }
 

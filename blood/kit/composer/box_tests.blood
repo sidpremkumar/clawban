@@ -158,3 +158,21 @@ test "Tab goes from the box over its buttons and back" {
 priv fn page(d: Draft, mut v: ui.View<Got>) {
     v.col("window", ui.Box {}) { mut v => d.draw("write", Dress { slot: 1, sendable: true }, kit.Theme.new(.Dark), mut v, { on => .Press { on } }) { mut v => v.button("attach", "Attach", .Attach) } }
 }
+
+test "signs that mean something to the box don't come in with what is pasted" {
+    let b = Box {}
+    b.press(.Paste { text: "one\u{1e}two\u{1f}three $PILL and " })
+    b.press(.Paste { text: CARD })
+    assert b.d.markdown() == "onetwothree  and $CARD" && b.d.links == [CARD]
+    b.d.set("a${PILL}b")
+    b.sync()
+    assert b.d.markdown() == "ab"
+}
+
+test "another theme colours the letters that are there again" {
+    let d = Draft.new("- `a`")
+    let _ = d.take_orders()
+    d.dress("", kit.Theme.new(.Dark))
+    let orders = d.take_orders()
+    assert orders.len() == 2 && orders[0] is .Dress { .. } && orders[1] is .Looks { .. }
+}
