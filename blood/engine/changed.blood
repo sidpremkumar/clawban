@@ -23,6 +23,8 @@ fn shown_with(boards: data.Workspace, news: Set<str>) -> (Vec<data.Topic>, Set<s
     for c in boards.cards {
         for pull in pulls(c.value) {
             let key: str = data.pull_key(pull.value.url)
+            // The page of the card above it shows it, too.
+            if news.contains_str(key) && c.value.parent_card_id is .Some(parent) { topics.add(.Card(parent)) }
             if news.contains_str(key) { for topic in [data.Topic.Card(c.value.id), .Board(c.value.board_id), .Missions(c.value.board_id), .Pulls(c.value.board_id), .Pull(pull.value.url.clone())] { topics.add(topic) } }
             let _ = keys.insert(key)
         }

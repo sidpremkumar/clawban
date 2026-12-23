@@ -62,8 +62,8 @@ fn may_have_happened(why: outside.Failed) -> bool { why.fault is .TimedOut | .Un
 /// What shows only at a look what the act did to it. What else the engine does with a thread it says itself.
 priv fn looked_at(command: data.Command) -> Option<data.Topic> {
     match command {
-        .Agent(.Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread }) => .Some(.LookAtThread(thread.clone()))
-        .Pull(.Act { pull, act }) => if act is .Merge { .. } | .Labels { .. } | .Comment { .. } | .Reply { .. } | .Resolve { .. } { .Some(.LookAtPull(pull.clone())) } else { .None }
+        .Agent(.Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread }) => .Some(.LookAtThread(thread.clone()))
+        .Pull(.Act { pull, act }) => if act is .Merge { .. } | .Review { .. } | .Reviewers { .. } | .Labels { .. } | .Comment { .. } | .Reply { .. } | .Resolve { .. } { .Some(.LookAtPull(pull.clone())) } else { .None }
         _ => .None
     }
 }

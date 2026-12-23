@@ -198,7 +198,7 @@ test "once a message got through the engine hears that the user wrote, or that s
         for fault in [Option<outside.Fault>.None, .Some(.Refused), .Some(.TimedOut), .Some(.DryRun)] {
             let came: Seen = does([Errand { command: send.clone(), by_user, asked_by, turn: 7 }], false, if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })?
             // However it went, the next can go to that thread now.
-            assert came.asked.len() == 2 && came.asked[1] == "chairs.sent 7" && came.failed.is_empty() == fault.is_none()
+            assert came.asked.len() == (if fault is .None | .Some(.TimedOut) { 3 } else { 2 }) && came.asked[1] == "chairs.sent 7" && came.failed.is_empty() == fault.is_none()
             assert if fault.is_none() { came.told == heard } else { came.told.is_empty() }
         }
     }
@@ -296,6 +296,8 @@ test "after an act that may have changed something outside, whoever watches it l
         (.Agent(.Answer { thread: text_id("t"), request: "r", picked: [], text: .None }), "LookAtThread"), (.Agent(.SetModel { thread: text_id("t"), model: data.T3Model { model: "small", provider: "codex" }, options: [] }), "")
         (.Pull(.Act { pull: "t", act: .Merge { head: "h", method: .Squash, as_admin: false } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Labels { add: ["a"], remove: [] } }), "LookAtPull")
         (.Pull(.Act { pull: "t", act: .Comment { text: "Hi" } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Reply { thread: "x", text: "Hi" } }), "LookAtPull")
+        (.Pull(.Act { pull: "t", act: .Review { head: "h", verdict: .Approve, text: "", comments: [] } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Reviewers { add: ["a"], remove: [] } }), "LookAtPull")
+        (.Agent(.Send { thread: text_id("t"), text: "Hi", deliver: .Steer }), "LookAtThread")
         (.Pull(.Act { pull: "t", act: .Resolve { thread: "x", resolved: true } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .RerunFailed { check: "c" } }), "")
     ]
     // How it fails, and whether it may have happened all the same.
