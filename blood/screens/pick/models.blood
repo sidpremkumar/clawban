@@ -14,13 +14,13 @@ pub fn model_of(id: str) -> Option<data.T3Model> {
     .Some(data.T3Model { model: both.after.clone(), provider: both.before.clone() })
 }
 
-/// First the row for none chosen, in the words of who asks, then every model. A chosen one that T3 doesn't list any more, or that the
-/// user hid there, comes last and stays chosen.
+/// First the row for none chosen, in the words of who asks. A chosen model that T3 doesn't list any more, or that the user hid there,
+/// comes next and stays chosen. Then all that T3 lists.
 pub fn models(all: Vec<data.Named>, chosen: Option<data.T3Model>, unset: str) -> Vec<Row> {
     let now: str = if chosen is .Some(m) { id_of(m) } else { "" }
     let out: Vec<Row> = [Row { id: "", words: unset.clone(), chosen: now == "" }]
+    if chosen is .Some(m) && known(all, m).is_none() { out.push(Row { id: now.clone(), words: m.model.clone(), under: m.provider.clone(), chosen: true }) }
     for one in all { out.push(Row { id: one.id.clone(), words: one.name.clone(), under: one.more.clone(), chosen: one.id == now }) }
-    if chosen is .Some(m) && known(all, m).is_none() { out.push(Row { id: now, words: m.model.clone(), under: m.provider.clone(), chosen: true }) }
     out
 }
 

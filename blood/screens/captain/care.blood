@@ -36,7 +36,7 @@ fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
             kit.button(mut v, "stuck", count, kit.ButtonLook { icon: "exclamationmark.triangle.fill", tint: .Some(t.shade(if letters { .Red } else { .Amber })), tip }, t, .Open { what: .Stuck })
         }
         if full is .Some(f) {
-            let who = if s.on_seat() is .Some((seat, _)) { seat_name(seat) } else { "" }
+            let who = if s.on_seat() is .Some((seat, _)) { seat.name() } else { "" }
             kit.button(mut v, "full", percent(f), kit.ButtonLook { icon: "gauge.with.dots.needle.67percent", tint: .Some(t.shade(if is_nearly_full(f) { .Red } else { .Amber })), tip: "How full the $who's chat is" }, t, .Open { what: .Full })
         }
     }
@@ -46,7 +46,7 @@ fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
 /// Under the bar: nobody answers in this chat any more, and what didn't work.
 fn draw_strips(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
     if s.on_seat() is .Some((seat, who)) && who.is is .Gone {
-        let (name, busy) = (seat_name(seat), s.is_changing(k, seat))
+        let (name, busy) = (seat.name(), s.is_changing(k, seat))
         v.col("gone", strip()) { mut v =>
             words(mut v, "why", "The $name's thread is gone. A new $name starts without its notes.", t, .RedText)
             kit.button(mut v, "new", if busy { "Starting…" } else { "Start a new $name" }, kit.ButtonLook { kind: .Primary, busy }, t, .Run { wish: .ReplaceLost, seat, turn: s.turn })
@@ -111,7 +111,7 @@ priv fn draw_full(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme) 
     let .Some(f) = s.warned() else { return }
     let .Some((seat, _)) = s.on_seat() else { return }
     let .Some(k) = s.known else { return }
-    let (name, busy) = (seat_name(seat), s.is_changing(k, seat))
+    let (name, busy) = (seat.name(), s.is_changing(k, seat))
     kit.popover(mut v, "under", "How full the chat is", layer, t.scaled(340.0), t, In.Shut) { mut v =>
         v.col("in", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
             v.text("title", "The $name's chat is ${percent(f)} full", t.words(mut v, .Title, .Text))
