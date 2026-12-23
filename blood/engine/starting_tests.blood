@@ -66,8 +66,10 @@ test "a pane whose token can't be made to work is closed before its worktree goe
     let close: str = "agents.act t {\"Settle\":{\"0\":true}}"
     let (asked, _) = starts(launch(.Git), true, [("passes.activate", .Refused)])?
     assert asked.slice(3, asked.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new", "repos.remove $MADE given up with steps"]
-    let (open, came) = starts(launch(.Git), true, [("passes.activate", .Refused), ("agents.act", .TimedOut)])?
-    assert open.slice(3, open.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new"] && came is .Err(why) && why.why.contains("couldn't be closed")
+    for fault in [outside.Fault.TimedOut, .Unreachable] {
+        let (open, came) = starts(launch(.Git), true, [("passes.activate", .Refused), ("agents.act", fault)])?
+        assert open.slice(3, open.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new"] && came is .Err(why) && why.why.contains("couldn't be closed")
+    }
 }
 
 fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } { Shared.with_mutex(state) { mut t => t.whose(token, data.Workspace {}) } }
