@@ -245,4 +245,14 @@ test "a stage in Rex waits the same way" {
     assert w.start(1, .None) == ""
     if w.boards.boards[0].value.rex.clone() is .Some(rex) { w.boards.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { project_folder: .Some(true), ..rex.value })) }
     assert w.start(1, .None).contains("isolated worktrees")
+    // Its last agent ran in Rex, and now only T3 is linked: the next one works where T3's project says.
+    let last = data.Agent { runtime: .Some(.Rex), started_at: base.Moment { ms: 0 }, status: .Completed, thread_id: base.TextId { text: "rex:b" } }
+    let own = w.boards.cards.find_index({ one => one.value.id == w.card_id(1) }) ?? 99
+    w.boards.cards[own].value.agent = .Some(json.keep(last))
+    w.boards.boards[0].value.rex = .None
+    for (in_folder, why) in [(true, "isolated worktrees"), (false, "")] {
+        w.boards.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_folder: .Some(in_folder), project_id: base.TextId { text: "p" }, project_title: "P", workspace_root: "/tmp/p" }))
+        let said = w.start(1, .None)
+        assert said.contains(why) && said.is_empty() == why.is_empty()
+    }
 }

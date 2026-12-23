@@ -174,10 +174,12 @@ pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.
 /// Where it runs. An older file says so only by the pane.
 pub fn Agent.runs_in(agent: Agent) -> Runtime { agent.runtime ?? (if agent.rex.is_some() { .Rex } else { .T3 }) }
 pub fn Coordinator.runs_in(who: Coordinator) -> Runtime { who.runtime ?? (if who.rex.is_some() { .Rex } else { .T3 }) }
-/// Where the next agent on it runs: as the last one did, else where the card itself says, else as its board.
+/// Where the next agent on it runs: as the last one did, else where the card itself says, else as its board. Without a repo for
+/// Rex on either it goes on in T3.
 pub fn Card.runs_in(card: Card, board: Board) -> Runtime {
+    if card.rex.is_none() && board.rex.is_none() { return .T3 }
     if card.agent is .Some(agent) { return agent.value.runs_in() }
-    if card.rex.is_some() || (card.t3.is_none() && board.rex.is_some()) { .Rex } else { .T3 }
+    if card.rex.is_some() || card.t3.is_none() { .Rex } else { .T3 }
 }
 
 /// Its run goes on, or is about to.
