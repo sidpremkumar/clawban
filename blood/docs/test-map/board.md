@@ -126,7 +126,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/desk_tests.rs` `the_pull_requests_say_why_github_is_silent` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `the_pull_request_screens_read_github_with_the_monitors_client` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `a_pasted_pull_request_names_its_card_once_github_answers` | `screens/board/page_tests.blood` "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" |
-| `mac/src/screens/board/desk_tests.rs` `a_pull_request_pasted_in_the_menu_bar_names_its_card_too` | `screens/board/page_tests.blood` "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" |
+| `mac/src/screens/board/desk_tests.rs` `a_pull_request_pasted_in_the_menu_bar_names_its_card_too` | later: step 8: the window calls `names_after` and `named` after the quick add too. What both use is in `screens/board/page_tests.blood` "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" |
 | `mac/src/screens/board/desk_tests.rs` `a_rex_that_is_not_running_can_be_started_from_the_banner` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/pull_tests.rs` `the_boards_pull_requests_are_these_in_this_order` | `board/lists_tests.blood` "pull requests are by card, the most urgent first, and one of two cards is there for each" |
 | `mac/src/screens/board/pull_tests.rs` `a_redraw_lists_no_pull_requests_again` | not covered: drawing lists nothing: the rows are made in `List.show` and when a tab is picked |
