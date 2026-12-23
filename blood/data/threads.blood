@@ -47,6 +47,24 @@ namespace data
     pub pictures: Vec<ChatPicture> = [], pub state: ChatState = .Done, pub text: str
 }
 
+/// The last thing the user typed to an agent in the agent's own app. Another `id` than before is another message.
+@derive(std.Json, Eq) pub struct Said { pub id: str, pub text: str }
+
+/// What the user typed to an agent themselves. `Nothing` is an answer too: whatever comes after it is new.
+@derive(std.Json, Eq) pub enum Typed { Nothing, Last { said: Said } }
+
+/// How a thread's latest run stands.
+@derive(std.Json, Copy, Eq) pub enum Run {
+    /// It goes on, waits or is queued; an earlier one of the thread that still goes on counts too.
+    Active
+    /// `at` is `.None` when it never ran, or the time isn't known. `cleanly`: it finished, and neither failed nor was stopped.
+    Over { at: Option<base.Moment>, cleanly: bool }
+}
+
+/// How full an agent's chat is. `limit` is what its model can hold, and never 0. `exact`: the agent counted the tokens itself;
+/// otherwise they are guessed from the text.
+@derive(std.Json, Copy, Eq) pub struct Filled { pub tokens: u64, pub limit: u64, pub exact: bool }
+
 /// A question an agent waits with.
 @derive(std.Json, Eq) pub struct Request {
     /// What may be picked. With none, only words will do.
