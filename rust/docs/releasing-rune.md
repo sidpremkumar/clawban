@@ -12,8 +12,7 @@ a release. Why it is built this way: `spikes/updater.md`.
 | Release it to everyone | `scripts/promote-release.sh` (gone) | `scripts/rune/promote-release.sh` |
 | Build or not, promote or not | `scripts/ci-release-plan.sh`, `ci-promote-plan.sh` | the same scripts, which now count only `rust/` |
 
-The Swift app and its two scripts are gone from the repo. Reverting brings them back:
-["Going back to the Swift app"](#going-back-to-the-swift-app).
+The Swift app and its two scripts are gone from the repo.
 
 ## The two tracks
 
@@ -116,8 +115,7 @@ stops while the newest build is a Swift one.
 `rune-release.yml` runs on every push to `main`: the checks, the plan, and then what the plan says. While the Swift app was
 being replaced, a repository variable held the publishing back. It is gone, and the merge that removed it publishes the first Rune beta.
 
-[`swap-runbook.md`](swap-runbook.md) has the whole swap, step by step, with the way back from each. For the Mac app, in
-this order:
+[`swap-runbook.md`](swap-runbook.md) has the whole swap, step by step. For the Mac app, in this order:
 
 1. Nothing to make: [the update key](#the-update-key) is the Sparkle key. The dry run below checks it.
 2. Do the [lab run with the real identity](#the-lab-run-with-the-real-identity).
@@ -127,23 +125,11 @@ this order:
 4. Only when that has passed, merge the PR that removes the variable. That push publishes.
 5. The first Rune build is a beta. Watch it reach a Swift copy on beta before labelling a PR `release`.
 
-To stop publishing: ["Stopping releases"](../../docs/releasing.md#stopping-releases).
+To stop publishing: ["Stopping releases"](../../docs/releasing.md#stopping-releases). If a build that is out is bad:
+["A bad release"](../../docs/releasing.md#a-bad-release).
 
 The scripts read five values from `project.yml`: the Sparkle key and its two feeds (the setting group `sparkle`, which no target uses),
 the team and the identity. Keep all five for as long as Swift copies may still update.
-
-## Going back to the Swift app
-
-Before the first Rune release is promoted, only copies on beta have it. `gh workflow disable rune-release.yml` stops
-new builds, but the newest beta is still offered until its feed is put back:
-[`swap-runbook.md`](swap-runbook.md#after-a-beta-is-out). A copy that has it goes back by hand, with the steps in `How to go back.txt` in its backup folder
-(Help → Show Backup from Before This Version) and a Swift build from GitHub Releases.
-
-To publish Swift builds again, first revert the PR that removed the release variable: the plan scripts then know the Swift app's
-paths again, and with no variable set `rune-release.yml` publishes nothing. Then revert the cutover PR on `main`, which brings back the Swift sources,
-their scripts and `ci.yml`'s `release` job in one. (Before the cutover, on `feat/rune-port`, revert the one commit that removed
-them.) Nothing else on this page needs them. A Swift build made after that
-has a higher version than the Rune ones, but a Rune copy doesn't read `appcast.xml`, so it isn't offered it.
 
 ## Withdrawing a release
 
@@ -181,7 +167,7 @@ What each copy does then:
 After that, release only a build made after the withdrawal. An earlier one has a lower sequence, so stable copies refuse
 it, and until there is a new build the newest beta may be `BAD` itself. So merge the fix first, then label a PR `release`.
 
-`OLD` must be a Rune build. There is nothing to go back to before the second Rune release.
+`OLD` must be a Rune build, so the first Rune release can't be withdrawn: ship a fix.
 
 ## The lab run with the real identity
 
@@ -201,4 +187,4 @@ user runs it there, once, before the cutover:
 
 It uses the lab's own bundle id, preferences, data folder and `Applications` folder, and deletes them at the end. The installed Clawban
 isn't touched. It publishes nothing. If it fails, run it again with `LAB_KEEP=1`, keep `target/update-lab/status.log`, and
-don't cut over: `spikes/updater.md` has the way back to Sparkle ("If the build Mac run fails").
+don't publish until it passes.

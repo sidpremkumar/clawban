@@ -134,7 +134,7 @@ fn a_v0_1_147_store_imports_as_t3_with_nothing_lost() {
     assert!(written.contains("\"captain\"") && written.contains("\"handsOff\""));
 }
 
-// T3NonRegressionHarnessTests: going back to the Swift app means its own file, which nothing here writes.
+// T3NonRegressionHarnessTests: the Swift app's own file is only read, never written.
 #[test]
 fn an_edited_t3_store_stays_free_of_rex_and_the_old_file_stays_as_it_was() {
     let old = fixture("v0.1.147-store.json");

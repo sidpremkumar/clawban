@@ -129,12 +129,7 @@ pub fn view(app: &AppState, theme: &Theme) -> Option<El> {
         confirm = confirm.tint(p.red);
     }
     let other = match dialog {
-        Dialog::NotLive(_) => None,
-        Dialog::TookOver(_) => Some(
-            Button::secondary("Show Backup")
-                .key("dialog-backup")
-                .on_press(AppState::show_backup),
-        ),
+        Dialog::NotLive(_) | Dialog::TookOver(_) => None,
         _ => Some(
             Button::secondary("Cancel")
                 .key("dialog-cancel")
