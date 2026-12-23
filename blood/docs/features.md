@@ -38,7 +38,9 @@ line here is open**, that is until every line says "merged".
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
+| Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | in PR #631 | – |
+| Settings: what Rex still needs, line by line | 8 | 6e | not begun | 150 / 50 |
 | Settings: asking Claude, the last part | 8 | 6e | in PR #632 | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
