@@ -202,8 +202,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tool_tests.rs` `the_captain_needs_the_user_while_its_request_waits_whatever_its_run_says` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `a_linked_canvas_opens_in_the_browser_from_the_bar` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `a_popover_is_closed_with_its_board_and_with_what_it_is_about` | later: step 8: the board's tools in the title bar |
-| `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
-| `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
+| `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
+| `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
 | `mac/src/screens/board/words.rs` `how_long_ago_in_words` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
 | `mac/src/screens/board/link/tests.rs` `a_canvas_is_linked_with_return_and_unlinked_again` | later: step 8: linking a canvas to a board |
 | `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_looks_like_its_pictures` | later: step 8: linking a canvas to a board |
