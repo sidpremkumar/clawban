@@ -55,8 +55,9 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
 layer Ends(state: Shared<std.sync.Mutex<outside.Known>>): Lates {
     fn over(change: str, reply: data.Reply) { let _ = (try outside.told(state, "lates.over $change ${std.json.encode<data.Reply>(reply)}")).is_ok() }
     fn found(change: str, seen: data.Seen) { let _ = (try outside.told(state, "lates.found $change ${seen.issues.len()} ${seen.states.len()} ${seen.threads.len()} ${seen.projects.len()} ${std.text.join(seen.due ?? ["-"], " ")} ${std.text.join(seen.files ?? ["-"], " ")}")).is_ok() }
+    fn read(what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) {}
 }
-layer NobodyWaits: Lates { fn over(change: str, reply: data.Reply) {} fn found(change: str, seen: data.Seen) {} }
+layer NobodyWaits: Lates { fn over(change: str, reply: data.Reply) {} fn found(change: str, seen: data.Seen) {} fn read(what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) {} }
 layer Offline: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail failed(.Unreachable, "No web here.") } }
 layer NoPocket: Pocket {
     fn put(picture: Vec<u8>) -> str { "" }
