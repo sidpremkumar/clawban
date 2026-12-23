@@ -55,6 +55,15 @@ fn put_down(mut letters: Vec<json.Kept<data.Letter>>, move id: str, board: base.
     letters.push(json.keep(data.Letter { at: goes, board, id, lines: [json.keep(line)], seat, since: at }))
 }
 
+/// Why something new for a seat waits, as far as anybody knows now: by how the last try with the message before it went.
+fn why_waits(letters: Vec<json.Kept<data.Letter>>, board: base.Id<base.of.Board>, seat: data.Seat, at: base.Moment) -> Option<str> {
+    let i: u64 = letters.find_index({ l => l.value.board == board && l.value.seat == seat && l.value.given_up.is_none() })?
+    let l: data.Letter = letters[i].value.clone()
+    if l.tries > 0 { return .Some("It isn't there yet: an earlier message to it didn't get through. Both are tried again by themselves.") }
+    // Longer than anything waits for more of its kind.
+    if l.at.ms > at.plus(GATHERS).ms { .Some("It isn't there yet: that agent couldn't take a message just now. It is tried again by itself.") } else { .None }
+}
+
 /// A text with notes goes in a letter of its own.
 priv fn notes_in(l: data.Letter) -> Vec<data.Owed> { if l.lines.is_empty() { [] } else { l.lines[0].value.notes.clone() } }
 

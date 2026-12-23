@@ -217,6 +217,8 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         if command is .Crew(.Tell { board, seat, card, text, notes }) {
             // Nobody is there to hear it. It stays owed, and is asked for again.
             if !notes.is_empty() && seated(kept.value, board, seat).0.is_none() { continue }
+            // Whoever sends word to a seat hears why it isn't there at once.
+            if ask.command is .Crew(.Tell { .. } | .Post { .. }) && why_waits(kept.value.outbox, board, seat, at) is .Some(why) { answer.notes.push(why) }
             put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, notes, at, ask.by)
             continue
         }
