@@ -14,12 +14,18 @@ priv const KINDS: [(data.ColumnRole, str, str); 7] = [
 ]
 
 /// The colour the theme gives a kind of column.
-priv fn kind_shade(role: data.ColumnRole, t: kit.Theme) -> kit.Srgb {
+pub fn kind_shade(role: data.ColumnRole, t: kit.Theme) -> kit.Srgb {
     let ground = t.shade(.Canvas)
     match role {
         .Triage => t.shade(.Cyan), .Backlog => ground.blended(t.ink(), 0.35), .Todo => ground.blended(t.ink(), 0.55), .InProgress => t.shade(.Purple)
         .Review => t.shade(.Blue), .Done => t.shade(.Green), .Canceled => ground.blended(t.ink(), 0.3)
     }
+}
+
+/// What the settings call a kind of column.
+pub fn kind_key(role: data.ColumnRole) -> str {
+    for (one, key, _) in KINDS { if one == role { return key.clone() } }
+    ""
 }
 
 /// A theme on offer and the colours of its tile.

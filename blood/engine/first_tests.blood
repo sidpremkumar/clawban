@@ -68,6 +68,17 @@ test "an icon from the web is fetched once, guarded, and goes into the same chan
     assert got.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: "download 1" }] }) }]
 }
 
+test "an icon from the web goes into a board's settings before any of them is saved, or none is" {
+    let hide: data.BoardCommand = .EditColumn { board: HOME, column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, edit: .Hidden(true) }
+    let save: data.BoardCommand = .Together([hide.clone(), .Edit { board: HOME, edits: [.IconFrom { path: SITE }, .Name("Meadow")] }])
+    assert save.asks_first()
+    let got: Fetched = fetches(save, [picture(200, PNG[..].to_vec())], outside.Known {}, data.Pretend {})?
+    assert got.came.is_ok() && got.is_empty
+    assert got.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Together([hide, .Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: "download 1" }] }])) }]
+    let failed: Fetched = fetches(save, [picture(404, [])], outside.Known {}, data.Pretend {})?
+    assert failed.came.is_err() && failed.asks.is_empty() && failed.is_empty
+}
+
 test "of several icons only the last counts, also when that is a file and another is from the web" {
     let (web, file): (data.BoardEdit, data.BoardEdit) = (.IconFrom { path: SITE }, .IconFrom { path: "/pictures/a.png" })
     // The engine reads the file itself.
@@ -117,6 +128,13 @@ test "the engine leaves the boards alone until all is there, and then saves boar
         let (left, _) = with_no_web([.IconFrom { path: SITE }, team(.Some("p-new")), .IconFrom { path: file }])?
         let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Board(.Create { name: "Beds", columns: [], edits: left }) }, AT)?
         assert o.boards.value.boards.any({ kept => kept.value.name == "Beds" && kept.value.icon.is_some() }) && icons(home).len() == 2
+        // One of the board's settings at once: without its file nothing is saved.
+        let was: data.Workspace = o.boards.value.clone()
+        for (from, comes) in [(dir.join("gone.png")?, false), (dir.join("a.png")?, true)] {
+            let save: data.BoardCommand = .Together([.Edit { board: HOME, edits: [.Name("Field"), .IconFrom { path: from.clone() }] }])
+            assert (try o.act(data.Ask { change: "c $comes", by: .User, command: .Board(save) }, AT)).is_ok() == comes
+            assert o.boards.value.boards[0].value.name == (if comes { "Field" } else { "Meadow" }) && (comes || o.boards.value.boards == was.boards)
+        }
         // Once it was taken it is no name of anything.
         Pocket.empty(name)
         assert (try o.act(data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.IconFrom { path: name }] }) }, AT)).is_err()

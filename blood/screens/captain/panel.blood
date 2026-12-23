@@ -31,8 +31,13 @@ pub enum Out {
     Keep
     /// The board's settings, to link it to a project.
     Settings(base.Id<base.of.Board>)
-    /// The user picks one of T3 Code's threads, which then takes the captain's seat.
-    PickThread(base.Id<base.of.Board>)
+    /// The threads of this project of T3 Code, to pick a captain from: `Read.Sources(.Threads)`. `Panel.found` takes them.
+    Threads { board: base.Id<base.of.Board>, project: base.TextId<base.of.Project> }
+    /// `Panel.menu`, at a point of the window.
+    Menu { which: Listed, x: f32, y: f32 }
+    /// Shows the thread in the app it runs in.
+    OpenChat(base.TextId<base.of.Thread>)
+    CopyLink(base.Id<base.of.Board>)
     ShowCard(base.Id<base.of.Card>)
     /// The user looks there for what may have been started.
     OpenApp(data.Runtime)
@@ -42,7 +47,24 @@ pub enum Out {
 
 /// The window sends `Close` too, for Escape in the chat's box.
 @derive(Copy)
-pub enum In { Pick { tab: Tab, focus: Option<ui.Id> }, Edge { what: kit.EdgeIn }, Close, Back, ShowCard, Start, PickThread, Settings, OpenApp }
+pub enum In {
+    Tab { tab: Tab, focus: Option<ui.Id> }, Edge { what: kit.EdgeIn }, Close, Back, ShowCard, Start, PickThread, Settings, OpenApp
+    /// `turn` is that of the panel when the button was drawn.
+    Run { wish: Wish, seat: data.Seat, turn: u64 }
+    Menu { which: Listed }
+    Open { what: Under }
+    /// Closes what `Open` opened.
+    Shut
+    /// The chat of a card's agent, or for `.None` the captain's.
+    Switch { card: Option<base.Id<base.of.Card>> }
+    /// The app with the chat of a seat, and `ShowAgent` with the one of the card's agent.
+    OpenChat { seat: data.Seat }
+    ShowAgent
+    CopyLink
+    /// Takes away what didn't work.
+    Dismiss
+    Pick { what: PickIn }
+}
 
 /// How a coordinator or an agent is doing.
 @derive(Copy, Eq) pub enum Standing { Unseen, Ready, Starting, Working, NeedsUser, Failed, Interrupted, Gone }
@@ -58,16 +80,21 @@ pub enum In { Pick { tab: Tab, focus: Option<ui.Id> }, Edge { what: kit.EdgeIn }
 }
 
 /// A thread that can show, and how its agent is.
-@derive(Eq) struct Sitter { thread: base.TextId<base.of.Thread>, is: Standing }
+@derive(Eq) struct Sitter { thread: base.TextId<base.of.Thread>, is: Standing, app: data.Runtime = .T3 }
 
 /// Where the board's agents work, by its name.
-@derive(Eq) enum Works { Nowhere, T3 { project: str }, Rex { repo: str } }
+@derive(Eq) enum Works { Nowhere, T3 { project: str, id: base.TextId<base.of.Project> }, Rex { repo: str } }
 
 /// What the panel takes from the page of a board.
 struct Known {
     id: base.Id<base.of.Board>, captain: Option<Sitter> = .None, minion: Option<Sitter> = .None, works: Works = .Nowhere
-    /// The engine starts a captain already.
-    starting: bool = false
+    /// Every seat that somebody has or is being started for, and the threads of `Panel.mates`.
+    seats: Vec<data.SeatRow> = [], mates: Vec<(base.Id<base.of.Mission>, base.TextId<base.of.Thread>)> = []
+    stuck: Vec<data.Stuck> = []
+    /// The cards that have an agent with a chat.
+    agents: Vec<data.CardRow> = []
+    /// Cards whose agent is being started.
+    starting: Vec<base.Id<base.of.Card>> = []
     /// The card of `Left.agent_card`, if its agent can be talked with.
     agent: Option<(str, Sitter)> = .None
     canvas: Option<base.TextId<base.of.Canvas>> = .None
@@ -75,16 +102,18 @@ struct Known {
     waiting: u64 = 0
 }
 
-/// Why no captain started, where the button is. `look` is the app where one may have started all the same.
-struct Trouble { board: base.Id<base.of.Board>, why: str, quoted: str = "", look: Option<data.Runtime> = .None }
-
-/// A start of a captain that no page shows yet. The engine says that it is over before the page with the captain is here, and until
-/// then another start would throw that captain out.
-struct Asked { n: u64, board: base.Id<base.of.Board>, is_over: bool = false }
+/// Why something didn't work, until the seat has somebody else. `look` is the app where it may have happened all the same.
+struct Trouble {
+    board: base.Id<base.of.Board>, wish: Wish, seat: data.Seat, was: Option<base.TextId<base.of.Thread>>
+    why: str, quoted: str = "", look: Option<data.Runtime> = .None
+}
 
 pub struct Panel {
-    /// The id of its view, which `draw` gets the last part of as its key.
+    /// The id of its view, which `draw` gets the last part of as its key, and that of the view for `draw_over`.
     pub at: ui.Id
+    pub over: ui.Id
+    /// The window sets it before each message and each layout.
+    pub now: base.Moment = base.Moment { ms: 0 }
     /// How the panel of the board on show was left. The window puts it here before it calls `show` for another board.
     pub left: Left = Left {}
     /// As the user dragged it, the same for all boards.
@@ -97,6 +126,8 @@ pub struct Panel {
     pub has_rex: bool = false
     /// The threads of the board's missions, for `Left.mission`.
     pub mates: Vec<(base.Id<base.of.Mission>, base.TextId<base.of.Thread>)> = []
+    /// How full the chats are that the window has read, from `ChatPage.filled`.
+    pub filled: Vec<(base.TextId<base.of.Thread>, data.Filled)> = []
     pub outs: Vec<Out> = []
     known: Option<Known> = .None
     /// The page `known` is from, and for which card.
@@ -105,15 +136,21 @@ pub struct Panel {
     asked: Vec<Asked> = []
     count: u64 = 0
     trouble: Option<Trouble> = .None
+    /// It goes up when somebody else has one of the seats.
+    turn: u64 = 0
+    under: Option<(Under, kit.Layer)> = .None
+    picker: Option<Picker> = .None
+    /// Where the two buttons with menus are.
+    spots: (ui.Rect, ui.Rect)
 }
 
-pub fn Panel.new(at: ui.Id) -> Panel { Panel { at } }
+pub fn Panel.new(at: ui.Id, over: ui.Id) -> Panel { Panel { at, over, spots: (ui.Rect.zero(), ui.Rect.zero()) } }
 
 /// How wide it is now: as the user wants it, as far as there is room.
-pub fn Panel.wide(s: Panel) -> f32 { if s.left.open && s.known.is_some() { s.within(s.width) } else { 0.0 } }
+pub fn Panel.wide(s: Panel) -> f32 { if s.left.open && s.known.is_some() { within(s.width, s.room) } else { 0.0 } }
 
-fn Panel.within(s: Panel, width: f32) -> f32 {
-    let most = if s.room > 0.0 { std.num.max(std.f32.floor(s.room * MOST), LEAST) } else { std.f32.MAX }
+fn within(width: f32, room: f32) -> f32 {
+    let most = if room > 0.0 { std.num.max(std.f32.floor(room * MOST), LEAST) } else { std.f32.MAX }
     std.num.clamp(if width.is_finite() { width } else { WIDTH }, LEAST, most)
 }
 
@@ -124,43 +161,50 @@ pub fn Panel.room_width(s: Panel) -> f32 { std.num.max(s.wide() - RULE, 0.0) }
 /// Takes the page of the board on show. With the revision and the card it has, that costs nothing.
 pub fn Panel.show(mut s: Panel, page: data.BoardPage, revision: u64) {
     let same = s.known is .Some(k) && k.id == page.board.id
-    if same && s.seen == .Some((revision, s.left.agent_card)) { return }
+    let has_mates = if s.known is .Some(k) { k.mates == s.mates } else { false }
+    if same && has_mates && s.seen == .Some((revision, s.left.agent_card)) { return }
     s.seen = .Some((revision, s.left.agent_card))
-    if !same { let _ = s.edge.on(.Cancel, mut s.width, { w => w }) }
-    let k = Known { id: page.board.id, canvas: page.main_canvas.clone() }
-    if page.board.rex is .Some(rex) { k.works = .Rex { repo: rex.value.repo_title.clone() } } else if page.board.t3 is .Some(t3) { k.works = .T3 { project: t3.value.project_title.clone() } }
-    for row in page.seats { if row.seat is .Captain && row.starting { k.starting = true } }
+    if !same {
+        let _ = s.edge.on(.Cancel, mut s.width, { w => w })
+        s.under = .None
+        s.picker = .None
+    }
+    let k = Known { id: page.board.id, canvas: page.main_canvas.clone(), seats: page.seats.clone(), mates: s.mates.clone(), stuck: page.stuck.clone(), starting: page.starting.clone() }
+    if page.board.rex is .Some(rex) { k.works = .Rex { repo: rex.value.repo_title.clone() } } else if page.board.t3 is .Some(t3) { k.works = .T3 { project: t3.value.project_title.clone(), id: t3.value.project_id.clone() } }
     k.captain = sitter(page, page.board.captain, .Captain)
     k.minion = sitter(page, page.board.minion, .Minion)
     for c in page.cards {
         // Also one that a coordinator has: the tab leads to all that wait.
         if c.needs is .Some(.Answer) { k.waiting += 1 }
-        if s.left.agent_card == .Some(c.id) && c.thread is .Some(thread) { k.agent = .Some((c.title.clone(), Sitter { thread: thread.clone(), is: standing(c.agent, c.needs is .Some(.Answer), false) })) }
+        let .Some(thread) = c.thread else { continue }
+        k.agents.push(c.clone())
+        if s.left.agent_card == .Some(c.id) { k.agent = .Some((c.title.clone(), Sitter { thread: thread.clone(), is: standing(c.agent, c.needs is .Some(.Answer), page.starting.contains(c.id)), app: c.runtime ?? .T3 })) }
     }
-    if k.captain.is_some() && s.trouble is .Some(t) && t.board == k.id { s.trouble = .None }
+    if s.trouble is .Some(t) && t.board == k.id && k.holder(t.seat) != t.was { s.trouble = .None }
     // Whoever comes back to a board sees it as it is by then.
-    if !same || k.is_taken() { s.asked.retain({ one => one.board != k.id || !one.is_over }) }
+    s.asked.retain({ one => one.board != k.id || !one.is_over || same && !one.shows(k) })
+    if !(same && s.known is .Some(old) && old.holder(.Captain) == k.holder(.Captain) && old.holder(.Minion) == k.holder(.Minion) && old.mates == k.mates) { s.turn += 1 }
     s.known = .Some(k)
 }
 
-/// Somebody has the captain's seat, or is about to.
-priv fn Known.is_taken(k: Known) -> bool { k.starting || k.captain.is_some() }
-
 priv fn sitter(page: data.BoardPage, who: Option<json.Kept<data.Coordinator>>, seat: data.Seat) -> Option<Sitter> {
     let .Some(them) = who else { return .None }
-    let is: Standing = .Unseen
-    for row in page.seats { if row.seat == seat { is = standing(row.status, row.needs_user, row.starting) } }
-    .Some(Sitter { thread: them.value.thread_id.clone(), is })
+    .Some(Sitter { thread: them.value.thread_id.clone(), is: standing_in(page.seats, seat), app: them.value.runs_in() })
 }
 
-/// `needs_user` says nothing without a status.
+fn standing_in(seats: [data.SeatRow], seat: data.Seat) -> Standing {
+    for row in seats { if row.seat == seat { return standing(row.status, row.needs_user, row.starting) } }
+    .Unseen
+}
+
+/// `needs_user` says nothing without a status. Who waits and doesn't need the user watches something, such as its checks.
 fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: bool) -> Standing {
     if starting { return .Starting }
     let .Some(is) = status else { return .Unseen }
     match is {
         .Missing => .Gone
         .Failed => .Failed
-        _ => if needs_user || is is .Waiting { .NeedsUser } else {
+        _ => if needs_user { .NeedsUser } else {
             match is { .Interrupted | .Cancelled | .RolledBack => .Interrupted, .Idle | .Completed => .Ready, .Unknown => .Unseen, _ => .Working }
         }
     }
@@ -231,29 +275,12 @@ priv fn Panel.close(mut s: Panel) {
     s.outs.push(.Keep)
 }
 
-/// Whether a captain is on the way, asked for here or by somebody else.
-fn Panel.is_starting(s: Panel, k: Known) -> bool { k.starting || s.asked.view_of().any({ one => one.board == k.id }) }
-
-const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
-
-/// A captain, and its minion unless there is one.
-priv fn Panel.start(mut s: Panel, board: base.Id<base.of.Board>, has_minion: bool) {
-    s.trouble = .None
-    s.asks(board, .Captain)
-    s.asked.push(Asked { n: s.count, board })
-    if !has_minion { s.asks(board, .Minion) }
-}
-
-priv fn Panel.asks(mut s: Panel, board: base.Id<base.of.Board>, seat: data.Seat) {
-    s.count += 1
-    s.outs.push(.Do { n: s.count, command: .Crew(.Start { board, seat, how: FREELY }) })
-}
-
 /// How a command of this screen ended. True when the panel says what there is to say: then the window needn't.
 pub fn Panel.went(mut s: Panel, n: u64, how: data.How) -> bool {
     let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
-    let board = s.asked[i].board
-    if how is .Done && !(s.known is .Some(k) && k.id == board && k.is_taken()) {
+    let (board, wish, seat, was) = (s.asked[i].board, s.asked[i].wish, s.asked[i].seat, s.asked[i].was.clone())
+    if how is .Done && std.mem.replace(mut s.asked[i].is_alone, false) { s.joined(board) }
+    if how is .Done && !(s.known is .Some(k) && k.id == board && s.asked[i].shows(k)) {
         s.asked[i].is_over = true
         return false
     }
@@ -267,27 +294,53 @@ pub fn Panel.went(mut s: Panel, n: u64, how: data.How) -> bool {
     }
     // Another board has nothing to say of it, and its own panel is somewhere else.
     if !on_show { return false }
-    s.trouble = .Some(Trouble { board, why: why.clone(), quoted, look: if unsure { .Some(app) } else { .None } })
-    s.outs.push(.Say { text: if unsure { "$why ${unsure_words(app)}" } else { why } })
+    if seat is .Minion && wish is .Start { why = "The minion didn't start. $why" }
+    let trouble = Trouble { board, wish, seat, was, why: why.clone(), quoted, look: if unsure { .Some(app) } else { .None } }
+    s.outs.push(.Say { text: if unsure { "$why ${trouble.unsure_words(app)}" } else { why } })
+    s.trouble = .Some(trouble)
     true
 }
 
 fn app_name(app: data.Runtime) -> str { match app { .T3 => "T3 Code", .Rex => "Rex" } }
-fn unsure_words(app: data.Runtime) -> str { "The captain may have started all the same: look in ${app_name(app)} before you start another." }
+fn Trouble.unsure_words(t: Trouble, app: data.Runtime) -> str {
+    let place = "look in ${app_name(app)} before you"
+    match t.wish {
+        .Start | .Replace | .ReplaceLost => "${if t.wish is .Start { "The" } else { "A new" }} ${t.seat.name()} may have started all the same: $place start another."
+        _ => "It may have happened all the same: $place try again."
+    }
+}
+
+/// After a layout: true draws it again.
+pub fn Panel.measured<Msg>(mut s: Panel, w: ui.Scene<Msg>) -> bool {
+    s.spots = (w.rect_of(s.options_id()) ?? s.spots.0, w.rect_of(s.switch_id()) ?? s.spots.1)
+    let again = false
+    if s.under is .Some((what, layer)) {
+        // It goes with its button, or it would come back with the next warning.
+        s.under = if w.rect_of(layer.from) is .Some(at) { .Some((what, kit.Layer { from: layer.from, at })) } else { .None }
+        again = !(s.under is .Some((_, now)) && now.at == layer.at)
+    }
+    let list = s.sheet_id().child("body").child("threads")
+    if std.mem.replace(mut s.picker, .None) is .Some(p) {
+        if p.rows.measured(w, list) { again = true }
+        s.picker = .Some(move p)
+    }
+    again
+}
 
 pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
     let .Some(k) = s.known else { return }
     match what {
-        .Pick { tab, focus } => {
+        .Tab { tab, focus } => {
             s.left.tab = tab
+            s.under = .None
             s.outs.push(.Keep)
             if focus is .Some(id) { cmds.focus(id) }
         }
         .Edge { what } => {
             // It starts from what shows, which may be less than the user once wanted.
-            let now = s.within(s.width)
-            let (to, bounds) = (now, Panel { room: s.room, ..Panel.new(s.at) })
-            if s.edge.on(what, mut to, { w => bounds.within(w) }) { s.outs.push(.Keep) }
+            let (now, room) = (within(s.width, s.room), s.room)
+            let to = now
+            if s.edge.on(what, mut to, { w => within(w, room) }) { s.outs.push(.Keep) }
             if to != now { s.width = to }
         }
         .Close => s.close()
@@ -297,9 +350,37 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
         }
         .ShowCard => if s.left.agent_card is .Some(card) { s.outs.push(.ShowCard(card)) }
         // A press may come late, and would throw out the captain that is there by now.
-        .Start => if k.captain.is_none() && !s.is_starting(k) { s.start(k.id, k.minion.is_some()) }
-        .PickThread => s.outs.push(.PickThread(k.id))
+        .Start => if k.captain.is_none() { s.run(k, .Start, .Captain, s.turn) }
+        .Run { wish, seat, turn } => {
+            s.shuts(mut cmds)
+            s.run(k, wish, seat, turn)
+        }
+        .PickThread => s.picks(k, mut cmds)
+        .Pick { what } => s.pick_on(k, what, mut cmds)
+        .Menu { which } => {
+            let at = match which { .Options => s.spots.0, .Chats => s.spots.1 }
+            s.outs.push(.Menu { which, x: at.x, y: at.y + at.h + 4.0 })
+        }
+        .Open { what } => {
+            s.under = .Some((what, kit.Layer { from: s.under_id(what), at: ui.Rect.zero() }))
+            cmds.focus(s.first_id(what))
+        }
+        .Shut => s.shuts(mut cmds)
+        .Switch { card } => if card is .Some(id) { s.open_agent(id) } else {
+            s.left.agent_card = .None
+            s.keeps()
+        }
+        .OpenChat { seat } => if k.holder(seat) is .Some(thread) { s.outs.push(.OpenChat(thread)) }
+        .ShowAgent => if k.agent is .Some((_, who)) { s.outs.push(.OpenChat(who.thread.clone())) }
+        .CopyLink => s.outs.push(.CopyLink(k.id))
+        .Dismiss => s.trouble = .None
         .Settings => s.outs.push(.Settings(k.id))
         .OpenApp => if s.trouble is .Some(t) && t.look is .Some(app) { s.outs.push(.OpenApp(app)) }
     }
+}
+
+/// Closes what is under a button, which gets the keyboard back.
+priv fn Panel.shuts(mut s: Panel, mut cmds: ui.Cmds<In>) {
+    if s.under is .Some((_, layer)) { cmds.focus(layer.from.child("press")) }
+    s.under = .None
 }

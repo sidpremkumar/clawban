@@ -316,9 +316,9 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/crew/errands/tests.rs` `a_captain_keeps_a_mission_whose_mates_start_panics` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `opening_a_tab_hands_an_older_mission_over_once` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `a_failed_handover_is_told_once_and_tried_again_after_a_while` | `engine/seats_tests.blood` "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before" |
-| `clawban-engine/src/crew/errands/tests.rs` `how_starting_a_mate_went_goes_with_its_mission` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/errands/tests.rs` `that_a_missing_mate_was_told_goes_with_its_mission` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/errands/tests.rs` `a_message_a_dry_run_holds_goes_with_its_mission` | `engine/notes_tests.blood` "in a dry run what is owed is held back once, until there is something new in it" |
+| `clawban-engine/src/crew/errands/tests.rs` `how_starting_a_mate_went_goes_with_its_mission` | `engine/seats_tests.blood` "how a start went and what a dry run held back is remembered until the board and its missions go" |
+| `clawban-engine/src/crew/errands/tests.rs` `that_a_missing_mate_was_told_goes_with_its_mission` | `engine/seats_tests.blood` "how a start went and what a dry run held back is remembered until the board and its missions go" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_message_a_dry_run_holds_goes_with_its_mission` | `engine/seats_tests.blood` "how a start went and what a dry run held back is remembered until the board and its missions go" |
 | `clawban-engine/src/crew/errands/tests.rs` `a_mate_that_comes_too_late_for_its_mission_is_let_go` | `engine/starting_tests.blood` "a mission's mate that isn't seated is stopped and loses its token, also when the mission is over by then" |
 | `clawban-engine/src/crew/errands/tests.rs` `build_notes_go_to_the_missions_mate_and_are_repeated_until_they_got_through` | `engine/missions_tests.blood` "what a mission is owed goes once, also over a restart, and counts as told only once it arrived" |
 | `clawban-engine/src/crew/errands/tests.rs` `a_minion_runs_the_checks_where_there_is_one_and_the_captain_without_a_mate` | later: step 6: starting and keeping coordinators |
@@ -361,7 +361,7 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/crew/tests.rs` `a_board_without_a_project_gets_no_captain` | `crew/seats_tests.blood` "no coordinator starts without a place, in the other app, or for a mission that is over" |
 | `clawban-engine/src/crew/tests.rs` `a_dry_run_seats_nobody` | `engine/seats_tests.blood` "a start that fails leaves whoever sits there, and the mission hears of it when nobody does" |
 | `clawban-engine/src/crew/tests.rs` `the_minion_starts_first_so_the_captain_knows_of_it` | `engine/seats_tests.blood` "whoever asks for a start itself gets it at once after a failure, but no second one beside the first" |
-| `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | later: step 6: starting and keeping coordinators |
+| `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | `engine/seats_tests.blood` "a minion that can't start doesn't keep the captain from it" |
 | `clawban-engine/src/crew/tests.rs` `a_captain_that_runs_is_told_of_its_new_minion` | `rules/crew_tests.blood` "a captain that runs is told of the board's first minion, and of no other" |
 | `clawban-engine/src/crew/tests.rs` `a_rex_captain_is_let_go_of_only_once_its_successor_runs` | `engine/seats_tests.blood` "the one before goes only once the new one has the seat, and a thread that left no handoff stays to be read" |
 | `clawban-engine/src/crew/tests.rs` `a_captain_can_start_in_another_cli_than_the_boards` | `crew/seats_tests.blood` "in Rex a coordinator gets a pane for its seat, in the command line for it" |
@@ -392,10 +392,10 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/crew/upkeep/tests.rs` `the_minion_and_the_captain_are_each_told_what_is_for_them` | `crew/upkeep_tests.blood` "the coordinators of the board that the user opens get a new session once, then hear what changed" |
 | `clawban-engine/src/crew/upkeep/tests.rs` `an_update_that_couldnt_be_sent_is_sent_later` | `crew/upkeep_tests.blood` "a message that may have arrived counts as told, and only a sure failure is tried again" |
 | `clawban-engine/src/crew/upkeep/tests.rs` `a_completed_board_is_told_once_it_is_reopened` | `crew/upkeep_tests.blood` "a message that may have arrived counts as told, and only a sure failure is tried again" |
-| `clawban-engine/src/crew/upkeep/tests.rs` `only_the_mates_of_open_missions_hear_of_new_instructions` | `crew/upkeep_tests.blood` "a mission's own mate hears of new instructions, and coordinators in Rex are only measured" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `only_the_mates_of_open_missions_hear_of_new_instructions` | `crew/upkeep_tests.blood` "a mission's own mate hears of new instructions, and coordinators in Rex are only looked at and measured" |
 | `clawban-engine/src/crew/upkeep/tests.rs` `a_captains_thread_gets_its_mark_and_isnt_fought_over` | `crew/upkeep_tests.blood` "a captain's thread gets its mark and keeps its name, and nobody fights over it" |
 | `clawban-engine/src/crew/upkeep/tests.rs` `a_marked_or_unknown_title_stays_and_so_does_any_without_leave` | `crew/upkeep_tests.blood` "a captain's thread gets its mark and keeps its name, and nobody fights over it" |
-| `clawban-engine/src/crew/upkeep/tests.rs` `coordinators_in_rex_are_left_to_rex` | `crew/upkeep_tests.blood` "a mission's own mate hears of new instructions, and coordinators in Rex are only measured" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `coordinators_in_rex_are_left_to_rex` | `crew/upkeep_tests.blood` "a mission's own mate hears of new instructions, and coordinators in Rex are only looked at and measured" |
 | `clawban-engine/src/recycle/gauge.rs` `coordinators_at_work_are_measured_and_news_is_told_once` | `crew/upkeep_tests.blood` "a session is measured while the user sees its board, and only after news of it" |
 | `clawban-engine/src/recycle/gauge.rs` `nothing_is_measured_while_nobody_can_see_it_and_once_when_somebody_can` | `crew/upkeep_tests.blood` "a session is measured while the user sees its board, and only after news of it" |
 | `clawban-engine/src/recycle/gauge.rs` `a_claude_pane_is_counted_from_the_transcript_its_hook_names` | `rex/filled_tests.blood` "a chat is as full as the last answer in its own transcript says". The words about it are `crew`'s |

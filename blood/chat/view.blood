@@ -12,7 +12,7 @@ pub fn Screen.draw(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if s.has_bar { s.draw_header(t, mut v) }
         v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if c.is_empty() { kit.empty_state(mut v, "nothing", .Empty, "bubble.left", "No messages yet", "", t) { _ => } } else {
+            if c.is_empty() { kit.empty_state(mut v, "nothing", if c.opening { .Loading } else { .Empty }, "bubble.left", if c.opening { "Opening the chat" } else { "No messages yet" }, "", t) { _ => } } else {
                 kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v) })
             }
             if !c.scroll.at_end() {
@@ -137,6 +137,7 @@ priv fn Screen.draw_near(s: Screen, n: Near, left: f32, top: f32, t: kit.Theme, 
                     v.button_box("all", p.act.label(), .Hug, kit.pt(p.at.h), v.style(look), .Fold { id })
                     v.describe(if all { ui.EXPANDED } else { 0u8 }, "")
                 }
+                .Queue { item, what } => s.draw_queue(item, what, t, mut v)
                 .Follow { url, .. } => kit.button(mut v, "follow", p.act.label(), kit.ButtonLook {}, t, .Open { url: url.clone() })
             }
         }

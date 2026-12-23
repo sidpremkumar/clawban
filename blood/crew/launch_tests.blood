@@ -5,7 +5,7 @@ const NOW: base.Moment = base.Moment { ms: 1_797_336_000_000 }
 
 priv fn id_of<K>(number: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0xabab_0000_0000_0000, lo: number } } }
 priv fn fence() -> base.Fence { base.Fence.new(std.Uuid { hi: 1, lo: 2 }) }
-priv fn usual() -> data.Start { data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None } }
+priv fn usual() -> data.Start { data.Start {} }
 priv fn model(name: str) -> data.T3Model { data.T3Model { model: name.clone(), provider: "codex" } }
 priv fn by_agent<T>(move one: T) -> json.Kept<data.ByRole<T>> { json.keep(data.ByRole<T> { agent: .Some(json.keep(move one)) }) }
 priv fn in_t3() -> data.T3Workspace { data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-1" }, project_title: "P", workspace_root: "/work/p" } }
@@ -104,6 +104,10 @@ test "an agent works in the project's own folder only where that was chosen" {
         } else { w.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_folder: in_folder, base_branch: branch.clone(), ..in_t3() })) }
         let how: data.Start = usual()
         how.worktree = asked
+        // Whose git is looked at first, which is nobody's when it works in the folder.
+        let looked_at: Option<str> = if wanted == "folder" { .None } else { .Some(if rex { "/work/repo" } else { "/work/p" }) }
+        assert repo_folder(w.cards[0].value, w.boards[0].value, how) == looked_at
+        assert rex || repo_folder(w.cards[0].value, w.boards[0].value, data.Start { runtime: .Some(.Rex), ..how.clone() }).is_none()
         if wanted == "refused" {
             assert why_not(w, how) == "This board has no base branch, so the agent can't get its own worktree. Choose a \"Base branch\" in Board Settings. Nothing was started."
             w.cards[0].value.rex = w.boards[0].value.rex.clone()

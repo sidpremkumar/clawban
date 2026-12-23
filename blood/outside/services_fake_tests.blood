@@ -3,7 +3,8 @@
 namespace outside
 
 pub struct Known {
-    pub hooks: Map<str, data.HookState> = Map.new()
+    /// By the name of the command line.
+    pub hooks: Map<str, data.HookState> = Map.new(), pub tools: Map<str, data.ToolsState> = Map.new()
     pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
@@ -82,6 +83,13 @@ pub layer FakeRexHooks(state: Shared<std.sync.Mutex<Known>>): RexHooks {
     fn set_hook(cli: data.RexCli, on: bool) fails { Failed } { let _ = told(state, "hooks.set ${std.json.encode(cli)} $on")? }
 }
 
+pub layer FakeAgentTools(state: Shared<std.sync.Mutex<Known>>): AgentTools {
+    fn tools(cli: data.RexCli) -> data.ToolsState fails { Failed } {
+        told(state, "tools.tools ${std.json.encode(cli)}")?.tools.lookup(std.json.encode(cli)) ?? data.ToolsState.Missing
+    }
+    fn set_tools(cli: data.RexCli, on: bool) fails { Failed } { let _ = told(state, "tools.set ${std.json.encode(cli)} $on")? }
+}
+
 /// `issues` gives all it has, whatever the query.
 pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "linear", what)? }
@@ -122,6 +130,7 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
     fn search(query: str) -> Vec<data.Pull> fails { Failed } {
         [p.pull.clone() for p in told(state, "github.search $query")?.pulls]
     }
+    fn repo(folder: str) -> str fails { Failed } { let _ = told(state, "github.repo $folder")?; "acme${folder}" }
     fn open(pull: str) -> data.PullPage fails { Failed } { told(state, "github.open $pull")?.pulls.find({ p => p.pull.url == pull }) ?? fail lacks("pull request") }
     fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }
     fn run(pull: str, command: str) -> str fails { Failed } { "${told(state, "github.run $pull $command")?.asked.len()} asked" }

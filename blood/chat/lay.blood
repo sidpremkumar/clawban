@@ -25,7 +25,7 @@ enum Role { Strong, Meta }
 struct Note { at: ui.Rect, icon: str, text: str, role: Role, tone: kit.Tone }
 
 /// Something to press that isn't a line of work.
-enum Act { ShowAll { id: u64, all: bool }, Follow { url: str, label: str } }
+enum Act { ShowAll { id: u64, all: bool }, Follow { url: str, label: str }, Queue { item: str, what: Queue } }
 
 struct Press { at: ui.Rect, act: Act }
 
@@ -97,10 +97,13 @@ fn cut_to(text: str, w: f32, font: ui.Font, measure: |str, ui.Font| -> f32) -> s
     "${text[..low].trim_end_view()}…"
 }
 
-/// How wide the text really is, laid out in `room`. A line that runs backwards ends at the right edge.
-priv fn used(l: kit.text.Laid, room: f32) -> f32 {
+/// The Copy button, and the room left of it.
+priv const COPY_ROOM: f32 = 60.0
+
+/// How wide the text really is, laid out in `room`, with `copy` beside code for its button. A line that runs backwards ends at the right edge.
+priv fn used(l: kit.text.Laid, room: f32, copy: f32) -> f32 {
     let w: f32 = 0.0
-    for p in l.panes { w = std.num.max(w, p.at.x + std.num.min(p.at.w, p.wide)) }
+    for p in l.panes { w = std.num.max(w, p.at.x + std.num.min(p.at.w, p.wide + (if p.code is .Some(_) { copy } else { 0.0 }))) }
     for n in l.lines {
         if n.pane == 0 && n.last > n.first {
             let (p, q) = (l.pieces[n.first.to_u64()], l.pieces[n.last.to_u64() - 1])
@@ -182,6 +185,8 @@ fn Talk.lay(c: Talk, row: Row, room: Room, t: kit.Theme, index: kit.text.LinkInd
             if item.waits { who.push(" · waits for the end of the turn") }
             if !item.at.is_empty() || !item.by.is_empty() || item.waits { n.byline(who, true, room, t, { s, f => sizes.of(s, f, measure) }) }
             n.bubble(c, row, text, pictures, room, t, index, mut sizes, measure)
+            // What another agent or Clawban sent isn't the user's to write again.
+            if item.waits && item.by.is_empty() { n.queue(item, room, t, measure) }
         }
         .Words { who: .Agent, text, .. } => {
             let source = text[row.from.to_u64()..row.to.to_u64()].clone()
@@ -217,7 +222,7 @@ fn Talk.lay(c: Talk, row: Row, room: Room, t: kit.Theme, index: kit.text.LinkInd
     n
 }
 
-priv fn Near.press(mut n: Near, move act: Act, x: f32, y: f32, h: f32, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+fn Near.press(mut n: Near, move act: Act, x: f32, y: f32, h: f32, t: kit.Theme, measure: |str, ui.Font| -> f32) {
     let label = act.label()
     let w = (measure(label, t.font_in(.Meta, ui.FACE_SEMIBOLD))).ceil() + 20.0
     n.presses.push(Press { at: ui.Rect.new(x, y, w, h), act: move act })
@@ -225,7 +230,7 @@ priv fn Near.press(mut n: Near, move act: Act, x: f32, y: f32, h: f32, t: kit.Th
 }
 
 fn Act.label(a: Act) -> str {
-    match a { .ShowAll { all, .. } => if all { "Show less" } else { "Show all" }, .Follow { label, .. } => label.clone() }
+    match a { .ShowAll { all, .. } => if all { "Show less" } else { "Show all" }, .Follow { label, .. } => label.clone(), .Queue { what, .. } => what.label() }
 }
 
 /// What the user said, on the right, with what was sent along above it.
@@ -260,7 +265,7 @@ priv fn Near.bubble(mut n: Near, c: Talk, row: Row, text: str, pictures: [str], 
     let source = if !all && short is .Some(s) { s.clone() } else { text.clone() }
     n.markdown(source, 0.0, y + PAD_Y, inner, c, index, mut sizes, measure)
     let wide: f32 = 0.0
-    for b in n.bits[bits..] { wide = std.num.max(wide, used(b.laid, inner.w)) }
+    for b in n.bits[bits..] { wide = std.num.max(wide, used(b.laid, inner.w, t.scaled(COPY_ROOM))) }
     for s in n.shots[shots..] { wide = std.num.max(wide, s.at.w) }
     // A box of code is as wide as its room, and a line that runs backwards ends there. The room is now known to be the bubble's.
     if wide < inner.w && n.bits[bits..].any({ b => b.laid.panes.len() > 0 || kit.text.runs_backwards(b.laid.text) }) {

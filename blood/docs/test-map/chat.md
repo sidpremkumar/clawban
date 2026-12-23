@@ -59,7 +59,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/captain/goldens.rs` `a_board_without_a_captain` | `screens/captain/panel_tests.blood` "a board without a captain says what one is, and starts it with its minion" |
+| `mac/src/screens/captain/goldens.rs` `a_board_without_a_captain` | `screens/captain/panel_tests.blood` "a board without a captain says what one is, and starts it, and no minion without it" |
 | `mac/src/screens/captain/goldens.rs` `an_agent_that_failed` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/goldens.rs` `a_conversation` | `scripts/drive/cases/chat/select.txt`, `scripts/drive/cases/chat/looks.txt` |
 | `mac/src/screens/captain/goldens.rs` `a_chat_loading` | later: step 8: needs the engine and its threads |
@@ -84,7 +84,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests.rs` `two_thousand_messages_open_without_a_hitch` | `chat/chat_tests.blood` "two thousand messages: opened at the end, up to the first and back, with only what is near laid out". Its times are measured by card 3c |
 | `mac/src/screens/captain/tests.rs` `long_chats_keep_up_with_what_is_written` | `chat/chat_tests.blood` "a word costs the same at the end of a long answer as at its start" |
 | `mac/src/screens/captain/tests.rs` `a_message_says_that_it_was_not_sent` | later: step 8: needs the engine and its threads |
-| `mac/src/screens/captain/tests.rs` `stopping_and_the_queue_say_that_nothing_happened` | later: step 8: needs the engine and its threads |
+| `mac/src/screens/captain/tests.rs` `stopping_and_the_queue_say_that_nothing_happened` | not covered: no engine of ours only says what it would do. What the buttons do: `chat/queued_tests.blood` "Steer, Send now and Take back are reached with Tab, once each, and only for the user's own message" |
 | `mac/src/screens/captain/tests.rs` `a_model_that_was_not_changed_goes_back` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `each_kind_of_request_is_answered_by_keyboard_and_not_sent` | `chat/chat_tests.blood` "a question is answered, or set aside, from the keyboard". That a dry run sends nothing, approvals and secrets are step 8's |
 | `mac/src/screens/captain/tests.rs` `a_captain_starts_a_minion_starts_and_a_lost_chat_starts_again_only_when_live` | later: step 8: needs the engine and its threads |
@@ -94,7 +94,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests.rs` `an_agents_chat_opens_in_the_panel_and_the_captain_comes_back` | `chat/chat_tests.blood` "Return sends, a line break doesn't, and each conversation keeps its own draft". The panel is step 8's |
 | `mac/src/screens/captain/tests.rs` `a_failed_reading_keeps_what_was_read_and_a_lost_thread_says_so` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `a_sent_message_goes_once_the_thread_has_it` | later: step 8: needs the engine and its threads |
-| `mac/src/screens/captain/tests.rs` `a_queued_message_goes_from_the_chat_once_t3_lists_it` | later: step 8: needs the engine and its threads |
+| `mac/src/screens/captain/tests.rs` `a_queued_message_goes_from_the_chat_once_t3_lists_it` | `chat/sync_tests.blood` "a message that was sent shows once, whether the page has it before the answer or after", `mac/chats_tests.blood` "a message that waits for the end of the turn shows once and says so, and the same again is another one" |
 | `mac/src/screens/captain/tests.rs` `escape_closes_the_panel_and_dragging_its_edge_is_remembered` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room". Escape in the chat's box is step 8's, in `mac` |
 | `mac/src/screens/captain/tests.rs` `every_control_of_the_panel_has_a_name_and_the_keyboard_gets_to_it` | `screens/captain/panel_tests.blood` "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" |
 | `mac/src/screens/captain/tests.rs` `a_card_named_from_elsewhere_goes_in_at_the_caret` | later: step 8: cards are named from the board, which is another screen |
@@ -106,7 +106,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests/panels.rs` `an_agents_chat_takes_the_place_of_its_card` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate". Which board and card show is step 8's, in `mac` |
 | `mac/src/screens/captain/tests/panels.rs` `the_captain_comes_back_whatever_ends_the_agents_chat` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
 | `mac/src/screens/captain/tests/panels.rs` `a_card_without_a_thread_has_no_chat` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
-| `mac/src/screens/captain/tests/panels.rs` `a_panel_is_open_for_each_board_by_itself` | later: step 8: `mac` keeps how each board's panel was left |
+| `mac/src/screens/captain/tests/panels.rs` `a_panel_is_open_for_each_board_by_itself` | `mac/panel_tests.blood` "each board has its panel as it was left, also the next time, and shows none before its page came" |
 | `mac/src/screens/captain/tests/panels.rs` `an_at_sign_finds_a_card_by_whatever_it_is_known_by` | `chat/chat_tests.blood` "an @ lists cards by title or number, and puts in a link" for its number and its title in any order. By branch or pull request is step 8's |
 | `mac/src/screens/captain/tests/panels.rs` `an_at_sign_finds_a_card_by_its_pull_requests_title` | later: step 8: what is known of a pull request comes from the engine |
 | `mac/src/screens/captain/tests/panels.rs` `a_picture_and_files_are_attached_and_words_are_not` | later: step 8: files that go with a message. For a pasted picture: `chat/chat_tests.blood` "a pasted picture shows over the box, and its file goes when it is taken off" |
@@ -136,12 +136,12 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/debug.rs` `a_long_text_is_one_short_line` | later: step 8: the debug text of a chat |
 | `mac/src/screens/captain/debug.rs` `it_lists_what_is_owed_and_what_was_given_up_on` | later: step 8: the debug text of a chat |
 | `mac/src/screens/captain/debug.rs` `it_says_when_nothing_is_owed` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/model.rs` `a_hidden_model_is_listed_only_while_it_is_used` | later: step 8: the list of models |
-| `mac/src/screens/captain/model.rs` `a_model_t3_no_longer_lists_is_named_on_top` | later: step 8: the list of models |
-| `mac/src/screens/captain/model.rs` `picking_a_level_changes_only_that` | later: step 8: the list of models |
-| `mac/src/screens/captain/picker.rs` `a_project_t3_cant_list_says_why` | later: step 8: picking a captain's project |
-| `mac/src/screens/captain/pressure.rs` `the_ratio_says_how_it_was_counted` | later: step 8: how full a conversation is |
-| `mac/src/screens/captain/pressure.rs` `a_digest_says_who_wrote_it_when_and_where` | later: step 8: how full a conversation is |
+| `mac/src/screens/captain/model.rs` `a_hidden_model_is_listed_only_while_it_is_used` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one that T3 doesn't list any more comes first" |
+| `mac/src/screens/captain/model.rs` `a_model_t3_no_longer_lists_is_named_on_top` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one that T3 doesn't list any more comes first" |
+| `mac/src/screens/captain/model.rs` `picking_a_level_changes_only_that` | `screens/pick/models_tests.blood` "how hard a model thinks is what was set, else its own default, and only that changes" |
+| `mac/src/screens/captain/picker.rs` `a_project_t3_cant_list_says_why` | `screens/captain/seat_tests.blood` "a captain is picked from the project's threads, unless the board got another one meanwhile" |
+| `mac/src/screens/captain/pressure.rs` `the_ratio_says_how_it_was_counted` | `screens/captain/seat_tests.blood` "how full a chat is, in words" |
+| `mac/src/screens/captain/pressure.rs` `a_digest_says_who_wrote_it_when_and_where` | not covered: the panel doesn't show the handoff. Whether it will do is the engine's to say, when the user presses Replace: `crew/handoff_tests.blood` |
 | `mac/src/screens/captain/pressure.rs` `a_new_session_is_told_of_with_what_became_of_the_old_one` | later: step 8: how full a conversation is |
 | `mac/src/screens/captain/pull_card.rs` `it_opens_once_the_pointer_rested_on_a_link` | later: step 8: what is known of a pull request comes from the engine |
 | `mac/src/screens/captain/pull_card.rs` `another_links_card_opens_sooner` | later: step 8: what is known of a pull request comes from the engine |
@@ -164,9 +164,9 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests/drafts.rs` `a_message_in_a_review_goes_with_its_thread_or_the_review_mode` | later: step 8: a draft that holds the captain's updates back |
 | `mac/src/screens/captain/tests/drafts.rs` `a_message_to_an_agent_lives_as_long_as_its_card_has_it` | later: step 8: a draft that holds the captain's updates back |
 | `mac/src/screens/captain/tests/note.rs` `the_captain_hears_the_missions_open_decisions_with_or_without_a_minion` | later: step 8: the notes that go with a message |
-| `mac/src/screens/captain/tests/pressure.rs` `the_gauge_shows_only_when_a_conversation_is_nearly_full` | later: step 8: how full a conversation is |
+| `mac/src/screens/captain/tests/pressure.rs` `the_gauge_shows_only_when_a_conversation_is_nearly_full` | `screens/captain/seat_tests.blood` "how full a chat is, in words" |
 | `mac/src/screens/captain/tests/pressure.rs` `the_panel_is_used_from_the_keyboard_and_a_dry_run_says_what_it_would_do` | later: step 8: how full a conversation is |
-| `mac/src/screens/captain/tests/pressure.rs` `a_session_that_was_asked_is_waited_for_until_its_digest_is_there` | later: step 8: how full a conversation is |
+| `mac/src/screens/captain/tests/pressure.rs` `a_session_that_was_asked_is_waited_for_until_its_digest_is_there` | `screens/captain/seat_tests.blood` "a full chat warns in the line, and its captain is replaced once, by whoever is there then". The engine says that it asked, and the user tries again |
 | `mac/src/screens/captain/tests/pressure.rs` `what_came_of_it_is_said_and_a_draft_goes_to_the_new_session` | later: step 8: how full a conversation is |
 | `mac/src/screens/captain/tests/pull_card.rs` `a_card_opens_over_a_link_and_closes_after_the_pointer_left` | later: step 8: what is known of a pull request comes from the engine |
 | `mac/src/screens/captain/tests/pull_card.rs` `it_stays_while_the_pointer_is_on_it` | later: step 8: what is known of a pull request comes from the engine |

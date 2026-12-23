@@ -46,7 +46,8 @@ pub struct Loop<A, Win, Msg> {
     priv front: Option<bool> = .None
     priv tints: Vec<f32> = []
     priv bar: Menu<Msg>
-    /// Whether the app may want another menu bar than `bar`.
+    priv tray: Option<Tray<Msg>> = .None
+    /// Whether the app may want another menu bar than `bar`, or another item in it than `tray`.
     priv bar_old: bool = false
     /// The same for web pages.
     priv pages_old: bool = false
@@ -202,6 +203,10 @@ priv fn Loop.sync_bar<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>) need
     let bar = App.menus(l.seat.app)
     if bar.lines() != l.bar.lines() { Native.bar(bar.lines()) }
     l.bar = move bar
+    if App.tray(l.seat.app) is .Some(tray) {
+        if !(l.tray is .Some(was) && was.is_like(tray)) { Native.tray(tray.menu.lines(), if tray.count > 0 { "${tray.count}" } else { "" }, tray.label) }
+        l.tray = .Some(move tray)
+    }
 }
 
 /// Opens, reloads and closes web pages as the app lists them now, before the frame that has their slots.
@@ -325,7 +330,9 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
                 if l.host_of(win) is .Some(host) { Native.picture_ask(host, id, std.bytes.of_str(path), most_w.to_u64(), most_h.to_u64()) }
             }
             .DropPicture { win, id } => { if l.host_of(win) is .Some(host) { Native.picture_drop(host, id) } }
+            .ToFront => Native.to_front()
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
+            .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.folder_ask(host) } }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
@@ -502,6 +509,12 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         let line = Native.bar_picked()
         if line < 0 { break }
         if sent_by(l.bar, line) is .Some(msg) { l.send(msg) }
+    }
+    loop {
+        let line = Native.tray_picked()
+        if line < 0 { break }
+        let sent: Option<Msg> = if l.tray is .Some(tray) { sent_by(tray.menu, line) } else { .None }
+        if sent is .Some(msg) { l.send(msg) }
     }
     l.hear_pages()
     keep(mut l.seat.app)

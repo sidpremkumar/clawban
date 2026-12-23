@@ -16,6 +16,8 @@ namespace data
     /// The pull requests of a board's cards, or those of a review board.
     Pulls(base.Id<base.of.Board>)
     Pull(str)
+    /// The open pull requests of every board's repository, and those of cards. GitHub is asked at most every two minutes.
+    AllPulls
     /// A canvas's page, with what its queries found over the last `minutes`. With 0 none is run.
     Canvas { canvas: base.TextId<base.of.Canvas>, minutes: u32 }
     /// A board's canvases without their pages.
@@ -32,7 +34,7 @@ namespace data
     /// One of Grafana's sources, asked once.
     Query { query: CanvasQuery, minutes: u32 }
     Health
-    /// How the services do that this Mac has or uses, in the order of [[Service]].
+    /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
     /// All the boards. Only within the engine's process, for the watchers.
     Everything
@@ -55,10 +57,12 @@ namespace data
     Projects, Repos, Files { folder: str }, Branches { folder: str }, Models(Runtime), Labels { folder: str }
     /// One model of T3 Code's, also by another name or when the user hid it. `name` may be `provider/model`, as its id is.
     Model { name: str, provider: Option<str> }
+    /// The one model an agent in this project of T3 Code's gets when nobody chose one.
+    StartsWith { project: str }
     /// What to choose from after a `/`, for an agent of this runtime. `folder`: the project's, if there is one.
     Skills { folder: Option<str>, runtime: Runtime }
-    /// Who can be asked to review a pull request.
-    Reviewers { pull: str }
+    /// Who can be asked to review a pull request, and the labels of its repository.
+    Reviewers { pull: str }, PullLabels { pull: str }
     LinearTeams, LinearProjects { team: Option<str> }, LinearStates { team: str }, LinearMilestones { project: str }, GrafanaSources
     /// These three have pages of their own kind.
     Threads { project: Option<base.TextId<base.of.Project>> }, Panes, DueIssues { overdue: bool }
@@ -66,9 +70,9 @@ namespace data
 
 @derive(std.Json, Eq) pub enum Page {
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
-    Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
+    Pulls(Vec<PullRow>), Pull(PullPage), AllPulls(PullsPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
-    Pushes(Pushing), Cards(Vec<Card>), Connections(Vec<ServiceRow>), Who(Known)
+    Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
 }
@@ -99,6 +103,8 @@ namespace data
 /// A card as boards, the Bridge and search show it.
 @derive(std.Json, Eq) pub struct CardRow {
     pub agent: Option<AgentStatus> = .None
+    /// What kind of answer its agent waits for, as far as that is known.
+    pub asks_for: Option<RequestKind> = .None
     /// When its agent was started, and the thread to open its chat. A hands-off card has them too, as the window is the user's own:
     /// whoever shows a row to an agent leaves out what `hands_off` keeps from it.
     pub agent_since: Option<base.Moment> = .None, pub thread: Option<base.TextId<base.of.Thread>> = .None
@@ -118,6 +124,10 @@ namespace data
     pub parent: Option<base.Id<base.of.Card>> = .None, pub priority: u8 = 0, pub pulls: Vec<Pull> = [], pub runtime: Option<Runtime> = .None
     /// What the card's face says of its agent, or what the captain asks.
     pub says: Option<str> = .None
+    /// Its agent's thread is filed away.
+    pub settled: bool = false
+    /// The loop its agent is stuck in: one that is paused, or that trying again can't end. Without the attempts that were counted.
+    pub stuck: Option<LoopGuard> = .None
     /// How many of its subtasks are done, and how many there are.
     pub subtasks: Vec<u32> = [], pub title: str
     /// Its agent is done and has a pull request open, in a column where work goes on.
@@ -143,6 +153,7 @@ pub fn CardRow.has_news(row: CardRow, at: base.Moment) -> bool {
 /// What an agent is up to, the most urgent first: the groups of the sidebar and the Shipping Yard.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
 pub enum AgentGroup { Failed, NeedsInput, YourTurn, ToReview, WithCaptain, Running, Background, RecentlyFinished }
+pub const AGENT_GROUPS: [AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
 
 /// The first group that fits at that moment; `.None` for a card without an agent, or one that is filed away. Lists show this
 /// one, and "Clear All" reads the cards of `.RecentlyFinished`.
@@ -207,7 +218,7 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     /// A message of that many parts that was given up. `CrewCommand.SendAgain` sends it.
     Letter { id: str, seat: Seat, parts: u32, tries: u32, why: str, since: base.Moment }
     /// An inbox item the captain hasn't finished reviewing. `CrewCommand.SendInbox` sends it.
-    Item { item: base.TextId<base.of.InboxItem>, was_sent: bool, since: base.Moment }
+    Item { item: base.TextId<base.of.InboxItem>, summary: str, was_sent: bool, since: base.Moment }
 }
 
 /// Whether it is worth showing at that moment: a captain has ten minutes for an item.
@@ -383,6 +394,8 @@ pub const LINEAR_KEY: str = "linear-api-key"
 pub const LINEAR_SIGN_IN: str = "linear-oauth"
 pub const GRAFANA_TOKEN: str = "grafana-api-key"
 pub const T3_TOKEN: str = "t3-token"
+/// No secret: the address that Grafana's token was entered for, beside it in the file. The token goes to no other server.
+pub const GRAFANA_ADDRESS: str = "grafana-address"
 
 /// `NoProgram`: this Mac doesn't have the command line. `Elsewhere`: what it has for Clawban isn't this app's.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ToolsState { NoProgram, Missing, Elsewhere, Installed }
@@ -410,6 +423,9 @@ pub const T3_TOKEN: str = "t3-token"
 
 /// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync.
 @derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None }
+
+/// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
+@derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.

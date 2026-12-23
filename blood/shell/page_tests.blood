@@ -1,5 +1,5 @@
 /// Real pages in WebKit, without a window: `CFRunLoop` runs where the app's loop would. What needs a window, such as the wheel,
-/// a click and a popover, is played in scripts/drive/cases/mac/canvas.txt.
+/// a click and a popover, is played in scripts/drive/cases/windows/canvas.txt.
 namespace shell
 
 priv extern service RunLoop {
@@ -158,6 +158,122 @@ test "the app and a page talk, also before the page is there, and a page can't s
         assert many >= 999
         tell("board", "1")
         assert saw(said("still here"))
+        Native.page_keep(HOST, [])
+    }
+}
+
+/// A canvas as the app shows it. Each of `looks` is the body of a function in the page, and what it gives, which `answers` asks for. The
+/// policy lets no page turn text into script, so they are there from the start.
+priv fn canvas(html: str, looks: [(str, str)], look: kit.Look = .Dark) needs { Native } {
+    let all = std.text.join(["() => { ${one.0} }" for one in looks], ",\n")
+    let ask = r#"<script>let wrong = []; window.onerror = why => { wrong.push(why) };
+        const one = q => document.querySelector(q), many = q => document.querySelectorAll(q).length, colour = q => getComputedStyle(one(q)).color;
+        window.ask = i => { try { say(String(wrong.length ? wrong : looks[i]())) } catch (e) { say('wrong: ' + e) } }</script>"#
+    let _ = open(kit.themed_page("$ask$html<script>const looks = [$all]</script>", kit.Palette.plain(look)))
+}
+
+/// What the page answers to each of `looks`, one after the other.
+priv fn answers(looks: [(str, str)]) -> bool needs { Native, RunLoop, std.test.Asserts } {
+    for i in 0..looks.len {
+        tell("ask", "$i")
+        assert saw(said(looks[i].1))
+    }
+    true
+}
+
+test "a canvas hears its board and what its queries found, and shows that it waits" {
+    provide { Native, RunLoop } {
+        let state = "return [__clawbanBusy(), many('.cb-skel'), document.documentElement.className].join()"
+        let looks: Vec<(str, str)> = [
+            (state.clone(), "2,3,cb-busy"), ("return one('#b .cb-empty').textContent", "Couldn't load: no <b>answer</b>"), (state, "0,1,")
+            ("clawban.open('https://example.com/a'); return 'asked'", "asked")
+        ]
+        canvas(r#"<div id=a></div><div id=b></div><div id=n></div><script>clawban.chart.line('#n', null);
+            clawban.onBoard(b => say('board ' + b.name)); clawban.live('up', { el: '#a' }, r => say('found ' + r.rows.length));
+            clawban.live('down', { el: '#b', range: '6h' }, () => {})</script>"#, looks)
+        assert saw(said(r#"{"type":"query","id":1,"name":"up","range":"1h"}"#))
+        assert saw(said(r#"{"type":"query","id":2,"name":"down","range":"6h"}"#))
+        tell("ask", "0")
+        assert saw(said(looks[0].1))
+        tell("__clawbanBoard", r#"{"name":"Harbour"}"#)
+        assert saw(said("board Harbour"))
+        tell("__clawbanReply", r#"{"id":1,"found":{"rows":[[1,2]]}}"#)
+        assert saw(said("found 1"))
+        tell("__clawbanReply", r#"{"id":2,"error":"no <b>answer</b>"}"#)
+        tell("__clawbanReply", r#"{"id":9,"error":"nobody asked"}"#)
+        for i in [1u64, 2] {
+            tell("ask", "$i")
+            assert saw(said(looks[i].1))
+        }
+        // Only what the user pressed opens a link, however the page asks.
+        tell("ask", "3")
+        assert saw(refused("https://example.com/a"))
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "a chart is as wide as its card and says what is under the pointer" {
+    provide { Native, RunLoop } {
+        let looks: [(str, str); 3] = [
+            ("return one('#c svg').viewBox.baseVal.width", "300"), ("return [many('#o circle'), one('#o text').textContent, one('#r .dim').textContent].join()", "2,4,<i>x</i>")
+            (r#"const s = one('#c svg'), r = s.getBoundingClientRect(); s.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + r.width / 2, clientY: r.top + 20 }));
+                return one('#c .cb-tip').style.display + many('#c .cb-tip div')"#, "2")
+        ]
+        canvas(r#"<div id=c style='width:300px'></div><div id=o></div><div id=r></div><script>
+            clawban.chart.line('#c', { columns: ['time', 'a', 'b'], rows: [[1000, 1, 5], [2000, 3, 6], [3000, 2, 4]] });
+            clawban.chart.donut('#o', [{ label: 'x', value: 3 }, { label: 'y', value: 1 }]); clawban.chart.bar('#r', [{ label: '<i>x</i>', value: 3 }])</script>"#, looks)
+        assert answers(looks)
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "a diagram is walked, and its parts are looked into" {
+    provide { Native, RunLoop } {
+        let looks: [(str, str); 5] = [
+            ("return ['.cbf-n', '.cbf-e', '.cbf-g', '.cbf-mini'].map(many).join() + one('.cbf-lg').textContent", "7,7,1,1open alreadyRunningBlocked")
+            ("const n = [...document.querySelectorAll('.cbf-n')].map(n => n.offsetLeft); return n[0] < n[1] && n[1] < n[2]", "true")
+            ("one('#d').__flow.select('c'); return one('.cbf-panel p').textContent + one('.cbf-panel').textContent.includes('Hall') + step()", "Lets in the crew onlytrue0,4,3,0")
+            ("press('next'); return one('.cbf-say').textContent + one('.cbf-pay').textContent + step()", "Opens itkey 41,2,1,1")
+            ("press('next'); press('next'); const end = many('[data-a=next]:disabled'); press('back'); return end + one('.cbf-say').textContent", "1Checks the list")
+        ]
+        canvas(r#"<div id=d></div><script>clawban.diagram('#d', { nodes: [{ id: 'a', label: 'Engineer', status: 'done', group: 'Edge' }, { id: 'b', label: 'Door', sub: 'inside', status: 'done', group: 'Edge' },
+            { id: 'c', label: 'Guard', status: 'running', detail: 'Lets in the crew only' }, { id: 'd', label: 'Hall' }, { id: 'e', label: 'Cellar' }, { id: 'f', label: 'Lift' }, { id: 'g', label: 'Roof', status: 'blocked' }],
+            edges: [['a', 'b', 'knocks'], ['b', 'c'], { from: 'c', to: 'd', live: true }, ['c', 'e'], ['d', 'f'], ['e', 'f'], ['f', 'g', 'goes up']], legend: { done: 'open already' },
+            steps: [{ from: 'a', to: 'b', say: 'Opens it', payload: 'key 4' }, { node: 'c', say: 'Checks the list' }, { from: 'f', to: 'g', say: 'Rides' }] });
+            const press = a => one('[data-a=' + a + ']').click(), step = () => ['.cbf-pkt', '.cbf-n.on', '.cbf-e.hot', '.cbf-panel[hidden]'].map(many).join()</script>"#, looks)
+        assert answers(looks)
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "what an agent wrote is text on the page, in a diagram and in a chart, and never markup" {
+    provide { Native, RunLoop } {
+        let looks: [(str, str); 3] = [
+            ("one('#d').__flow.select(x); return one('.cbf-panel h4').textContent == x && one('.cbf-panel p').textContent == x && one('.cbf-st').textContent == x", "true")
+            ("one('[data-a=next]').click(); return ['.cbf-say', '.cbf-pay', '.cbf-n b', '.cbf-n span', '.cbf-n em', '.cbf-g', '.cbf-el', '.cbf-lg', '#r .dim', '#o text'].filter(q => one(q).textContent != x).join()", "")
+            ("return [many('.cbf-e'), many('.cbf-lg span'), many('img'), window.hit].join()", "1,1,0,")
+        ]
+        canvas(r#"<div id=d></div><div id=r></div><div id=o></div><script>const x = '<img src=x onerror="window.hit=1">', bad = 'red"><img src=x onerror="window.hit=1">';
+            clawban.diagram('#d', { nodes: [{ id: x, label: x, sub: x, detail: x, group: x, status: 'done' }, { id: 'constructor', label: 'B', status: 'constructor' }], edges: [[x, 'constructor', x]],
+                legend: { done: x, other: 'nobody uses this' }, steps: [{ from: x, to: 'constructor', say: x, payload: x }] });
+            clawban.chart.bar('#r', [{ label: x, value: 1, color: bad }]); clawban.chart.donut('#o', [{ label: x, value: 1, color: bad }], { center: x })</script>"#, looks)
+        assert answers(looks)
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "text for the other look becomes readable, also when it comes later, and what can be read stays" {
+    provide { Native, RunLoop } {
+        let looks: [(str, str); 2] = [
+            ("return colour('#t') + colour('#b')", "rgba(24, 24, 28, 0.9)rgb(255, 255, 255)")
+            ("one('#root').innerHTML = '<b id=x style=color:#eee>late</b>'; setTimeout(() => say(colour('#x')), 200); return 'set'", "set")
+        ]
+        canvas(r#"<h1 id=t style='color:rgba(255,255,255,.92)'>Status</h1><div style='background:#1D1D22'><span id=b style='color:#fff'>dark</span></div><div id=root></div>"#, looks, .Light)
+        assert saw(kit.WebEvent.Loaded { height: 600.0 }) && answers(looks)
+        assert saw(said("rgba(24, 24, 28, 0.9)"))
+        let stays: [(str, str); 1] = [("return colour('#a')", "rgb(250, 184, 56)")]
+        canvas("<p id=a style='color:#FAB838'>warn</p>", stays)
+        assert saw(kit.WebEvent.Loaded { height: 600.0 }) && answers(stays)
         Native.page_keep(HOST, [])
     }
 }

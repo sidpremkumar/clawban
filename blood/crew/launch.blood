@@ -59,12 +59,15 @@ pub fn card_launch(
 
 /// The folder of whose repository the card's agent would get a worktree. `.None` when it works in the folder itself.
 pub fn repo_folder(card: data.Card, board: data.Board, how: data.Start) -> Option<str> {
-    let (rex, t3) = (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }, if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() })
-    let (folder, in_folder): (str, Option<bool>) = if (how.runtime ?? card.runs_in(board)) == .Rex && rex is .Some(at) {
+    let (folder, in_folder): (str, Option<bool>) = if (how.runtime ?? card.runs_in(board)) == .Rex && rex_of(card, board) is .Some(at) {
         (at.value.repo_path.clone(), at.value.project_folder)
-    } else if t3 is .Some(at) { (at.value.workspace_root.clone(), at.value.project_folder) } else { return .None }
+    } else if how.runtime != .Some(.Rex) && t3_of(card, board) is .Some(at) { (at.value.workspace_root.clone(), at.value.project_folder) } else { return .None }
     if folder.is_empty() || !(how.worktree ?? !(in_folder ?? false)) { .None } else { .Some(folder) }
 }
+
+/// Where its agents work in each of the two apps: as the card itself says, else as its board.
+pub fn rex_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.RexWorkspace>> { if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() } }
+priv fn t3_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.T3Workspace>> { if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() } }
 
 priv fn filled(text: Option<str>) -> Option<str> {
     let .Some(some) = text else { return .None }
@@ -79,8 +82,8 @@ priv fn mission_branch(boards: data.Workspace, card: data.Card) -> Option<str> {
 }
 
 priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, how: data.Start, runtime: data.Runtime) -> Place fails { data.Refused } {
-    let rex: Option<json.Kept<data.RexWorkspace>> = if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }
-    let t3: Option<json.Kept<data.T3Workspace>> = if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() }
+    let rex: Option<json.Kept<data.RexWorkspace>> = rex_of(card, board)
+    let t3: Option<json.Kept<data.T3Workspace>> = t3_of(card, board)
     if runtime == .Rex && rex is .Some(at) {
         let usual: Option<data.RexChoice> = if at.value.models is .Some(by) { if by.value.agent is .Some(own) { .Some(own.value.clone()) } else { .None } } else { .None }
         let choice: data.RexChoice = how.rex.clone() ?? usual ?? data.RexChoice { cli: settings.rex.value.default_cli.value.card }
