@@ -79,13 +79,13 @@ test "a board shows whose thread is gone, and only what is different now is told
             let before: u64 = o.last()
             assert o.grant(.Saw(found.clone()), AT) is .Done
             assert o.news("one", before).events == [data.Event.Changed(t.clone()) for t in told]
-            assert o.read(.Board(HOME))? is .Board(page) && page.lost == (if is_lost { [data.Seat.Captain] } else { [] })
+            assert o.read(.Board(HOME))? is .Board(page) && page.seats == [data.SeatRow { seat: .Captain, status: if is_lost { .Some(.Missing) } else { .None } }]
         }
     }
 }
 
 /// What `crew` does with a thread of its own, against a server that runs: what each call came to.
-fn kept(path: str, what: str, who: crew.Sitter) -> str needs { crew.Keeps, std.sys.Unix, std.sys.Net } {
+fn kept(path: str, what: str, who: crew.Sitter) -> str needs { crew.Keeps, Chairs, std.sys.Unix, std.sys.Net } {
     let came: Result<(), outside.Failed> = match what {
         "rename" => try crew.Keeps.rename(who, "Garden")
         "restart" => try crew.Keeps.restart(who)
@@ -96,6 +96,10 @@ fn kept(path: str, what: str, who: crew.Sitter) -> str needs { crew.Keeps, std.s
     let said: str = match came { .Ok(_) => "done", .Err(why) => why.why.clone() }
     if what == "prompt" { said = crew.Keeps.prompt(who) }
     if what == "shown" { said = if crew.Keeps.shown() == .Some(HOME) { "home" } else { "none" } }
+    if what == "sit" {
+        if (try Chairs.chair(seating(who.seat))) is .Err(why) { said = why.why.clone() }
+        Chairs.ended(who.board, who.seat, .Some(said.clone()))
+    }
     if (try quit(path)).is_err() { said.push(" and couldn't quit") }
     said
 }
@@ -125,7 +129,7 @@ fn keeps(what: str, who: crew.Sitter, fails: Vec<(str, outside.Fault)>, status: 
         b.server.owner.look(.Some(.Board(HOME)), .None, AT)
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
-        let said: str = provide { InKeeps(desk.door, desk.bell) } {
+        let said: str = provide { InKeeps(desk.door, desk.bell), InChairs(desk.door, desk.bell) } {
             scope {
                 let path: str = b.path.clone()
                 let loop_of_crew = fork { kept(path, what, who) }
@@ -134,6 +138,7 @@ fn keeps(what: str, who: crew.Sitter, fails: Vec<(str, outside.Fault)>, status: 
                 std.tasks.Task.join_ok(move loop_of_crew)
             }
         }
+        if what == "sit" { for t in b.server.owner.unseated() { said = t.text.clone() } }
         (said, Shared.with_mutex(state) { mut k => k.asked.clone() }, letters(b.server.owner).len())
     }
 }
@@ -146,6 +151,8 @@ test "crew reaches a thread through the engine: words wait for the end of its tu
         assert keeps("tell", captain, [("agents.act", .TimedOut)])?.0 == "It didn't work."
         for what in ["tell", "restart", "rename", "go"] { assert keeps(what, sits_as("somebody"), [])? == ("That thread doesn't have the seat any more.", [], 1) }
         assert keeps("shown", captain, [])?.0 == "home"
+        // A start asks the same way, and its trouble gets back.
+        assert keeps("sit", sits_as("", .Minion), [])?.0 == "No new minion of Garden: Link the board to a project or repo in Board Settings first."
     }
 }
 
