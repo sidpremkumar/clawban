@@ -143,7 +143,7 @@ impl shell.App<Win, Msg> for Scenes {
             .Chat { it } => if s.chat.len() > 0 {
                 let mine = ui.Cmds.new<chat.In>()
                 s.chat[0].update(it.clone(), mut mine)
-                chat.hand_on(move mine, mut cmds, { move it => .Chat { it } })
+                mine.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
             }
             .Tell => if std.mem.replace(mut s.answer, .None) is .Some(a) {
                 if a.next(mut s.chat[0]) {

@@ -115,18 +115,6 @@ const UNREAD: str = "The picture couldn't be read, so it doesn't go with the mes
 /// `id` is where `draw` is called: the scope around it.
 pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
 
-/// Hands on what an update of the chat's asked for, as messages of the app's own.
-pub fn hand_on<Msg>(move mine: ui.Cmds<In>, mut cmds: ui.Cmds<Msg>, wrap: |move In| -> Msg from {}) {
-    while mine.pop() is .Some(effect) {
-        match move effect {
-            .After { delay_ns, msg } => cmds.after(std.time.nanos(delay_ns), wrap(move msg))
-            .Focus { key } => cmds.focus(key)
-            // The chat asks for nothing else.
-            _ => {}
-        }
-    }
-}
-
 /// The window closes and the screen stays: its boxes go and what is written in them is kept, also the pictures. `draw` opens them
 /// again. What Return still waited to send isn't sent.
 pub fn Screen.leave(mut s: Screen) -> Vec<Out> {
