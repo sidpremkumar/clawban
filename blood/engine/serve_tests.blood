@@ -228,7 +228,7 @@ test "a message goes out right after the change it comes from, and the engine wa
         let _ = b.ask(listener, app, .Hello { build: "7" })?
         assert b.ask(listener, app, .Act(asking("a", "tell one")))? is .Did(_)
         assert Shared.with_mutex(state) { mut all => all.clone() } == ["tell one"]
-        let id: str = own_list<Letter>(b.server.owner.boards, OUTBOX)?[0].id.clone()
+        let id: str = b.server.owner.boards.value.outbox[0].value.id.clone()
         b.server.owner.sent(id, .Failed { why: "" }, base.Moment { ms: 0 })
         // Nobody calls, and it wakes by itself.
         std.sys.Clock.TestControl.advance(std.time.Duration { ns: 30 * SECOND_NS.to_i64() })

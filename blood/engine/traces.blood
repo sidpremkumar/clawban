@@ -1,8 +1,8 @@
 /// What a saved change leaves behind in the data folder: a line for each card that moved, and no files of what is gone.
 namespace engine
 
-/// Files whose canvas or icon is gone, as `canvases/<id>.html` and `icons/<name>`. They are noted with the change, so the next
-/// engine takes away what this one didn't come to.
+/// Files whose canvas or icon is gone, as `canvases/<id>.html` and `icons/<name>`. They stand in `workspace.json` beside what
+/// `data.Workspace` has, saved with the change, so the next engine takes away what this one didn't come to.
 const REMOVALS: str = "removals"
 /// The log moves to `moves.log.1` when it would grow over this.
 const MOST_LOG: u64 = 4_194_304
@@ -75,21 +75,32 @@ priv fn needed(boards: data.Workspace) -> Map<str, str> {
 }
 priv fn note(mut files: Map<str, str>, name: str) { files.insert(name.lower(), name.clone()) }
 
+/// `None` for a list that can't be read. Then it stays as it is and no file goes, which is no reason to refuse a change.
+fn noted(boards: json.Kept<data.Workspace>) -> Option<Vec<str>> {
+    for extra in boards.extras { if extra.key == REMOVALS { return .Some(std.json.decode<Vec<str>>(extra.raw) catch { std.json.Bad { .. } => return .None }) } }
+    .Some([])
+}
+
+fn set_noted(mut boards: json.Kept<data.Workspace>, list: Vec<str>) {
+    boards.extras = boards.extras.filter({ e => e.key != REMOVALS })
+    if !list.is_empty() { boards.extras.push(json.Extra { key: REMOVALS, raw: std.json.encode<Vec<str>>(list) }) }
+}
+
 /// Notes in `new` which files nobody needs any more, before it is saved.
-fn note_removals(old: data.Workspace, mut new: json.Kept<data.Workspace>) fails { data.Refused } {
+fn note_removals(old: data.Workspace, mut new: json.Kept<data.Workspace>) {
     let (before, now): (Map<str, str>, Map<str, str>) = (needed(old), needed(new.value))
-    let noted: Vec<str> = own_list<str>(new, REMOVALS)?
-    let list: Vec<str> = noted.filter({ f => !now.contains_str(f.lower()) })
+    let .Some(was) = noted(new) else { return }
+    let list: Vec<str> = was.filter({ f => !now.contains_str(f.lower()) })
     for name in before.values_view() { if !now.contains_str(name.lower()) && !list.contains(name) { list.push(name.clone()) } }
-    if list != noted { set_own_list<str>(mut new, REMOVALS, list) }
+    if list != was { set_noted(mut new, list) }
 }
 
 /// Takes away what is noted. What went leaves the list, which the next save writes; the rest is tried again then.
 fn remove_noted(mut boards: json.Kept<data.Workspace>, home: str) needs { std.sys.Fs } {
-    let noted: Vec<str> = own_list<str>(boards, REMOVALS) catch { data.Refused { .. } => return }
-    if noted.is_empty() { return }
+    let .Some(list) = noted(boards) else { return }
+    if list.is_empty() { return }
     let now: Map<str, str> = needed(boards.value)
-    set_own_list<str>(mut boards, REMOVALS, noted.filter({ f => !now.contains_str(f.lower()) && !is_removed(home, f) }))
+    set_noted(mut boards, list.filter({ f => !now.contains_str(f.lower()) && !is_removed(home, f) }))
 }
 
 priv fn is_removed(home: str, file: str) -> bool needs { std.sys.Fs } {

@@ -24,10 +24,45 @@ rest of the Mac's load for each round that counts. That load, and so the 200%, i
 app itself: a scene that is always disturbed by "a busy Mac" while the Mac is quiet says something about the app. Nothing starts while a build, the Rust check, another measurement or any process
 over 100% of a core runs (20% for `replayd`, `shot` and `eyes`), nor the whole app while the update lab runs or 47822 is taken.
 
+**With `--memory`** only memory and frames at rest are measured (idle, hidden, long chat), so that a busy Mac doesn't matter. Fixed on
+2026-12-22, before the first of these runs. The limits on compilers and load above don't count here. It still doesn't start beside a Rust or
+Blood check, which can make the Mac swap. A run is spoiled instead by any of these,
+from the first second to the last:
+- the Mac's memory pressure isn't normal, its swap grows or shrinks, or a page is swapped in or out;
+- the window changes its size. The table gives the size of every scene, and rounds of another size aren't compared;
+- a touch, or another reason not to run (the next section), which throws the run away;
+- the window is covered, or the focus changes, as above.
+
+A spoiled run is repeated once, as above. CPU, the window server's CPU and start time stay empty, so that nobody uses them later. The table
+gives the rest of the Mac's load, and the share of each other app that used over 20% of a core, for every round. Their names are only in `results.tsv`, which
+stays on this Mac: the repo is public.
+
+**Pictures held** are those of the window's own size in pixels, as a Metal layer keeps up to three of: at 1400 x 900 one is 19.6 MB. After
+the last second macOS's `footprint` counts them and their MB. That and the frames drawn before the first second are there to explain a
+figure. They change none and spoil no run, and are the same for both sides. `footprint`'s whole answer is beside the samples.
+
+### What proves that the pictures cause the jumps
+Written on 2026-12-22, before the first run of a real app with the count. It is looked at in five new rounds of the two-screen Rust app,
+spoiled runs left out. The ten runs without the count prove nothing either way. The cause is proven only if both hold:
+1. **There was a jump, and the count moved with it.** At least one scene has two runs whose memory differs by more than 10 MB.
+2. **What the pictures take explains every difference.** For any two runs of the same scene, the difference in memory and the difference in
+   the pictures' MB are no more than 5 MB apart. So a jump of 10 MB with an equal count refutes it, and so does another count without a jump.
+
+Why 5 MB: it is about a quarter of one picture, so it can't confuse none with one. It leaves room for the 4 MB that the board had more in
+round 3 of the first runs and that a picture doesn't explain; that was known when the number was chosen. What is left stays in the memory
+without pictures and in its noise.
+
+No jump in five rounds proves nothing and refutes nothing: then there are up to five more. If there is still none, the old noise rule
+applies together with part 3 of the new one, the middle totals, because without jumps the old rule works.
+
+The script that says which of the three it is, and judges Blood's memory by the rule in `PLAN.md`, isn't here yet: it is written when the
+figures are taken. It wants five runs a side, taken in turn; one side may be two runs ahead, because a spoiled run is repeated at the end.
+**It and whatever else serves only this proof go out again once the verdict is written down**, and their lines go back to step 8.
+
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor
 asleep, no app is in full screen (a window as large as the screen is fine), no microphone is in use, and nothing keeps the display
-awake, as a film does (`caffeinate`, `powerd` and Caffeine don't count). The first touch ends the app at once, any other of these reasons
+awake, as a film does (tools that do only that don't count). The first touch ends the app at once, any other of these reasons
 within a second, and that run is thrown away. It is made again once the Mac has been left alone for another 5 minutes, and the finished
 ones stay. The table says how many were thrown away. `--try` keeps to this too, and nothing turns it off: to try the script while
 someone is at the Mac, there is `usage_tests.py`, which opens no window.
