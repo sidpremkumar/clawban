@@ -344,9 +344,12 @@ pub struct CardDraft {
     PullReady { pull: str, title: str }
     ChecksFail { pull: str, title: str }
     PullChanged { pull: str, title: str, change: PullChange }
-    /// The user wrote to the agent themselves. `via` is where: `T3` or `Clawban`.
-    UserWrote { text: str, via: str }
+    /// The user wrote to the agent themselves.
+    UserWrote { text: str, via: Via }
 }
+
+/// Where the user wrote.
+@derive(std.Json, Copy, Eq) pub enum Via { T3, Clawban }
 
 /// `ReadyToMerge` covers the approval, and isn't said beside it.
 @derive(std.Json, Copy, Eq) pub enum PullChange { Approved, ChangesRequested, Queued, Closed, ReadyToMerge }

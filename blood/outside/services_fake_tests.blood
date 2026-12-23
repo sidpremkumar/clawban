@@ -4,7 +4,7 @@ namespace outside
 
 pub struct Known {
     pub hooks: Map<str, data.HookState> = Map.new()
-    pub said: Map<str, data.Said> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
+    pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
     pub names: Vec<(data.Source, Vec<data.Named>)> = []
@@ -68,7 +68,7 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
         [t.clone() for t in told(state, "agents.threads")?.threads if project.is_none() || t.project == project]
     }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "agents", what)? }
-    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Said>> fails { Failed } { each(told(state, "agents.said ${std.json.encode(threads)}")?.said, threads) }
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { Failed } { each(told(state, "agents.said ${std.json.encode(threads)}")?.said, threads) }
     fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { Failed } { each(told(state, "agents.runs ${std.json.encode(threads)}")?.runs, threads) }
     fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { Failed } { each(told(state, "agents.filled ${std.json.encode(threads)}")?.filled, threads) }
 }
