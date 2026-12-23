@@ -135,7 +135,7 @@ one() {
     if [ "${line##*$'\t'}" = "thrown away" ]; then one "$@"; else [ "${line##*$'\t'}" = - ]; fi
 }
 
-heads="$(printf 'when\tapp\tsource\tscene\tcall\tround\tseconds\tfocus\tstart\tcpu\tcpu_peak\tmemory\tmemory_peak\tframes\tprocesses\twindow_server\tothers\tbusy\tsize\tspoiled')"
+heads="$(printf 'when\tapp\tsource\tscene\tcall\tround\tseconds\tfocus\tstart\tcpu\tcpu_peak\tmemory\tmemory_peak\tframes\tprocesses\twindow_server\tothers\tbusy\tsize\tpictures\tpictures_mb\tframes_before\tspoiled')"
 [ -s "$results" ] || echo "$heads" > "$results"
 [ "$(head -1 "$results")" = "$heads" ] || die "$results is from another version of this script; give another --out"
 # Runs added later are rounds of their own.

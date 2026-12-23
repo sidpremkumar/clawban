@@ -7,7 +7,7 @@
 //   usage run|try SHARED SAMPLES LOG SETTLE SECONDS ACTION SHOT -- BINARY ARGS..
 // Prints one tab-separated line: start ms, CPU average and peak second (100 is one core), memory average and peak (MB),
 // frames, the processes, what the window server used and what everything but the app used (% of one core), the user's other
-// processes over 20%, the window's sizes, and why the run is spoiled ("-" when it isn't). With $MEASURE_MEMORY the load spoils no run, the
+// processes over 20%, the window's sizes, how many pictures as large as it the app holds, their MB, the frames before measuring, and why the run is spoiled ("-" when it isn't). With $MEASURE_MEMORY the load spoils no run, the
 // Mac's memory does, and start and CPU stay empty. SAMPLES gets one line a second. The first touch ends the app at once, and the line says "thrown away";
 // $MEASURE_FAKE is a test's file of facts, such as "idle 400 mic 1"; no window is waited for, and the run is spoiled.
 // ACTION: none | hide | roll:X,Y (the wheel, 40 points 120 times a second, two seconds down and two up) | drag:X,Y,TOX (takes
@@ -226,6 +226,27 @@ func swapping() -> [UInt64] {
     return [UInt64(level), swap.xsu_used, pages.swapins, pages.swapouts]
 }
 
+/// How many pictures of the window's own size in pixels, such as a Metal layer's drawables, are in the memory of `pid`, and their MB.
+/// macOS's `footprint` counts them; its whole answer goes beside the samples.
+func pictures(of pid: pid_t) -> (count: Int, size: Double) {
+    let tool = Process(), pipe = Pipe(), scale = NSScreen.main?.backingScaleFactor ?? 2
+    tool.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
+    (tool.arguments, tool.standardOutput) = (["-v", "-p", String(pid)], pipe)
+    gate.lock()
+    guard (try? tool.run()) != nil else { fail("footprint doesn't run") }
+    gate.unlock()
+    let said = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    try? said.write(toFile: a[3] + ".footprint", atomically: true, encoding: .utf8)
+    let large = faked("picture") ?? window(of: pid, .optionAll).map { "\(Int($0.frame.width * scale))x\(Int($0.frame.height * scale))" } ?? "none"
+    // FROM - TO [object] resident dirty clean reclaimable IOSurface SID: ID WxH .., in pages of 16 KB
+    var held: [Double] = []
+    for line in said.split(separator: "\n") {
+        let f = line.split(separator: " ")
+        if f.count > 11, f[8] == "IOSurface", f[11] == large, let pages = Double(f[5]), pages > 0 { held.append(pages / 64) }
+    }
+    return (held.count, held.reduce(0, +))
+}
+
 func act(on pid: pid_t) {
     let name = action.prefix { $0 != ":" }, n = action.dropFirst(name.count + 1).split(separator: ",").map { Double($0) ?? 0 }
     if name == "none" { return }
@@ -270,7 +291,7 @@ Thread.detachNewThread {
     gate.lock()
     // The app, and whoever takes its picture.
     below(getpid()).forEach { kill($0, SIGKILL) }
-    print("0\t0\t0\t0\t0\t0\t-\t0\t0\t-\t-\tthrown away")
+    print("0\t0\t0\t0\t0\t0\t-\t0\t0\t-\t-\t-\t-\t-\tthrown away")
     exit(0)
 }
 let began = now(), pid = start()
@@ -322,6 +343,7 @@ if after.covered != 0 && action != "hide" { spoiled.insert("covered") }
 if after.active != (ProcessInfo.processInfo.environment["MEASURE_FOCUS"] == nil ? 0 : 1) && action != "hide" { spoiled.insert("wrong focus") }
 if a[1] == "try" { spoiled.insert("a try") }
 if faked("") != nil { spoiled.insert("faked") }
+let held = pictures(of: pid)
 if a[8] != "-" {
     // ../drive/eyes.swift, built beside this.
     gate.lock()
@@ -338,4 +360,4 @@ gate.lock()
 print((memoryOnly ? "\t\t" : String(format: "%.0f\t%.3f\t%.3f", took, (e.cpu - s.cpu) / span * 100, steps.map(\.0).max() ?? 0))
       + String(format: "\t%.1f\t%.1f\t%d", memory.reduce(0, +) / Double(memory.count), memory.max()!, e.frames - s.frames),
       names.sorted().joined(separator: "+"), (memoryOnly ? "" : String(format: "%.2f", server)) + String(format: "\t%.0f\t", others) + (busy20.isEmpty ? "none" : busy20.sorted().joined(separator: " + ")),
-      sizes.sorted().joined(separator: ", "), spoiled.isEmpty ? "-" : spoiled.sorted().joined(separator: ", "), separator: "\t")
+      sizes.sorted().joined(separator: ", "), String(format: "%d\t%.1f\t%d", held.count, held.size, before.frames), spoiled.isEmpty ? "-" : spoiled.sorted().joined(separator: ", "), separator: "\t")

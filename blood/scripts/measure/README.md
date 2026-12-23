@@ -35,6 +35,10 @@ from the first second to the last:
 A spoiled run is repeated once, as above. CPU, the window server's CPU and start time stay empty, so that nobody uses them later. The table
 gives the rest of the Mac's load, and every other process of the user's over 20% of a core by name with its share, for every round.
 
+**Pictures held** are those of the window's own size in pixels, as a Metal layer keeps up to three of: at 1400 x 900 one is 19.2 MB. After
+the last second macOS's `footprint` counts them and their MB. That and the frames drawn before the first second are there to explain a
+figure. They change none and spoil no run, and are the same for both sides. `footprint`'s whole answer is beside the samples.
+
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor
 asleep, no app is in full screen (a window as large as the screen is fine), no microphone is in use, and nothing keeps the display

@@ -37,7 +37,7 @@ def main(path):
     for r in csv.DictReader(open(path), delimiter="\t"):
         if r["spoiled"] == "-":
             r["fps"] = float(r["frames"]) / max(float(r["seconds"]), 1)
-            kept[r["app"], r["source"], r["focus"], not r["cpu"]].append(r)
+            kept[r["app"], r["source"], r["focus"], not r["cpu"] and (r["pictures"] == "-" and 2 or 1)].append(r)
         else:
             spoiled += r["spoiled"] != "thrown away"
             thrown += r["spoiled"] == "thrown away"
@@ -51,6 +51,7 @@ def main(path):
         scenes = {k: [r for r in rows if (r["scene"], int(r["seconds"])) == k] for k in kinds}
         named = {k: SCENES[k[0]] + (f", {k[1]} s" if k[1] else "") for k in kinds}
         if memory_only:
+            print("These runs lack the count of the pictures held.\n" if memory_only == 2 else "")
             memory_table(scenes, named)
             continue
         print("Every round:\n")
@@ -87,12 +88,13 @@ def main(path):
 
 def memory_table(scenes, named):
     print("Memory and frames at rest, on a busy Mac. Not measured here: CPU and start.\n")
-    table("Scene", "Memory, every round", "Middle", "Noise", "Peak memory", "Frames drawn", "Rest of the Mac", "Other processes over 20%", "Window")
-    table(*["---"] * 9)
+    table("Scene", "Memory, every round", "Middle", "Noise", "Peak memory", "Pictures held", "Their MB", "Frames before", "Frames drawn", "Rest of the Mac", "Other processes over 20%", "Window")
+    table(*["---"] * 12)
     for s, rs in scenes.items():
         middle, noise, *_ = rule(rounds(rs, "memory"), 0)
         each = lambda key: ", ".join(r[key] for r in rs)
-        table(named[s], each("memory"), f"{middle:.1f}", f"{noise:.1f}", each("memory_peak"), each("frames"), each("others"),
+        table(named[s], each("memory"), f"{middle:.1f}", f"{noise:.1f}", each("memory_peak"), each("pictures"), each("pictures_mb"),
+              each("frames_before"), each("frames"), each("others"),
               each("busy"), ", ".join(sorted({r["size"] for r in rs})))
 
 
