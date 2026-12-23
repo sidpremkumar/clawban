@@ -3,6 +3,7 @@
 namespace engine
 
 const NOT_YET: str = "Clawban's engine can't do that yet."
+const ONLY_THE_USER: str = "Only the user changes how Clawban is set up."
 
 /// Changes the settings that `asks` change, and gives what came of each, by its place. Every other ask is left out.
 ///
@@ -10,8 +11,6 @@ const NOT_YET: str = "Clawban's engine can't do that yet."
 fn Owner.choose(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Map<u64, Result<data.Answer, data.Refused>> needs { data.BoardRules, Keeper } {
     let out: Map<u64, Result<data.Answer, data.Refused>> = Map.new()
     for i in 0..asks.len() {
-        // Before anything can fail over it, so that no log ever has it.
-        if asks[i].by == .User && asks[i].command is .App(.SetSecret { value: .Some(key), .. }) { o.redactor.register(key) }
         if asks[i].command is .App(.Set { key, value }) {
             let came: Result<(), data.Refused> = if asks[i].by == .User { try o.set(key, value, at) } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
             out.insert(i, match came { .Ok(_) => .Ok(data.Answer { made: [], notes: [] }), .Err(why) => .Err(why.clone()) })
@@ -24,6 +23,7 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     let next: json.Kept<data.Settings> = with_setting(o.settings, key, value)?
     // The same once more, as after an answer that got lost.
     if next == o.settings { return }
+    may_start_with(o.settings.value, next.value)?
     if (try Keeper.save_settings(o.home, next, at)) is .Err(why) {
         o.settings_trouble = .Some(data.Trouble { since: if o.settings_trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
         o.tell([.Health])
@@ -35,7 +35,33 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     if key == "rex.enabled" { o.stood.retain({ row => row.service != .Rex }) }
     o.tell([.Settings])
     if o.settings_trouble.take().is_some() { o.tell([.Health]) }
-    if o.is_sidebar_new() { o.tell([.Boards]) }
+    if o.sidebar_changed() { o.tell([.Boards]) }
+}
+
+/// An agent never starts with what `rex.allowed` leaves out, so nothing of that is added to the settings. What is there already may stay or go.
+priv fn may_start_with(was: data.Settings, next: data.Settings) fails { data.Refused } {
+    for cli in CLIS {
+        let known: Vec<str> = left_out(was, cli)
+        for arg in left_out(next, cli) {
+            if known.find_index({ old => old == arg }) is .Some(i) {
+                let _ = known.try_remove(i)
+                continue
+            }
+            // Its name alone: a value may be anything.
+            let name: str = arg.trim().split("=")[0].clone()
+            fail data.Refused { why: if name.starts_with("-") && name != "--" { "Clawban starts no agent with the argument $name. Leave it out, and the others can be saved." } else { "Clawban starts no agent with one of these arguments. Leave it out, and the others can be saved." } }
+        }
+    }
+}
+
+priv fn left_out(settings: data.Settings, cli: data.RexCli) -> Vec<str> {
+    let all: view data.SettingsRexArguments = settings.rex.value.arguments.value
+    let args: Vec<str> = match cli { .Claude => all.claude.clone(), .Codex => all.codex.clone(), .Agy => all.agy.clone() }
+    let (stay, i): (Vec<str>, u64) = (rex.allowed(args, cli), 0)
+    let out: Vec<str> = []
+    // Those that stay are in their order.
+    for arg in args { if i < stay.len() && stay[i] == arg { i += 1 } else { out.push(arg.clone()) } }
+    out
 }
 
 /// `settings` with one other value, which has to be of the kind that its row in `tables` says. Everything else stays, also what
@@ -92,9 +118,13 @@ fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
 /// What the foot of the sidebar shows.
 fn Owner.connections(o: Owner) -> data.Connections { data.Connections { rows: o.services(), offers_rex: o.only_rex && !o.settings.value.rex.value.enabled } }
 
-/// Takes what `set_up` found out. Whoever ran it says so here, before the answer goes out. It fails when a new repository can't be saved.
-pub fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
+/// Takes what `set_up` found out, before the answer goes out. It fails when a new repository can't be saved.
+fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
     if came.repo is .Some(repo) { o.set("rex.localRepos", std.json.encode(with_repo(o.settings.value.rex.value.local_repos, repo)), at)? }
+    let marked: Vec<json.Kept<data.LocalRepo>> = o.settings.value.rex.value.local_repos.clone()
+    // One that the user took out meanwhile stays out.
+    for i in 0..marked.len() { if came.clove.lookup(marked[i].value.path) is .Some(uses) { marked[i].value.uses_clove = uses } }
+    if marked != o.settings.value.rex.value.local_repos { o.set("rex.localRepos", std.json.encode(marked), at)? }
     let (rows, ready, hooks, tools): (data.Connections, Map<str, bool>, Vec<data.HookRow>, Vec<data.ToolsRow>) = (o.connections(), o.ready_now(), o.hooks.clone(), o.tools.clone())
     for row in came.services {
         o.stood.retain({ old => old.service != row.service })
@@ -119,7 +149,7 @@ fn with_repo(all: Vec<json.Kept<data.LocalRepo>>, repo: data.LocalRepo) -> Vec<j
 }
 
 /// Which of these `app_done` can do. By name, so that a new one is refused until somebody builds it.
-fn is_built(what: data.AppCommand) -> bool { takes_long(what) || what is .RexHook { .. } || what is .Clove { .. } }
+fn is_built(what: data.AppCommand) -> bool { what is .RexHook { .. } || what is .Clove { .. } }
 
 /// What of the app's own commands happens outside.
 fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fails { outside.Failed } {

@@ -14,8 +14,8 @@ priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.
             for (i, told) in news { tell_of(mut boards, i, told, now, mut out)? }
         }
         .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
-        .Started { card, was, agent, waits_for_title, by_user, .. } => started(mut boards, card_at(boards, card)?, was, agent, waits_for_title, by_user, now.seen.at, mut out)?
         .Instructed { board, seat, thread, version } => instructed(mut boards, board, seat, thread, version)
+        .Started { card, was, agent, waits_for_title, by_user, .. } => started(mut boards, card_at(boards, card)?, was, agent, waits_for_title, by_user, now.seen.at, mut out)?
         .StartFailed { card, why } => start_failed(mut boards, card_at(boards, card)?, why, now.seen.at)?
         .Synced { board, team, project, trouble } => {
             let b: u64 = board_at(boards, board)?
