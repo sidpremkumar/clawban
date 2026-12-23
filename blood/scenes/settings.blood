@@ -9,7 +9,12 @@ fn made_up_settings(t: kit.Theme) -> screens.settings.Screen {
     s.around = screens.settings.Around { version: "1.4 (210)", updates: .Some(screens.settings.Updates { says: "Up to date." }), alerts: .NotAsked }
     let all = data.Settings {}
     all.captain.value.instructions = "Tie up every open thread before you sail."
-    s.show(data.SettingsPage { settings: all }, 1)
+    all.grafana.value.url = "http://grafana.example.com"
+    all.appearance.value.role_colors.insert("done", "#14B8A6")
+    all.review.value.actions = .Some([json.keep(data.ReviewAction { command: "gh pr review {number} --repo {repo} --approve", id: "action-1", symbol: .Some("checkmark.circle"), title: "Approve" })])
+    let page = data.SettingsPage { settings: all, services: [data.ServiceRow { service: .Linear, state: .Works, says: "Synced just now." }, data.ServiceRow { service: .Grafana, state: .Unchecked }] }
+    page.ready.insert(data.GRAFANA_TOKEN, true)
+    s.show(page, 1)
     s
 }
 
@@ -28,6 +33,8 @@ fn settings_outs(mut s: screens.settings.Screen, mut asks: Vec<shell.Ask<Win, Ms
         match one {
             .Box { slot, order } => asks.push(.Box { win: .Main, slot, order: order.clone() })
             .Do(.App(.Set { key, .. })) => s.answered(key, "")
+            // Signing in stays at waiting, to be looked at; a key is taken and nothing is asked anywhere.
+            .Do(command) => if screens.settings.Job.of(command) is .Some(job) && !(job is .SignIn) { s.told(job, "This is a scene: nothing was tried or kept.", false) }
             _ => ()
         }
     }
