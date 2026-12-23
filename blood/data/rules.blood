@@ -41,7 +41,8 @@ pub fn Seen.all_due(seen: Seen) -> Vec<Issue> fails { Refused } {
 }
 
 pub fn Seen.thread(seen: Seen, id: base.TextId<base.of.Thread>) -> Thread fails { Refused } {
-    for thread in seen.threads { if thread.id == id { return thread.clone() } }
+    // Rex has one name for a pane, and T3 may have two for a thread.
+    for thread in seen.threads { if thread.id == id || (thread.runtime == .T3 && same_thread(thread.id, id)) { return thread.clone() } }
     fail Refused { why: "Clawban hasn't read that thread, so nothing was changed.", quoted: id.text.clone() }
 }
 

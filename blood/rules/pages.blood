@@ -69,12 +69,13 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     let bare: data.Board = board.clone()
     bare.inbox = []
     bare.crew_messages = []
+    bare.canvases = in_order(board.canvases)
     let family: Family = family_of(boards, board)
     let cards: Vec<data.CardRow> = []
     for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, seen)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
-    data.BoardPage { board: bare, cards, starting }
+    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), starting }
 }
 
 priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.Seen) -> Option<data.Page> {

@@ -1,0 +1,170 @@
+/// Clove (https://clove.fast) makes worktrees as copies of a checkout that is ready for work. T3 Code makes the folders of its
+/// threads itself, so Clove is turned on for a repository there: `worktreeLayout` in its `t3.json` has T3 Code run Clove, once
+/// the user has approved the exact commands in T3 Code.
+namespace work
+
+const LAYOUT: str = "worktreeLayout"
+const SCHEMA: str = "\"$$schema\": \"https://t3.codes/schema/t3.json\""
+
+/// The commands Clove's documentation gives.
+const CREATE: str = r#"clove new "$T3_WORKTREE_BRANCH" --base "$T3_WORKTREE_BASE" --path "$T3_WORKTREE_PROJECT_PATH" --json"#
+/// `--force`: T3 Code doesn't warn about work that isn't committed, and Clove keeps what was changed in its trash. The branch is
+/// kept when the thread has none.
+const REMOVE: str = r#"clove rm --force $([ -z "$T3_WORKTREE_BRANCH" ] && echo --keep-branch) "$T3_WORKTREE_PROJECT_PATH""#
+
+/// A member of the outermost object of a JSON text, and where it is: from its key to the end of its value.
+priv struct Member { key: str, start: u64, end: u64 }
+
+/// The text and its members, when it is an object with no key there twice.
+priv fn members_of(file: [u8]) -> Option<(str, Vec<Member>)> {
+    let text = std.text.from_utf8_slice(file) ?? return .None
+    let doc = std.json.Doc.parse(text) ?? return .None
+    if !doc.root().is_object() { return .None }
+    let members = spans(file)
+    let at: u64 = 0
+    let fields = doc.root().fields()
+    while fields.next(doc.root()) is .Some(field) {
+        let key = field.key_str()
+        if members.any({ m => m.key == key }) { return .None }
+        members[at].key = key
+        at += 1
+    }
+    .Some((text, members))
+}
+
+/// Where the members of an object are, in a text that is known to be JSON.
+priv fn spans(text: [u8]) -> Vec<Member> {
+    let out: Vec<Member> = []
+    let (start, end, depth): (Option<u64>, u64, u64) = (.None, 0, 0)
+    let (in_text, escaped) = (false, false)
+    for i in 0..text.len() {
+        let b = text[i]
+        if in_text {
+            if escaped { escaped = false } else if b == '\\' { escaped = true } else if b == '"' { in_text = false }
+            end = i + 1
+            continue
+        }
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { continue }
+        if depth == 1 && (b == ',' || b == '}') {
+            if start is .Some(from) { out.push(Member { key: "", start: from, end }) }
+            start = .None
+            if b == '}' { depth = 0 }
+            continue
+        }
+        if depth >= 1 && start.is_none() { start = .Some(i) }
+        if b == '"' { in_text = true }
+        if b == '{' || b == '[' { depth += 1 }
+        if b == '}' || b == ']' { depth -= 1 }
+        end = i + 1
+    }
+    out
+}
+
+/// `.None` for no file.
+fn layout_of(file: Option<Vec<u8>>) -> outside.Layout {
+    let .Some(bytes) = file else { return .Plain }
+    let .Some((text, _)) = members_of(bytes) else { return .Broken }
+    let doc = std.json.Doc.parse(text) ?? return .Broken
+    let .Some(layout) = doc.root().get(LAYOUT) else { return .Plain }
+    let create: Option<str> = if layout.get("create") is .Some(c) { c.as_str() } else { .None }
+    let first = (create ?? "").trim().split(" ")
+    if first[0] == "clove" { .Clove } else { .Other }
+}
+
+/// The file with Clove's commands in it, and every other byte as it was.
+fn with_clove(file: Option<Vec<u8>>) -> Vec<u8> fails { outside.Failed } {
+    let .Some(bytes) = file else { return std.bytes.of_str("{\n  $SCHEMA,\n  ${block("  ")}\n}\n") }
+    match layout_of(file) {
+        .Clove => return bytes.clone()
+        .Other => fail refused("This repository's t3.json already lays out worktrees with a command of its own.")
+        .Broken => fail refused("This repository's t3.json isn't a valid JSON object, so Clawban can't change it.")
+        .Plain => {}
+    }
+    let (text, members) = members_of(bytes) ?? fail refused("This repository's t3.json can't be read.")
+    if members.is_empty() {
+        let (open, close) = (text.find("{") ?? 0, last(bytes, '}'))
+        return std.bytes.of_str("${text[..open + 1]}\n  ${block("  ")}\n${text[close..]}")
+    }
+    let indent = indent_before(text, members[0].start)
+    let end = members[members.len() - 1].end
+    std.bytes.of_str("${text[..end]},\n$indent${block(indent)}${text[end..]}")
+}
+
+/// The file without them, and every other byte as it was. `.None` when nothing but the schema would be left, so the file goes.
+/// Another command than Clove's stays.
+fn without_clove(file: Vec<u8>) -> Option<Vec<u8>> {
+    if !(layout_of(.Some(file.clone())) is .Clove) { return .Some(file.clone()) }
+    let .Some((text, members)) = members_of(file) else { return .Some(file.clone()) }
+    if members.all({ m => m.key == LAYOUT || m.key == "$$schema" }) { return .None }
+    let at: u64 = 0
+    for i in 0..members.len() { if members[i].key == LAYOUT { at = i } }
+    // With one comma beside it.
+    let (from, to) = if at > 0 { (members[at - 1].end, members[at].end) } else { (members[0].start, members[1].start) }
+    .Some(std.bytes.of_str("${text[..from]}${text[to..]}"))
+}
+
+priv fn block(indent: str) -> str {
+    "\"$LAYOUT\": {\n$indent$indent\"create\": ${std.json.encode<str>(CREATE)},\n$indent$indent\"remove\": ${std.json.encode<str>(REMOVE)}\n$indent}"
+}
+
+/// The blanks before the first member when nothing else is on its line, else two spaces.
+priv fn indent_before(text: str, at: u64) -> str {
+    let from = at
+    while from > 0 && (text.byte(from - 1) == ' ' || text.byte(from - 1) == '\t') { from -= 1 }
+    if from == at || from == 0 || text.byte(from - 1) != '\n' { "  " } else { "${text[from..at]}" }
+}
+
+priv fn last(bytes: [u8], what: u8) -> u64 {
+    let at = bytes.len() - 1
+    while bytes[at] != what { at -= 1 }
+    at
+}
+
+/// The repositories in which `clove init` has been run, by their real paths.
+fn clove_repos(home: str) -> Vec<data.Named> needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    let all = said(outside.Run { tool: "clove", args: ["repos", "--json"], reads: true })?
+    let out: Vec<data.Named> = []
+    for (path, _) in clove_paths(all, ["repos"], ["path", "repo_path", "root"], home) {
+        // Another one would be looked for in Clawban's own folder.
+        let path = if path.starts_with("/") { real(path) ?? path.clone() } else { path.clone() }
+        out.push(data.Named { id: path.clone(), name: file_name(path) })
+    }
+    out
+}
+
+/// The paths, and the branches where it gives them, in a list Clove prints: of texts, or of objects that have the path under one
+/// of `keys`. The list is the whole answer or under one of `lists`. See [[in_home]].
+fn clove_paths(text: str, lists: Vec<str>, keys: Vec<str>, home: str) -> Vec<(str, Option<str>)> {
+    let doc = std.json.Doc.parse(text) ?? return []
+    let out: Vec<(str, Option<str>)> = []
+    let from = doc.root()
+    for key in lists { if from.is_object() && from.get(key) is .Some(list) { if list.is_array() { return paths_in(list, keys, home) } } }
+    if from.is_array() { out = paths_in(from, keys, home) }
+    out
+}
+
+priv fn paths_in(list: std.json.DocNode, keys: Vec<str>, home: str) -> Vec<(str, Option<str>)> {
+    let out: Vec<(str, Option<str>)> = []
+    let items = list.elems()
+    while items.next(list) is .Some(item) {
+        let path = if item.is_str() { item.as_str() } else { path_in(item, keys) }
+        let branch: Option<str> = if item.is_object() { text_in(item, ["branch", "head_branch"]) } else { .None }
+        if path is .Some(p) { if !p.is_empty() { out.push((in_home(p, home), branch)) } }
+    }
+    out
+}
+
+/// A path that Clove prints: `~/` at its start is `home`. Any other `~` stays, and then it is no whole path, so nothing is done with it.
+fn in_home(path: str, home: str) -> str { if path.starts_with("~/") { at_home(path, home) } else { path.clone() } }
+
+fn path_in(object: std.json.DocNode, keys: Vec<str>) -> Option<str> {
+    if !object.is_object() { return .None }
+    if text_in(object, keys) is .Some(path) { return .Some(path.clone()) }
+    if object.get("clone") is .Some(clone) { if clone.is_object() { return text_in(clone, ["path"]) } }
+    .None
+}
+
+priv fn text_in(object: std.json.DocNode, keys: Vec<str>) -> Option<str> {
+    for key in keys { if object.get(key) is .Some(value) { if value.is_str() { return value.as_str() } } }
+    .None
+}

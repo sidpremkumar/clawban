@@ -1,0 +1,27 @@
+/// `outside.Linear` for real.
+namespace linear
+
+/// What the key is called where secrets are kept; `keys` has the same name for it.
+const KEY: str = "linear-api-key"
+
+/// The user's key, or a failure that says what to do.
+priv fn key_now() -> outside.Secret needs { outside.Secrets } fails { outside.Failed } {
+    let key: str = if outside.Secrets.get(KEY)? is .Some(secret) { secret.expose().trim() } else { "" }
+    if key.is_empty() { fail failed(.NotReady, "Linear isn't connected. Sign in, or add an API key, in Settings.") }
+    outside.Secret.new(key)
+}
+
+/// Each call looks up the key anew, so a changed one counts at once.
+pub layer Live: outside.Linear needs { outside.Web, outside.Secrets, std.sys.Clock } {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { gql_names(key_now()?, what)? }
+    fn issues(what: outside.IssueQuery) -> Vec<data.Issue> fails { outside.Failed } { gql_issues(key_now()?, what)? }
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { outside.Failed } {
+        gql_save(key_now()?, issue.clone().map({ move i => i.text }), change)?
+    }
+    fn archive(issue: base.TextId<base.of.LinearIssue>) fails { outside.Failed } { gql_archive(key_now()?, issue.text)? }
+    fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { outside.Failed } {
+        gql_milestone(key_now()?, project, milestone, name, text)?
+    }
+    fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { outside.Failed } { gql_project(key_now()?, name, text, teams)? }
+    fn who() -> str fails { outside.Failed } { gql_who(key_now()?)? }
+}

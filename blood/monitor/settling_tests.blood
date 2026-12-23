@@ -4,7 +4,7 @@ namespace monitor
 priv fn judged(w: data.Workspace, role: data.ColumnRole) -> Verdict {
     let there: data.Workspace = w.clone()
     there.boards[0].value.columns = [json.keep(data.Column { id: n<base.of.Column>(1), name: "Here", role })]
-    verdict(there.cards[0].value, there.boards[0].value, coordinators(there))
+    verdict(there.cards[0].value, there.boards[0].value, there.live_coordinators())
 }
 
 priv fn a_seat(thread: str) -> Option<json.Kept<data.Coordinator>> {

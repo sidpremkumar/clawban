@@ -674,6 +674,28 @@ test "what Clawban does by itself leaves a hands-off card alone, but for its lab
     assert run(mut w, settle, .Clawban) == "That card isn't in Done." && run(mut w, settle, .User).is_empty()
 }
 
+test "a thread that became a coordinator's isn't settled for its card, and a finished mission's mate may be" {
+    let settle: data.Command = .Agent(.Settle { card: c(1), settled: true, remove_worktree: false })
+    // Who has the card's thread by now, how far their mission is, and whether it may be settled.
+    let cases: Vec<(data.Seat, data.Phase, bool)> = [
+        (.Captain, .Build, false), (.Minion, .Build, false), (.MissionMate(n<base.of.Mission>(1)), .Build, false)
+        (.MissionMate(n<base.of.Mission>(1)), .Done, true), (.MissionMate(n<base.of.Mission>(1)), .Cancelled, true)
+    ]
+    for (seat, phase, is_let) in cases {
+        let w: data.Workspace = followed(in_t3(.Completed, []), 3)
+        assert run(mut w, settle, .Clawban).is_empty()
+        // T3 has two names for one thread.
+        let one: Option<json.Kept<data.Coordinator>> = a_seat("mcp:T-1")
+        match seat {
+            .Captain => { w.boards[0].value.captain = one }
+            .Minion => { w.boards[0].value.minion = one }
+            .MissionMate(id) => { let _ = w.missions.put(n<base.of.Board>(GARDEN).text(), [json.keep(data.Mission { goal: "Grow", id, mate: one, phase, title: "Grow" })]) }
+        }
+        assert run(mut w, settle, .Clawban) == if is_let { "" } else { "That thread is a coordinator's, so it isn't settled for a card. [Water]" }
+        assert run(mut w, settle, .User).is_empty()
+    }
+}
+
 test "the log says once told that a hands-off card in Done was left alone, and nothing is noted on it" {
     let w: data.Workspace = followed(in_t3(.Completed, []), 3)
     w.cards[0].value.hands_off = .Some(true)
