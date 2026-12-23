@@ -10,6 +10,16 @@ pub enum PageIn {
     Code { at: u64, pane: u32 }
     Slide { at: u64, x: f32, y: f32, by: f32 }
     Scroll { what: kit.ScrollIn }
+    Tab { ix: u64, focus: Option<ui.Id> }
+    /// The tree of files, with its field.
+    Tree { what: screens.pick.FindIn }
+    /// The diffs.
+    Diffs { what: kit.ScrollIn }
+    /// Folds a file's diff, or unfolds it.
+    File { file: u64 }
+    /// Goes to a file's diff, and the keyboard to its header.
+    GoTo { file: u64 }
+    Talk { talk: u64 }
 }
 
 /// The description, which is always the first, or a comment.
@@ -39,15 +49,20 @@ pub struct PullScreen {
     open: bool = false
     /// By their places in `known.checks`: those that failed first.
     checks: Vec<u64> = []
+    /// What was said to the whole pull request comes first, and after `talked` of them what was said on lines.
     said: Vec<Said> = []
+    talked: u64 = 0
     rows: Vec<Row> = []
-    /// The width and the zoom that the texts are laid out for.
-    laid_for: Option<(f32, f32)> = .None
+    /// The widths of both kinds of texts and the zoom, as they are laid out.
+    laid_for: Option<(f32, f32, f32)> = .None
+    width: f32 = 0.0
+    tab: Tab = .Talk
+    files: Files
     sizes: kit.text.Sizes = kit.text.Sizes {}
     list: kit.Scroll
 }
 
-pub fn PullScreen.new(at: ui.Id, url: str) -> PullScreen { PullScreen { at, url: url.clone(), list: kit.Scroll.new([]) } }
+pub fn PullScreen.new(at: ui.Id, url: str) -> PullScreen { PullScreen { at, url: url.clone(), list: kit.Scroll.new([]), files: Files.new(at.child("body").child("tree")) } }
 
 pub fn PullScreen.reads(s: PullScreen) -> Vec<data.Read> { [.Pull(s.url.clone())] }
 
@@ -65,7 +80,7 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     }
     s.said = [Said { by: all.pull.by.clone() ?? "", does: "opened this pull request", icon: "arrow.triangle.pull", text: clean(all.text) }]
     for c in all.comments {
-        // Those on a line of a file belong to the diff.
+        // Those on a line of a file come with the files.
         if c.thread is .Some(_) || c.text.trim_view().is_empty() && !(c.verdict is .Some(.Approved | .ChangesRequested | .Dismissed)) { continue }
         let (does, icon, tone): (str, str, kit.Tone) = match c.verdict {
             .None => ("commented", "bubble.left", .TextDim), .Some(.Commented) => ("reviewed", "eye", .TextDim), .Some(.Approved) => ("approved", "checkmark", .Green)
@@ -73,6 +88,8 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
         }
         s.said.push(Said { by: c.by.clone(), at: c.at, does, icon, tone, url: c.url.clone() ?? "", text: clean(c.text) })
     }
+    s.talked = s.said.len()
+    s.take_files(all)
     s.laid_for = .None
     s.relist()
 }
@@ -86,7 +103,7 @@ priv fn PullScreen.relist(mut s: PullScreen) {
         s.rows.push(.Reviewers)
         for i in s.checks { s.rows.push(.Check(i)) }
     }
-    for i in 0..s.said.len() { s.rows.push(.Said(i)) }
+    for i in 0..s.talked { s.rows.push(.Said(i)) }
     let sizes: Vec<f32> = [GUESS for _ in s.rows]
     s.list.refill(sizes, std.num.min(s.list.first(), s.rows.len()))
 }
@@ -103,14 +120,18 @@ fn PullScreen.threads(s: PullScreen) -> (u64, u64) {
 /// Lays out what people wrote, once for each width. The window calls it before it draws.
 pub fn PullScreen.prepare(mut s: PullScreen, width: f32, t: kit.Theme, measure: |str, ui.Font| -> f32) {
     let zoom = t.zoom.factor()
-    let wide = std.num.max(std.num.min(width, t.scaled(WIDEST)) - 2.0 * (AROUND + INSIDE), 80.0)
-    if s.laid_for == .Some((wide, zoom)) || s.said.is_empty() { return }
-    s.laid_for = .Some((wide, zoom))
+    s.width = width
+    let (wide, beside) = (room_in(width, t), room_in(if s.is_stacked() { width } else { width - TREE_WIDE }, t))
+    if s.laid_for == .Some((wide, beside, zoom)) || s.said.is_empty() { return }
+    s.laid_for = .Some((wide, beside, zoom))
     for i in 0..s.said.len() {
         let blocks = kit.text.parse_blocks(s.said[i].text)
-        s.said[i].laid = kit.text.lay_message(blocks, wide, zoom, kit.text.LinkIndex {}, { text, font => s.sizes.of(text, font, measure) })
+        s.said[i].laid = kit.text.lay_message(blocks, if i < s.talked { wide } else { beside }, zoom, kit.text.LinkIndex {}, { text, font => s.sizes.of(text, font, measure) })
     }
 }
+
+/// The width of what somebody said, on a page as wide as `all`.
+priv fn room_in(all: f32, t: kit.Theme) -> f32 { std.num.max(std.num.min(all, t.scaled(WIDEST)) - 2.0 * (AROUND + INSIDE), 80.0) }
 
 /// Its page on GitHub, made from its repository and number.
 fn on_github(url: str) -> Option<Wish> { if data.pull_parts(url) is .Some(parts) { .Some(.Web("https://github.com/${parts.0}/pull/${parts.1}")) } else { web(url) } }
@@ -131,11 +152,36 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
         }
         .Slide { at, x, y, by } => if at < s.said.len() { let _ = s.said[at].laid.slide(x, y, by) }
         .Scroll { what } => s.list.on(what, mut cmds, { what => PageIn.Scroll { what } })
+        .Tab { ix, focus } => {
+            s.tab = if ix == 0 { .Talk } else { .Files }
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Tree { what } => match s.files.tree.on(what, mut cmds, { move what => PageIn.Tree { what } }) { .Typed => s.releaf(), .Take => s.take_leaf(), _ => {} }
+        .Diffs { what } => s.files.list.on(what, mut cmds, { what => PageIn.Diffs { what } })
+        .File { file } => if s.known is .Some(page) && file < page.files.len() {
+            let path = page.files[file].path.clone()
+            flip(mut s.files.shut, path)
+            s.respot()
+        }
+        .GoTo { file } => if s.known is .Some(page) && file < page.files.len() {
+            s.go_to(file)
+            cmds.focus(s.head_id(file))
+        }
+        .Talk { talk } => if talk < s.files.talks.len() {
+            let id = s.files.talks[talk].id.clone()
+            flip(mut s.files.shown, id)
+        }
     }
 }
 
 /// After a layout. True when it has to be laid out again.
-pub fn PullScreen.measured<Msg>(mut s: PullScreen, w: ui.Scene<Msg>) -> bool { s.list.measured(w, s.at.child("body").child("list")) }
+pub fn PullScreen.measured<Msg>(mut s: PullScreen, w: ui.Scene<Msg>) -> bool {
+    if s.tab is .Talk { return s.list.measured(w, s.at.child("body").child("list")) }
+    let again = s.files.list.measured(w, s.diffs_id())
+    s.files.tree.measured(w) || again
+}
+fn PullScreen.diffs_id(s: PullScreen) -> ui.Id { s.at.child("body").child("diffs").child("list") }
+fn PullScreen.head_id(s: PullScreen, file: u64) -> ui.Id { s.diffs_id().child("rows").child("strip").child("head-$file").child("press") }
 
 // What people write on GitHub, as the Markdown that can be shown. Anybody writes there, and the window waits for this, so it has to take no
 // longer than the length of the text asks for.

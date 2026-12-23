@@ -73,10 +73,10 @@ pub fn Sent.trouble_of(s: Sent, key: str) -> Option<Trouble> { s.troubles.find({
 /// For the line under a form.
 pub fn Trouble.line(t: Trouble) -> str { if t.quoted == "" { t.why.clone() } else { "${t.why} ${t.quoted}" } }
 
-/// The next page of the rows is here.
-pub fn Sent.news(mut s: Sent) {
-    s.asked.retain({ one => !one.is_over })
-    for i in 0..s.asked.len() { s.asked[i].had_news = true }
+/// The next page of the rows is here. With `about`, only of those whose key starts so.
+pub fn Sent.news(mut s: Sent, about: str = "") {
+    s.asked.retain({ one => !(one.is_over && one.key.starts_with(about)) })
+    for i in 0..s.asked.len() { if s.asked[i].key.starts_with(about) { s.asked[i].had_news = true } }
 }
 
 /// Forgets the drafts of what isn't asked any more, and a secret once another row is picked.
@@ -91,8 +91,15 @@ pub fn Sent.typing(mut s: Sent, key: str, ask: str, secret: bool = false) -> u64
     s.typed.len() - 1
 }
 
+/// Puts these words in that draft. A field makes a space of a line break, and here it stays one, for a box of several lines.
+pub fn Sent.write(mut s: Sent, key: str, ask: str, words: str) {
+    let i = s.typing(key, ask)
+    s.typed[i].words.set(words)
+    s.typed[i].words.value = words.clone()
+}
+
 /// The words to have again when the app opens next. No secret is among them.
 pub fn Sent.unsent(s: Sent) -> Vec<Kept> { [Kept { key: t.key.clone(), ask: t.ask.clone(), words: t.words.value.clone() } for t in s.typed if !t.secret && t.words.value.trim() != ""] }
 
 /// Before anything is typed.
-pub fn Sent.bring_back(mut s: Sent, all: Vec<Kept>) { for one in all { s.typed[s.typing(one.key, one.ask)].words.set(one.words) } }
+pub fn Sent.bring_back(mut s: Sent, all: Vec<Kept>) { for one in all { s.write(one.key, one.ask, one.words) } }

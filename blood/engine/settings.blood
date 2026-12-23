@@ -32,7 +32,10 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     o.settings = next
     // What a service said was about the settings before.
     if key.starts_with("grafana.") { o.stood.retain({ row => row.service != .Grafana }) }
-    if key == "rex.enabled" { o.stood.retain({ row => row.service != .Rex }) }
+    if key == "rex.enabled" {
+        o.stood.retain({ row => row.service != .Rex })
+        o.needs = []
+    }
     o.tell([.Settings])
     if o.settings_trouble.take().is_some() { o.tell([.Health]) }
     if o.sidebar_changed() { o.tell([.Boards]) }
