@@ -40,7 +40,7 @@ pub struct Talk {
     asked: Option<u64> = .None
     asked_for: str = ""
     own: ui.TextField = ui.TextField {}
-    picked: Option<u64> = .None
+    picked: Vec<u64> = []
     aside: bool = false
 }
 
@@ -358,9 +358,9 @@ fn Talk.seek_question(mut c: Talk) {
     let (seq, all): (Option<u64>, str) = (.None, "")
     for i in 0..c.items.len() {
         let at = c.items.len() - 1 - i
-        if c.items[at].state is .Waiting && c.items[at].body is .Question { text, choices, .. } {
+        if c.items[at].state is .Waiting && c.items[at].body is .Question { text, choices, url, .. } {
             seq = .Some(c.first + at)
-            all = text.clone()
+            all = "$text\n$url"
             for choice in choices { all.push("\n${choice.label}\n${choice.says}") }
             break
         }
@@ -368,7 +368,7 @@ fn Talk.seek_question(mut c: Talk) {
     if c.asked == seq && c.asked_for == all { return }
     c.asked = seq
     c.asked_for = move all
-    c.picked = .None
+    c.picked = []
     c.own = ui.TextField {}
     c.aside = false
 }

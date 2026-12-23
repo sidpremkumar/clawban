@@ -67,11 +67,20 @@ test "a message with a picture isn't sent without it, and an answer to a secret 
     assert r.types("Like this").is_empty() && r.draft() == "Like this" && r.says("Sending pictures isn't in this version yet.")
     r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
     r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+    assert r.a.work().chats.contains("Like this") && !r.a.work().chats.contains("made-up-key")
     r.a.window.orders.clear()
     r.hear(.Chat { it: .Reply })
     assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, hides: true, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .Some("made-up-key") }) }]
     r.came(.Ended { n: r.a.window.count, how: .Refused(data.Refused { why: "It wasn't taken." }) })
-    assert r.says("The key?") && !r.says("made-up-key")
+    assert r.says("The key?") && !r.says("made-up-key") && !r.a.work().chats.contains("made-up-key")
+    // Several may be picked, and they go in the order in which they stand.
+    let choices = [data.InboxOption { label: l.clone() } for l in ["Red", "Green", "Blue"]]
+    r.chat(1, [entry("q", .Agent, "Which?")], [data.Request { id: "q", kind: .Question, text: "Which?", many: true, choices, url: .Some("https://example.com/colours") }])
+    for ix in [2u64, 1, 0, 1] { r.hear(.Chat { it: .Pick { ix } }) }
+    assert r.says("Open the page")
+    r.a.window.orders.clear()
+    r.hear(.Chat { it: .Reply })
+    assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "q", picked: ["Red", "Blue"], text: .None }) }]
 }
 
 test "older entries are asked for once, above the first there is, and only they are added" {

@@ -390,9 +390,9 @@ test "a question is answered, or set aside, from the keyboard" {
     }
     assert tab_to(mut a, mut w, "Steel")
     play(mut a, mut w, [.Key { key: .Space }])
-    assert a.s.talks[0].picked == .Some(1) && tab_to(mut a, mut w, "Your own answer")
+    assert a.s.talks[0].picked == [1] && tab_to(mut a, mut w, "Your own answer")
     play(mut a, mut w, [.Commit { text: "Silk" }])
-    assert a.s.talks[0].picked is .None
+    assert a.s.talks[0].picked.is_empty()
     // Return in the field sends it.
     play(mut a, mut w, [.Key { key: .Enter }])
     assert a.outs.any({ o => o is .Answer { item, text, .. } && item == "b3" && text == "Silk" })
@@ -469,7 +469,7 @@ test "a question is answered with a choice, with words of one's own, or set asid
     same(a.s.answer(), "Steel")
     // What is typed takes the place of what was picked, and the other way round.
     heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Whatever is there" } } })
-    assert a.s.talks[0].picked is .None
+    assert a.s.talks[0].picked.is_empty()
     same(a.s.answer(), "Whatever is there")
     heard(mut a, mut w, .Pick { ix: 0 })
     same(a.s.answer(), "Hemp")

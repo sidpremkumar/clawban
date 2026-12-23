@@ -77,7 +77,8 @@ fn Chats.reads(c: Chats) -> Vec<data.Read> {
 fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
     let .Chat { thread, before, .. } = read else { return }
     let .Some(at) = c.screen.talk_of(thread.text) else { return }
-    let items = [item_of(i) for i in page.items]
+    // How a question that waits may be answered is with the request.
+    let items = [if asked_in(page, i.id) is .Some(r) { asking(r) } else { item_of(i) } for i in page.items]
     if before is .Some(_) {
         if c.thread == .Some(thread.clone()) && c.before == before {
             c.before = .None
@@ -85,7 +86,7 @@ fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
         }
         return
     }
-    for r in page.requests { if !page.items.any({ i => i.id == r.id }) { items.push(question(r.id, r.kind, if r.url is .Some(url) { "${r.text}\n$url" } else { r.text.clone() }, r.choices, "", .Waiting)) } }
+    for r in page.requests { if !page.items.any({ i => i.id == r.id }) { items.push(asking(r)) } }
     for i in page.waiting { items.push(chat.Item { by: "${name_of(i.by)} · waits for the end of the turn", ..item_of(i) }) }
     c.screen.talks[at].show(items, page.more)
     c.screen.talks[at].running = page.thread.status.is_active()
@@ -109,7 +110,20 @@ priv fn item_of(i: data.ChatItem) -> chat.Item {
     chat.Item { id: i.id.clone(), body, state, by: if i.by is .User | .Agent { "" } else { name_of(i.by) } }
 }
 
-/// A page to sign in on is only named: what is done there answers it.
+priv fn asked_in(page: data.ChatPage, id: str) -> Option<data.Request> {
+    for r in page.requests { if r.id == id { return .Some(r.clone()) } }
+    .None
+}
+
+/// A page to sign in on is only named, with its link: what is done there answers it.
+priv fn asking(r: data.Request) -> chat.Item {
+    let page = r.url.clone() ?? ""
+    if r.kind == .Link && r.choices.is_empty() { return question(r.id, r.kind, if page.is_empty() { r.text.clone() } else { "${r.text}\n$page" }, [], "", .Waiting) }
+    let item = question(r.id, r.kind, r.text, r.choices, "", .Waiting)
+    if move std.mem.replace(mut item.body, .Thought { text: "" }) is .Question { text, choices, answer, secret, .. } { item.body = .Question { text, choices, many: r.many, url: page, answer, secret } }
+    item
+}
+
 priv fn question(id: str, kind: data.RequestKind, text: str, choices: [data.InboxOption], answer: str, state: chat.State) -> chat.Item {
     if kind == .Link && choices.is_empty() { return chat.Item { id: id.clone(), body: .Notice { text: text.clone(), error: false }, state: .Done } }
     let picks = [chat.Choice { label: c.label.clone(), says: if c.detail is .Some(says) { says.clone() } else { "" } } for c in choices]
@@ -163,8 +177,8 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) -> str {
                 w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn } }))
                 w.chats.asked.push(Asked { n: w.count, key, id, is_message: true })
             }
-            .Answer { chat: key, item, text, own, secret } => {
-                let (picked, words): (Vec<str>, Option<str>) = if own { ([], .Some(text)) } else { ([text], .None) }
+            .Answer { chat: key, item, text, picked, secret } => {
+                let words: Option<str> = if picked.is_empty() { .Some(text) } else { .None }
                 w.act(.Agent(.Answer { thread: thread_of(key), request: item.clone(), picked, text: words }), secret)
                 w.chats.asked.push(Asked { n: w.count, key, id: item, is_message: false })
             }

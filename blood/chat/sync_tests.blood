@@ -102,7 +102,7 @@ test "an answer stays while the engine takes it, and comes back with its words w
     heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Green" } } })
     heard(mut a, mut w, .Reply)
     a.show(mut w, [asks("q1", ["Red"])])
-    assert a.s.talks[0].waiting() is .None && a.outs.any({ o => o is .Answer { text, own: true, secret: false, .. } && text == "Green" })
+    assert a.s.talks[0].waiting() is .None && a.outs.any({ o => o is .Answer { text, picked, secret: false, .. } && text == "Green" && picked.is_empty() })
     a.s.answer_went(TALK, "q1", false)
     a.frame(mut w)
     assert a.s.talks[0].waiting() is .Some(_)
