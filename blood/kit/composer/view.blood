@@ -53,15 +53,11 @@ pub fn Draft.draw<Msg>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui
 }
 
 priv fn draw_send<Msg>(dress: Dress, t: kit.Theme, mut v: ui.View<Msg>, on: |Press| -> Msg) {
-    let sends = dress.button is .Send
-    let works = if sends { dress.sendable } else { dress.button is .Stop }
-    let style = v.style(ui.Style {
-        font: t.font(.Meta), color: .Some(t.color(.AccentForeground)), bg: .Some(t.color(if sends { .Accent } else { .Red })), opacity: if works { 1.0 } else { 0.45 }
-        radius: kit.RADIUS_MD, pad: ui.Insets.xy(10.0, 4.0)
-    })
-    if sends { v.button_styled("send", "Send", style, on(.Send)) } else { v.button_styled("stop", "Stop", style, on(.Stop)) }
-    let help = if !sends { "Stop the agent's current turn. Queued messages stay queued." } else {
-        if dress.steers { "Send (⏎ / ⌘⏎). ⌘⇧⏎ steers the running turn. ⇧⏎ starts a new line." } else { "Send (⏎ / ⌘⏎). ⇧⏎ starts a new line." }
+    if dress.button is .Send {
+        let steers = if dress.steers { "⌘⇧⏎ steers the running turn. " } else { "" }
+        kit.button(mut v, "send", "Send", kit.ButtonLook { kind: .Primary, disabled: !dress.sendable, tip: "Send (⏎ / ⌘⏎). ${steers}⇧⏎ starts a new line." }, t, on(.Send))
+    } else {
+        let tip = "Stop the agent's current turn. Queued messages stay queued."
+        kit.button(mut v, "stop", "Stop", kit.ButtonLook { kind: .PrimaryDanger, disabled: !(dress.button is .Stop), tip }, t, on(.Stop))
     }
-    v.describe(if works { 0 } else { ui.DISABLED }, help)
 }
