@@ -24,10 +24,10 @@ test "a head's button stays at the right however long its words are, and without
         let w = ui.Scene.open<bool>(256, 400.0, 500.0)
         w.invalidate()
         let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, draw_headed)
-        let (all, close) = (w.rect_of(bar)?, w.rect_of(bar.child("close"))?)
-        let first = w.rect_of(bar.child(if look.title == "" { "own" } else if look.icon != "" { "icon" } else { "about" }))?
+        let (all, close) = (w.rect_of(bar) ?? ui.Rect.zero(), w.rect_of(bar.child("close")) ?? ui.Rect.zero())
+        let first = w.rect_of(bar.child(if look.title == "" { "own" } else if look.icon != "" { "icon" } else { "about" })) ?? ui.Rect.zero()
         assert all.w == 400.0 && close.x + close.w == 400.0 - SPACE_LG && first.x == look.left
-        assert all.h == (if device is .IPhone { 44.0 } else { 36.0 }) && w.rect_of(page.child("under-head"))?.y == all.h
-        if look.title != "" { let about = w.rect_of(bar.child("about"))?; assert about.x + about.w + SPACE_MD == close.x }
+        assert all.h == (if device is .IPhone { 44.0 } else { 36.0 }) && (w.rect_of(page.child("under-head")) ?? ui.Rect.zero()).y == all.h
+        if look.title != "" { let about = w.rect_of(bar.child("about")) ?? ui.Rect.zero(); assert about.x + about.w + SPACE_MD == close.x }
     } }
 }
