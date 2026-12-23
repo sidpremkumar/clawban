@@ -1,0 +1,156 @@
+/// The seats of a board: who is its captain and its minion, and the notes the crew leaves on the board.
+///
+/// Really starting a session and handing over happen outside. What came of it is told as `Noticed.Crew`, which seats with
+/// `take_seat` as well.
+namespace rules
+
+/// How many notes a board keeps, and how long one may be, in letters.
+const NOTES_KEPT: u64 = 200
+const NOTE_LIMIT: u64 = 4000
+const CAPTAIN: str = "board captain"
+
+/// What a captain hears whose prompt doesn't know of a minion.
+const HAS_MINION: str = r#"[Clawban] This board now has a minion: a second thread that runs it day to day. From now on it gets every [Clawban] event (agents, PRs, checks) instead of you, so your chat with the user stays free of board noise. You talk with the user: pass their requests, priorities and answers to the minion with clawban_tell_minion instead of driving cards and agents yourself, unless they ask you to. The minion doesn't message you: what the user needs to know, decide or do goes into their Inbox (a tray in Clawban's captain panel), and their answers go straight back to it. During lulls Clawban sends you an "Inbox while it was quiet" digest: tell the user briefly what's waiting. [Inbox] messages are the user bringing an item to talk through: help them decide, then call clawban_inbox_resolve with their answer (clawban_inbox lists the items). Reply to this in one line."#
+
+priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let next: Vec<data.Command> = []
+    match command {
+        .Start { board, seat, how } => {
+            let there: view data.Board = boards.boards[board_at(boards, board)?].value
+            if seat is .MissionMate(_) { fail no("A mission's own mate starts with its mission.") }
+            if there.t3.is_none() && there.rex.is_none() { fail no("Link the board to a project or repo in Board Settings first.") }
+            // The user may want a fresh one. An agent would throw out whoever works there.
+            if by != .User && sits(boards, board, seat).is_some() { fail no_for("That board has a ${seat_name(seat)} already.", there.name) }
+            // What it is told is `BoardRules.prompt`, asked for when it starts, and nobody else's words.
+            let own: data.Start = how.clone()
+            own.prompt = .None
+            next.push(.Crew(.Start { board, seat, how: own }))
+        }
+        .Seat { board, seat, thread } => {
+            let b: u64 = board_at(boards, board)?
+            if seat is .MissionMate(_) { fail no("A mission's own mate starts with its mission.") }
+            if thread is .Some(id) {
+                if boards.boards[b].value.rex.is_some() { fail no("On a Rex board a new session takes the seat. Start one instead.") }
+                let found: data.Thread = now.seen.thread(id)?
+                if found.runtime != .T3 { fail no("Only a T3 thread can take a seat that way. In Rex a new session is started.") }
+                next = take_seat(mut boards.boards[b].value, seat, data.Coordinator { link: found.link.clone(), started_at: now.seen.at, thread_id: found.id.clone() }, .None)
+            } else if seat == .Minion { boards.boards[b].value.minion = .None } else { boards.boards[b].value.captain = .None }
+        }
+        .Replace { board, seat } => {
+            let _ = board_at(boards, board)?
+            if sits(boards, board, seat).is_none() { fail no("There is no ${seat_name(seat)} whose work a new one could take over.") }
+            next.push(.Crew(command.clone()))
+        }
+        .Post { board, mission, to, text } => { next = post(mut boards, board, mission, to, text, by, now)? }
+        // Going outside, a message and a notification are the engine's.
+        _ => fail no("The boards don't know that command.")
+    }
+    data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+}
+
+priv fn seat_name(seat: data.Seat) -> str { match seat { .Captain => "captain", .Minion => "minion", .MissionMate(_) => "mission mate" } }
+
+/// Who has the seat. A mission's mate that is settled has left it.
+fn sits(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<data.Coordinator> {
+    if seat is .MissionMate(id) {
+        let .Some(there) = boards.missions.get_view(board.text()) else { return .None }
+        for mission in there.view_of() {
+            if mission.value.id != id { continue }
+            if mission.value.mate is .Some(mate) { if !(mate.value.settled ?? false) { return .Some(mate.value.clone()) } }
+        }
+        return .None
+    }
+    for kept in boards.boards[..] {
+        if kept.value.id != board { continue }
+        let held: Option<json.Kept<data.Coordinator>> = if seat == .Minion { kept.value.minion.clone() } else { kept.value.captain.clone() }
+        return if held is .Some(one) { .Some(one.value.clone()) } else { .None }
+    }
+    .None
+}
+
+/// Gives the captain's or the minion's seat to `new`, and says what follows. With a `handoff` it goes on for the one before,
+/// and has the pull requests that one watched. A mission mate's seat is its mission's to give.
+fn take_seat(mut board: data.Board, seat: data.Seat, new: data.Coordinator, handoff: Option<data.HandoffDigest>) -> Vec<data.Command> {
+    if seat is .MissionMate(_) { return [] }
+    let held: Option<json.Kept<data.Coordinator>> = if seat == .Minion { board.minion.clone() } else { board.captain.clone() }
+    let taken: json.Kept<data.Coordinator> = json.keep(new.clone())
+    if held.clone() is .Some(old) {
+        if old.value.thread_id == new.thread_id {
+            // It still knows what it was told.
+            taken.value.instructions_version = if new.instructions_version.is_some() { new.instructions_version } else { old.value.instructions_version }
+            taken.value.link = if new.link.is_some() { new.link.clone() } else { old.value.link.clone() }
+            taken.extras = old.extras.clone()
+        } else if handoff.is_some() { hand_watches(mut board, old.value.thread_id, new.thread_id) }
+    }
+    if seat == .Captain {
+        board.captain = .Some(taken)
+        if handoff.is_some() { put(mut board.handoff_digest, handoff) }
+        return []
+    }
+    board.minion = .Some(taken)
+    if handoff.is_some() { put(mut board.minion_handoff_digest, handoff) }
+    if held.is_some() || board.captain.is_none() { return [] }
+    [.Crew(.Tell { board: board.id, seat: .Captain, card: .None, text: HAS_MINION, note: .None })]
+}
+
+/// Each pull request once, also when the new one watches it already.
+priv fn hand_watches(mut board: data.Board, old: base.TextId<base.of.Thread>, new: base.TextId<base.of.Thread>) {
+    let kept: Vec<json.Kept<data.PrWatch>> = []
+    let has: std.Set<str> = std.Set.new()
+    for watch in board.watched_prs { if watch.value.thread_id == new { let _ = has.insert(watch.value.url.clone()) } }
+    for watch in board.watched_prs {
+        let own: json.Kept<data.PrWatch> = watch.clone()
+        if own.value.thread_id == old {
+            if !has.insert(own.value.url.clone()) { continue }
+            own.value.thread_id = new.clone()
+        }
+        kept.push(own)
+    }
+    board.watched_prs = kept
+}
+
+/// A note on the board. It is from whoever asks, and never from whom they say; what Clawban leaves there is the captain's.
+/// The captain also hears what a mission's mate posts.
+priv fn post(
+    mut boards: data.Workspace, id: base.Id<base.of.Board>, asked: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str, by: data.Caller, now: data.Now
+) -> Vec<data.Command> fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    let mission: Option<base.Id<base.of.Mission>> = asked
+    let from: str = CAPTAIN
+    let title: str = ""
+    match by {
+        .User => { from = "user" }
+        .Clawban => {}
+        .Captain { board } => { if board != id { fail no_for("Only that board's own captain leaves notes there.", boards.boards[b].value.name) } }
+        .MissionMate { board, mission: own } => {
+            if board != id || (asked ?? own) != own { fail no("A mission's mate leaves notes on its own board, about its own mission.") }
+            mission = .Some(own)
+            title = mission_title(boards, id, own) ?? { fail gone("mission") }
+            from = "mission mate: $title"
+        }
+        .Agent | .Minion { .. } | .CardAgent { .. } => fail no("Notes on the board are for a mission's own mate and the board's captain.")
+    }
+    if mission is .Some(about) { if !has_mission(boards, id, about) { fail gone("mission") } }
+    let words: str = first_chars(text.trim(), NOTE_LIMIT)
+    if words.is_empty() { fail no("Write the note first.") }
+    let is_mates: bool = by is .MissionMate { .. }
+    let whom: Option<str> = if is_mates { .Some(CAPTAIN) } else { to.clone() }
+    let board: data.Board = boards.boards[b].value.clone()
+    board.crew_messages.push(json.keep(data.CrewMessage { created_at: now.seen.at, from, id: fresh<base.of.Message>(now, 0)?, mission_id: mission, text: words.clone(), to: whom }))
+    let count: u64 = board.crew_messages.len()
+    if count > NOTES_KEPT { board.crew_messages = board.crew_messages.slice(count - NOTES_KEPT, count) }
+    let next: Vec<data.Command> = []
+    if is_mates && board.captain.is_some() {
+        let fence: base.Fence = a_fence(now)?
+        let said: str = "[Clawban] Mission mate for \"$title\": ${fence.inline(words)}\n${fence.instruction()}"
+        next.push(.Crew(.Tell { board: id, seat: .Captain, card: .None, text: said, note: .None }))
+    }
+    boards.boards[b].value = board
+    next
+}
+
+priv fn mission_title(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> Option<str> {
+    let .Some(there) = boards.missions.get_view(board.text()) else { return .None }
+    for mission in there.view_of() { if mission.value.id == id { return .Some(mission.value.title.clone()) } }
+    .None
+}
