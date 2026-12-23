@@ -66,6 +66,10 @@ pub fn Db.look(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>, now: base.
     agents
 }
 
+/// The next look reads everything anew. For after every `act`, above all one that lost its connection: what T3 made of it is
+/// only in the database.
+pub fn Db.forget(mut db: Db) { db.seen = .None }
+
 priv fn Db.look_up(mut db: Db, ids: str, now: base.Moment, mask: |str| -> str) -> Map<str, data.Agent> needs { Sqlite } fails { outside.Failed } {
     let found: Map<str, data.Agent> = Map.new()
     let runs = db.runs(ids)?

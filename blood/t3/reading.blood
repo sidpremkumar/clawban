@@ -41,3 +41,12 @@ fn pull_of(pull: std.json.Value, state: Option<str>) -> Option<data.PullRequest>
     }
     .Some(data.PullRequest { number: number_in(pull, "number")?, repository: text_in(pull, "repository"), state: known, url: text_in(pull, "url")? })
 }
+
+fn flag_in(from: std.json.Value, key: str) -> bool { if from.get_view(key) is .Some(said) { said.as_bool() == .Some(true) } else { false } }
+
+/// Writing it: an object of keys and values, each value already JSON.
+fn object(fields: Vec<(str, str)>) -> str {
+    let parts = [json.Extra { key: key.clone(), raw: raw.clone() } for (key, raw) in fields]
+    json.object(mut parts)
+}
+fn quoted(text: str) -> str { std.json.encode<str>(text) }
