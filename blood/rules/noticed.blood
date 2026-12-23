@@ -12,6 +12,8 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
             for (i, told) in news { tell_of(mut boards, i, told, now, mut out)? }
         }
         .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
+        .Started { card, was, agent, waits_for_title, by_user, .. } => started(mut boards, card_at(boards, card)?, was, agent, waits_for_title, by_user, now.seen.at, mut out)?
+        .Instructed { board, seat, thread, version } => instructed(mut boards, board, seat, thread, version)
         .StartFailed { card, why } => start_failed(mut boards, card_at(boards, card)?, why, now.seen.at)?
         .Synced { board, team, project, trouble } => {
             let b: u64 = board_at(boards, board)?
@@ -58,6 +60,30 @@ priv fn seated(
     take_seat(mut boards.boards[b].value, seat, new, handoff)
 }
 
+/// Nothing when another thread sits there by now.
+priv fn instructed(mut boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, thread: base.TextId<base.of.Thread>, version: u32) {
+    let .Some(one) = sits(boards, board, seat) else { return }
+    if !data.same_thread(one.thread_id, thread) { return }
+    one.instructions_version = .Some(version)
+    sees_anew(mut boards, board, seat, one)
+}
+
+/// Puts down what is new of whoever has the seat already.
+priv fn sees_anew(mut boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, one: data.Coordinator) {
+    let b: u64 = board_at(boards, board) ?? { return }
+    match seat {
+        .Captain => { if boards.boards[b].value.captain.clone() is .Some(kept) { kept.value = one.clone(); boards.boards[b].value.captain = .Some(kept) } }
+        .Minion => { if boards.boards[b].value.minion.clone() is .Some(kept) { kept.value = one.clone(); boards.boards[b].value.minion = .Some(kept) } }
+        .MissionMate(id) => {
+            let _ = boards.missions.modify(board.text(), { mut there =>
+                for i in 0..there.len() {
+                    if there[i].value.id == id && there[i].value.mate.clone() is .Some(kept) { kept.value = one.clone(); there[i].value.mate = .Some(kept) }
+                }
+            })
+        }
+    }
+}
+
 /// The agent is at work again, and what failed before counts no more.
 priv fn user_wrote(mut boards: data.Workspace, i: u64, via: data.Via, at: base.Moment) fails { data.Refused } {
     let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
@@ -100,6 +126,34 @@ priv fn start_failed(mut boards: data.Workspace, i: u64, why: str, at: base.Mome
         card_id: .Some(id), created_at: at, detail: why.clone(), id: base.TextId<base.of.InboxItem> { text: "start-${first_chars(id.text(), 8)}-${at.ms / 1000}" }
         kind: .Action, reviewed_at: .Some(at), summary: cap(one_line("$NOT_STARTED${boards.cards[i].value.title}"), SUMMARY_LIMIT)
     }))
+}
+
+/// Puts a new agent on the card it was started for, unless the card changed too much meanwhile. That it began is no news to anybody.
+priv fn started(
+    mut boards: data.Workspace, i: u64, was: Option<base.TextId<base.of.Thread>>, agent: data.Agent, waits_for_title: bool, by_user: bool, at: base.Moment, mut out: data.Outcome
+) fails { data.Refused } {
+    let card: data.Card = boards.cards[i].value.clone()
+    let new: data.Agent = agent.clone()
+    if card.agent is .Some(there) {
+        if data.same_thread(there.value.thread_id, new.thread_id) { return }
+        let is_was: bool = if was is .Some(before) { data.same_thread(there.value.thread_id, before) } else { false }
+        if !is_was { fail no_for("That card has another agent by now.", card.title) }
+        // Rex knows nothing of pull requests, so nobody else would remember them.
+        if new.runs_in() == .Rex { new.pull_requests = there.value.pull_requests.clone() }
+    }
+    if card.pending_archive { fail gone("card") }
+    if (card.hands_off ?? false) && !by_user { fail no_for("The user has taken that card over by now.", card.title) }
+    check_free(boards, new.thread_id, new.rex, .Some(card.id))?
+    if new.runs_in() == .T3 {
+        new.launched_by_clawban = .Some(true)
+        new.title_prefixed = .Some(!waits_for_title)
+    }
+    let b: u64 = board_at(boards, card.board_id)?
+    if open_start(boards.boards[b].value, card.id) is .Some(n) { settle(mut boards.boards[b].value, n, "Its agent started", at) }
+    take_agent(mut boards.cards[i].value, new)
+    let .Some(here) = column_at(boards.boards[b].value, card.column_id) else { return }
+    if !moves_there(card, boards.boards[b].value, new).0 || !(card.auto_move ?? true) || step_of(boards.boards[b].value.columns[here].value.role) >= step_of(.InProgress) { return }
+    go_ways(mut boards, i, [Way { role: .InProgress, why: "its agent started" }], at, mut out)?
 }
 
 priv fn settled_in_done(mut boards: data.Workspace, i: u64, thread: base.TextId<base.of.Thread>, on: bool, mut out: data.Outcome) fails { data.Refused } {
@@ -203,9 +257,9 @@ priv fn follow_title(mut card: data.Card, board: data.Board, last: Option<str>, 
     if !(card.title_follows_thread ?? false) { return }
     let .Some(there) = thread else { return }
     // Without the board's mark, as adding that is no new name.
-    let .Some(new) = typed(without_mark(there)) else { return }
+    let .Some(new) = typed(data.without_mark(there)) else { return }
     if new == card.title { return }
-    if last is .Some(before) { if without_mark(before) == new || without_mark(before) != card.title { return } }
+    if last is .Some(before) { if data.without_mark(before) == new || data.without_mark(before) != card.title { return } }
     card.title = new
     card.updated_at = at
     if syncs(card, board) { card.dirty = true }
@@ -278,8 +332,13 @@ priv fn go(mut out: Vec<Way>, mut at: data.ColumnRole, board: data.Board, role: 
 priv fn move_after(mut boards: data.Workspace, i: u64, old: data.Agent, new: data.Agent, at: base.Moment, mut out: data.Outcome) fails { data.Refused } {
     if new == old { return }
     let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
-    let steps: Vec<Way> = ways(boards.cards[i].value, boards.boards[b].value, old, new)
+    go_ways(mut boards, i, ways(boards.cards[i].value, boards.boards[b].value, old, new), at, mut out)?
+}
+
+/// A hands-off card stays, and the log says so.
+priv fn go_ways(mut boards: data.Workspace, i: u64, steps: Vec<Way>, at: base.Moment, mut out: data.Outcome) fails { data.Refused } {
     if steps.is_empty() { return }
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
     if boards.cards[i].value.hands_off ?? false {
         out.log.push(left_out(boards.cards[i].value, boards.boards[b].value, "auto-move", "agent transition"))
         return

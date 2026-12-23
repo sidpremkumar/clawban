@@ -37,8 +37,9 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
 - **6h, waiting for a program** (`work`): each wait opens a poller and copies a descriptor. One poller kept for all programs would save
   both. Whether it is worth it shows with the event streams of a dozen agents at once.
 - **6a, the pages with 5,000 cards:** `Read.Boards` and `Read.Board` with 5,000 cards on 50 boards, and a search at each key press.
-  Suspects in `rules`: `board_row` goes through all cards for each board, `is_heard` copies the board's missions for each card, and
-  `pull_row` goes through all pull requests for each one. 6c's script can take it; no script of its own.
+  Suspects in `rules`: `is_heard` copies the board's missions for each card, and `family_of` goes through all cards for each board that
+  search and the Bridge read. `BoardsPage.agents` grows with every finish nobody looked at, however long ago: see how many there are.
+  6c's script can take it; no script of its own.
 
 **CPU only on a calm Mac:** the rest of the Mac under 150% of a core on average, and never over 200%. This comes on top of the limits
 in the scripts. Memory and frames at rest can be taken on a busy Mac, with `measure.sh --memory`.
