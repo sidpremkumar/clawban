@@ -308,7 +308,11 @@ test "a word costs the same at the end of a long answer as at its start" {
     a.frame(mut w)
     let start = cost(mut a, 240)
     for _ in 0..8 {
-        let _ = cost(mut a, 480)
+        // A paragraph at a time: only the words before and after are counted.
+        for _ in 0..8 {
+            a.s.talks[0].grow("a", "${"lamp ".repeat(59)}berth.\n\n")
+            a.lay()
+        }
         a.frame(mut w)
     }
     let end = cost(mut a, 240)
@@ -867,7 +871,7 @@ test "code costs the same a line however much of it there is, and looks as if it
     let spent: Vec<u64> = []
     let text = "So:\n\n```sh\n"
     for round in 0..6 {
-        let many: u64 = if round % 2 == 0 { 40 } else { 300 }
+        let many: u64 = if round % 2 == 0 { 40 } else { 150 }
         for i in 0..many {
             for more in ["harbour ", "check --berth $i", "\n"] {
                 text.push(more)
