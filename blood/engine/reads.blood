@@ -14,6 +14,8 @@ const MOST_FOUND: u64 = 500
 
 /// What a list is made of: folders or searches, and the addresses of pull requests that it has in any case. For issues `from` is today.
 @derive(Eq) pub struct Needed { pub from: Vec<str> = [], pub named: Vec<str> = [] }
+/// Where the user keeps the skills of the agents' command lines. `claude` is `$CLAUDE_CONFIG_DIR`.
+pub struct Homes { pub home: str, pub claude: Option<str> = .None }
 /// `later` asked when it had begun. What they get is read after that, for they may have changed something in between.
 struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [] }
 /// A review board's are all in `rest`.
@@ -142,7 +144,7 @@ fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, 
 }
 
 /// On a worker's thread. A review board's list comes as a `PullsPage`, too.
-fn read_far(what: data.Read, wants: Needed) -> data.Page needs { outside.Agents, outside.Repos, outside.Linear, outside.GitHub, outside.Grafana, Passes } fails { outside.Failed } {
+fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { outside.Agents, outside.Repos, outside.Linear, outside.GitHub, outside.Grafana, outside.Others, Passes } fails { outside.Failed } {
     match what {
         .Pull(url) => .Pull(outside.GitHub.open(url)?)
         .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants))
@@ -155,7 +157,10 @@ fn read_far(what: data.Read, wants: Needed) -> data.Page needs { outside.Agents,
             .Labels { .. } | .PullLabels { .. } | .Reviewers { .. } => .Named(outside.GitHub.names(source)?)
             .LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } => .Named(outside.Linear.names(source)?)
             .GrafanaSources => .Named(outside.Grafana.names(source)?)
-            .Skills { .. } => fail failed(.NotReady, NOT_YET)
+            .Skills { folder, runtime } => {
+                let claude: str = skills.claude_folder("${homes.home}/.t3", homes.claude, homes.home)
+                .Named(skills.skills(skills.SkillPlaces { claude, home: homes.home.clone(), project: folder.clone() }, runtime))
+            }
         }
         _ => fail failed(.NotReady, NOT_YET)
     }

@@ -128,24 +128,24 @@ pub layer InJobs(todo: Shared<std.sync.Mutex<Todo>>, rings: std.sync.Channel<boo
 }
 
 /// Does all of it until `Works.close`, on threads of its own.
-pub fn work_off(count: u64 = WORKERS) needs { Reach, outside.Grafana, Posts, SettingUp, Jobs, std.tasks.Tasks } {
-    if count == 1 { return work() }
+pub fn work_off(homes: Homes, count: u64 = WORKERS) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp, Jobs, std.tasks.Tasks } {
+    if count == 1 { return work(homes) }
     scope {
-        let one = fork { work() }
-        work_off(count - 1)
+        let one = fork { work(homes) }
+        work_off(homes, count - 1)
         std.tasks.Task.join_ok(move one)
     }
 }
 
-priv fn work() needs { Reach, outside.Grafana, Posts, SettingUp, Jobs } {
+priv fn work(homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp, Jobs } {
     loop {
         let .Some(job) = Jobs.next() else { return }
-        do_job(job.work)
+        do_job(job.work, homes)
         Jobs.over(job)
     }
 }
 
-priv fn do_job(work: Work) needs { Reach, outside.Grafana, Posts, SettingUp } {
+priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp } {
     match work {
         // An engine that is gone needs no word of it.
         .Errands(errands) => {
@@ -157,7 +157,7 @@ priv fn do_job(work: Work) needs { Reach, outside.Grafana, Posts, SettingUp } {
         }
         .Letter(m) => Posts.went(m.id, sent_to(m))
         .SetUp { change, what, grafana, repos } => SettingUp.set_up(change, what, grafana, repos)
-        .Read { what, wants } => Lates.read(what, wants, match (try read_far(what, wants)) { .Ok(page) => .Ok(page), .Err(why) => .Err(refusal(why)) })
+        .Read { what, wants } => Lates.read(what, wants, match (try read_far(what, wants, homes)) { .Ok(page) => .Ok(page), .Err(why) => .Err(refusal(why)) })
     }
 }
 

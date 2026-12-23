@@ -26,11 +26,8 @@ fn Read.has_tool(what: Read) -> bool {
         .Boards | .Board(_) | .Card(_) | .Cards { .. } | .Inbox(_) | .Missions(_) | .Bridge | .Pulls(_) | .Pull(_) | .Canvas { .. } | .Canvases { .. } => true
         // The engine refuses a chat that no board has.
         .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking => true
-        .Sources(from) => match from {
-            .Projects | .Repos | .Branches { .. } | .Models(_) | .Model { .. } | .Labels { .. } | .Reviewers { .. } | .Panes | .DueIssues { .. } => true
-            .LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } | .GrafanaSources => true
-            _ => false
-        }
+        .Sources(.Projects | .Repos | .Branches { .. } | .Models(_) | .Model { .. } | .Labels { .. } | .Reviewers { .. } | .Panes | .DueIssues { .. }) => true
+        .Sources(.LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } | .GrafanaSources) => true
         _ => false
     }
 }

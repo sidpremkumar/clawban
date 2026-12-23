@@ -88,8 +88,14 @@ test "four pages are read at once, and what the user does never waits for them" 
 fn far(what: data.Read, wants: Needed, move known: outside.Known) -> (Result<data.Page, outside.Failed>, Vec<str>) {
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
-    provide { outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
-        let came: Result<data.Page, outside.Failed> = try read_far(what, wants)
+    let files: Map<str, Vec<u8>> = Map.new()
+    for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend")] { files.insert("$folder/commands/$name.md", std.bytes.of_str("Works.")) }
+    let folders: Map<str, Vec<outside.Found>> = Map.new()
+    for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend")] { folders.insert("$folder/commands", [outside.Found { name: "$name.md", is_folder: false, bytes: 9, changed_at: AT }]) }
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files, folders })
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { outside.FakeSystem(system), outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
+        let came: Result<data.Page, outside.Failed> = try read_far(what, wants, Homes { home: "/me", claude: .Some("~/.other") })
         (came, Shared.with_mutex(state) { mut k => k.asked.clone() })
     }
 }
@@ -113,9 +119,12 @@ test "each list to choose from comes from the service that has it" {
     assert due is .Ok(.Issues(_)) && asked.len() == 1 && asked[0].contains("2026-03-14")
     assert far(.Pull(SEVEN.clone()), Needed {}, outside.Known { pulls: [data.PullPage { pull: pull_at(7) }] }).0 is .Ok(.Pull(page)) && page.pull.title == "P7"
     // What has no way yet asks nobody.
-    for what in [data.Read.Sources(.Skills { folder: .None, runtime: .T3 }), .Settings] {
-        let (came, asked) = far(what, Needed {}, outside.Known {})
-        assert came is .Err(why) && why.fault == .NotReady && asked.is_empty()
+    let (came, asked) = far(.Settings, Needed {}, outside.Known {})
+    assert came is .Err(why) && why.fault == .NotReady && asked.is_empty()
+    // Skills are files on this Mac: the user's own, then those of the project.
+    for (folder, names) in [(Option<str>.None, ["tidy"].to_vec()), (.Some("/w"), ["tidy", "mend"].to_vec())] {
+        let (came, asked) = far(.Sources(.Skills { folder, runtime: .T3 }), Needed {}, outside.Known {})
+        assert came is .Ok(.Named(all)) && [one.name.clone() for one in all] == names && asked.is_empty()
     }
 }
 

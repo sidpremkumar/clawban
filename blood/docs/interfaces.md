@@ -277,7 +277,8 @@ where its packages' rows add up to more.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
 - The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
 - `t3`, `rex`, `skills`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
-  `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
+  `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last. `engine` also asks
+  `skills`, which has no service of its own.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.
 - The board screen and the sidebar come from step 3 and read the same pages. `mac` puts all screens together, and holds
   `ui-state.json` with `store`.

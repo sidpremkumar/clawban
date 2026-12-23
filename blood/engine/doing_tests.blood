@@ -53,6 +53,14 @@ layer Ends(state: Shared<std.sync.Mutex<outside.Known>>): Lates {
 }
 layer NobodyWaits: Lates { fn over(change: str, reply: data.Reply) {} fn found(change: str, seen: data.Seen) {} fn read(what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) {} }
 layer Offline: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail failed(.Unreachable, "No web here.") } }
+layer NoFiles: outside.Others {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { .None }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {}
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { outside.Failed } {}
+    fn make_folder(folder: str, under: str) fails { outside.Failed } {}
+}
 layer NoPocket: Pocket {
     fn put(picture: Vec<u8>) -> str { "" }
     fn look(name: str) -> Option<Vec<u8>> { .None }
