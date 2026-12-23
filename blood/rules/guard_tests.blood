@@ -184,16 +184,18 @@ test "an agent deletes no board with a card on it that the user handles" {
 
 test "an agent deletes only a board of the user's own where no agent is at work" {
     let busy: str = "An agent is still at work on a card of that board. Stop it before you delete the board. [Theirs]"
-    let states: Vec<(data.AgentStatus, u32, str)> = [
-        (.Idle, 0, ""), (.Completed, 0, ""), (.Failed, 0, ""), (.Completed, 1, busy.clone()), (.Preparing, 0, busy.clone()), (.Queued, 0, busy.clone())
-        (.Starting, 0, busy.clone()), (.Running, 0, busy.clone()), (.Waiting, 0, busy)
+    // How it is doing, how many questions it has, and whether something it started still runs after its own run is over.
+    let states: Vec<(data.AgentStatus, u32, bool, str)> = [
+        (.Idle, 0, false, ""), (.Completed, 0, false, ""), (.Failed, 0, false, ""), (.Completed, 1, false, busy.clone()), (.Completed, 0, true, busy.clone())
+        (.Preparing, 0, false, busy.clone()), (.Queued, 0, false, busy.clone()), (.Starting, 0, false, busy.clone()), (.Running, 0, false, busy.clone()), (.Waiting, 0, false, busy)
     ]
-    for (status, asks, said) in states {
+    for (status, asks, still_runs, said) in states {
         let w: data.Workspace = shared_garden()
         w.cards[0].value.hands_off = .None
         if w.cards[1].value.agent.clone() is .Some(agent) {
             agent.value.status = status
             agent.value.pending_request_count = asks
+            agent.value.background_work = if still_runs { .Some("Watching checks") } else { .None }
             w.cards[1].value.agent = .Some(agent)
         }
         let other: data.Workspace = w.clone()
