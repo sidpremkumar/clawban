@@ -116,7 +116,7 @@ layer Shown(state: Shared<std.sync.Mutex<Vec<data.Wish>>>): Outside {
 }
 
 /// What came since it was looked at last.
-priv fn shown(state: Shared<std.sync.Mutex<Vec<data.Wish>>>) -> Vec<data.Wish> { Shared.with_mutex(state) { mut all => std.mem.replace(mut all, []) } }
+priv fn to_show(state: Shared<std.sync.Mutex<Vec<data.Wish>>>) -> Vec<data.Wish> { Shared.with_mutex(state) { mut all => std.mem.replace(mut all, []) } }
 
 test "the app hears the Dock number once it listens and when it changes, a new app anew, and what was settled is taken back" {
     let state: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
@@ -128,13 +128,13 @@ test "the app hears the Dock number once it listens and when it changes, a new a
         let peer: Peer = Peer { program: .Some(.App), token: Token {} }
         s.guests.insert(1, Guest { peer })
         s.tell_app()
-        assert shown(state).is_empty()
+        assert to_show(state).is_empty()
         for _ in 0..2 {
             s.guests.insert(1, Guest { peer, waits_after: .Some(0) })
             s.tell_app()
-            assert shown(state) == [.Badge(1)]
+            assert to_show(state) == [.Badge(1)]
             s.tell_app()
-            assert shown(state).is_empty()
+            assert to_show(state).is_empty()
             let _ = s.guests.remove(1)
             s.tell_app()
         }
@@ -143,15 +143,15 @@ test "the app hears the Dock number once it listens and when it changes, a new a
         s.owner.settings.value.app.value.dock_badge = false
         s.owner.tell([.Settings])
         s.tell_app()
-        assert shown(state) == [.Badge(1), .Badge(0)]
+        assert to_show(state) == [.Badge(1), .Badge(0)]
         let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
         s.owner.boards.value.boards[0].value.inbox = [json.keep(item)]
         let next: json.Kept<data.Workspace> = s.owner.boards.clone()
         next.value.boards[0].value.inbox = []
         assert s.owner.commit(next, AT).is_none()
         s.tell_app()
-        assert shown(state) == [.Clear { ids: ["inbox-i-1"] }]
+        assert to_show(state) == [.Clear { ids: ["inbox-i-1"] }]
         s.tell_app()
-        assert shown(state).is_empty()
+        assert to_show(state).is_empty()
     } }
 }
