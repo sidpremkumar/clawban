@@ -31,7 +31,8 @@ pub fn Place.path(p: Place) -> str { p.path.clone() }
 /// Any folder but the installed app's. Both a link's own path and where it leads are checked.
 pub fn Place.new(path: str) -> Place needs { std.sys.Fs } fails { BadPlace } {
     let place = plain(path)?
-    let real = resolved(place.path) catch { e => fail .Disk { why: said(e.kind) } }
+    // Also of what isn't there yet, and of a link that leads to such a place: something could be written through it.
+    let real = std.sys.Fs.resolve(place.path) catch { e => fail .Disk { why: said(e.kind) } }
     if is_installed(place.path) || is_installed(real) { fail .InstalledApp }
     place
 }
@@ -106,19 +107,6 @@ priv fn is_installed(path: str) -> bool {
         if std.text.lower(names[i - 1]) == "application support" && std.text.lower(names[i]) == "clawban" { return true }
     }
     false
-}
-
-/// `path` with the links in the part of it that is there followed. A link that leads nowhere fails: something could still be
-/// written through it.
-priv fn resolved(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let head = path.clone()
-    let rest = ""
-    while !std.sys.Fs.exists(head)? {
-        let above = std.path.parent(head) catch { NotFound { .. } => break }
-        rest = "${head[above.len()..head.len()]}$rest"
-        head = above
-    }
-    "${std.sys.Fs.resolve(head)?}/$rest"
 }
 
 /// macOS's reason, without a path.

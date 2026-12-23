@@ -22,8 +22,12 @@ echo "in $CLAWBAN_HOME $HOME `/usr/bin/env | /usr/bin/grep -c HOME`" >> "${0%/*}
         keep(program, server_env(store.Place.new("/made/up")?, "/Users/a"), 2)
         assert std.sys.Clock.now() - begun >= SECOND_NS
         std.test.assert_eq("log", std.sys.Fs.read_text(dir.join("log")?)?, "in /made/up /Users/a 2\nout\nin /made/up /Users/a 2\nout\n")
-        // One that isn't there holds nobody up.
-        keep(dir.join("nothing")?, [], 1)
+        // One that isn't there holds nobody up, and that is said once.
+        provide { std.sys.Stdio.Capture } {
+            keep(dir.join("nothing")?, [], 2)
+            let said: str = std.text.from_utf8_lossy(std.sys.Stdio.CaptureControl.stderr_bytes())
+            assert said.starts_with("Clawban's MCP server can't be started") && said.split("\n").len() == 2
+        }
     }
 }
 
