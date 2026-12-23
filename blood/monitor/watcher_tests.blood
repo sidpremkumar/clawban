@@ -108,7 +108,7 @@ test "a look from before a message is thrown away and made again" {
     defer Shared.release_mutex<Night>(move night)
     let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [asks.clone()] })
     defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
         let w: Watcher = Watcher { in_front: true }
         // The round begins with the boards from before the message, and finds the ones after it.
         assert w.round(boards([asks.clone()]), at(100))? == .Some(at(105))
@@ -156,7 +156,7 @@ test "a clock that was set back holds nothing up" {
     defer Shared.release_mutex<Night>(move night)
     let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [runs.clone()] })
     defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
         let w: Watcher = Watcher { in_front: true }
         assert w.round(boards([runs.clone()]), at(5000))? == .Some(at(5005))
         assert w.round(boards([runs.clone()]), at(1400))? == .Some(at(1405))
@@ -217,7 +217,7 @@ test "after the Mac slept each overdue thing is done once" {
     defer Shared.release_mutex<Night>(move night)
     let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: agents.clone(), pulls: [a_pull(7, .Open, .Passing)] })
     defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
         let w: Watcher = Watcher { in_front: true }
         let _ = w.round(boards(agents), at(100))?
         // Eight hours later, one round, and the next is no sooner than ever.

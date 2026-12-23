@@ -40,7 +40,7 @@ test "a finished thread in Done is settled, and each reason to leave one alone h
         std.test.assert_eq(why, judged(w, .Done), want)
         // Elsewhere nothing is settled, and only a stay that was handled ends.
         let handled: bool = agent.done_settle_handled ?? false
-        for role in [data.ColumnRole.InProgress, .Review, .Canceled] { std.test.assert_eq(why, judged(w, role), if handled { .LeftDone } else { .Leave }) }
+        for role in [data.ColumnRole.InProgress, .Review, .Canceled] { std.test.assert_eq(why, judged(w, role), if handled { .LeftDone } else { .NotInDone }) }
         // The board keeps its threads.
         w.boards[0].value.auto_settle_on_done = .Some(false)
         std.test.assert_eq(why, judged(w, .Done), .Leave)

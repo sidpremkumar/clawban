@@ -32,9 +32,15 @@ pub struct Watcher {
     /// GitHub said to leave it alone until then.
     priv github_held: Option<base.Moment> = .None
     priv said: u64 = 0
+    /// How settling went, and the hands-off cards that were left alone, both for their cards' stay in Done.
+    priv settling: Map<str, Tries> = Map.new()
+    priv left_alone: Map<str, bool> = Map.new()
+    /// What the agents had when this was last looked at, and what is still to be labelled.
+    priv had: Map<str, Had> = Map.new()
+    priv labels: Vec<Label> = []
 }
 
-pub bundle Watches = { data.Engine, outside.Agents, outside.GitHub }
+pub bundle Watches = { data.Engine, outside.Agents, outside.GitHub, Carries }
 
 /// An agent on a card, as the boards have it.
 struct OnCard { card: base.Id<base.of.Card>, agent: data.Agent }
@@ -90,10 +96,18 @@ fn not_after(at: Option<base.Moment>, now: base.Moment) -> Option<base.Moment> {
 pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { Watches } fails { data.Gone } {
     let agents: Vec<OnCard> = agents_on(boards)
     w.tidy(agents, now)
+    let next: Option<base.Moment> = .None
     for (who, rex) in [(Asks.Rex, true), (Asks.T3, false)] {
-        if w.asks.contains(who) { w.look(agents, rex, now)? } else { agents.retain { on => is_rex(on.agent) != rex } }
+        if w.asks.contains(who) {
+            w.look(agents, rex, now)?
+            next = sooner(next, w.settle_done(boards, rex, now)?)
+        } else { agents.retain { on => is_rex(on.agent) != rex } }
     }
-    let next: Option<base.Moment> = if w.asks.contains(.GitHub) { w.read(boards, now)? } else { .None }
+    if w.asks.contains(.GitHub) {
+        w.find_new(boards)
+        next = sooner(next, w.read(boards, now)?)
+        next = sooner(next, w.label(boards, now)?)
+    }
     for on in agents { next = sooner(next, next_look(on.agent, w.last_look(on), w.in_front)) }
     let .Some(at) = next else { return .None }
     // Not sooner than Rust's timer, whatever is due.
@@ -113,6 +127,9 @@ fn Watcher.tidy(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) {
         look.at = not_after(look.at, now)
         look.seen_at = not_after(look.seen_at, now)
     }
+    w.settling.retain { card, _ => there.contains(card) }
+    w.settling.for_each_mut { _, mut tries => tries.last = not_after(tries.last, now) }
+    w.left_alone.retain { card, _ => there.contains(card) }
     w.reads.for_each_mut { _, mut read =>
         read.at = not_after(read.at, now)
         read.failed_at = not_after(read.failed_at, now)
@@ -289,17 +306,20 @@ fn is_of_boards(event: data.Event) -> bool { event is .Changed(.Boards | .Board(
 /// Runs a loop for each source, until the engine is gone and what still waits for an answer has it or gives up. How long a call may
 /// take is for the live services to say: nobody can call one off from here.
 pub fn watch(in_front: bool) needs { Watches, std.sys.Clock, std.tasks.Tasks } {
+    // From before anybody looks, so that no pull request can appear unseen.
+    let first: Option<data.Workspace> = everything() ?? { return }
     scope {
-        let t3 = fork { watch_one(.T3, in_front) }
-        let rex = fork { watch_one(.Rex, in_front) }
-        watch_one(.GitHub, in_front)
+        let t3 = fork { watch_one(.T3, in_front, .None) }
+        let rex = fork { watch_one(.Rex, in_front, .None) }
+        watch_one(.GitHub, in_front, first)
         std.tasks.Task.join_ok(move t3)
         std.tasks.Task.join_ok(move rex)
     }
 }
 
-priv fn watch_one(who: Asks, in_front: bool) needs { Watches, std.sys.Clock } {
+priv fn watch_one(who: Asks, in_front: bool, first: Option<data.Workspace>) needs { Watches, std.sys.Clock } {
     let w: Watcher = Watcher { in_front, asks: [who] }
+    if first is .Some(boards) { w.find_new(boards) }
     // It ends in one way only: the engine is gone.
     let _ = (try w.run()).is_err()
 }

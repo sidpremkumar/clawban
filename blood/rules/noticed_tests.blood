@@ -501,7 +501,11 @@ test "a seat goes to whoever started for it, unless somebody else sits there by 
     let new: data.Coordinator = data.Coordinator { started_at: at_minute(1), thread_id: id.clone() }
     let note: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "c-1", session_id: base.TextId<base.of.Thread> { text: "old" }, written_at: NOW }
     // Who sits there, who sat there when it began, and whether the new one gets the seat.
-    let cases: Vec<(str, str, bool)> = [("", "", true), ("old", "old", true), ("other", "old", false), ("", "old", false), ("other", "", false), ("new", "old", true)]
+    let cases: Vec<(str, str, bool)> = [
+        ("", "", true), ("old", "old", true), ("other", "old", false), ("", "old", false), ("other", "", false), ("new", "old", true)
+        // The same thread by another spelling.
+        ("old", "mcp:OLD", true), ("mcp:NEW", "old", true)
+    ]
     for seat in [data.Seat.Captain, .Minion] {
         for (there, was, gets) in cases {
             let w: data.Workspace = world()
@@ -575,4 +579,57 @@ test "a labelled pull request is noted once, and the board says which labels Git
         let _ = says_at(mut w, 2, .Labelled { card: c(1), pull: "$URL/7", missing: [] })?
         assert w.cards[0].value.labelled_prs == ["$URL/7"] && w.boards[0].value.pr_label_error.is_none()
     }
+}
+
+test "one thread is the same by each of its spellings, and in Rex an id is compared as it is" {
+    for app in [data.Runtime.T3, .Rex] {
+        let in_t3: bool = app == .T3
+        for other in ["mcp:t-1", "T-1", "mcp:T-1"] {
+            assert same_thread(text_of("t-1"), text_of(other), app) == in_t3 && same_thread(text_of(other), text_of("t-1"), app) == in_t3
+            // What was seen of it is taken.
+            let old: data.Agent = an_agent("t-1", .Running)
+            old.runtime = .Some(app)
+            let w: data.Workspace = followed(old, 1)
+            let seen: data.Agent = data.Agent { status: .Completed, thread_id: text_of(other), ..old.clone() }
+            let _ = sees(mut w, seen)?
+            assert (agent_in(w).status == .Completed) == in_t3
+            // A captain doesn't hear of its own thread's card.
+            let captain: data.Coordinator = data.Coordinator { runtime: .Some(app), started_at: NOW, thread_id: text_of(other) }
+            w.boards[0].value.captain = .Some(json.keep(captain))
+            assert is_heard(w, w.boards[0].value, w.cards[0].value, old) == !in_t3
+        }
+    }
+}
+
+test "what Clawban does by itself leaves a hands-off card alone, but for its labels" {
+    let pull: str = "$URL/7"
+    let thread: base.TextId<base.of.Thread> = text_of("mcp:T-1")
+    let settle: data.Command = .Agent(.Settle { card: c(1), settled: true, remove_worktree: false })
+    let labels: data.Command = .Pull(.Act { pull: pull.clone(), act: .Labels { add: ["agent"], remove: [] } })
+    // What is asked for, and whether it is let through on a hands-off card.
+    let cases: Vec<(data.Command, bool)> = [
+        (settle.clone(), false), (labels, true), (.Pull(.Act { pull: pull.clone(), act: .Labels { add: ["agent"], remove: ["bug"] } }), false)
+        (.Pull(.Act { pull: pull.clone(), act: .Comment { text: "Hm" } }), false), (.Pull(.Act { pull: pull.clone(), act: .RerunFailed }), false)
+        (.Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .Steer }), false), (.Agent(.Stop { thread }), false), (.Agent(.Detach { card: c(1) }), false)
+    ]
+    for (command, is_let) in cases {
+        for hands_off in [true, false] {
+            let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 3)
+            w.cards[0].value.hands_off = flag(hands_off)
+            assert run(mut w, command, .Clawban).is_empty() == (is_let || !hands_off)
+            // The user may do all of it.
+            assert run(mut w, command, .User).is_empty()
+        }
+    }
+    // It left Done before it could be settled.
+    let w: data.Workspace = followed(in_t3(.Completed, []), 2)
+    assert run(mut w, settle, .Clawban) == "That card isn't in Done." && run(mut w, settle, .User).is_empty()
+}
+
+test "the log says once told that a hands-off card in Done was left alone, and nothing is noted on it" {
+    let w: data.Workspace = followed(in_t3(.Completed, []), 3)
+    w.cards[0].value.hands_off = .Some(true)
+    let before: data.Workspace = w.clone()
+    let came: data.Outcome = says_at(mut w, 1, .SettledInDone { card: c(1), thread: text_of("t-1"), on: true })?
+    assert came.log == ["Garden: “Water” suppressed auto-settle — hands-off"] && w == before
 }
