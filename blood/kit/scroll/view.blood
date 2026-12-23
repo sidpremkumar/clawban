@@ -54,7 +54,8 @@ fn open_scroll<Msg>(mut v: ui.View<Msg>, s: Scroll) -> (ui.Group, ui.Group) {
     let down = s.way is .Down
     let rows = v.open_row("rows", if down { ui.Box.fill() } else { across })
     // Blood's lists have a last row out of the order of the rest, meant for a pinned header.
-    let last: Option<ui.Sticky> = if s.stray() is .Some(row) { .Some(ui.Sticky { row, y: 0.0 }) } else { .None }
+    // It stands a point above what shows, which is all the room it may take: there the pointer doesn't find it.
+    let last: Option<ui.Sticky> = if s.stray() is .Some(row) { .Some(ui.Sticky { row, y: -1.0 }) } else { .None }
     let strip = if down { v.open_list("strip", ui.Box.fill(), ui.ListAt { top: at.top - pull, sticky: last, ..at }) } else { v.open_row("strip", ui.Box { w: pt(wide), h: .Fill }) }
     (move rows, move strip)
 }
