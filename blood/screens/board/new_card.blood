@@ -26,9 +26,27 @@ pub fn NewCard.command(new: NewCard) -> Option<data.Command> {
     let title = new.title.trim()
     if title.is_empty() { return .None }
     let edits: Vec<data.CardEdit> = []
-    if std.text.lower(title).starts_with("https://github.com/") && data.pull_parts(title) is .Some(pull) {
+    if pasted(title) is .Some(short) {
         edits.push(.Notes(title.clone()))
-        title = "#${pull.1} ${pull.0}"
+        title = short
     }
     .Some(.Card(.Add { board, cards: [data.CardDraft { title, column: new.column, local_only: false, edits }] }))
+}
+
+/// What a card is called after the pull request whose link was pasted, before GitHub has said more.
+priv fn pasted(title: str) -> Option<str> {
+    if !std.text.lower(title).starts_with("https://github.com/") { return .None }
+    let pull = data.pull_parts(title)?
+    .Some("#${pull.1} ${pull.0}")
+}
+
+/// What to read once that card was made, for `named`. `.None` when its title was typed.
+pub fn NewCard.names_after(new: NewCard) -> Option<data.Read> { if pasted(new.title.trim()).is_some() { .Some(.Pull(new.title.trim().clone())) } else { .None } }
+
+/// Adds the pull request's own title to the card's. `now` is the card's title as it is by then: one that the user changed stays.
+pub fn NewCard.named(new: NewCard, card: base.Id<base.of.Card>, now: str, page: data.PullPage) -> Option<data.Command> {
+    let short = pasted(new.title.trim())?
+    let title = page.pull.title.trim()
+    if now != short || title.is_empty() { return .None }
+    .Some(.Card(.Edit { card, edits: [.Title("$short $title")] }))
 }

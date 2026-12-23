@@ -64,14 +64,15 @@ line here is open**, that is until every line says "merged".
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | in PR #607 | 110 / 60 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
-| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | not begun | 40 / – |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
-| Pull requests: their pages and lists | 8 | 6d | not begun | 3,000 / 889 |
-| Quick task, search and import | 8 | 6e, 6f | being built | 1,200 / 343 |
+| Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
+| Quick add from the menu bar, with the board picked in it | 8 | 6e | in PR #610 | 234 / 152 |
+| Search and import | 8 | 6f | being built | 966 / 191 |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
@@ -84,4 +85,9 @@ line here is open**, that is until every line says "merged".
 | The Getting Started tour, and Diagnostics | 8 | 6e | not begun | 500 / 167 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
+| The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
+| What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | not begun | – |
+| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
+| VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |
+| The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |

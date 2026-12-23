@@ -16,6 +16,8 @@ namespace data
     /// The pull requests of a board's cards, or those of a review board.
     Pulls(base.Id<base.of.Board>)
     Pull(str)
+    /// The open pull requests of every board's repository, and those of cards. GitHub is asked at most every two minutes.
+    AllPulls
     /// A canvas's page, with what its queries found over the last `minutes`. With 0 none is run.
     Canvas { canvas: base.TextId<base.of.Canvas>, minutes: u32 }
     /// A board's canvases without their pages.
@@ -59,8 +61,8 @@ namespace data
     StartsWith { project: str }
     /// What to choose from after a `/`, for an agent of this runtime. `folder`: the project's, if there is one.
     Skills { folder: Option<str>, runtime: Runtime }
-    /// Who can be asked to review a pull request.
-    Reviewers { pull: str }
+    /// Who can be asked to review a pull request, and the labels of its repository.
+    Reviewers { pull: str }, PullLabels { pull: str }
     LinearTeams, LinearProjects { team: Option<str> }, LinearStates { team: str }, LinearMilestones { project: str }, GrafanaSources
     /// These three have pages of their own kind.
     Threads { project: Option<base.TextId<base.of.Project>> }, Panes, DueIssues { overdue: bool }
@@ -68,7 +70,7 @@ namespace data
 
 @derive(std.Json, Eq) pub enum Page {
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
-    Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
+    Pulls(Vec<PullRow>), Pull(PullPage), AllPulls(PullsPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
     Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.

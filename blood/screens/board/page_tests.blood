@@ -247,3 +247,17 @@ test "a new card takes what was typed, and a pasted pull request names it" {
     assert draft(NewCard { title: words.clone(), ..new.clone() }) == .Some(data.CardDraft { title: words, ..plain.clone() })
     assert NewCard { title: "  ", ..new.clone() }.command().is_none() && NewCard { title: "Paint" }.command().is_none()
 }
+
+test "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" {
+    let link = "https://github.com/acme/harbour/pull/12"
+    let new = NewCard { board: .Some(id(1)), title: " $link " }
+    assert new.names_after() == .Some(.Pull(link.clone())) && NewCard { title: "See $link", ..new.clone() }.names_after().is_none()
+    let cases: Vec<(str, str, Option<str>)> = [
+        ("#12 acme/harbour", "Offline maps", .Some("#12 acme/harbour Offline maps")), ("#12 acme/harbour", " ", .None), ("Maps", "Offline maps", .None)
+    ]
+    for (now, title, then) in cases {
+        let page = data.PullPage { pull: data.Pull { title: title.clone(), ..pr(12) } }
+        let wanted: Option<data.Command> = if then is .Some(it) { .Some(.Card(.Edit { card: id(5), edits: [.Title(it.clone())] })) } else { .None }
+        assert new.named(id(5), now, page) == wanted
+    }
+}
