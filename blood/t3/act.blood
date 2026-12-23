@@ -23,8 +23,6 @@ struct Errand {
     folder: str, thread: str, db: Db, due: Due
     /// Whether it may ask T3 for a token when Clawban has none. Without that it fails as `NotReady`.
     connects: bool
-    /// The user did it in the app. Nobody else answers what is theirs alone.
-    by_user: bool
 }
 
 /// Does it, within 75 seconds. **When it fails as `TimedOut` it may have happened all the same**: then look at the thread again,
@@ -33,7 +31,7 @@ struct Errand {
 pub fn act(folder: str, thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool)
     needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     let connects = by_user && !(what is .Rename(_) | .Restart)
-    let e = Errand { folder: folder.clone(), thread: thread.text.clone(), db: Db.at("$folder/userdata/statev2.sqlite"), due: Due.within(ACT_MS), connects, by_user }
+    let e = Errand { folder: folder.clone(), thread: thread.text.clone(), db: Db.at("$folder/userdata/statev2.sqlite"), due: Due.within(ACT_MS), connects }
     let done = try e.do_it(what)
     e.db.close()
     done?

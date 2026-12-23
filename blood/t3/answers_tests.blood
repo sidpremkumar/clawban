@@ -18,12 +18,12 @@ test "each answer goes to its own call" {
             ("thread-maps", answer("item-maps-8", ["1. 2 GB", "2. On Wi-Fi", "2. While charging"], .None), "\"answers\":{\"limit\":\"2 GB\",\"when\":[\"On Wi-Fi\",\"While charging\"]},\"requestId\":\"request-maps-1\""),
             ("thread-maps", answer("item-maps-8", ["1. 2 GB"], .Some("At night")), "\"answers\":{\"limit\":\"2 GB\",\"when\":[\"At night\"]},\"requestId\":\"request-maps-1\""),
         ] {
-            let it = went(World { by_user: true }, ONE_QUESTION, id, what)?
+            let it = went(World {}, ONE_QUESTION, id, what)?
             assert it.failed.is_none()
             assert commands(it) == ["$want,\"threadId\":\"$id\",\"type\":\"runtime-request.respond\""]
         }
         for (text, want) in [(Option<str>.Some("  s3cr3t\n"), "{\"secret\":\"s3cr3t\",\"type\":\"save\"}"), (.None, "{\"type\":\"decline\"}")] {
-            let it = went(World { by_user: true }, "", "thread-weather", answer("item-weather-1", [], text))?
+            let it = went(World {}, "", "thread-weather", answer("item-weather-1", [], text))?
             assert it.failed.is_none()
             assert it.said == ["{\"_tag\":\"Request\",\"headers\":[],\"id\":\"1\",\"payload\":{\"answer\":$want,\"threadId\":\"thread-weather\",\"turnItemId\":\"item-weather-1\"},\"tag\":\"secrets.answerRequest\"}"]
         }
@@ -42,22 +42,9 @@ test "an answer that doesn't fit is refused and not sent" {
             ("t", answer("bare", ["Approve"], .None), "This request can only be answered in T3."),
             ("t", answer("old", [], .Some("x")), "That question isn't open any more."),
         ] {
-            let it = went(World { by_user: true }, ONE_QUESTION, id, what)?
+            let it = went(World {}, ONE_QUESTION, id, what)?
             std.test.assert_eq(why, failure_of(it).why, why.clone())
             assert it.said.is_empty()
-        }
-    }
-}
-
-test "an approval, a sign-in and a secret take only the user's own answer, and a question anybody's who passes it on" {
-    provide { std.sys.Host, Sqlite, Writer } {
-        for (id, what, is_question) in [
-            ("thread-cleanup", answer("item-cleanup-1", ["Approve once"], .None), false), ("thread-cleanup", answer("item-cleanup-1", ["Decline"], .None), false), ("t", answer("bare", [], .None), false)
-            ("thread-weather", answer("item-weather-1", [], .Some("s3cr3t")), false), ("thread-weather", answer("item-weather-1", [], .None), false), ("t", answer("link", [], .Some("x")), false)
-            ("t", answer("q", ["dev"], .None), true)
-        ] {
-            let it = went(World {}, ONE_QUESTION, id, what)?
-            if is_question { assert it.failed.is_none() && it.said.len() == 1 } else { assert failure_of(it) == failed(.Refused, ONLY_THE_USER) && it.said.is_empty() }
         }
     }
 }
@@ -79,9 +66,9 @@ test "an answer goes as a message when T3 has closed the session that asked, and
 
 test "an error never repeats the secret" {
     provide { std.sys.Host, Sqlite, Writer } {
-        let it = went(World { by_user: true, plays: [.Refuses("bad token s3cr3t here")] }, "", "thread-weather", answer("item-weather-1", [], .Some("s3cr3t")))?
+        let it = went(World { plays: [.Refuses("bad token s3cr3t here")] }, "", "thread-weather", answer("item-weather-1", [], .Some("s3cr3t")))?
         assert failure_of(it) == outside.Failed { fault: .Refused, why: "T3 Code refused it.", quoted: "bad token ••• here" }
-        let declined = went(World { by_user: true, plays: [.Refuses("This secret was already answered.")] }, "", "thread-weather", answer("item-weather-1", [], .None))?
+        let declined = went(World { plays: [.Refuses("This secret was already answered.")] }, "", "thread-weather", answer("item-weather-1", [], .None))?
         assert failure_of(declined).quoted == "This secret was already answered."
     }
 }

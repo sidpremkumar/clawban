@@ -39,9 +39,6 @@ fn choices(kind: data.RequestKind, request: std.json.Value) -> Vec<Choice> {
 
 priv fn declines(decision: str) -> bool { decision == "decline" || decision == "cancel" }
 
-/// Whoever else could would approve, or sign in, in the user's name.
-const ONLY_THE_USER: str = "Only the user can answer that: an approval, a sign-in or a secret is theirs alone. Tell them to use the card's Answer button in Clawban."
-
 /// Takes the answer to T3. `request` is the turn item that asks.
 fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str>)
     needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
@@ -52,8 +49,6 @@ fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str
     let asked = parsed(rows[0].text(1) ?? "")
     let .Some(kind) = request_kind(rows[0].text(0) ?? "") else { fail gone }
     if !still_waits(asked) { fail gone }
-    // Here T3 says for sure what is asked. What the card notes of it may be old.
-    if kind != .Question && !e.by_user { fail failed(.Refused, ONLY_THE_USER) }
     let offered = choices(kind, asked)
     let taken: Vec<Choice> = []
     for label in picked { taken.push(offered.find { c => c.label == label } ?? fail failed(.Refused, "That isn't one of the choices any more.")) }
