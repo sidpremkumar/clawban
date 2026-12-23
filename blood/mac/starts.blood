@@ -1,0 +1,27 @@
+/// How often the app starts its engine again. One that dies at once would else be started without end.
+namespace mac
+
+pub struct Starts { priv at_ms: Vec<i64> = [] }
+
+/// How long the first, second… start within `WITHIN_MS` waits. After the last the user has to ask for it.
+priv const PAUSES_MS: [i64; 5] = [0, 250, 1_000, 3_000, 8_000]
+priv const WITHIN_MS: i64 = 60_000
+
+/// How long to wait before the next one, or `.None` when there were too many. `now_ms` is of a clock that never goes back.
+fn Starts.next(mut s: Starts, now_ms: i64) -> Option<i64> {
+    s.at_ms.retain { at => now_ms - at < WITHIN_MS }
+    if s.at_ms.len() >= PAUSES_MS.len() { return .None }
+    let wait = PAUSES_MS[s.at_ms.len()]
+    s.at_ms.push(now_ms + wait)
+    .Some(wait)
+}
+
+/// Before each start: waits as long as it has to.
+pub fn wait_to_start(starts: Shared<std.sync.Mutex<Starts>>) needs { std.sys.Clock } fails { data.Refused } {
+    let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
+    let .Some(wait) = Shared.with_mutex(starts) { mut s => s.next(now_ms) } else { fail data.Refused { why: "Clawban's engine stopped several times in a row." } }
+    std.sys.Clock.sleep(std.time.Duration { ns: wait * 1_000_000 })
+}
+
+/// The user asked for it.
+pub fn forget_starts(starts: Shared<std.sync.Mutex<Starts>>) { Shared.with_mutex(starts) { mut s => s.at_ms.clear() } }

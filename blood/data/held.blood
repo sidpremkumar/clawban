@@ -2,10 +2,10 @@
 namespace data
 
 /// A page as the engine gave it, never changed in place. When it reads differently, it has another `revision`.
-pub struct Held { pub read: Read, pub revision: u64, pub page: Page }
+@derive(Eq) pub struct Held { pub read: Read, pub revision: u64, pub page: Page }
 
 /// A page that the engine refused, such as that of a board that is gone.
-pub struct Unread { pub read: Read, pub why: Refused }
+@derive(Eq) pub struct Unread { pub read: Read, pub why: Refused }
 
 /// The pages on screen. A screen draws from `held[i]`, with `i` from `find`. Only `refresh` asks the engine.
 pub struct Pages {
