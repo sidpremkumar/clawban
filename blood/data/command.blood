@@ -42,7 +42,9 @@ pub fn Command.takes_long(command: Command) -> bool {
         .Card(what) => what is .CreateTicket { .. }
         // The user signs in, in the browser.
         .App(what) => what is .SignIn
-        .Board(_) | .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
+        // A project in Linear, or an icon from the web.
+        .Board(what) => what.asks_first()
+        .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
     }
 }
 
