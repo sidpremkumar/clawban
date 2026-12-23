@@ -1,0 +1,50 @@
+/// What the agents that wait ask, as their watcher read it last, for the Bridge and the cards' pages. It is in memory only, and only to
+/// be shown: an answer goes by the request as it is read when it is given.
+namespace engine
+
+/// Takes what the watcher said, lets go of what nobody waits with any more, and gives the pages that show something else now. It comes
+/// after the batch, as the same one may say that the agent waits.
+fn Owner.hear_requests(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
+    let told: Map<str, Vec<data.Request>> = Map.new()
+    for ask in asks { if ask.by == .Clawban && ask.command is .Noticed(.Fleeting(.Asks { thread, requests })) { told.insert(data.thread_key(thread), requests.clone()) } }
+    if told.is_empty() && o.requests.is_empty() { return [] }
+    let now: Map<str, Vec<data.Request>> = Map.new()
+    let topics: Vec<data.Topic> = []
+    for c in o.boards.value.cards {
+        let .Some(agent) = c.value.agent else { continue }
+        if !agent.value.needs_input() { continue }
+        let key: str = data.thread_key(agent.value.thread_id)
+        let was: Vec<data.Request> = o.requests.lookup(key) ?? []
+        let one: Vec<data.Request> = told.lookup(key) ?? was.clone()
+        if one != was { topics.push(.Card(c.value.id)) }
+        if !one.is_empty() { now.insert(key, one) }
+    }
+    o.requests = now
+    topics
+}
+
+/// Something was done with an agent, such as an answer: what it asked is let go of until the watcher has looked again. Gives the pages
+/// that showed it.
+fn Owner.answered(mut o: Owner, on: data.Topic) -> Vec<data.Topic> {
+    let .LookAtThread(thread) = on else { return [] }
+    if o.requests.remove(data.thread_key(thread)).is_none() { return [] }
+    [data.Topic.Card(c.value.id) for c in o.boards.value.cards if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread)]
+}
+
+/// The page with what its agents ask. Only the app gets it: agents and coordinators read an agent's questions in its chat, as before.
+fn Owner.with_requests(o: Owner, page: data.Page) -> data.Page {
+    match page {
+        .Card(it) => {
+            let .Some(agent) = it.card.agent else { return page.clone() }
+            .Card(data.CardPage { requests: o.requests.lookup(data.thread_key(agent.value.thread_id)) ?? [], ..it.clone() })
+        }
+        .Bridge(rows) => {
+            let out: Vec<data.BridgeRow> = rows.clone()
+            for i in 0..out.len() {
+                if out[i].what is .Card { row, .. } && row.thread is .Some(thread) { out[i].what = .Card { row: row.clone(), requests: o.requests.lookup(data.thread_key(thread)) ?? [] } }
+            }
+            .Bridge(out)
+        }
+        _ => page.clone()
+    }
+}
