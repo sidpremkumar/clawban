@@ -9,6 +9,7 @@
 # Parts that this script doesn't start: "again" is the copy that the guard has to open after a trap in the part before.
 # "updated" is the newer copy that a stand-in for the updater puts in the app's place, once that has quit, and opens;
 # "installed" is the same without opening it, as when the user quits meanwhile. Without such a part nothing guards the app.
+# A case with such parts runs only when nobody is at the Mac, and ends in every copy at the first touch.
 # A case fails when a copy opens that it doesn't expect, or when one is left at the end.
 # It exits with drive.m's code: 5 is a picture that macOS refused, 6 an eyes.swift that hung.
 # DRIVE_BIN plays into another program instead of building PACKAGE.
@@ -56,17 +57,17 @@ caffeinate -d -w $$ &
 kind_of() { [ ! -f "$out/launch-$1.txt" ] || { read -r kind _ < "$out/launch-$1.txt" || true; echo "$kind"; }; }
 reopen=off
 if grep -qE '^(again|updated|installed)' "$script"; then
-    reopen="$out/open"
+    export DRIVE_AWAY=1 reopen="$out/open"
     # In place of macOS's `open`: gives the copy the harness and the next part of the case, if that is for it.
     cat > "$reopen" <<END
 #!/bin/bash
-cd "$out"
+cd "$out" && [ ! -e failed ] || exit 1
 n=\$((\$(cat at) + 1)) part="$out/launch-\$n"
 echo \$n > at
 case "\$(head -1 "\$part.txt" 2>/dev/null)" in again*|updated*) ;; *) echo "play: a copy opened that the case doesn't expect" | tee failed; exit 1 ;; esac
 rm -f done; echo "play: part \$n: open \${*##*/}" > "\$part.log"
 exec /usr/bin/open --stdout "\$part.log" --stderr "\$part.log" --env DYLD_INSERT_LIBRARIES="$tools/drive.dylib" --env DRIVE_SCRIPT="\$part.txt" \\
-    --env DRIVE_OUT="$out" --env DRIVE_EYES="$tools/eyes" --env CLAWBAN_REOPEN="$reopen" "\$@"
+    --env DRIVE_OUT="$out" --env DRIVE_AWAY=1 --env DRIVE_EYES="$tools/eyes" --env CLAWBAN_REOPEN="$reopen" "\$@"
 END
     chmod +x "$reopen"
 fi
@@ -79,7 +80,6 @@ stand_in() {
     rm -rf "$app"; sleep 1; mv "$out/newer.app" "$app"
     if [ "$2" = updated ]; then "$reopen" -n -g --env CLAWBAN_HOME="$out/home" "$app"; else echo $(($(cat "$out/at") + 1)) > "$out/at"; fi
 }
-
 # Ends what this script started and what is still there, by its number and only if it is still that program.
 app_pid=""
 end_ours() {
@@ -139,6 +139,7 @@ for part in "$out"/launch-*.txt; do
         142) echo "play: it took too long" >&2 ;;
         129|13[0-9]|14[013]) echo "play: the app was ended by signal $((code - 128))" >&2 ;;
     esac
+    [ $failed = 0 ] || [ "$reopen" = off ] || break
 done
 [ $failed = 0 ] && echo "play: $package $case passed, see $out" || echo "play: $package $case FAILED ($failed), see $out" >&2
 exit $failed

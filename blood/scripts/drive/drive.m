@@ -379,10 +379,7 @@ static int same_program(pid_t *other) {
     return found;
 }
 
-static bool asked_by_app(void *from) {
-    Dl_info info;
-    return dladdr(from, &info) && strstr(info.dli_fname, "/Contents/MacOS/");
-}
+static bool asked_by_app(void *from) { Dl_info info; return dladdr(from, &info) && strstr(info.dli_fname, "/Contents/MacOS/"); }
 
 // Only what the app itself asks for is wrong, so AppKit goes on working.
 static void plant_trap(void) {
@@ -482,8 +479,7 @@ static void run_line(NSString *line) {
     else if (is(@"trap")) {
         on_main(^{ plant_trap(), key(0, 0, @"!"); });
         eyes(@"press", @"Mention");
-        usleep(5000000);
-        stop(1, "it didn't trap", "");
+        usleep(5000000), stop(1, "it didn't trap", "");
     }
     else if (is(@"flood")) on_main(^{ for (int i = 0; i < a; i += 1000) dprintf(2, "%999d\n", i); });
     else if (is(@"procs") || is(@"guard")) {
@@ -497,10 +493,8 @@ static void run_line(NSString *line) {
         NSString *tree = [NSString stringWithContentsOfFile:[@(getenv("DRIVE_OUT") ?: ".") stringByAppendingPathComponent:@"lacks.ax"] encoding:NSUTF8StringEncoding error:NULL];
         if (!tree.length || [tree containsString:words]) stop(1, "it shouldn't say: ", words.UTF8String);
     } else if (is(@"quit")) {
-        mark("done");
-        on_main(^{ [NSApp terminate:nil]; });
-        usleep(10000000);
-        stop(1, "it didn't quit", "");
+        mark("done"), on_main(^{ [NSApp terminate:nil]; });
+        usleep(10000000), stop(1, "it didn't quit", "");
     } else if (is(@"cover")) on_main(^{ g_covered = [words isEqual:@"on"], tell_seen(); });
     else if (is(@"hide")) on_main(^{ [g_win orderOut:nil], tell_seen(); });
     else if (is(@"show")) on_main(^{ [g_win orderFront:nil], tell_seen(); });
@@ -550,6 +544,11 @@ __attribute__((constructor)) static void start(void) {
         _exit(why ? 3 : 0);
     }
     if (why) stop(3, "refused --takes-focus: ", why);
+    // Some of these windows may come up above the user's, so nobody may be there, in any copy, whoever opened it.
+    if (getenv("DRIVE_AWAY")) {
+        if ((why = not_now())) stop(3, "refused: ", why);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ for (;; usleep(10000)) still_away(); });
+    }
     g_focus = !strcmp(focus, "1");
     alarm(g_focus ? FOCUS_SECONDS : LIMIT_SECONDS);
     if (g_focus) take_keyboard();

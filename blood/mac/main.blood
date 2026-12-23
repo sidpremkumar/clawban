@@ -11,6 +11,7 @@ pub enum Msg {
     RowMenu { row: u64, x: f32, y: f32 }
     /// On the text page.
     Text { it: TextMsg }
+    Toasts { what: kit.ToastIn }
     Unsaved
     Closed
     Reopened
@@ -29,6 +30,7 @@ pub struct Mac {
     /// `mac text` shows `page` instead of the rows.
     shows_text: bool = false
     page: TextPage
+    toasts: kit.Toasts = kit.Toasts.new()
     /// Counts messages: while it stands still, there is nothing new to save.
     changes: u64 = 0
     /// What to say about the last time, once there is a window.
@@ -44,13 +46,10 @@ priv fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.notice = back.notice.clone()
 }
 
-/// On whichever page is open. The real screens will have a toast for it.
-priv fn Mac.tell(mut a: Mac, move text: str) {
-    if text.is_empty() { return }
-    a.asks.push(.Say { text: text.clone() })
-    a.page.talk.push(Said { text: text.clone() })
-    a.page.laid_for = (0.0, 0.0)
-    a.said = move text
+/// Stays until it is dismissed: nobody may be there when the app comes back.
+priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
+    if title.is_empty() { return }
+    let _ = a.toasts.show(kit.Toast { mood: .Warning, title, key: "recover", stays: true }, mut cmds, { what => .Toasts { what } })
 }
 
 priv fn Mac.set_theme(mut a: Mac) {
@@ -91,6 +90,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
         if a.shows_text { a.page.draw(a.theme, mut v) } else { draw_rows(a, mut v) }
+        kit.toasts(mut v, a.toasts, a.theme, { what => .Toasts { what } })
     }
 
     fn typed(_a: Self, _win: Win, _slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Text { it: .Typed { heard: move heard } }) }
@@ -106,11 +106,13 @@ impl shell.App<Win, Msg> for Mac {
             .System { is } => {
                 a.system = is
                 a.set_theme()
-                a.tell(std.mem.replace(mut a.notice, ""))
+                a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
             .RowMenu { row, x, y } => a.asks.push(.Menu { win: .Main, x, y, menu: row_menu(row) })
             .Text { it } => a.page.update(it.clone(), mut a.asks, mut cmds)
-            .Unsaved => a.tell("What you type can't be saved right now.")
+            // None of them has a button of its own.
+            .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            .Unsaved => a.tell("What you type can't be saved right now.", mut cmds)
             // The app stays in the menu bar.
             .Closed => a.open = false
             .Reopened => a.open = true
@@ -128,7 +130,10 @@ impl shell.App<Win, Msg> for Mac {
         }
     }
 
-    fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> { std.mem.replace(mut a.asks, []) }
+    fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> {
+        for one in a.toasts.to_say() { a.asks.push(.Say { text: one.text.clone(), urgent: one.urgent }) }
+        std.mem.replace(mut a.asks, [])
+    }
 
     fn laid_out(mut _a: Self, _win: Win, _scene: ui.Scene<Msg>, _now_ns: u64) -> bool { false }
 
