@@ -10,10 +10,10 @@
 | `clawban-domain/src/bridge/tests.rs` `a_completed_board_has_nothing_on_the_bridge` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
 | `clawban-domain/src/bridge/tests.rs` `stepping_through_the_list_stops_at_the_ends` | later: step 8: `screens.bridge`: moving through the list |
 | `clawban-domain/src/bridge/tests.rs` `selection_initializes_to_first_and_auto_advances_on_resolution` | later: step 8: `screens.bridge`: moving through the list |
-| `clawban-domain/src/bridge/tests.rs` `a_paused_mission_offers_its_continue` | later: step 6: `missions`: what a mission's page says |
-| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 6: `missions`: what a mission's page says |
-| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 6: `missions`: what a mission's page says |
-| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 6: `missions`: what a mission's page says |
+| `clawban-domain/src/bridge/tests.rs` `a_paused_mission_offers_its_continue` | `missions/page_tests.blood` "no Continue is offered while a decision waits" |
+| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 8: the list in the yard |
+| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 8: the list in the yard |
+| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 8: the list in the yard |
 | `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | later: step 6: `monitor`: reminders to the user |
 | `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | later: step 6: `monitor`: reminders to the user |
 | `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | later: step 6: `monitor`: reminders to the user |
