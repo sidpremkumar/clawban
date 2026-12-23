@@ -29,6 +29,8 @@ test "a board tells of itself, and with it comes and goes what is on it" {
     old.boards[0].value.crew_messages.push(json.keep(data.CrewMessage { created_at: AT, from: "user", id: base.Id<base.of.Message> { uuid: std.Uuid { hi: 9, lo: 1 } }, text: "Hi" }))
     old.boards[0].value.watched_prs.push(json.keep(data.PrWatch { number: 7, since: AT, thread_id: base.TextId<base.of.Thread> { text: "t" }, url: "https://example.com/pull/7" }))
     assert changed(old, empty) == [.Board(HOME), .Inbox(HOME), .Missions(HOME), .Pulls(HOME)] && changed(empty, old) == changed(old, empty)
+    // So the inbox of all boards is read again when one with an open item is deleted.
+    assert changed(old, empty).any({ t => data.Read.Inbox(.None).shows(t) })
 }
 
 test "a canvas and a pull request tell only of what changed in them, never of a card that moves" {
