@@ -54,6 +54,75 @@ fn an_agents_chat_takes_the_place_of_its_card() {
 }
 
 #[test]
+fn clicking_chat_from_a_card_opens_the_chat_even_after_inbox_or_canvas() {
+    use crate::shell::route::Route;
+
+    for (tab, other_key) in [
+        (PanelTab::Inbox, "inbox-list"),
+        (PanelTab::Canvas, "canvases"),
+    ] {
+        // 1. Open on Inbox/Canvas -> open a card -> click "Open chat" inside the card panel.
+        let mut rig = scene("captain/chat");
+        let board = rig.app().selected.unwrap();
+        let card = card_that(&rig, board, can_chat);
+        rig.update(|app, tx| {
+            let edit = PanelEdit::OpenOn(tab);
+            app.apply(UiCommand::Panel { board, edit }, tx);
+        });
+        rig.run(Command::OpenCard(card));
+        let open_chat = [format!("card-primary-{card}"), format!("card-chat-{card}")]
+            .into_iter()
+            .find(|key| rig.rt.find(key).is_some())
+            .expect("card panel has an Open chat button");
+        rig.click(&open_chat);
+        assert_eq!(rig.app().card, None, "card panel closed ({tab:?})");
+        assert_eq!(
+            rig.app().panel_route(),
+            Some(Route::Captain),
+            "routes to agent chat ({tab:?})"
+        );
+        assert_eq!(agent_on_show(&rig), Some(card), "shows agent ({tab:?})");
+        assert!(rig.rt.find(FIELD).is_some(), "composer visible ({tab:?})");
+        assert!(
+            rig.rt.find(other_key).is_none(),
+            "{other_key} hidden ({tab:?})"
+        );
+
+        // Back to the captain restores the tabs and lands on Captain chat, not back in Inbox/Canvas.
+        rig.click("back-to-captain");
+        assert_eq!(rig.app().panel_route(), Some(Route::Captain));
+        assert_eq!(agent_on_show(&rig), None);
+        assert!(rig.rt.find(FIELD).is_some());
+        assert!(rig.rt.find(other_key).is_none());
+
+        // 2. Closed while on Inbox/Canvas -> click the chat icon directly on a card on the board.
+        rig.update(|app, tx| {
+            for edit in [PanelEdit::OpenOn(tab), PanelEdit::Open(false)] {
+                app.apply(UiCommand::Panel { board, edit }, tx);
+            }
+        });
+        let chat_icon = format!("{card}-chat");
+        rig.click(&chat_icon);
+        assert_eq!(rig.app().panel_route(), Some(Route::Captain));
+        assert_eq!(agent_on_show(&rig), Some(card));
+        assert!(rig.rt.find(FIELD).is_some());
+        assert!(rig.rt.find(other_key).is_none());
+
+        // 3. Open on Inbox/Canvas -> click the chat icon directly on a card on the board.
+        rig.update(|app, tx| {
+            let edit = PanelEdit::OpenOn(tab);
+            app.apply(UiCommand::Panel { board, edit }, tx);
+            app.reveal(card, tx);
+        });
+        rig.click(&chat_icon);
+        assert_eq!(rig.app().panel_route(), Some(Route::Captain));
+        assert_eq!(agent_on_show(&rig), Some(card));
+        assert!(rig.rt.find(FIELD).is_some());
+        assert!(rig.rt.find(other_key).is_none());
+    }
+}
+
+#[test]
 fn the_captain_comes_back_whatever_ends_the_agents_chat() {
     let mut rig = scene("captain/chat");
     let board = rig.app().selected.unwrap();

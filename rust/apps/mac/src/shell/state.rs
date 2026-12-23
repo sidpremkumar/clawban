@@ -15,7 +15,7 @@ use clawban_engine::command::Outcome;
 use clawban_engine::engine::Engine;
 use clawban_engine::events::{Change, Event};
 use clawban_engine::ports::Work;
-use clawban_engine::query::{Seen, View, shows_shipping_yard};
+use clawban_engine::query::{PanelPage, Seen, View, shows_shipping_yard};
 use clawban_engine::services::Care;
 use clawban_integrations::http::status::ServiceStatus;
 use clawban_integrations::theme_sync::T3Theme;
@@ -24,7 +24,7 @@ use clawban_kit::theme::{
 };
 use clawban_kit::tokens::{Tokens, Zoom};
 use clawban_kit::ui::{Toast, ToastCenter, ToastTone};
-use clawban_store::settings::ui_state::{PanelTab, UiState};
+use clawban_store::settings::ui_state::UiState;
 use clawban_store::settings::{self, SYNC_THEME, Settings};
 use rune::{AppHandle, TextEdit, Tray, Tx};
 
@@ -463,15 +463,15 @@ impl AppState {
         if self.card.is_some() {
             return Some(Route::Card);
         }
+        let board = self.selected?;
+        let view = self.view()?;
         let ui = self.ui();
-        let panel = ui.boards.captain_panels.get(&self.selected?)?;
-        // An agent's own chat stands in the captain's place, whichever mission is picked.
-        let is_mission = panel.mission.is_some() && panel.agent_card.is_none();
-        panel.open.then_some(match panel.tab {
-            PanelTab::Chat | PanelTab::Minion if is_mission => Route::Missions,
-            PanelTab::Chat | PanelTab::Minion => Route::Captain,
-            PanelTab::Inbox => Route::Inbox,
-            PanelTab::Canvas => Route::Canvases,
+        let panel = ui.boards.captain_panels.get(&board)?;
+        Some(match view.panel_page(board, panel)? {
+            PanelPage::AgentChat(_) | PanelPage::Captain => Route::Captain,
+            PanelPage::Mission => Route::Missions,
+            PanelPage::Inbox => Route::Inbox,
+            PanelPage::Canvas => Route::Canvases,
         })
     }
 
