@@ -90,9 +90,11 @@ struct Known {
     id: base.Id<base.of.Board>, captain: Option<Sitter> = .None, minion: Option<Sitter> = .None, works: Works = .Nowhere
     /// Every seat that somebody has or is being started for, and the threads of `Panel.mates`.
     seats: Vec<data.SeatRow> = [], mates: Vec<(base.Id<base.of.Mission>, base.TextId<base.of.Thread>)> = []
-    stuck: Vec<data.Stuck> = [], items: Vec<(base.TextId<base.of.InboxItem>, str)> = []
+    stuck: Vec<data.Stuck> = []
     /// The cards that have an agent with a chat.
     agents: Vec<data.CardRow> = []
+    /// Cards whose agent is being started.
+    starting: Vec<base.Id<base.of.Card>> = []
     /// The card of `Left.agent_card`, if its agent can be talked with.
     agent: Option<(str, Sitter)> = .None
     canvas: Option<base.TextId<base.of.Canvas>> = .None
@@ -167,7 +169,7 @@ pub fn Panel.show(mut s: Panel, page: data.BoardPage, revision: u64) {
         s.under = .None
         s.picker = .None
     }
-    let k = Known { id: page.board.id, canvas: page.main_canvas.clone(), seats: page.seats.clone(), mates: s.mates.clone(), stuck: page.stuck.clone(), items: items_of(page) }
+    let k = Known { id: page.board.id, canvas: page.main_canvas.clone(), seats: page.seats.clone(), mates: s.mates.clone(), stuck: page.stuck.clone(), starting: page.starting.clone() }
     if page.board.rex is .Some(rex) { k.works = .Rex { repo: rex.value.repo_title.clone() } } else if page.board.t3 is .Some(t3) { k.works = .T3 { project: t3.value.project_title.clone(), id: t3.value.project_id.clone() } }
     k.captain = sitter(page, page.board.captain, .Captain)
     k.minion = sitter(page, page.board.minion, .Minion)
@@ -303,7 +305,7 @@ fn app_name(app: data.Runtime) -> str { match app { .T3 => "T3 Code", .Rex => "R
 fn Trouble.unsure_words(t: Trouble, app: data.Runtime) -> str {
     let place = "look in ${app_name(app)} before you"
     match t.wish {
-        .Start | .Replace | .ReplaceLost => "${if t.wish is .Start { "The" } else { "A new" }} ${seat_name(t.seat)} may have started all the same: $place start another."
+        .Start | .Replace | .ReplaceLost => "${if t.wish is .Start { "The" } else { "A new" }} ${t.seat.name()} may have started all the same: $place start another."
         _ => "It may have happened all the same: $place try again."
     }
 }

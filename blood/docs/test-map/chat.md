@@ -106,7 +106,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests/panels.rs` `an_agents_chat_takes_the_place_of_its_card` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate". Which board and card show is step 8's, in `mac` |
 | `mac/src/screens/captain/tests/panels.rs` `the_captain_comes_back_whatever_ends_the_agents_chat` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
 | `mac/src/screens/captain/tests/panels.rs` `a_card_without_a_thread_has_no_chat` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
-| `mac/src/screens/captain/tests/panels.rs` `a_panel_is_open_for_each_board_by_itself` | later: step 8: `mac` keeps how each board's panel was left |
+| `mac/src/screens/captain/tests/panels.rs` `a_panel_is_open_for_each_board_by_itself` | `mac/panel_tests.blood` "each board has its panel as it was left, also the next time, and shows none before its page came" |
 | `mac/src/screens/captain/tests/panels.rs` `an_at_sign_finds_a_card_by_whatever_it_is_known_by` | `chat/chat_tests.blood` "an @ lists cards by title or number, and puts in a link" for its number and its title in any order. By branch or pull request is step 8's |
 | `mac/src/screens/captain/tests/panels.rs` `an_at_sign_finds_a_card_by_its_pull_requests_title` | later: step 8: what is known of a pull request comes from the engine |
 | `mac/src/screens/captain/tests/panels.rs` `a_picture_and_files_are_attached_and_words_are_not` | later: step 8: files that go with a message. For a pasted picture: `chat/chat_tests.blood` "a pasted picture shows over the box, and its file goes when it is taken off" |
@@ -136,8 +136,8 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/debug.rs` `a_long_text_is_one_short_line` | later: step 8: the debug text of a chat |
 | `mac/src/screens/captain/debug.rs` `it_lists_what_is_owed_and_what_was_given_up_on` | later: step 8: the debug text of a chat |
 | `mac/src/screens/captain/debug.rs` `it_says_when_nothing_is_owed` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/model.rs` `a_hidden_model_is_listed_only_while_it_is_used` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one keeps its row when T3 doesn't list it any more" |
-| `mac/src/screens/captain/model.rs` `a_model_t3_no_longer_lists_is_named_on_top` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one keeps its row when T3 doesn't list it any more" |
+| `mac/src/screens/captain/model.rs` `a_hidden_model_is_listed_only_while_it_is_used` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one that T3 doesn't list any more comes first" |
+| `mac/src/screens/captain/model.rs` `a_model_t3_no_longer_lists_is_named_on_top` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one that T3 doesn't list any more comes first" |
 | `mac/src/screens/captain/model.rs` `picking_a_level_changes_only_that` | `screens/pick/models_tests.blood` "how hard a model thinks is what was set, else its own default, and only that changes" |
 | `mac/src/screens/captain/picker.rs` `a_project_t3_cant_list_says_why` | `screens/captain/seat_tests.blood` "a captain is picked from the project's threads, unless the board got another one meanwhile" |
 | `mac/src/screens/captain/pressure.rs` `the_ratio_says_how_it_was_counted` | `screens/captain/seat_tests.blood` "how full a chat is, in words" |

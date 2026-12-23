@@ -58,26 +58,26 @@ priv fn draw_note(mut v: ui.View<ListIn>, key: str, words: str, t: kit.Theme) {
 }
 
 /// What a screen reader says of one.
-fn named(p: data.Pull) -> str { "${if p.title == "" { "" } else { "Pull request #${p.number}, " }}${title_of(p)}, ${state_of(p).2}${if is_live(p) && !(p.checks is .None) { ", ${checks_of(p).1}" } else { "" }}" }
+fn named(p: data.Pull) -> str { "${if p.title == "" { "" } else { "Pull request #${p.number}, " }}${screens.pulls.title_of(p)}, ${screens.pulls.state_of(p).2}${if screens.pulls.is_live(p) && !(p.checks is .None) { ", ${screens.pulls.checks_of(p).1}" } else { "" }}" }
 
 priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Theme) {
     let p: view data.Pull = row.pull
     let url = p.url.clone()
     v.stack("row", ui.Box { h: .Fill }) { mut v =>
-        kit.pressable(mut v, named(p), kit.RowLook { chosen: url == s.picked, help: about(p, s.now) }, t, .Open { url: url.clone() })
+        kit.pressable(mut v, named(p), kit.RowLook { chosen: url == s.picked, help: screens.pulls.about(p, s.now) }, t, .Open { url: url.clone() })
         for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Move { by }) }
         v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Do(.Copy(url.clone())))
         v.on_input { move e => if asks_menu(e) { .Send(.Menu { url: url.clone() }) } else { .Pass } }
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { right: 4.0 } }) { mut v =>
             kit.row_face(mut v, 9.0, 7.0) { mut v =>
-                let (icon, tone, _) = state_of(p)
+                let (icon, tone, _) = screens.pulls.state_of(p)
                 kit.symbol(mut v, "state", icon, t.icon(.Meta), t.color(tone))
                 v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
-                kit.row_name(mut v, title_of(p), if is_live(p) { 1.0 } else { 0.7 }, t.words(mut v, .Body, .Text))
-                if s.width > 640.0 { draw_labels(mut v, p.labels, 2, t) }
-                if queue_of(p) != "" { v.text("queue", queue_of(p), t.words(mut v, .Micro, .TextDim)) }
-                if review_of(p) is .Some((words, icon, tone)) { kit.badge(mut v, "review", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) }
-                if is_live(p) && !(p.checks is .None) { kit.dot(mut v, "checks", 7.0, t.color(checks_of(p).0)) }
+                kit.row_name(mut v, screens.pulls.title_of(p), if screens.pulls.is_live(p) { 1.0 } else { 0.7 }, t.words(mut v, .Body, .Text))
+                if s.width > 640.0 { screens.pulls.draw_labels(mut v, p.labels, 2, t) }
+                if screens.pulls.queue_of(p) != "" { v.text("queue", screens.pulls.queue_of(p), t.words(mut v, .Micro, .TextDim)) }
+                if screens.pulls.review_of(p) is .Some((words, icon, tone)) { kit.badge(mut v, "review", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) }
+                if screens.pulls.is_live(p) && !(p.checks is .None) { kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0)) }
             }
             if row.card is .Some(card) { kit.icon_button(mut v, "card", "Show the card of #${p.number}", "rectangle.on.rectangle", kit.ButtonLook {}, t, .Do(.Card(card))) }
             kit.icon_button(mut v, "copy", "Copy the link of #${p.number}", "link", kit.ButtonLook {}, t, .Do(.Copy(p.url.clone())))
@@ -87,12 +87,6 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
 
 fn asks_menu(e: ui.InputEvent) -> bool {
     match e.kind { .Down { button, .. } => button is .Right || button is .Left && e.mods.ctrl, .Key { key: .F { n: 10 }, .. } => e.mods.shift, _ => false }
-}
-
-/// The first labels, and how many more there are.
-fn draw_labels<Msg>(mut v: ui.View<Msg>, labels: Vec<data.Label>, most: u64, t: kit.Theme) {
-    for i in 0..std.num.min(labels.len(), most) { kit.badge(mut v, "label-$i", labels[i].name, kit.BadgeLook { tint: .Some(label_ink(labels[i].color, t)) }, t) }
-    if labels.len() > most { v.text("more", "+${labels.len() - most}", t.words(mut v, .Micro, .TextFaint)) }
 }
 
 /// What lies over the list: the menu, which one to review, or the tooltip. The window draws it last, in a stack that fills it. `key` is
@@ -117,10 +111,10 @@ pub fn draw_over(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
                         v.stack(p.url, ui.Box { h: kit.pt(t.scaled(ROW)) }) { mut v =>
                             kit.pressable(mut v, named(p), kit.RowLook {}, t, .Choose { url: p.url.clone() })
                             kit.row_face(mut v, 8.0, 7.0) { mut v =>
-                                kit.symbol(mut v, "state", state_of(p).0, t.icon(.Meta), t.color(state_of(p).1))
+                                kit.symbol(mut v, "state", screens.pulls.state_of(p).0, t.icon(.Meta), t.color(screens.pulls.state_of(p).1))
                                 v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
-                                kit.row_name(mut v, title_of(p), 1.0, t.words(mut v, .Body, .Text))
-                                kit.dot(mut v, "checks", 7.0, t.color(checks_of(p).0))
+                                kit.row_name(mut v, screens.pulls.title_of(p), 1.0, t.words(mut v, .Body, .Text))
+                                kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0))
                             }
                         }
                     }

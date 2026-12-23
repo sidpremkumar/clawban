@@ -29,11 +29,11 @@ priv fn draw_github(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
 
 priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t: kit.Theme) {
     let p: view data.Pull = page.pull
-    let (icon, tone, state) = state_of(p)
+    let (icon, tone, state) = screens.pulls.state_of(p)
     v.col("head", ui.Box { gap: 7.0, pad: ui.Insets.xy(AROUND, 10.0) }) { mut v =>
         v.row("title", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             kit.badge(mut v, "state", state, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t)
-            v.text_box("words", title_of(p), .Fill, .Hug, t.words(mut v, .Title, .Text))
+            v.text_box("words", screens.pulls.title_of(p), .Fill, .Hug, t.words(mut v, .Title, .Text))
             v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
             kit.icon_button(mut v, "copy", "Copy the link", "link", kit.ButtonLook {}, t, .Do(.Copy(p.url.clone())))
             draw_github(mut v, s, t)
@@ -41,16 +41,16 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
         v.row("about", ui.Box { align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             if p.by is .Some(by) { v.text("by", by, t.strong(mut v, .Meta, .TextDim)) }
             if p.branch.clone() is .Some(branch) { kit.badge(mut v, "branch", if page.base == "" { cut(branch) } else { "${cut(branch)} → ${cut(page.base)}" }, kit.BadgeLook { as_: .Mono, tip: if page.base == "" { branch.clone() } else { "$branch → ${page.base}" } }, t) }
-            if size_of(p) != "" { v.text("size", "${size_of(p)} in ${kit.counted(page.changed.to_u64(), "file")}", t.words(mut v, .Mono, .TextDim)) }
-            if is_live(p) && p.conflicts == .Some(true) { kit.badge(mut v, "conflicts", "Conflicts", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t) }
-            if queue_of(p) != "" { v.text("queue", queue_of(p), t.words(mut v, .Meta, .TextDim)) }
+            if screens.pulls.size_of(p) != "" { v.text("size", "${screens.pulls.size_of(p)} in ${kit.counted(page.changed.to_u64(), "file")}", t.words(mut v, .Mono, .TextDim)) }
+            if screens.pulls.is_live(p) && p.conflicts == .Some(true) { kit.badge(mut v, "conflicts", "Conflicts", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t) }
+            if screens.pulls.queue_of(p) != "" { v.text("queue", screens.pulls.queue_of(p), t.words(mut v, .Meta, .TextDim)) }
             if p.updated_at is .Some(at) { v.text("updated", "updated ${long_ago(at, s.now)}", t.words(mut v, .Meta, .TextFaint)) }
         }
         v.row("strip", ui.Box { align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let words = "${checks_line(page.checks)} · ${reviewers_line(page.reviewers)}"
             kit.button(mut v, "fold", words, kit.ButtonLook { kind: .Bare, icon: if s.open { "chevron.down" } else { "chevron.right" }, tip: "The checks, the reviewers and the labels" }, t, .Fold)
             v.describe(if s.open { ui.EXPANDED } else { 0u8 }, "")
-            if !s.open { draw_labels(mut v, p.labels, 3, t) }
+            if !s.open { screens.pulls.draw_labels(mut v, p.labels, 3, t) }
         }
         if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
     }
@@ -88,7 +88,7 @@ fn reviewers_line(all: Vec<data.Reviewer>) -> str {
 
 priv fn draw_reviewers(mut v: ui.View<PageIn>, page: data.PullPage, t: kit.Theme) {
     v.col("reviewers", ui.Box { gap: 6.0, pad: ui.Insets.xy(AROUND, 10.0) }) { mut v =>
-        if page.pull.labels.len() > 0 { v.row("labels", ui.Box { gap: 6.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => draw_labels(mut v, page.pull.labels, 12, t) } }
+        if page.pull.labels.len() > 0 { v.row("labels", ui.Box { gap: 6.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => screens.pulls.draw_labels(mut v, page.pull.labels, 12, t) } }
         for i in 0..page.reviewers.len() { v.row_at("reviewer", i, ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             let one: view data.Reviewer = page.reviewers[i]
             let (icon, tone, says): (str, kit.Tone, str) = match one.verdict {

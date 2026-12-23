@@ -209,15 +209,6 @@ test "review opens the only one, or lets the user choose among those that are op
 }
 
 test "one the pointer rests on says all there is to say" {
-    let now = base.Moment { ms: NOW }
-    let all = garden()
-    for (at, says) in [
-        (0u64, "acme/garden #41\nWrite a trail as text\nMerged\nwork/41\n+12 −3 · merged 3h ago"), (2, "acme/garden #38\nAsk before deleting a trip\nOpen · Checks passing · Approved\nwork/38")
-        (1, "acme/garden #43\nUpdate the tiles\nDraft · Checks pending · Review required\nwork/43")
-    ] { std.test.assert_eq("about", about(all[at].pull, now), says) }
-    let stuck = data.Pull { conflicts: .Some(true), auto_merge: true, review: .None, branch: .None, ..a_pull(1, "Stuck") }
-    std.test.assert_eq("about", about(stuck, now), "acme/garden #1\nStuck\nOpen · Checks passing · Conflicts · Auto-merge")
-    std.test.assert_eq("queue", queue_of(data.Pull { queued: true, place: .Some(2), ..stuck }), "In merge queue #2")
     let r = open()
     let q = r.w.rect_of(r.a.s.row_id(address(37))) ?? ui.Rect.zero()
     r.input(.Move { x: q.x + 200.0, y: q.y + 9.0 })
@@ -267,13 +258,6 @@ test "it says that it reads, why it can't, and that there are none, and keeps wh
     r.a.s.zone_minutes = 60
     r.take(data.PullsPage { trouble: .Some("Too much."), paused_until: .Some(base.Moment { ms: NOW }), ..page([], []) })
     assert r.says("The pull requests can't be read") && r.says("GitHub rate limit low · PR updates paused until 9:00 AM")
-}
-
-test "a label's colour can be read on every theme" {
-    let themes: Vec<kit.Theme> = [kit.Theme.new(.Dark), kit.Theme.new(.Light)]
-    for one in kit.built_in_themes() { for look in [kit.Look.Dark, .Light] { if one.supports(look) { themes.push(kit.Theme.of(one.palette(look))) } } }
-    assert themes.len() > 10
-    for t in themes { for color in ["000000", "ffffff", "5319e7", "#fbca04", "d73a4a", "", "no colour"] { std.test.assert_eq(color, label_ink(.Some(color.clone()), t).contrast(t.shade(.Canvas)) >= 4.45, true) } }
 }
 
 test "a time is written as a clock has it" {
