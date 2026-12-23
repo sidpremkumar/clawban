@@ -32,7 +32,7 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     o.settings = next
     // What a service said was about the settings before.
     if key.starts_with("grafana.") { o.stood.retain({ row => row.service != .Grafana }) }
-    if key.starts_with("rex.") { o.stood.retain({ row => row.service != .Rex }) }
+    if key == "rex.enabled" { o.stood.retain({ row => row.service != .Rex }) }
     o.tell([.Settings])
     if o.settings_trouble.take().is_some() { o.tell([.Health]) }
     if o.is_sidebar_new() { o.tell([.Boards]) }
@@ -92,8 +92,9 @@ fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
 /// What the foot of the sidebar shows.
 fn Owner.connections(o: Owner) -> data.Connections { data.Connections { rows: o.services(), offers_rex: o.only_rex && !o.settings.value.rex.value.enabled } }
 
-/// Takes what `set_up` found out. Whoever ran it says so here, before the answer goes out.
-pub fn Owner.has_set_up(mut o: Owner, came: SetUp) {
+/// Takes what `set_up` found out. Whoever ran it says so here, before the answer goes out. It fails when a new repository can't be saved.
+pub fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
+    if came.repo is .Some(repo) { o.set("rex.localRepos", std.json.encode(with_repo(o.settings.value.rex.value.local_repos, repo)), at)? }
     let (rows, ready, hooks, tools): (data.Connections, Map<str, bool>, Vec<data.HookRow>, Vec<data.ToolsRow>) = (o.connections(), o.ready_now(), o.hooks.clone(), o.tools.clone())
     for row in came.services {
         o.stood.retain({ old => old.service != row.service })
@@ -107,6 +108,14 @@ pub fn Owner.has_set_up(mut o: Owner, came: SetUp) {
     } else if !came.tools.is_empty() { o.tools = came.tools.clone() }
     if came.only_rex is .Some(is) { o.only_rex = is }
     if o.connections() != rows || o.ready_now() != ready || o.hooks != hooks || o.tools != tools { o.tell([.Settings]) }
+}
+
+/// Each is there once, by its path, and they go by their names.
+fn with_repo(all: Vec<json.Kept<data.LocalRepo>>, repo: data.LocalRepo) -> Vec<json.Kept<data.LocalRepo>> {
+    let out: Vec<json.Kept<data.LocalRepo>> = all.clone()
+    if out.find_index({ r => r.value.path == repo.path }) is .Some(i) { out[i].value = repo.clone() } else { out.push(json.keep(repo.clone())) }
+    out.sort_by({ a, b => a.value.title.lower().cmp(b.value.title.lower()) })
+    out
 }
 
 /// Which of these `app_done` can do. By name, so that a new one is refused until somebody builds it.

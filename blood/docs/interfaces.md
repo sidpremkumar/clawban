@@ -497,7 +497,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 
 - **Keys and sign-ins take minutes, so `engine.takes_long` names their commands.** Whoever runs the errands gives those to `engine.set_up`,
-  on a thread of their own, then its result to `Owner.has_set_up`, and only then the answer to the caller. All share one `SignIns`:
+  on a thread of their own, then its result to `Owner.has_set_up`, and only then the answer to the caller: a refusal when that fails. All share one `SignIns`:
   the live `Accounts.sign_in` goes on only while its number is the last. A key goes nowhere before `may_set` passed, and is
   taken out of every failure.
 - **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
