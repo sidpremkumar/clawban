@@ -4,9 +4,14 @@ namespace data
 /// A page as the engine gave it, never changed in place. When it reads differently, it has another `revision`.
 pub struct Held { pub read: Read, pub revision: u64, pub page: Page }
 
+/// A page that the engine refused, such as that of a board that is gone.
+pub struct Unread { pub read: Read, pub why: Refused }
+
 /// The pages on screen. A screen draws from `held[i]`, with `i` from `find`. Only `refresh` asks the engine.
 pub struct Pages {
     pub held: Vec<Held> = []
+    /// One that was held before stays in `held` too, as it last was.
+    pub unread: Vec<Unread> = []
     priv stale: Vec<Read> = []
     priv revision: u64 = 0
 }
@@ -27,24 +32,40 @@ pub fn Pages.find(pages: Pages, what: Read) -> Option<u64> {
 
 /// Notes which pages are old. It asks for nothing yet.
 pub fn Pages.heard(mut pages: Pages, news: News) {
-    for held in pages.held {
+    let asked: Vec<Read> = [h.read.clone() for h in pages.held]
+    for u in pages.unread { asked.push(u.read.clone()) }
+    for what in asked {
         let is_old: bool = news.missed
         for event in news.events {
-            if event is .Changed(topic) { is_old = is_old || held.read.shows(topic) }
+            if event is .Changed(topic) { is_old = is_old || what.shows(topic) }
         }
-        if is_old && !pages.stale.contains(held.read) { pages.stale.push(held.read.clone()) }
+        if is_old && !pages.stale.contains(what) { pages.stale.push(what.clone()) }
     }
 }
 
-/// Before a frame: reads what is `shown` and new or old, and lets go of the rest. With no news it asks for nothing.
-pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>) needs { Engine } fails { Refused, Gone } {
+/// Before a frame: reads what is `shown` and new or old, and lets go of the rest. With no news it asks for nothing. A page that is
+/// refused goes to `unread` and holds up no other; it is asked for again at news of it, or once it was off screen.
+pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>) needs { Engine } fails { Gone } {
     pages.held.retain { h => shown.contains(h.read) }
+    pages.unread.retain { u => shown.contains(u.read) }
     pages.stale.retain { r => shown.contains(r) }
     for what in shown {
         let at: Option<u64> = pages.find(what)
-        if at.is_some() && !pages.stale.contains(what) { continue }
-        let page: Page = Engine.read(what)?
+        let is_known: bool = at.is_some() || pages.unread.any({ u => u.read == what })
+        if is_known && !pages.stale.contains(what) { continue }
+        let came: Result<Page, Refused> = try { .Ok(Engine.read(what)?) } catch {
+            Refused { why, quoted } => .Err(Refused { why, quoted })
+            Gone { may_have_acted } => fail Gone { may_have_acted }
+        }
         pages.stale.retain { r => r != what }
+        pages.unread.retain { u => u.read != what }
+        let page: Page = match came {
+            .Ok(page) => page
+            .Err(why) => {
+                pages.unread.push(Unread { read: what.clone(), why })
+                continue
+            }
+        }
         if at is .Some(i) {
             if pages.held[i].page == page { continue }
             pages.revision += 1
@@ -69,9 +90,11 @@ pub fn Read.shows(what: Read, topic: Topic) -> bool {
         .Pulls(board) => topic == .Pulls(board)
         .Pull(url) => topic == .Pull(url.clone())
         .Canvas { canvas, .. } => topic == .Canvas(canvas.clone())
+        .Canvases { board } => topic == .Board(board) || topic == .Missions(board)
         .Chat { thread, .. } => topic == .Chat(thread.clone())
         .Settings => topic is .Settings
         .Health => topic is .Health
+        .Connections => topic is .Settings || topic is .Health
         .Pushes { board } => topic == .Pushes(board)
         _ => false
     }

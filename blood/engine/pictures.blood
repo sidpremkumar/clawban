@@ -42,7 +42,7 @@ priv fn has(picture: Vec<u8>, at: u64, sign: Vec<u8>) -> bool { picture.len() >=
 
 /// The board and the file, when the rules ask for a picture.
 fn wanted(command: data.Command) -> Option<(base.Id<base.of.Board>, str)> {
-    if command is .Board(.Edit { board, edits }) && edits.len() == 1 && edits[0] is .IconFrom { path } { .Some((board, path.clone())) } else { .None }
+    if command is .Board(.Edit { board, edits }) && edits.len() == 1 && edits[0] is .IconFrom { path } && !data.is_web(path) { .Some((board, path.clone())) } else { .None }
 }
 
 /// Reads it, and keeps it with what the batch leaves. The answer sets it.

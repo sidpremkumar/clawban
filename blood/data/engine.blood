@@ -15,11 +15,27 @@ pub const WIRE: u32 = 1
     pub made: Vec<Place>
     /// What the caller should hear besides, in Clawban's words.
     pub notes: Vec<str>
+    /// What a `Draw` came to.
+    @std.Json(omit_empty: true) pub drawn: Option<Drawn> = .None
+    /// `.Some(true)`: this engine only shows what it would do. Nobody was told anything, and nothing outside was changed.
+    @std.Json(omit_empty: true) pub dry_run: Option<bool> = .None
+}
+
+/// A canvas as a PNG in a file. `width` and `height` are the page's, `across` and `down` the picture's own pixels.
+@derive(std.Json, Eq) pub struct Drawn {
+    pub across: u32, pub bytes: u64, pub down: u32, pub height: u32
+    /// The page is longer than a picture may be, so its end is missing.
+    pub is_cut: bool = false
+    /// Why it isn't on the pull request. The file is there all the same.
+    pub not_posted: Option<Refused> = .None
+    pub path: str
+    /// It is on the pull request, and this Markdown shows it anywhere else there.
+    pub posted: Option<str> = .None, pub width: u32
 }
 
 /// What a page or a part of one shows. An event names those that changed, so nobody goes through all boards to find out.
 @derive(std.Json, Eq, Hash) pub enum Topic {
-    /// The sidebar: which boards there are, their order, names and counts.
+    /// The sidebar: which boards there are, their order, names and counts, and the agents at work or waiting.
     Boards
     Board(base.Id<base.of.Board>)
     Card(base.Id<base.of.Card>)
@@ -38,6 +54,8 @@ pub const WIRE: u32 = 1
     Health
     /// `Read.Pushes` of this board says something else now.
     Pushes(base.Id<base.of.Board>)
+    /// The user looks at another place or chat than before, or at none. Only what runs in the engine's process hears of it.
+    Looking
 }
 
 @derive(std.Json, Eq) pub enum Event {
@@ -54,8 +72,10 @@ pub const WIRE: u32 = 1
     /// An address, or a file or folder by its path. `app` is a bundle id. An empty `what` brings only that app to the front, and is
     /// refused without one.
     Show { what: str, app: Option<str> }
-    /// A canvas as a PNG in the file `path`.
-    Draw { html: str, path: str, width: u32, scale: u32, dark: bool }
+    /// A canvas as a PNG in the file `path`, among Clawban's own, which `engine.draw` names and empties. `part` is a CSS
+    /// selector, and the first thing it fits is drawn instead of the page. It is an agent's text, so it goes to the page as a value
+    /// and never into a script.
+    Draw { html: str, path: str, width: u32, scale: u32, theme: DrawTheme, part: Option<str> }
 }
 
 @derive(std.Json, Copy, Eq) pub enum Sound { Finished, NeedsYou, Refused }
@@ -69,8 +89,10 @@ pub const WIRE: u32 = 1
     pub events: Vec<Event>
 }
 
-/// Clawban's own words for the user or the agent. Text from outside never stands in `why`; it comes as `quoted`.
-@derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "" }
+/// Clawban's own words for the user or the agent. Text from outside never stands in `why`; it comes as `quoted`. With
+/// `may_have_happened` nobody knows whether it was done outside, as no answer came in time: a screen says so and offers a look, and
+/// nothing asks for it again by itself.
+@derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "", pub may_have_happened: bool = false }
 
 /// No engine answered. With `may_have_acted` the caller asks again with the same `change`.
 @derive(std.Json, Copy, Eq, Show) pub struct Gone { pub may_have_acted: bool }
@@ -93,6 +115,15 @@ pub shareable service Engine {
     /// `granted` is the answer to `HasApp`, and else whether it was done; `why` when it wasn't.
     Granted { number: u64, granted: bool, why: str }
     News { engine: str, after: u64, wait_ms: u64 }
+    /// The MCP server refused somebody a tool. It is only written down.
+    Denied(Denial)
+}
+
+/// `tool` and `block` may be the caller's own words, so whoever writes them down cuts and cleans them. `reason` is a word of the server's,
+/// such as `cross_board`.
+@derive(std.Json, Eq) pub struct Denial {
+    pub by: Caller, pub tool: str, pub reason: str
+    pub agent: Option<base.TextId<base.of.Agent>> = .None, pub block: Option<base.TextId<base.of.RexBlock>> = .None
 }
 
 /// `Hello` has the engine's build, and `engine` as in `News`.

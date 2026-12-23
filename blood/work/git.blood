@@ -46,9 +46,13 @@ fn repo_at(folder: str, home: str) -> outside.Repo needs { outside.Programs, out
     outside.Repo { default_branch: default_branch(path), layout, in_clove: known.any({ r => r.id == path }), path }
 }
 
+/// The one new work starts from, then the others, the latest first.
 fn branches(folder: str) -> Vec<data.Named> needs { outside.Programs } fails { outside.Failed } {
     let all = said(git(folder, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"]))?
-    [named(name) for name in all.lines()]
+    let first = default_branch(folder)
+    let out: Vec<data.Named> = if first is .Some(name) { [data.Named { id: name.clone(), more: "default", name: name.clone() }] } else { [] }
+    for name in all.lines() { if (first ?? "") != name { out.push(named(name)) } }
+    out
 }
 
 /// Every file tracked at the head commit, by its path from the top.
