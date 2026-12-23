@@ -62,6 +62,8 @@ static bool needs_answer(NSEvent *e) {
     bool ours = dequeue && [mode isEqual:NSDefaultRunLoopMode];
     if (ours && g_held) return nil;
     NSEvent *e = [super nextEventMatchingMask:mask untilDate:until inMode:mode dequeue:dequeue];
+    // A key that waited while its window closed was for no other window.
+    if (ours && (e.type == NSEventTypeKeyDown || e.type == NSEventTypeKeyUp) && e.windowNumber > 0 && !e.window) return nothing();
     if (ours && shell_host(e.window) && needs_answer(e)) shell_hold();
     bool right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp
         || (e.type == NSEventTypeLeftMouseDown && (e.modifierFlags & NSEventModifierFlagControl));

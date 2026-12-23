@@ -46,13 +46,17 @@ static bool g_to_box;
 - (void)keyDown:(NSEvent *)e { g_to_box |= [e.characters isEqual:@" "]; }
 @end
 
+static void post(NSString *key, unsigned short code, NSEventModifierFlags held, NSWindow *to) {
+    [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:held timestamp:0
+        windowNumber:to.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:code] atStart:NO];
+}
+
 // "⏎" Return, "⇧" Shift-Return, "⌘" Command-Shift-Return, "⇥" Tab, "V" Command-V; anything else is that letter.
 static void press(NSString *key) {
     NSDictionary<NSString *, NSArray<NSNumber *> *> *codes = @{ @"⏎": @[@36, @0], @"⇧": @[@36, @(NSEventModifierFlagShift)],
         @"⌘": @[@36, @(NSEventModifierFlagShift | NSEventModifierFlagCommand)], @"⇥": @[@48, @0], @"V": @[@9, @(NSEventModifierFlagCommand)] };
     NSArray<NSNumber *> *is = codes[key] ?: @[@0, @0];
-    [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:is[1].unsignedIntegerValue timestamp:0
-        windowNumber:g_win.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:is[0].unsignedShortValue] atStart:NO];
+    post(key, is[0].unsignedShortValue, is[1].unsignedIntegerValue, g_win);
 }
 
 static void deliver(NSEvent *e) {
@@ -146,6 +150,24 @@ int main(void) {
             for (int n = 0; n < 12; n++) turn(!cases[i].nobody);
             check(cases[i].name, [NSString stringWithFormat:@"%@ %@", g_sent, g_box.string], [NSString stringWithFormat:@"%@ %@", cases[i].sent, cases[i].text]);
         }
+
+        // Keys that wait when the window loses the keyboard still go into the box they were typed in.
+        [g_win makeFirstResponder:g_box];
+        g_box.string = @"", [g_box didChangeText];
+        press(@"⏎"), press(@"x"), turn(false);
+        [g_win resignKeyWindow], [NSNotificationCenter.defaultCenter postNotificationName:NSApplicationDidResignActiveNotification object:NSApp];
+        turn(false), turn(false);
+        check("a letter that waited while the app lost the focus", g_box.string, @"x");
+        // Another window closes while a letter for it waits. `deliver` gives any key it gets to the box here.
+        g_box.string = @"", [g_box didChangeText];
+        @autoreleasepool {
+            NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+            other.releasedWhenClosed = NO;
+            press(@"⏎"), post(@"x", 0, 0, other), press(@"y"), turn(false);
+            [other close];
+        }
+        turn(false), turn(false);
+        check("a letter whose window closed goes nowhere, and the next one isn't stuck", g_box.string, @"y");
 
         [g_board clearContents], [g_board setString:@"one\x1etwo\x1fthree\ufffc" forType:NSPasteboardTypeString];
         g_box.string = @"";

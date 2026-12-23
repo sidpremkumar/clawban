@@ -36,6 +36,7 @@ step check blood --db build/db/check check
 step lint lint
 tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1"; fi; }
 for kind in test asan ubsan; do step $kind tests $kind; done
+step box scripts/drive/box_tests.sh
 step build blood --db build/db/build build mac.main -o build/mac
 
 failed=0 again=()
