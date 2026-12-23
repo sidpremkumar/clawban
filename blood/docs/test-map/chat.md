@@ -136,9 +136,9 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/debug.rs` `a_long_text_is_one_short_line` | later: step 8: the debug text of a chat |
 | `mac/src/screens/captain/debug.rs` `it_lists_what_is_owed_and_what_was_given_up_on` | later: step 8: the debug text of a chat |
 | `mac/src/screens/captain/debug.rs` `it_says_when_nothing_is_owed` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/model.rs` `a_hidden_model_is_listed_only_while_it_is_used` | later: step 8: the list of models |
-| `mac/src/screens/captain/model.rs` `a_model_t3_no_longer_lists_is_named_on_top` | later: step 8: the list of models |
-| `mac/src/screens/captain/model.rs` `picking_a_level_changes_only_that` | later: step 8: the list of models |
+| `mac/src/screens/captain/model.rs` `a_hidden_model_is_listed_only_while_it_is_used` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one keeps its row when T3 doesn't list it any more" |
+| `mac/src/screens/captain/model.rs` `a_model_t3_no_longer_lists_is_named_on_top` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one keeps its row when T3 doesn't list it any more" |
+| `mac/src/screens/captain/model.rs` `picking_a_level_changes_only_that` | `screens/pick/models_tests.blood` "how hard a model thinks is what was set, else its own default, and only that changes" |
 | `mac/src/screens/captain/picker.rs` `a_project_t3_cant_list_says_why` | `screens/captain/seat_tests.blood` "a captain is picked from the project's threads, unless the board got another one meanwhile" |
 | `mac/src/screens/captain/pressure.rs` `the_ratio_says_how_it_was_counted` | `screens/captain/seat_tests.blood` "how full a chat is, in words" |
 | `mac/src/screens/captain/pressure.rs` `a_digest_says_who_wrote_it_when_and_where` | not covered: the panel doesn't show the handoff. Whether it will do is the engine's to say, when the user presses Replace: `crew/handoff_tests.blood` |
