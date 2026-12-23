@@ -57,6 +57,8 @@ int64_t recover_guard_next(uint64_t pid, uint8_t *out, size_t room) {
 // 1 when the user wants the board.
 uint64_t recover_ask(void) {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    // Before that, an app answers nothing that VoiceOver asks.
+    [NSApp finishLaunching];
     NSAlert *alert = [NSAlert new];
     alert.window.title = @"Clawban stopped";
     alert.messageText = @"Clawban hit a bug three times in a minute";
