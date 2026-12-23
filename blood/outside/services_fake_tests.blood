@@ -128,6 +128,7 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
     fn search(query: str) -> Vec<data.Pull> fails { Failed } {
         [p.pull.clone() for p in told(state, "github.search $query")?.pulls]
     }
+    fn repo(folder: str) -> str fails { Failed } { let _ = told(state, "github.repo $folder")?; "acme${folder}" }
     fn open(pull: str) -> data.PullPage fails { Failed } { told(state, "github.open $pull")?.pulls.find({ p => p.pull.url == pull }) ?? fail lacks("pull request") }
     fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }
     fn run(pull: str, command: str) -> str fails { Failed } { "${told(state, "github.run $pull $command")?.asked.len()} asked" }

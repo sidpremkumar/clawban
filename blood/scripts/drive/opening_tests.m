@@ -4,7 +4,7 @@
 #import <objc/runtime.h>
 #include <sys/stat.h>
 
-void shell_open_media(const uint8_t *, size_t);
+void shell_open_media(const uint8_t *, size_t), shell_open_web(const uint8_t *, size_t);
 
 static NSString *g_did;
 static int g_failed;
@@ -42,7 +42,12 @@ int main(void) { @autoreleasepool {
         (void)space;
         return [NSURL fileURLWithPath:[type conformsToType:UTTypeMovie] ? @"/Player.app" : [type conformsToType:UTTypeImage] ? @"/Viewer.app" : @"/Wrong.app"];
     });
-    play(@selector(openURL:), ^BOOL(id space, NSURL *url) { (void)space, (void)url; g_did = @"opened as it is"; return NO; });
+    play(@selector(openURL:), ^BOOL(id space, NSURL *url) { (void)space, (void)url; g_did = @"opened as it is"; return YES; });
+    for (NSString *url in @[@"https://example.com/a", @"HTTP://example.com", @"clawban://board/x", @"file:///usr/bin/true", @"javascript:1", @"https:a", @"x-man-page://ls", @""]) {
+        g_did = nil, shell_open_web((const uint8_t *)url.UTF8String, strlen(url.UTF8String));
+        bool ok = [g_did isEqual:[url.lowercaseString hasPrefix:@"http"] && [url containsString:@"//"] ? @"opened as it is" : @"a beep"];
+        g_failed += !ok, printf("%s the address %s\n", ok ? "ok  " : "FAIL", url.UTF8String);
+    }
 
     NSFileManager *files = NSFileManager.defaultManager;
     NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
