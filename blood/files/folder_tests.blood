@@ -151,6 +151,7 @@ test "a folder known by a file in it fails once it was moved, and one in its pla
                 assert !at.is_same()
                 for name in ["a.json", "b.json"] {
                     assert why(try at.save(name, "x")) == .Some(Failed { doing: .Save, name: name.clone(), why: .Gone })
+                    for most in [1u64, 100] { assert why(try at.append(name, "x", most)) == .Some(Failed { doing: .Save, name: name.clone(), why: .Gone }) }
                     assert why(try at.load(name, 100)) == .Some(Failed { doing: .Load, name: name.clone(), why: .Gone })
                     assert why(try at.remove(name)) == .Some(Failed { doing: .Remove, name: name.clone(), why: .Gone })
                 }
@@ -170,5 +171,41 @@ test "a folder known by a file in it fails once it was moved, and one in its pla
             std.sys.Fs.rename(dir.join("moved")?, path)?
             assert text_of(f, "a.json") == "ours" && text_of(pages, "a.json") == "ours"
         }
+    }
+}
+
+test "a log grows entry by entry, which stay whole, turns over before it is too big, and a torn line spoils no other" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("files")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("logs")?
+        let f = Folder.open(path)?
+        f.append("a.log", "one", 12)?
+        assert text_of(f, "a.log") == "one\n" && mode_of("$path/a.log")? == 384
+        f.append("a.log", "tw\n o\n", 12)?
+        // Full to the last byte, and then one more.
+        f.append("a.log", "3", 12)?
+        assert text_of(f, "a.log") == "one\ntw\n o\n3\n" && names(path)? == ["a.log"]
+        f.append("a.log", "", 12)?
+        assert text_of(f, "a.log") == "\n" && text_of(f, "a.log.1") == "one\ntw\n o\n3\n"
+        // Only one old one is kept, and an entry of several lines goes whole into the new file, even one that is too long alone.
+        for entry in ["longer\n than\n twelve\n", "next"] { f.append("a.log", entry, 12)? }
+        assert text_of(f, "a.log") == "next\n" && text_of(f, "a.log.1") == "longer\n than\n twelve\n" && mode_of("$path/a.log")? == 384
+        assert names(path)? == ["a.log", "a.log.1"]
+
+        f.save("a.log", "whole\nto")?
+        f.append("a.log", "new", 100)?
+        assert text_of(f, "a.log") == "whole\nto\nnew\n"
+
+        // A link or a folder in its place is refused, and what the link names stays as it is.
+        let outside = dir.join("outside")?
+        std.sys.write_text(outside, "untouched")?
+        std.sys.Fs.symlink(outside, "$path/link.log")?
+        std.sys.Fs.symlink(dir.join("nowhere")?, "$path/dangling.log")?
+        std.sys.Fs.create_dir_mode("$path/folder.log", 448)?
+        for name in ["link.log", "dangling.log", "folder.log"] {
+            for most in [1u64, 100] { assert why(try f.append(name, "x", most)) == .Some(Failed { doing: .Save, name: name.clone(), why: .NotAFile }) }
+        }
+        assert std.sys.Fs.read_text(outside)? == "untouched" && !std.sys.Fs.exists(dir.join("nowhere")?)? && (try f.append("../a.log", "x", 9)).is_err()
     }
 }

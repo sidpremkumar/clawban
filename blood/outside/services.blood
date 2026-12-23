@@ -13,6 +13,8 @@ namespace outside
     Rename(Option<str>)
     /// So that a new version of Clawban's tools reaches it.
     Restart
+    /// Brings it to the front in its own app.
+    Show
 }
 
 /// All is decided here: nothing is left to a default but `model`.
@@ -26,18 +28,53 @@ pub struct Launch {
     pub worktree: data.WorktreeKind
 }
 
-pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str> } }
+pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str>, owner: PaneOwner } }
+
+/// Who runs in a pane, which decides what it may do in Clawban. A mission's mate may do more than a card's agent and less than a
+/// captain. The Rust app gives its token the captain's role and finds the mission by the pane at each call; here it is said.
+/// `CLAWBAN_ROLE` in the pane is `mate` for both, as in Rust.
+@derive(Copy, Eq) pub enum PaneRole { Card(base.Id<base.of.Card>), Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
+
+/// Whom a new pane is for. The engine makes the id and the token first. The token does nothing until `start` has given the pane.
+@derive(Eq) pub struct PaneOwner {
+    pub agent: base.TextId<base.of.Agent>
+    /// The file with its token. The token itself is in no command, log or failure.
+    pub token_file: str
+    pub board: base.Id<base.of.Board>
+    pub board_name: str
+    /// The board's session in Rex, if it has one already. A new window goes there.
+    pub session: Option<str> = .None
+    pub seat: PaneRole
+}
+
+/// What T3 has written since a mark it gave.
+@derive(Eq) pub struct AgentNews {
+    /// The mark to ask with the next time.
+    pub stamp: str
+    /// The threads that something is new of; an empty list means that nothing is. `.None` is "I don't know since when": the mark
+    /// is empty, too old, or from before T3 started again. Then any thread may have changed, and the caller looks at all once.
+    pub threads: Option<Vec<base.TextId<base.of.Thread>>>
+}
 
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
 pub shareable service Agents {
     /// What can be seen of each now; `.None` for one that is gone. Only what the agent's app knows is filled in.
     fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { Failed };
+    /// One cheap question, so that threads nothing happened to needn't be looked at. Rex has no such mark and always says `.None`.
+    fn news(since: str) -> AgentNews fails { Failed };
     fn start(launch: Launch) -> data.Agent fails { Failed };
     fn act(thread: base.TextId<base.of.Thread>, what: AgentAct) fails { Failed };
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
     /// Projects, models and skills. `Source` says what there is to list, here and in the other services.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+}
+
+/// Clawban's hook in the settings of the agents' command lines.
+pub shareable service RexHooks {
+    fn hook(cli: data.RexCli) -> data.HookState fails { Failed };
+    /// Changes nothing else in the file. Taking it out leaves each byte as it was before.
+    fn set_hook(cli: data.RexCli, on: bool) fails { Failed };
 }
 
 /// `One` goes by an identifier or an id. `Due` is of the user's own open issues, `day` such as `2026-03-14` as the Mac has it.

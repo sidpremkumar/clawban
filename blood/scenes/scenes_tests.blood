@@ -113,3 +113,42 @@ test "what the measuring script points at is where the Rust app has it" {
     scene.input(mut a, .Wheel { x: 700.0, y: 400.0, dy: 9000.0 })
     assert a.s.chat[0].place().1
 }
+
+test "a picture of the chat's is asked of the shell, drawn once it is there, and given back" {
+    let sh = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+    let a = Seat { s: Scenes.new(.Some(.Chat), [], false) }
+    let words: Vec<chat.Item> = [chat.Item { id: "a", body: .Words { who: .You, text: "Look", pictures: ["/tmp/pier.png"] } }]
+    a.s.put_chat(chat.Screen.new([chat.Talk.new("captain", "Captain", "The captain", move words)], chat_id()))
+    assert settle(mut a, mut scene, mut sh)
+    let id: u64 = 0
+    for ask in shell.App.asks(mut a.s) { if ask is .Picture { id: is, path, .. } { assert path == "/tmp/pier.png"; id = is } }
+    assert id != 0 && shell.App.hear(a.s, .NoPicture { win: Win.Main, id: id + 1 }) is .None
+    assert shell.App.hear(a.s, .NoPicture { win: Win.Main, id }) is .Some(.Chat { it: .Picture { image: .None, .. } })
+    assert shell.App.hear(a.s, .Picture { win: Win.Main, id, image: ui.ImageId { raw: 7 }, w: 300, h: 200 }) is .Some(.Chat { it: .Picture { path, image: .Some(_), w, .. } }) && path == "/tmp/pier.png" && w == 300.0
+    ui.dispatch(mut scene, mut a, .Show { scene: .None })
+    assert shell.App.asks(mut a.s).any({ ask => ask is .DropPicture { id: gone, .. } && gone == id })
+    // What comes too late is for nobody.
+    assert shell.App.hear(a.s, .NoPicture { win: Win.Main, id }) is .None
+}
+
+/// Whether the shell is asked to remove a pasted picture's file.
+priv fn removes(mut s: Scenes, path: str) -> bool { shell.App.asks(mut s).any({ ask => ask is .Box { order: .Forget { path: gone }, .. } && gone == path }) }
+
+test "a picture that was sent is removed once the agent is done, stopped or left" {
+    for end in 0u64..3 {
+        let sh = ui.Window.headless(.Dark)
+        let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+        let a = Seat { s: Scenes.new(.Some(.Chat), few_columns(), true) }
+        assert settle(mut a, mut scene, mut sh)
+        let evs: Vec<kit.composer.Heard> = [.PictureComing, .PastePicture { path: "/tmp/one.png" }, .Return]
+        for it in move evs { ui.dispatch(mut scene, mut a, .Chat { it: .Typed { slot: 1, heard: move it } }) }
+        assert a.s.answer is .Some(_) && !removes(mut a.s, "/tmp/one.png")
+        match end {
+            0 => while a.s.answer is .Some(_) { ui.dispatch(mut scene, mut a, .Tell) }
+            1 => ui.dispatch(mut scene, mut a, .Chat { it: .Press { on: .Stop } })
+            _ => ui.dispatch(mut scene, mut a, .Show { scene: .None })
+        }
+        assert removes(mut a.s, "/tmp/one.png") && !removes(mut a.s, "/tmp/one.png")
+    }
+}
