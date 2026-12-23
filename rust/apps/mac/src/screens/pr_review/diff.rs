@@ -71,15 +71,14 @@ impl Pull {
     }
 }
 
-pub fn card(page: &Page<'_>, file: &ChangedFile, is_viewed: bool, width: f32) -> El {
+pub fn card(
+    page: &Page<'_>,
+    file: &ChangedFile,
+    (is_viewed, threads): (bool, &[&Thread]),
+    width: f32,
+) -> El {
     let (theme, p) = (page.theme, &page.theme.p);
     let is_open = page.pull.open.contains(&file.path);
-    let threads: Vec<&Thread> = page
-        .detail
-        .threads
-        .iter()
-        .filter(|t| t.path == file.path)
-        .collect();
     let header = header(page, file, (is_open, is_viewed), threads.len());
     col()
         .w_full()
@@ -90,7 +89,7 @@ pub fn card(page: &Page<'_>, file: &ChangedFile, is_viewed: bool, width: f32) ->
         .border(1.0, p.hairline_strong.color())
         .child(header)
         .children(is_open.then(|| rule(theme)))
-        .children(is_open.then(|| content(page, file, &threads, width)))
+        .children(is_open.then(|| content(page, file, threads, width)))
 }
 
 fn header(

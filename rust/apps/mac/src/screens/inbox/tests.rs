@@ -28,7 +28,7 @@ const NONE: rune::Mods = rune::Mods {
 const LOOP: &str = "Loop paused: TRL-15 — Loop paused · 3x CI";
 const TILES: &str = "Which map tiles for offline mode?";
 
-fn trailhead(tab: PanelTab) -> (Rig, BoardId) {
+pub fn trailhead(tab: PanelTab) -> (Rig, BoardId) {
     let mut rig = Rig::new();
     let mut board = None;
     rig.update(|app, _| board = open(app, "Trailhead", tab));

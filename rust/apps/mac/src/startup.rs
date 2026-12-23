@@ -128,8 +128,6 @@ pub struct Session {
     pub not_live: Option<String>,
     /// What the Swift app's boards became, when they were taken over just now.
     pub took_over: Option<Takeover>,
-    /// The Swift app's data as it was before, if this app ever took it over.
-    pub backup: Option<PathBuf>,
 }
 
 impl Session {
@@ -294,7 +292,6 @@ impl Place {
             notifier,
             not_live,
             took_over: None,
-            backup: takeover::backup(&self.root),
         })
     }
 

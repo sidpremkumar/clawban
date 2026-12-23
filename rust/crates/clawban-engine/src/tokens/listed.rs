@@ -1,5 +1,5 @@
-//! One token as `registry.json` has it: the fields of the Swift app's `ScopedTokenStore.Record`, which refuses the whole
-//! list when one is missing or of another kind.
+//! One token as `registry.json` has it: the fields of the Swift app's `ScopedTokenStore.Record`, whose list this
+//! app goes on with.
 
 use clawban_domain::ids::{AgentId, BoardId, CardId, RexBlockId};
 use clawban_domain::time::Timestamp;

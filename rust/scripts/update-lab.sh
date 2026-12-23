@@ -15,11 +15,15 @@
 # After each of them the made-up boards in the lab's own data folder are still there and open in the running app.
 # The lab's Swift app has no boards: how the real one's are taken over is tested in clawban-store (`takeover`).
 #
-# With APPLE_SIGN_IDENTITY set, every build is signed with it and checked by the policy that ships: an Apple Development
-# certificate of that team. Without it the builds are self-signed. macOS won't start a self-signed app that names a team,
-# so then 1, 2 and 4 accept any valid signature, and the team check in 3 stops at "Update ready" for the right team.
+# With APPLE_SIGN_IDENTITY set to an identity's name, every build is signed with it and checked by the policy that ships: an
+# Apple Development certificate of our team. Which certificate that is: signing-identity.py, as in a release.
+# Without it the builds are self-signed. macOS won't start a self-signed app that names a team, so then 1, 2 and 4 accept any
+# valid signature, and the team check in 3 stops at "Update ready" for the right team.
 #
-# Every other key and certificate is made here for this run and deleted at the end. Nothing goes into the login keychain.
+# One throwaway key signs the manifests and Sparkle's feed, as in a release. It has the form of Sparkle's own key file.
+#
+# Every key and certificate but that Apple one is made here for this run and deleted at the end. Nothing goes into the
+# login keychain.
 # It refuses to run for any bundle id but a lab one, so it can't reach the installed Clawban or its preferences.
 #
 # LAB_SHOT=<command>  called as `<command> <name> <pid>` whenever there is something worth a screenshot
@@ -35,6 +39,9 @@ SWIFT=0.1.900 OLD=0.1.1001 NEW=0.1.1002 BAD=0.1.1003
 TEAM=LABTEAMAAA OTHER_TEAM=LABTEAMBBB
 APPLE=${APPLE_SIGN_IDENTITY:-}
 unset APPLE_SIGN_IDENTITY
+if [ -n "$APPLE" ]; then
+  APPLE=$(scripts/signing-identity.py find "$APPLE" "$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' ../project.yml | head -1)")
+fi
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 say() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -89,12 +96,10 @@ lab_signing_setup "$LAB/signing" $TEAM $OTHER_TEAM
 . scripts/lab-data.sh
 
 SIGNER=$(scripts/bundle-mac.sh --tool rune-update-sign)
-PUBLIC_KEY=$("$SIGNER" keygen --out "$LAB/feed.key" | grep -Eo '[A-Za-z0-9+/]{43}=' | head -1)
+(umask 077 && head -c 32 /dev/urandom | base64 >"$LAB/feed.key")
+PUBLIC_KEY=$(swift scripts/ed25519.swift manifest-public "$LAB/feed.key")
 "$SIGNER" keygen --out "$LAB/wrong.key" >/dev/null
-[ -n "$PUBLIC_KEY" ] || die "rune-update-sign printed no public key"
 SPARKLE=$(scripts/sparkle.sh)
-(umask 077 && head -c 32 /dev/urandom | base64 >"$LAB/sparkle.key")
-SPARKLE_KEY=$(swift scripts/ed25519.swift public "$LAB/sparkle.key")
 
 # --- Builds ---------------------------------------------------------------------------------------------------------
 PORT=$(/usr/bin/python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -114,7 +119,7 @@ say "Building the lab app ($ID)"
 VERSION=$OLD BUILD=202601010001 \
   CLAWBAN_UPDATE_KEY=$PUBLIC_KEY CLAWBAN_UPDATE_TEAM=$TEAM \
   CLAWBAN_BETA_FEED=http://127.0.0.1:$PORT/beta.json CLAWBAN_STABLE_FEED=http://127.0.0.1:$PORT/stable.json \
-  CLAWBAN_UPDATE_REQUIREMENT=$POLICY SPARKLE_PUBLIC_KEY=$SPARKLE_KEY \
+  CLAWBAN_UPDATE_REQUIREMENT=$POLICY SPARKLE_PUBLIC_KEY=$PUBLIC_KEY \
   scripts/bundle-mac.sh --debug >"$LAB/build.log" 2>&1 || { tail -40 "$LAB/build.log" >&2; die "build failed"; }
 
 make_build() { # <version> <build number> <signer> <archive> [requirement]: the same binaries, another version and signature
@@ -161,7 +166,7 @@ CFBundlePackageType APPL
 CFBundleShortVersionString $SWIFT
 CFBundleVersion 202601010000
 LSMinimumSystemVersion 15.0
-SUPublicEDKey $SPARKLE_KEY
+SUPublicEDKey $PUBLIC_KEY
 SUFeedURL http://127.0.0.1:$PORT/no-such-appcast.xml
 ClawbanBetaFeedURL http://127.0.0.1:$PORT/appcast.xml
 ClawbanUpdatesEnabled YES
@@ -185,6 +190,7 @@ if [ -z "$APPLE" ]; then
 fi
 for job in "${PACKING[@]}"; do wait "$job" || die "packing a build failed"; done
 say "Signed $OLD, $NEW and $BAD with $SIGNED"
+say "One throwaway key, $PUBLIC_KEY, signs the manifests and the Sparkle feed"
 
 publish() { # <channel> <version> <sequence> <archive> [signing key]
   "$SIGNER" manifest --app clawban --artifact mac --channel "$1" --version "$2" --sequence "$3" \
@@ -323,7 +329,7 @@ defaults write "$ID" ClawbanBetaUpdates -bool YES
 publish beta $OLD 20 old
 echo "<ul><li>Lab</li></ul>" >"$LAB/notes.html"
 ../scripts/rune/appcast.sh $OLD 202601010001 "http://127.0.0.1:$PORT/old.zip" \
-  "$("$SPARKLE/bin/sign_update" --ed-key-file "$LAB/sparkle.key" "$WWW/old.zip")" "$LAB/notes.html" >"$WWW/appcast.xml"
+  "$("$SPARKLE/bin/sign_update" --ed-key-file "$LAB/feed.key" "$WWW/old.zip")" "$LAB/notes.html" >"$WWW/appcast.xml"
 launch
 expect "^$SWIFT swift beta started"
 expect "^$SWIFT swift Update ready: $OLD"
