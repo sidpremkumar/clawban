@@ -11,8 +11,6 @@ pub enum Msg {
     Chat { it: chat.In }
     /// The engine's threads brought something.
     Came { it: Came }
-    /// A click on a notification. Without a place it only shows the window.
-    Opens { it: Opens }
     /// "Try Again", when the engine stopped too often.
     Again
     Now { at: base.Moment }
@@ -24,7 +22,8 @@ pub enum Msg {
     NotLeft { why: str }
     Unsaved
     Closed
-    Reopened
+    /// The window comes back, and after a click on a notification at its place.
+    Reopened { at: Opens }
     Quit
 }
 
@@ -170,14 +169,10 @@ impl shell.App<Win, Msg> for Mac {
                 a.open = false
                 a.window.shows_chat(false)
             }
-            .Reopened => {
+            .Reopened { at } => {
                 if !a.open { a.window.shows_chat(true) }
                 a.open = true
-            }
-            .Opens { it } => {
-                if !a.open { a.window.shows_chat(true) }
-                a.open = true
-                if a.window.open(it.at, it.board) is .Some(toast) { a.show(toast, mut cmds) }
+                if a.window.open(at.at, at.board) is .Some(toast) { a.show(toast, mut cmds) }
             }
             .Quit => {
                 a.window.is_due = true
@@ -193,7 +188,7 @@ impl shell.App<Win, Msg> for Mac {
         match event {
             .QuitAsked => .Some(.Quit)
             .CloseAsked { .. } => .Some(.Closed)
-            .Reopened => .Some(.Reopened)
+            .Reopened => .Some(.Reopened { at: Opens {} })
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
             .Page { .. } | .Folder { .. } => .None
@@ -266,10 +261,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     }) {
         if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
         for it in link.take() { if it is .Wished { wish } { carry_out(wish) } else { l.send(.Came { it: it.clone() }) } }
-        while shell.next_click() is .Some(text) {
-            shell.Notices.come_forward()
-            l.send(.Opens { it: opened_by(text) })
-        }
+        if shell.next_click() is .Some(text) { l.send(.Reopened { at: opened_by(text) }) }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 == minute { continue }
         // Before the first turn there is no window to hear anything.
@@ -279,11 +271,11 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     }
 }
 
-/// The window, and the engine's threads beside it. Quitting ends the engine, and with that whatever a thread still waits for.
+/// The window, and the engine's threads beside it. Quitting ends the engine, and then the program.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
     wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
-) needs { Screen, shell.Notices, std.sys.Clock, Threads, std.tasks.Tasks } {
+) needs { Screen, shell.Notices, std.sys.Clock, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
         let threads = fork { run_link(build, wants, orders, said, keys, long, came, tries) }
         run_window(mut l, mut s, link, held, prefs, trouble)
@@ -293,6 +285,8 @@ fn run_beside(
         ForApp.quit()
         // One that doesn't end hangs, and is alone once this program is gone.
         let _ = (try data.EngineHost.end()).is_ok()
+        // All is saved. What a thread still asks would wait ten seconds for an engine to come back, and the app with it.
+        std.sys.Process.exit(0)
         std.tasks.Task.join_ok(move threads)
     }
 }

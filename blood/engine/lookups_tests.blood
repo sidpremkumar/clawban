@@ -123,11 +123,23 @@ test "a command that needs an issue changes nothing until it is read, goes on wi
         b.server.owner.boards.value.cards[0].value.hands_off = .Some(true)
         b.server.owner.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("theirs") }))
         let folder: data.T3Workspace = data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "Garden", workspace_root: "/work/garden", project_folder: .Some(true) }
+        let (nowhere, gone): (base.Id<base.of.Board>, base.Id<base.of.Card>) = (base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 9 } }, base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: 9 } })
+        b.server.owner.boards.value.cards[1].value.imported_from = .Some(json.keep(issue("7").link.clone()))
         let denied: Vec<(data.Caller, data.Command)> = [
             (.Agent, .Crew(.Seat { board: HOME, seat: .Captain, thread: .Some(text_id("theirs")) })), (.Captain { board: HOME }, .Crew(.Seat { board: HOME, seat: .Captain, thread: .Some(text_id("t")) }))
             (.Agent, .Agent(.Import { board: HOME, thread: text_id("theirs"), card: .None, column: .None, ticket: .None, hands_off: false }))
             (.Agent, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.T3(.Some(folder))] }))
             (.CardAgent { board: HOME, card: FIRST }, .Mission(.Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] }))
+            // What no answer from outside could change is refused before anybody asks there, whoever it is.
+            (.User, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.IconFrom { path: "https://example.com/a.png" }] }))
+            (.Captain { board: HOME }, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.IconFrom { path: "/a.png" }] }))
+            (.User, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.Linear(.None)] }))
+            (.User, .Card(.ImportIssue { board: nowhere, issue: "ENG-1", column: .None })), (.User, .Card(.LinkIssue { card: gone, issue: "ENG-1", take_title: false, board: .None }))
+            (.User, .Card(.LinkIssue { card: SECOND, issue: "ENG-1", take_title: false, board: .None }))
+            (.User, .Agent(.Import { board: nowhere, thread: text_id("t"), card: .None, column: .None, ticket: .None, hands_off: false }))
+            (.User, .Agent(.Import { board: HOME, thread: text_id("theirs"), card: .None, column: .None, ticket: .None, hands_off: false }))
+            (.User, .Agent(.Import { board: HOME, thread: text_id("theirs"), card: .Some(SECOND), column: .None, ticket: .None, hands_off: false }))
+            (.User, .Mission(.Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] }))
         ]
         let waiting: u64 = b.server.late.len()
         for i in 0..denied.len() {

@@ -64,6 +64,14 @@ layer NoPocket: Pocket {
     fn empty(name: str) {}
 }
 
+/// Notes what is to be drawn.
+layer Notes(state: Shared<std.sync.Mutex<outside.Known>>): Drawer {
+    fn draw(errand: Errand) -> data.Drawn fails { outside.Failed } {
+        let _ = outside.told(state, "drawer.draw ${errand.change}")?
+        a_picture()
+    }
+}
+
 fn failing(line: str, fault: outside.Fault) -> outside.Known { outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work.", quoted: "no" })] } }
 
 /// What was asked outside, what the engine was told, and what failed.
@@ -76,7 +84,7 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known, off
     defer Shared.release_mutex<outside.Known>(move state)
     let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, page.clone())] })
     defer Shared.release_mutex<data.Pretend>(move engine)
-    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer), Offline, NoPocket, Ends(state) } {
+    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer), Offline, NoPocket, Ends(state), Notes(state) } {
         let failed: Vec<(u64, outside.Failed)> = carry_out(errands)?
         let told: Vec<data.Noticed> = []
         let asks: Vec<data.Ask> = Shared.with_mutex(engine) { mut s => s.asks.clone() }

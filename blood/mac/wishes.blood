@@ -11,11 +11,8 @@ fn is_ours(wish: data.Wish) -> bool { wish is .Notify { .. } | .Clear { .. } | .
 /// Only on the main thread.
 fn carry_out(wish: data.Wish) needs { shell.Notices } {
     match wish {
-        .Notify { id, title, text, at, board, sound } => {
-            let group = if board is .Some(on) { "board-${on.text()}" } else { "" }
-            // Outside an app bundle macOS takes none, and a development build has none.
-            let _ = shell.Notice { id: id.clone(), title: title.clone(), text: text.clone(), group, opens: std.json.encode<Opens>(Opens { at: at.clone(), board }), sound }.post()
-        }
+        .Notify { id, title, text, at, board, sound } =>
+            shell.post_notice([id.clone(), title.clone(), text.clone(), if board is .Some(on) { on.text() } else { "" }, std.json.encode<Opens>(Opens { at: at.clone(), board })], sound)
         .Clear { ids } => shell.take_back(ids)
         .Badge(count) => shell.Notices.badge(count.to_u64())
         // The Mac's own alert sound for each of them.

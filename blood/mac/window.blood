@@ -34,8 +34,6 @@ pub struct Window {
     count: u64 = 0
     /// A board just made. It shows once the sidebar's page has it.
     made: Option<base.Id<base.of.Board>> = .None
-    /// One to open that was asked for before there was a page.
-    wanted: Option<base.Id<base.of.Board>> = .None
     /// Whether what is typed goes to the app.
     is_front: bool = false
     /// What this engine was last told that the user looks at, and which orders told it so.
@@ -98,7 +96,6 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.go_to_made()
                 if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
-                if w.wanted.take() is .Some(id) { return w.open(.Some(.Board(id))) }
             }
             .Board(page) => if w.side.on == .Board(page.board.id) { w.chats.go(captain_of(page.board), "Captain", "The captain") }
             .Chat(page) => w.chats.page(it.read, page)
@@ -189,11 +186,10 @@ fn Window.save(mut w: Window, held: store.Held, prefs: store.Prefs<Left>) -> str
 fn Window.open(mut w: Window, at: Option<data.Place>, on: Option<base.Id<base.of.Board>> = .None) -> Option<kit.Toast> {
     let board: Option<base.Id<base.of.Board>> = match at { .Some(.Board(id) | .Inbox(id)) => .Some(id), _ => on }
     let .Some(id) = board else { return .None }
-    if w.revision == 0 { w.wanted = .Some(id); return .None }
-    if !w.boards.boards.view_of().any({ b => b.id == id }) { return .Some(kit.Toast { mood: .Info, title: "That board is gone.", key: "gone" }) }
-    // What was made before doesn't take the window away again.
-    w.made = .None
-    w.side.on = .Board(id)
+    // Before the first page it waits for that.
+    if w.revision > 0 && !w.boards.boards.view_of().any({ b => b.id == id }) { return .Some(kit.Toast { mood: .Info, title: "That board is gone.", key: "gone" }) }
+    w.made = .Some(id)
+    w.go_to_made()
     .None
 }
 

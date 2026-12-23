@@ -30,7 +30,7 @@ pub linear struct Link {
     priv orders: std.sync.Channel<Order>
     /// Messages to agents: also one after another, and none of them waits for anything else.
     priv said: std.sync.Channel<Order>
-    /// Keys: whoever corrects one at once has the second arrive last. Trying one with its service takes a while.
+    /// Keys, T3 Code's token too: whoever corrects one at once has the second arrive last. Trying one with its service takes a while.
     priv keys: std.sync.Channel<Order>
     /// Those that are answered only when something outside is done. They hold up nobody.
     priv long: std.sync.Channel<Order>
@@ -80,7 +80,7 @@ pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) nee
     } }
     let ask = data.Ask { change, by: .User, command: command.clone() }
     let order = Order { n, ask, hides: hides || command is .App(.SetSecret { .. }) }
-    let _ = if command is .Agent(.Send { .. }) { l.said.send(move order) } else if command is .App(.SetSecret { .. }) { l.keys.send(move order) } else if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
+    let _ = if command is .Agent(.Send { .. }) { l.said.send(move order) } else if command is .App(.SetSecret { .. } | .ConnectT3) { l.keys.send(move order) } else if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
 }
 
 pub fn Link.again(l: Link) { let _ = l.tries.send(true) }
@@ -167,9 +167,8 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
             last = news.last
             for event in news.events {
                 let .Wished { number, wish } = event else { continue }
-                // The window does it at its next turn, and can't tell whether macOS then shows it.
-                if is_ours(wish) { tell(came, .Wished { wish: wish.clone() }) }
-                ForApp.answer(number, is_ours(wish), if is_ours(wish) { "" } else { "This Clawban can't do that yet." })
+                // Yes means that the window has it: whether macOS shows it nobody can tell.
+                if is_ours(wish) { tell(came, .Wished { wish: wish.clone() }); ForApp.answer(number, true, "") } else { ForApp.answer(number, false, "This Clawban can't do that yet.") }
             }
             if news.missed || !news.events.is_empty() { let _ = wants.send(.News(news)) }
         }

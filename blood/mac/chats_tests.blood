@@ -45,6 +45,21 @@ test "what is typed goes to the captain of the board on show, and stays with its
     assert r.draft() == "Light the lamp" && r.commands().is_empty()
 }
 
+test "a chat says that it opens until its first page came, and shows no other chats to switch to" {
+    let r = rig()
+    // One was left with a draft the last time, the other is new.
+    let left: Vec<chat.Unsent> = [chat.Unsent { key: "captain-1", draft: "Light the lamp" }]
+    r.a.restore(recover.Start { work: recover.Work { chats: std.json.encode(left) } })
+    r.page(boards(2))
+    for n in 1u64..3 {
+        r.hear(.Side { what: .Go(.Board(number(n))) })
+        r.board(n)
+        assert r.says("Opening the chat") && !r.says("No messages yet") && !r.says("Conversation")
+        r.chat(n, [])
+        assert r.says("No messages yet") && !r.says("Opening the chat")
+    }
+}
+
 test "a message whose answer was lost is sent by nobody again, and one that surely wasn't sent is in the box" {
     for may_have_acted in [true, false] {
         let r = rig()
@@ -161,7 +176,7 @@ test "a window that closes and opens again has the draft in its box, and a messa
     assert seen.any({ ask => ask is .Picture { id: 1, path: "/tmp/pier.png", .. } }) && shell.App.hear(r.a, .NoPicture { win: Win.Main, id: 1 }) is .Some(_)
     r.hear(.Closed)
     assert shell.App.hear(r.a, .NoPicture { win: Win.Main, id: 1 }) is .None
-    r.hear(.Reopened)
+    r.hear(.Reopened { at: Opens {} })
     let again = shell.App.asks(mut r.a)
     assert r.draft() == "Light the lamp" && again.any({ ask => ask is .Box { order: .Edit { fresh: true, .. }, .. } }) && again.any({ ask => ask is .Picture { id: 2, path: "/tmp/pier.png", .. } })
 }
