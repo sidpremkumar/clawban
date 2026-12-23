@@ -59,6 +59,18 @@ test "cards are added at the bottom, in the usual column when none is named" {
     assert sown.local_only.is_none()
 }
 
+test "a card gets the id its draft has, unless another card has it" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, HOUSE, 0, "Water")
+    let draft: data.CardDraft = data.CardDraft { title: "Sow", column: .None, local_only: false, edits: [], id: .Some(c(7)) }
+    let taken: data.CardDraft = data.CardDraft { title: "Rake", column: .None, local_only: false, edits: [], id: .Some(c(1)) }
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    assert does(mut w, .Add { board: garden, cards: [taken] }) == "That card is there already. [Rake]"
+    assert does(mut w, .Add { board: garden, cards: [draft.clone(), draft.clone()] }) == "That card is there already. [Sow]"
+    assert does(mut w, .Add { board: garden, cards: [draft.clone()] }) == "" && w.cards[1].value.id == c(7)
+    assert does(mut w, .Add { board: garden, cards: [draft] }) == "That card is there already. [Sow]" && w.cards.len() == 2
+}
+
 test "only what syncs is waiting for Linear, and only for what Linear has" {
     let w: data.Workspace = world()
     let board: base.Id<base.of.Board> = n<base.of.Board>(ENG)
