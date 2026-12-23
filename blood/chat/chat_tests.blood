@@ -1060,3 +1060,14 @@ priv fn alike(a: Near, b: Near) needs { std.test.Asserts } {
     let (.Some(from_p), .Some(from_q)) = (p.code, q.code) else { return }
     assert from_p == from_q
 }
+
+test "the bar makes room for the window's buttons only where they are over it" {
+    for (leftmost, x) in [(true, BUTTONS), (false, BAR_SIDE)] {
+        let (a, w) = staged([talk(long_chat(3))])
+        a.s.leftmost = leftmost
+        w.invalidate()
+        a.frame(mut w)
+        let at = w.rect_of(a.s.id.child("chat").child("header").child("name"))
+        assert at is .Some(q) && q.x == x
+    }
+}
