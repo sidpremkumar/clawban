@@ -34,7 +34,7 @@ line here is open**, that is until every line says "merged".
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
-| The captain's chat: sending pasted pictures | 8 | 3b | being built | |
+| The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | being built: the app's part is merged. Open: Take back brings the pictures along, or isn't offered; with the engine's part | |
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
