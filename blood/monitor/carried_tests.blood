@@ -151,7 +151,10 @@ test "a pull request is labelled once GitHub was read, and never when it is over
         let after: data.Agent = with_pull(before, 7, .Open)
         let night: Night = Night { boards: in_done([before.clone()]), ends_s: 60, later: [(10, in_done([after.clone()]), changed())] }
         provide { std.sys.Clock.Test } {
-            let m: Morning = sleep_through(night, outside.Known { agents: [after.clone()], pulls: [a_pull(7, state, .Passing)] }, true)
+            // A draft gets them too.
+            let read: data.PullPage = a_pull(7, state, .Passing)
+            read.pull.draft = true
+            let m: Morning = sleep_through(night, outside.Known { agents: [after.clone()], pulls: [read] }, true)
             assert m.carried.len() == (if state == .Open { 1 } else { 0 })
         }
         // GitHub can't be reached.

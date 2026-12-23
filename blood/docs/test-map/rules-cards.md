@@ -11,16 +11,16 @@
 | `clawban-domain/src/card/session.rs` `a_session_goes_in_progress_else_to_do_else_first` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" and `rules/threads_tests.blood` "a quick task is a card named after its first line, and its agent starts". Without either it is Backlog, else the first on show, as for any new card: intended |
 | `clawban-domain/src/card/session.rs` `an_agent_gets_a_worktree_unless_the_workspace_says_not_to` | `crew/launch_tests.blood` "an agent works in the project's own folder only where that was chosen" |
 | `clawban-domain/src/card/session.rs` `rex_ids_and_paths_are_checked` | `rules/threads_tests.blood` "a pane of the user's gets a card of its own, once, and always hands-off" |
-| `clawban-domain/src/card/tests.rs` `prefix_any_board_name` | later: step 6: `monitor`: names and labels of threads |
-| `clawban-domain/src/card/tests.rs` `prefix_is_idempotent_and_replaces_other_marks` | later: step 6: `monitor`: names and labels of threads |
+| `clawban-domain/src/card/tests.rs` `prefix_any_board_name` | `crew/launch_tests.blood` "a thread is titled after its board and its card, or waits for the title T3 makes up" |
+| `clawban-domain/src/card/tests.rs` `prefix_is_idempotent_and_replaces_other_marks` | `crew/launch_tests.blood` "a thread is titled after its board and its card, or waits for the title T3 makes up" |
 | `clawban-domain/src/card/tests.rs` `strip_unprefixed_is_no_op` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
 | `clawban-domain/src/card/tests.rs` `strip_drops_markdown_heading` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
 | `clawban-domain/src/card/tests.rs` `old_card_agent_json_decodes` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
-| `clawban-domain/src/card/tests.rs` `followed_title_ignores_mark` | later: step 6: `monitor`: names and labels of threads |
-| `clawban-domain/src/card/tests.rs` `captain_titles_replace_older_marks` | later: step 6: `monitor`: names and labels of threads |
+| `clawban-domain/src/card/tests.rs` `followed_title_ignores_mark` | `rules/noticed_tests.blood` "a card follows its thread's name until the user names it" |
+| `clawban-domain/src/card/tests.rs` `captain_titles_replace_older_marks` | `crew/upkeep_tests.blood` "a captain's thread gets its mark and keeps its name, and nobody fights over it" |
 | `clawban-domain/src/card/tests.rs` `failure_classifier_detects_environmental_and_loop_kinds` | `rules/noticed_tests.blood` "what a failure is about is read from its words, and another time or commit is the same failure" |
 | `clawban-domain/src/card/tests.rs` `signature_normalization_collapses_volatile_tokens` | `rules/noticed_tests.blood` "what a failure is about is read from its words, and another time or commit is the same failure" |
-| `clawban-domain/src/card/tests.rs` `nudger_suppressed_while_loop_paused` | later: step 6: `monitor`: the loop guard |
+| `clawban-domain/src/card/tests.rs` `nudger_suppressed_while_loop_paused` | `rules/nudge_tests.blood` "a reminder is for work that waits and that nobody brought to the user", `rules/turn_tests.blood` "what an agent wants of the user follows from its state" has the paused card as the user's |
 | `clawban-domain/src/card/tests.rs` `backward_compatible_card_agent_decoding_without_loop_state` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
 | `clawban-domain/src/card/tests.rs` `three_distinct_failures_trip_the_breaker_once` | `rules/noticed_tests.blood` "three failures pause a card and tell the user once" |
 | `clawban-domain/src/card/tests.rs` `needs_you_matches_the_boards_own_rule` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state". There is one rule: the board, the Bridge and the counts all read it |
@@ -28,16 +28,16 @@
 | `clawban-domain/src/card/tests.rs` `details_line` | later: step 8: the panel of a card |
 | `clawban-domain/src/card/tests.rs` `unread_finish_rules` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-domain/src/card/tests.rs` `old_store_files_decode` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
-| `clawban-domain/src/card/tests.rs` `debounce` | later: step 6: `monitor`: names and labels of threads |
-| `clawban-domain/src/card/tests.rs` `agent_targets` | later: step 6: `monitor`: names and labels of threads |
-| `clawban-domain/src/card/tests.rs` `pr_targets_skip_finished_and_duplicates` | later: step 6: `monitor`: which pull requests are read |
-| `clawban-domain/src/card/tests.rs` `chunks_cap` | later: step 6: `monitor`: which pull requests are read |
-| `clawban-domain/src/card/tests.rs` `hands_off_cards_allow_no_automation` | later: step 6: `monitor`: what it does by itself to a card. What agents may do is in `rules/guard_tests.blood` "agents leave a card alone that the user handles, whatever they would do to it" |
+| `clawban-domain/src/card/tests.rs` `debounce` | later: step 6: a board that comes to the front waits for its agents' next turn, so nothing there has to be held back |
+| `clawban-domain/src/card/tests.rs` `agent_targets` | `monitor/pace_tests.blood` "how long an agent isn't looked at hangs on what it does", `monitor/watcher_tests.blood` "an hour with nothing to watch has no wake-up at all" |
+| `clawban-domain/src/card/tests.rs` `pr_targets_skip_finished_and_duplicates` | `monitor/watcher_tests.blood` "open pull requests are read first and each once", `monitor/pace_tests.blood` "how long a pull request isn't read hangs on what moves" has a merged one read never again, and a closed one every half hour |
+| `clawban-domain/src/card/tests.rs` `chunks_cap` | not covered: it checks Rust's own `chunks`. How many are asked for at once is in `github/reading_tests.blood` "many are looked at in batches, by name, and each keeps the address it was asked for with" |
+| `clawban-domain/src/card/tests.rs` `hands_off_cards_allow_no_automation` | `rules/noticed_tests.blood` "what Clawban does by itself leaves a hands-off card alone, but for its labels", `rules/nudge_tests.blood` "a reminder is for work that waits and that nobody brought to the user" |
 | `clawban-domain/src/card/tests.rs` `a_full_card_round_trips_through_json` | `data/files_tests.blood` "a file with unknown keys at every level comes back as it was" |
-| `clawban-domain/src/card/tests.rs` `a_cards_labels_replace_the_boards_and_old_extras_add_to_them` | later: step 6: `monitor`: labelling pull requests |
-| `clawban-domain/src/card/tests.rs` `a_cards_labels_decide_which_pull_requests_get_any` | later: step 6: `monitor`: labelling pull requests |
+| `clawban-domain/src/card/tests.rs` `a_cards_labels_replace_the_boards_and_old_extras_add_to_them` | `monitor/carried_tests.blood` "a card's labels are its own, or the board's and its own together" |
+| `clawban-domain/src/card/tests.rs` `a_cards_labels_decide_which_pull_requests_get_any` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't" for one labelled before and a card that wants none, `monitor/carried_tests.blood` "a card's labels are its own, or the board's and its own together" |
 | `clawban-domain/src/card/tests.rs` `picked_labels_are_the_cards_own_only_when_they_differ` | later: step 8: the panel of a card, where its labels are picked |
-| `clawban-domain/src/card/tests.rs` `a_missing_label_says_when_only_the_card_asked_for_it` | later: step 6: `monitor`: labelling pull requests |
+| `clawban-domain/src/card/tests.rs` `a_missing_label_says_when_only_the_card_asked_for_it` | `rules/noticed_tests.blood` "a labelled pull request is noted once, and the board says which labels GitHub doesn't have" |
 | `clawban-domain/src/card/tests.rs` `a_dismissed_turn_is_not_the_users_and_is_saved` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/card/tests.rs` `the_display_state_shows_background_work` | `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
 | `clawban-domain/src/card/tests.rs` `an_agent_watching_its_pr_works_and_does_not_wait_on_the_user` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
@@ -74,11 +74,11 @@
 | `clawban-engine/src/command/tests/cards.rs` `a_card_is_linked_to_an_issue_that_no_other_card_has` | `rules/issues_tests.blood` "a card goes to a Linear board and is linked there in one step", `rules/issues_tests.blood` "a linked card says what its issue says on a Linear board, and keeps its own words elsewhere", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
 | `clawban-engine/src/command/tests/cards.rs` `taking_a_card_from_the_coordinators_drops_its_watches` | `rules/cards_tests.blood` "taking a card from the coordinators drops what they watch for it" |
 | `clawban-engine/src/command/tests/cards.rs` `replacing_the_agent_remembers_the_old_thread` | `rules/threads_tests.blood` "another thread on a card leaves it where it is and remembers the old one" |
-| `clawban-engine/src/command/tests/cards.rs` `a_labelled_pr_is_noted_once_and_a_turn_can_be_dismissed` | later: step 6: `monitor`: labelling pull requests. The turn is in `rules/cards_tests.blood` "a turn is dismissed and taken back, and a finish is read" |
+| `clawban-engine/src/command/tests/cards.rs` `a_labelled_pr_is_noted_once_and_a_turn_can_be_dismissed` | `rules/noticed_tests.blood` "a labelled pull request is noted once, and the board says which labels GitHub doesn't have", `rules/cards_tests.blood` "a turn is dismissed and taken back, and a finish is read" |
 | `clawban-engine/src/command/tests/cards.rs` `an_unread_finish_is_listed_until_it_is_read` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/cards_tests.blood` "a turn is dismissed and taken back, and a finish is read" |
 | `clawban-engine/src/command/tests/cards.rs` `clear_all_reads_every_recent_finish` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
-| `clawban-engine/src/command/tests/cards.rs` `a_visit_in_t3_reads_the_finish` | later: step 6: `monitor`: what it saw of an agent, and when the user looked |
-| `clawban-engine/src/command/tests/cards.rs` `visits_reach_every_card_are_told_and_are_saved` | later: step 6: `monitor`: what it saw of an agent, and when the user looked |
+| `clawban-engine/src/command/tests/cards.rs` `a_visit_in_t3_reads_the_finish` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" by when it was visited, `t3/look_tests.blood` "a look says what each thread waits for, how it failed and what it said last" for that time |
+| `clawban-engine/src/command/tests/cards.rs` `visits_reach_every_card_are_told_and_are_saved` | later: step 6: a visit alone has no test of being told and saved. What it does to the list is in `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-engine/src/command/tests/cards.rs` `a_local_cards_parent_is_a_card_on_its_board_or_an_issue` | `rules/cards_tests.blood` "a card's parent is a card on its board or an issue, never itself", `rules/cards_tests.blood` "a refused card command says why and changes nothing" |
 | `clawban-engine/src/command/tests/moves.rs` `a_move_goes_to_the_top_and_a_drop_where_it_was_dropped` | `rules/moves_tests.blood` "a drop goes where it was dropped, and anyone else's move to the top" |
 | `clawban-engine/src/command/tests/moves.rs` `a_move_says_who_and_leaves_a_line_for_the_log` | later: step 6: `engine` writes moves.log and names the exact caller there. What the card shows is tested in `rules/moves_tests.blood`: "an agent" or "the captain" without a name, as intended |

@@ -30,7 +30,7 @@
 | `clawban-domain/src/board/tests.rs` `needs_you_count_lists_input_first` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards", `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/board/tests.rs` `plan_settles_finished_agents_and_skips_live_ones` | `rules/boards_tests.blood` "completing a board settles the agents that are done, and leaves the others alone". The words of the question are the sidebar's |
 | `clawban-domain/src/board/tests.rs` `old_board_json_without_flag_decodes` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
-| `clawban-domain/src/board/tests.rs` `completed_board_gets_no_mate_notifications` | later: step 6: `monitor`: what coordinators are told, and when. That a completed board's coordinators have no card is in `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
+| `clawban-domain/src/board/tests.rs` `completed_board_gets_no_mate_notifications` | `rules/report_tests.blood` "an agent's news goes to its mission's mate, else to the minion, else to the captain" |
 | `clawban-domain/src/board/tests.rs` `sidebar_icon_shows_check_while_completed` | `sidebar/sidebar_tests.blood` "a completed board has a check in its row, under a title that folds" |
 | `clawban-domain/src/board/tests.rs` `visit_keeps_stable_slot_order` | later: step 8: `mac`: how many boards stay built |
 | `clawban-domain/src/board/tests.rs` `evicts_least_recently_visited_past_capacity` | later: step 8: `mac`: how many boards stay built |
