@@ -29,7 +29,8 @@ line here is open**, that is until every line says "merged".
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
-| The captain's chat: messages that wait, pasted pictures, and links that open | 8 | 3b | being built | 400 / 150 |
+| The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
+| The captain's chat: sending pasted pictures | 8 | 3b | being built | |
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
@@ -40,7 +41,11 @@ line here is open**, that is until every line says "merged".
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox | 8 | 6a | being built | – |
-| Canvases | 8 | 6h | merged | – |
+| Canvases: their tabs, menus and sheets | 8 | 6h | merged | – |
+| Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | in PR #602 | – |
+| Canvases: the page on show, with its queries, its links, and a part of it quoted in the chat | 8 | 6h | not begun | – |
+| Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
+| Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, its pull requests, and starting an agent | 8 | 3c | not begun | |
