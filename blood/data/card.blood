@@ -363,3 +363,24 @@ pub fn without_mark(title: str) -> str {
     while bare.starts_with("#") { bare = bare[1..].clone() }
     if bare.len() < rest.len() && bare.trim_start().len() < bare.len() { bare.trim() } else { rest }
 }
+
+/// The issue a card is about: the one it syncs with, else the one it was copied from.
+pub fn issue_of(card: Card) -> Option<json.Kept<IssueLink>> {
+    if card.linear.is_some() { card.linear.clone() } else { card.imported_from.clone() }
+}
+
+/// The card on the board that `card` is a part of: the one it names by id, else the one with the issue it names.
+pub fn parent_of(boards: Workspace, card: Card) -> Option<u64> {
+    if card.parent_card_id.is_none() && card.parent_identifier.is_none() { return .None }
+    let named: Option<u64> = .None
+    for i in 0..boards.cards.len() {
+        let other: view Card = boards.cards[i].value
+        if other.board_id != card.board_id || other.pending_archive { continue }
+        if card.parent_card_id == .Some(other.id) { return if other.id == card.id { .None } else { .Some(i) } }
+        if named.is_none() && card.parent_identifier is .Some(name) {
+            if issue_of(other) is .Some(link) { if std.text.upper(link.value.identifier) == std.text.upper(name) { named = .Some(i) } }
+        }
+    }
+    if named is .Some(i) { if boards.cards[i].value.id == card.id { return .None } }
+    named
+}

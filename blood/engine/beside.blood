@@ -28,7 +28,8 @@ priv bundle Wire = { std.sys.Net, std.sys.Poll, std.sys.Clock, Codes }
 /// time limit nothing is asked again.
 pub layer Beside(path: str, build: str, patience: Patience): data.Engine needs { Wire } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
-        let ms: u64 = if ask.command.takes_long() { patience.long_ms } else { patience.call_ms }
+        // Something is read outside for some of the others.
+        let ms: u64 = if ask.command.takes_long() || !lookups(data.Workspace {}, ask.command, "2026-03-14").is_empty() { patience.long_ms } else { patience.call_ms }
         match reply_to(path, build, .Act(ask.clone()), ms, patience)? { .Did(answer) => answer.clone(), .Refused(why) => fail why.clone(), _ => fail data.Gone { may_have_acted: true } }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
@@ -64,10 +65,6 @@ pub fn tell_engine(path: str, build: str, call: data.Call, ms: u64) needs { Wire
     }
 }
 
-/// Whether a command is asked once more when the connection breaks. An engine that ends in the middle of what takes long has kept no word of
-/// it, and the next one would do it twice. A key or token is put away outside the boards, so it goes over once too.
-priv fn is_asked_again(command: data.Command) -> bool { !command.takes_long() && !(command is .App(.SetSecret { .. })) }
-
 priv fn line_of(move call: data.Call) -> str { "${std.json.encode<Asks>(Asks { v: data.WIRE, call })}\n" }
 
 priv fn reply_to(path: str, build: str, call: data.Call, ms: u64, patience: Patience) -> data.Reply needs { Wire } fails { data.Gone } {
@@ -75,7 +72,7 @@ priv fn reply_to(path: str, build: str, call: data.Call, ms: u64, patience: Pati
     if line.len() > MOST_BYTES { return .Refused(data.Refused { why: "That is too much at once." }) }
     let acts: bool = call is .Act(_)
     // Whoever waits for news wants to hear at once that the engine is gone.
-    let again: bool = match call { .Act(ask) => is_asked_again(ask.command), .Read(_) => true, _ => false }
+    let again: bool = match call { .Act(ask) => !ask.command.takes_long(), .Read(_) => true, _ => false }
     let end: u64 = std.sys.Clock.now() + ms * MS
     let (back, was_cut): (u64, bool) = (std.num.min<u64>(end, std.sys.Clock.now() + patience.back_ms * MS), false)
     loop {
