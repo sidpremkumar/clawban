@@ -6,19 +6,6 @@ pub fn pt(n: f32) -> ui.Sizing { .Fixed { pt: n } }
 /// The height of a button or a field: as an icon button's, so that they line up.
 pub fn Theme.control(t: Theme) -> f32 { t.icon_button() }
 
-/// What each tone gives way to when the user asks macOS for more contrast. The tones that aren't here have enough.
-priv const STRONGER: [(Tone, Tone); 11] = [
-    (.TextFaint, .TextDim), (.TextDim, .Text), (.SidebarMuted, .SidebarText)
-    (.Hairline, .TextFaint), (.HairlineStrong, .TextDim), (.CardBorder, .TextDim), (.ToolbarBorder, .TextDim), (.SidebarBorder, .TextDim)
-    (.SelectionFill, .HairlineStrong), (.SelectionBorder, .Text), (.FocusRing, .Text)
-]
-
-/// Follows macOS's Increase Contrast.
-pub fn Theme.strengthen(mut t: Theme) {
-    let was = t.colors
-    for (tone, stronger) in STRONGER { t.colors[std.arena.Ordinal.index(tone)] = was[std.arena.Ordinal.index(stronger)] }
-}
-
 /// Text in a role and a tone.
 pub fn Theme.words<Msg>(t: Theme, mut v: ui.View<Msg>, role: TextRole, tone: Tone) -> ui.StyleId {
     v.style(ui.Style { font: t.font(role), color: .Some(t.color(tone)) })

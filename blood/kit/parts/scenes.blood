@@ -10,6 +10,8 @@ pub enum SceneIn {
     Look
     Zoom { larger: bool }
     Contrast { on: bool }
+    /// What macOS is set to.
+    System { contrast: bool, bars: Bars }
     Quit
     Press { what: str }
     Flip { ix: u64 }
@@ -36,7 +38,6 @@ priv const COLUMNS: [str; 3] = ["To do", "Doing", "Done"]
 /// What the viewer keeps.
 pub struct Scenes {
     pub t: Theme
-    pub contrast: bool = false
     pub bars: Bars = .WhenScrolling
     pub scene: Scene = .Parts
     /// What the last press did, in words.
@@ -70,7 +71,7 @@ priv const PARTS: [str; 14] = [
 pub fn Scenes.new(t: Theme) -> Scenes {
     let wide: f32 = 180.0
     Scenes {
-        t: Theme.new(t.look, t.device, t.zoom), colour: ColourPicker.new(own_colour())
+        t: Theme.new(t.look, t.device, t.zoom, t.contrast), colour: ColourPicker.new(own_colour())
         parts: Scroll.new(Vec.filled(14, 60.0f32)), long: Scroll.new(Vec.filled(LONG, 28.0f32)), across: Scroll.new(Vec.filled(40, wide), .Across)
     }
 }
@@ -89,10 +90,7 @@ pub fn Scenes.measured<Msg>(mut s: Scenes, w: ui.Scene<Msg>, now_ns: u64) -> boo
     a || b || c || d
 }
 
-pub fn Scenes.restyle(mut s: Scenes, look: Look, zoom: Zoom) {
-    s.t = Theme.new(look, s.t.device, zoom)
-    if s.contrast { s.t.strengthen() }
-}
+pub fn Scenes.restyle(mut s: Scenes, look: Look, zoom: Zoom) { s.t = Theme.new(look, s.t.device, zoom, s.t.contrast) }
 
 pub fn Scenes.on(mut s: Scenes, move it: SceneIn, mut cmds: ui.Cmds<SceneIn>) {
     match move it {
@@ -109,10 +107,10 @@ pub fn Scenes.on(mut s: Scenes, move it: SceneIn, mut cmds: ui.Cmds<SceneIn>) {
             s.restyle(look, zoom)
         }
         .Quit => cmds.quit()
-        .Contrast { on } => {
-            s.contrast = on
-            let (look, zoom) = (s.t.look, s.t.zoom)
-            s.restyle(look, zoom)
+        .Contrast { on } => s.t = Theme.new(s.t.look, s.t.device, s.t.zoom, on)
+        .System { contrast, bars } => {
+            s.t = Theme.new(s.t.look, s.t.device, s.t.zoom, contrast)
+            s.bars = bars
         }
         .Press { what } => s.said = move what
         .Flip { ix } => s.on[ix] = !s.on[ix]
@@ -213,7 +211,7 @@ priv fn header(mut v: ui.View<SceneIn>, s: Scenes) {
         v.text_box("said", s.said, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
         icon_button(mut v, "smaller", "Smaller text", "textformat.size.smaller", ButtonLook {}, t, .Zoom { larger: false })
         icon_button(mut v, "larger", "Larger text", "textformat.size.larger", ButtonLook {}, t, .Zoom { larger: true })
-        icon_button(mut v, "contrast", "Increase contrast", "circle.lefthalf.filled", ButtonLook { on: .Some(s.contrast) }, t, .Contrast { on: !s.contrast })
+        icon_button(mut v, "contrast", "Increase contrast", "circle.lefthalf.filled", ButtonLook { on: .Some(t.contrast) }, t, .Contrast { on: !t.contrast })
         button(mut v, "look", if t.look is .Dark { "Light" } else { "Dark" }, ButtonLook {}, t, .Look)
     }
 }

@@ -468,11 +468,10 @@ test "larger text makes controls taller and leaves the window its size" {
 
 test "Increase Contrast makes faint things stronger, and goes back" {
     for look in [Look.Dark, Look.Light] {
-        let (plain, strong) = (Theme.new(look), Theme.new(look))
-        strong.strengthen()
+        let (plain, strong) = (Theme.new(look), Theme.new(look, .Mac, Zoom.actual(), true))
         // One step each, not all the way for what was faintest.
         for (tone, now) in [(Tone.TextDim, Tone.Text), (.TextFaint, .TextDim), (.HairlineStrong, .TextDim), (.Text, .Text), (.Canvas, .Canvas)] {
-            assert strong.color(tone) == plain.color(now)
+            assert strong.color(tone) == plain.color(now) && strong.shade(tone) == plain.shade(now)
         }
     }
     let r = rig()
