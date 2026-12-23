@@ -62,7 +62,8 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     _drawn = true, _radius = radius, _size = size;
     self.layer.sublayers = nil;
     self.layer.mask = nil;
-    if (size.width <= 0 || size.height <= 0) return;
+    _mover = nil;
+    if (MIN(size.width, size.height) <= 2 * self.reach) return;
     switch (_motion) {
         case SPINNER: [self drawSpinner]; break;
         case PULSE: [self drawPulse]; break;
@@ -85,7 +86,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 - (void)drawSpinner {
     CGFloat line = 1.5, w = _size.width, h = _size.height;
     CGMutablePathRef arc = CGPathCreateMutable();
-    CGPathAddArc(arc, NULL, w / 2, h / 2, (MIN(w, h) - line) / 2, 0.12 * 2 * M_PI, 0.78 * 2 * M_PI, false);
+    CGPathAddArc(arc, NULL, w / 2, h / 2, MAX(MIN(w, h) - line, 0) / 2, 0.12 * 2 * M_PI, 0.78 * 2 * M_PI, false);
     CAShapeLayer *shape = [self shape:arc];
     CGPathRelease(arc);
     CGColorRef ink = tint(_tone, 1);
@@ -171,7 +172,7 @@ static CABasicAnimation *change(NSString *key, double from, double to) {
 - (void)start {
     bool calm = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     // Without its motion a spinner or a band would read as stuck. The others say as much standing still.
-    if (_stopped || (calm && (_motion == PULSE || _motion == COMET))) return;
+    if (!_mover || _stopped || (calm && (_motion == PULSE || _motion == COMET))) return;
     CAAnimationGroup *all = [CAAnimationGroup animation];
     switch (_motion) {
         case SPINNER: all.duration = 0.9, all.animations = @[change(@"transform.rotation.z", 0, 2 * M_PI)]; break;
