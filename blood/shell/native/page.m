@@ -53,7 +53,7 @@ static NSString *const ROOM = @"(() => {"
     "})()";
 // Tells of the user's clicks (VoiceOver's too), Return and Space. A script's own events are never `isTrusted`. This runs before the
 // page's first script, so its listeners come first. A press counts once, though a key or a label brings a click of its own. Frames
-// open nothing. Known limits: a press can open another address than the page shows, and this trusts WebKit's page process.
+// open nothing.
 static NSString *const PRESS = @"(() => {"
     "let held = false, told = false;"
     "const tell = () => { if (!told) webkit.messageHandlers.ours.postMessage({ press: told = true }), setTimeout(() => { told = false; }); };"

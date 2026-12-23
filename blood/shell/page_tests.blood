@@ -300,7 +300,7 @@ test "a real click opens one link, whatever the page does with the event, and no
         let again = "<a id='again' href='https://example.com/again' style='width:0'></a>"
         let link = "<a id='first' href='https://example.com/first'>x</a>"
         let twice = "first.addEventListener('click', () => { again.click(); setTimeout(() => again.click(), 100) })"
-        let thief = "for (const on of ['mousedown', 'mouseup', 'click']) addEventListener(on, e => e.stopImmediatePropagation(), true)"
+        let stops = "for (const on of ['mousedown', 'mouseup', 'click']) addEventListener(on, e => e.stopImmediatePropagation(), true)"
         let frame = "const d = frames[0].document; d.body.innerHTML = '<a href=\"https://example.com/first\" target=\"_top\" style=\"position:fixed;inset:0\">x</a>'"
         let first = "https://example.com/first"
         let next = "https://example.com/again"
@@ -308,7 +308,7 @@ test "a real click opens one link, whatever the page does with the event, and no
             ("$link<script>addEventListener('click', () => {})</script>", [.Link { url: first.clone() }]),
             // The page's own handler comes first here, so its script's click has the press, and the real link gets nothing.
             ("$link$again<script>$twice</script>", [.Link { url: next.clone() }, refused(first), refused(next)]),
-            ("$link<script>$thief</script>", [.Link { url: first.clone() }]),
+            ("$link<script>$stops</script>", [.Link { url: first.clone() }]),
             ("<iframe></iframe><script>$frame</script>", [refused(first)]),
         ]
         for (html, wanted) in cases {
