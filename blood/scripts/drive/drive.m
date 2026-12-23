@@ -16,7 +16,8 @@
 //   clip TEXT (puts it on the app's own pasteboard) · clip-picture W H RRGGBB (the same with a picture of one colour, as TIFF only) · shot NAME · ax NAME · press LABEL (through accessibility)
 //   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
 //   a few tenths of a second behind that tree: use it before a shot)
-//   gone WORDS (waits until they aren't in that tree)
+//   gone WORDS (waits until they aren't in that tree) · opened URL (the web address that the app last gave to the user's browser,
+//   which never gets it here)
 //   drop N (the display takes none of the next N frames) · turns MS LEAST MOST (fails unless the app looks for events that many
 //   times meanwhile)
 //   pixel X Y RRGGBB (waits until the window's picture has about that colour there)
@@ -45,7 +46,7 @@ static double g_x, g_y;
 static bool g_focus;
 static NSPasteboard *g_clip;
 static bool g_covered;
-static NSString *g_pick;
+static NSString *g_pick, *g_opened;
 static bool g_right;
 static atomic_int g_drop, g_turns;
 
@@ -429,6 +430,11 @@ static void run_line(NSString *line) {
         on_main(^{ plant_trap(), key(0, 0, @"!"); });
         usleep(5000000), stop(1, "it didn't trap", "");
     }
+    else if (is(@"opened")) {
+        __block bool same;
+        on_main(^{ same = [g_opened isEqual:words]; });
+        if (!same) stop(1, "it didn't open ", words.UTF8String);
+    }
     else if (is(@"flood")) on_main(^{ for (int i = 0; i < a; i += 1000) dprintf(2, "%999d\n", i); });
     else if (is(@"procs") || is(@"guard")) {
         pid_t guard = 0;
@@ -502,6 +508,8 @@ __attribute__((constructor)) static void start(void) {
     count_turns();
     g_clip = [NSPasteboard pasteboardWithUniqueName];
     replace(object_getClass(NSPasteboard.class), @selector(generalPasteboard), ^NSPasteboard *(id class) { (void)class; return g_clip; });
+    // A case may press a link, but nothing opens in the user's browser.
+    replace(object_getClass(NSWorkspace.sharedWorkspace), @selector(openURL:), ^BOOL(id space, NSURL *url) { (void)space; g_opened = url.absoluteString; return YES; });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         for (NSString *line in [script componentsSeparatedByString:@"\n"]) run_line(line);
         if (atomic_load(&g_drop) > 0) stop(1, "frames were to be dropped, but the app never asked for that many", "");

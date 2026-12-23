@@ -78,6 +78,14 @@ fn details_words(m: data.Mission) -> str {
     out
 }
 
+/// "DECISION D4 · blocks S2". The rules give the number on answering, so it is only sure while one question waits.
+fn decision_tag(m: data.Mission, q: data.Question) -> str {
+    let next: u32 = 1
+    for one in m.decisions { next = std.num.max(next, one.value.number + 1) }
+    let blocks = q.blocks ?? ""
+    "DECISION${if m.questions.len() == 1 { " D$next" } else { "" }}${if blocks != "" { " · blocks $blocks" } else { "" }}"
+}
+
 fn autonomy_name(autonomy: data.Autonomy) -> str { if autonomy == .RunToEnd { AUTONOMIES[1].clone() } else { AUTONOMIES[0].clone() } }
 
 /// "Pause after each stage · Beta 2 · merging stays your call".
