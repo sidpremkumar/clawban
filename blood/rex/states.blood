@@ -29,11 +29,20 @@ pub fn state_file(agent: str, block: str) -> str {
     "$out.json"
 }
 
-/// `.None` when it said nothing, or when the file can't be the hook's: a link, too large, not JSON, or about another agent.
+/// The folder, unless a link stands in its place: that would have us read, and [[clear_old]] delete, somebody else's files. It is looked
+/// at each time, for the hook makes the folder anew when it is missing.
+priv fn own(states: files.Folder) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
+    let path = std.path.parent(states.path_of("x")?) ?? fail files.Failed { doing: .Open, name: STATES, why: .BadName }
+    let is_link = try { std.sys.Fs.lstat(path)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
+    if is_link { fail files.Failed { doing: .Open, name: STATES, why: .NotAFile } }
+    states.clone()
+}
+
+/// `.None` when it said nothing, or when the file can't be the hook's: a link, in a folder that is one, too large, not JSON, or about another agent.
 pub fn said(states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, agent: str, block: str) -> Option<Said> needs { std.sys.Fs } {
     if !is_agent(agent) || !is_block(block) { return .None }
     let name = state_file(agent, block)
-    let bytes = (states.load(name, MOST) ?? return .None)?
+    let bytes = ((own(states) ?? return .None).load(name, MOST) ?? return .None)?
     let file = object(std.text.from_utf8(bytes) ?? return .None)?
     if text_in(file, "agent_id")? != agent || text_in(file, "block_id")? != block { return .None }
     let state = std.json.decode<HookState>(std.json.encode<str>(std.text.lower(text_in(file, "state")?))) ?? return .None
@@ -62,7 +71,7 @@ priv fn cleaned(secrets: Shared<std.sync.Mutex<keys.Redactor>>, said: Option<str
 
 /// Deletes the state files of a week ago and longer. A closed pane's own goes with [[forget]].
 pub fn clear_old(states: files.Folder, now: base.Moment) needs { std.sys.Fs } fails { files.Failed } {
-    let _ = states.remove_older(".json", std.time.Timestamp { ns: now.minus(KEEP).ms * 1_000_000 })?
+    let _ = own(states)?.remove_older(".json", std.time.Timestamp { ns: now.minus(KEEP).ms * 1_000_000 })?
 }
 
 /// How a pane's program ended.
@@ -77,6 +86,8 @@ pub struct Known {
     priv ends: Map<str, End> = Map.new()
     /// By the thread.
     priv panes: Map<str, data.RexPane> = Map.new()
+    /// Threads in the order in which they were last looked at.
+    priv looked: Vec<str> = []
 }
 
 /// Tells of a pane that is on a card or in a coordinator's seat. The engine does so at its start for all in the boards.
@@ -88,13 +99,30 @@ pub fn pane_of(state: Shared<std.sync.Mutex<Known>>, thread: base.TextId<base.of
     Shared.with_mutex(state) { mut known => known.panes.lookup(thread.text) }
 }
 
+/// The threads, those first that were never looked at or longest ago.
+fn longest_ago(state: Shared<std.sync.Mutex<Known>>, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<base.TextId<base.of.Thread>> {
+    Shared.with_mutex(state) { mut known =>
+        let out = [thread.clone() for thread in threads if !known.looked.contains(thread.text)]
+        for text in known.looked { for thread in threads { if thread.text == text { out.push(thread.clone()) } } }
+        out
+    }
+}
+
+fn note_look(state: Shared<std.sync.Mutex<Known>>, thread: base.TextId<base.of.Thread>) {
+    Shared.with_mutex(state) { mut known =>
+        known.looked.retain({ text => text != thread.text })
+        known.looked.push(thread.text.clone())
+    }
+}
+
 /// Lets go of a pane and deletes what the hook said about it.
 pub fn forget(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, pane: data.RexPane) needs { std.sys.Fs } fails { files.Failed } {
     Shared.with_mutex(state) { mut known =>
         let _ = known.ends.remove(pane.block_id.text)
         let _ = known.panes.remove(thread_of(pane.block_id).text)
+        known.looked.retain({ thread => thread != thread_of(pane.block_id).text })
     }
-    if is_agent(pane.agent_id.text) && is_block(pane.block_id.text) { states.remove(state_file(pane.agent_id.text, pane.block_id.text))? }
+    if is_agent(pane.agent_id.text) && is_block(pane.block_id.text) { own(states)?.remove(state_file(pane.agent_id.text, pane.block_id.text))? }
 }
 
 /// The first word on how a program ended counts: it is the nearest to when it did.

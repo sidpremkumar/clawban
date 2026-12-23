@@ -57,3 +57,7 @@ fn World.close(move w: World) needs { std.sys.Fs } {
     Shared.release_mutex<keys.Redactor>(move secrets)
     let _ = try std.r#test.TempDir.close(move home)
 }
+
+/// The agent, where it was seen.
+fn seen(sight: outside.Sight) -> Option<data.Agent> { if sight is .Seen(agent) { .Some(agent.clone()) } else { .None } }
+fn fault(sight: outside.Sight) -> Option<outside.Fault> { if sight is .Unread(why) { .Some(why.fault) } else { .None } }

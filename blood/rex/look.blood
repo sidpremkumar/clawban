@@ -37,58 +37,84 @@ priv fn exit_in(answer: str) -> Option<i32> fails { outside.Failed } {
     .Some(status_in(code) ?? -1)
 }
 
-/// How each thread's agent is doing, `.None` for a pane that is gone without a word on how its program ended. Fails when Rex
-/// doesn't answer, since that says nothing about the agents. A program that ended is never `Running`: how it ended counts
-/// before what its hook said last, and when Rex can't tell whether it still runs, neither does this.
+/// How each thread's agent is doing. A program that ended is never `Running`: how it ended counts before what its hook said last,
+/// and when Rex can't tell whether it still runs, neither does this.
+///
+/// Each stands for itself: what a session or a pane doesn't answer makes only its own `Unread`. A session that hangs costs its time
+/// limit once. Those that were asked longest ago come first, so whatever one look had no time for is the next one's beginning.
 pub fn look(
     state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, threads: Vec<base.TextId<base.of.Thread>>
-) -> Vec<Option<data.Agent>> needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+) -> Vec<outside.Sight> needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     let until = std.sys.Clock.now() + LOOK_MS * MS
-    // By the session, so that panes in the same one need a single question. `.None` for one that is gone.
-    let seen: Map<str, Option<Vec<Window>>> = Map.new()
-    let out: Vec<Option<data.Agent>> = []
-    for thread in threads {
-        let .Some(pane) = pane_of(state, thread) else { fail outside.Failed { fault: .NotReady, why: "Clawban hasn't read that pane.", quoted: thread.text.clone() } }
-        let session = pane.session_id.text.clone()
-        if end_of(state, pane.block_id.text).is_none() && !seen.contains(session) {
-            seen.insert(session.clone(), inspect(secrets, session, until)?)
-        }
-        out.push(agent_in(state, states, secrets, pane, seen.lookup(session) ?? .None, until)?)
+    let seen: Map<str, Answer> = Map.new()
+    let out: Map<str, outside.Sight> = Map.new()
+    for thread in longest_ago(state, threads) {
+        out.insert(thread.text.clone(), sight(state, states, secrets, mut seen, thread, until)?)
     }
-    out
+    [out.lookup(thread.text) ?? .Gone for thread in threads]
 }
 
-priv fn inspect(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, until: u64) -> Option<Vec<Window>>
-    needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    if !is_session(session) { return .None }
-    let answer = read_rex(secrets, ["session", "inspect", session.clone(), "--json"], until) catch { e => if e.fault == .NotFound { return .None } else { fail e } }
-    .Some(windows(answer)?)
+/// What a session answered in this look, so that panes in the same one need a single question.
+enum Answer { Windows(Vec<Window>), Gone, Failed(outside.Failed) }
+
+/// Fails only when there is no Rex to ask.
+priv fn sight(
+    state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, mut seen: Map<str, Answer>
+    thread: base.TextId<base.of.Thread>, until: u64,
+) -> outside.Sight needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+    let .Some(pane) = pane_of(state, thread) else {
+        return .Unread(outside.Failed { fault: .NotReady, why: "Clawban hasn't read that pane.", quoted: thread.text.clone() })
+    }
+    let session = pane.session_id.text.clone()
+    // Rex closes the pane of a program that ended, so nothing has to be asked of it.
+    if end_of(state, pane.block_id.text) is .Some(end) { return .Seen(ended(pane, end)) }
+    if std.sys.Clock.now() >= until { return .Unread(outside.Failed { fault: .TimedOut, why: "Rex took too long to answer about others." }) }
+    note_look(state, thread)
+    if !seen.contains(session) { seen.insert(session.clone(), inspect(secrets, session, until)) }
+    let got = try agent_in(state, states, secrets, pane, seen.lookup(session) ?? .Gone, until)
+    match got {
+        .Ok(found) => found,
+        .Err(e) => {
+            if e.fault == .NotReady { fail e }
+            // The others in this session would wait as long for nothing.
+            if e.fault == .TimedOut { seen.insert(session, .Failed(e.clone())) }
+            .Unread(e)
+        }
+    }
+}
+
+priv fn inspect(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, until: u64) -> Answer needs { outside.Programs, std.sys.Clock } {
+    if !is_session(session) { return .Gone }
+    try { .Windows(windows(read_rex(secrets, ["session", "inspect", session.clone(), "--json"], until)?)?) } catch {
+        e => if e.fault == .NotFound { .Gone } else { .Failed(e) }
+    }
 }
 
 priv fn agent_in(
     state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane
-    session: Option<Vec<Window>>, until: u64,
-) -> Option<data.Agent> needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+    session: Answer, until: u64,
+) -> outside.Sight needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     let block = pane.block_id.text.clone()
-    // Asked after the look at the session too: Rex may have told of the end meanwhile, and closed the pane.
-    if end_of(state, block) is .Some(end) { return .Some(ended(pane, end)) }
+    // Asked again after the look at the session: Rex may have told of the end meanwhile, and closed the pane.
+    if end_of(state, block) is .Some(end) { return .Seen(ended(pane, end)) }
+    let windows = match session { .Windows(all) => all.clone(), .Gone => [], .Failed(e) => { fail e.clone() } }
     let there: Option<u64> = .None
-    for window in session ?? [] { if window.blocks.contains(block) { there = .Some(window.blocks.len()) } }
-    let .Some(count) = there else { return .None }
+    for window in windows { if window.blocks.contains(block) { there = .Some(window.blocks.len()) } }
+    let .Some(count) = there else { return .Gone }
     let now_pane = pane.clone()
     now_pane.pane_count = .Some(count.to_u32())
     let sure = true
     try {
         if exit_in(read_rex(secrets, ["block", "call", "process", "-s", pane.session_id.text.clone(), "-b", block.clone()], until)?)? is .Some(code) {
-            return .Some(ended(now_pane, note_end(state, block, End { code, at: base.Moment.at(std.sys.Clock.wall()) })))
+            return .Seen(ended(now_pane, note_end(state, block, End { code, at: base.Moment.at(std.sys.Clock.wall()) })))
         }
     } catch { e => match e.fault {
         // It closed since the look at its session.
-        .NotFound => { return if end_of(state, block) is .Some(end) { .Some(ended(now_pane, end)) } else { .None } }
-        .TimedOut | .NotReady | .DryRun => { fail e }
+        .NotFound => { return if end_of(state, block) is .Some(end) { .Seen(ended(now_pane, end)) } else { .Gone } }
+        .TimedOut | .NotReady => { fail e }
         _ => { sure = false }
     } }
-    .Some(going(now_pane, said(states, secrets, pane.agent_id.text, block), sure, base.Moment.at(std.sys.Clock.wall())))
+    .Seen(going(now_pane, said(states, secrets, pane.agent_id.text, block), sure, base.Moment.at(std.sys.Clock.wall())))
 }
 
 priv fn plain(pane: data.RexPane, status: data.AgentStatus, at: base.Moment) -> data.Agent {
