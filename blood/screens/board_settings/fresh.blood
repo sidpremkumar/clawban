@@ -3,24 +3,29 @@ namespace screens.board_settings
 
 @derive(Copy, Eq) pub enum Kind { Chores, Linear, Day }
 
-/// What a new board has beside a [[Draft]]. `states` are the chosen team's, once Linear has said them.
+/// What a new board has beside a [[Draft]]. What Linear hasn't said yet is none.
 struct Fresh {
     kind: Kind = .Chores
+    is_connected: bool = false
+    teams: Option<Vec<data.Named>> = .None
+    projects: Option<Vec<data.Named>> = .None
+    /// The columns of the chosen team.
+    states: Option<Vec<data.Named>> = .None
     team: Option<data.Named> = .None
     /// None is all of the team's issues.
     project: Option<data.Named> = .None
-    states: Vec<data.Named> = []
-    day: ui.TextField
-    overdue: bool
+    /// What was asked of the engine and has no answer yet, and why the last one was none.
+    asked: Vec<data.Source> = []
+    trouble: str = ""
+    day: ui.TextField = ui.TextField {}
+    overdue: bool = false
     /// The name that was filled in here. It follows the team or the day until the user writes another.
     named: str = ""
 }
 
-fn Fresh.new(settings: data.Settings, today: str) -> Fresh { Fresh { day: field_of(today), overdue: settings.due_today.value.include_overdue } }
-
 /// With the columns a board starts with.
 fn Draft.fresh() -> Draft {
-    let nowhere = base.Id<base.of.Board> { hi: 0, lo: 0 }
+    let nowhere = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }
     let d = Draft.of(data.Board { created_at: base.Moment { ms: 0 }, id: nowhere, name: "", symbol: "checklist", sort_order: json.Order { value: 0.0 } })
     for (name, role) in [("To Do", data.ColumnRole.Todo), ("Doing", .InProgress), ("Done", .Done)] {
         d.add(.None)
@@ -45,34 +50,62 @@ fn Fresh.suggest(mut f: Fresh, mut d: Draft) {
     d.name.set(name)
 }
 
+const NOT_CONNECTED: str = "Connect Linear in Settings first."
+const NO_DAY: str = "Write the day as year-month-day, like 2026-12-31."
 priv const DAY_ICON: str = "📅"
 
 /// Another team, whose projects and states aren't known yet.
-fn Fresh.pick_team(mut f: Fresh, mut d: Draft, team: Option<data.Named>) {
-    if team == f.team { return }
-    f.team = team.clone()
+fn Fresh.pick_team(mut f: Fresh, mut d: Draft, team: data.Named) {
+    f.team = .Some(team.clone())
     f.project = .None
-    f.states = []
+    f.projects = .None
+    f.states = .None
     f.suggest(mut d)
 }
 
-/// Why it can't be made as it is, or nothing. `linear` is whether Linear is connected.
-fn Fresh.wrong(f: Fresh, d: Draft, linear: bool) -> str {
-    if !(f.kind is .Chores) && !linear { return "Connect Linear in Settings first." }
+/// An answer. One for a team that isn't the chosen one any more says nothing.
+fn Fresh.hear(mut f: Fresh, what: data.Source, came: Result<Vec<data.Named>, str>) {
+    f.asked.retain({ one => one != what })
+    let team = if f.team is .Some(chosen) { chosen.id.clone() } else { "" }
+    if what is .LinearProjects { team: of } && of != .Some(team.clone()) || what is .LinearStates { team: of } && of != team { return }
+    let .Ok(all) = came else {
+        if came is .Err(why) { f.trouble = why.clone() }
+        return
+    }
+    f.trouble = ""
+    match what { .LinearTeams => f.teams = .Some(all.clone()), .LinearProjects { .. } => f.projects = .Some(all.clone()), .LinearStates { .. } => f.states = .Some(all.clone()), _ => () }
+}
+
+/// What it still has to know of Linear, and nobody was asked for.
+fn Fresh.wants(f: Fresh) -> Vec<data.Source> {
+    if !(f.kind is .Linear) || !f.is_connected { return [] }
+    let all: Vec<data.Source> = []
+    if f.teams is .None { all.push(.LinearTeams) }
+    if f.team is .Some(team) {
+        if f.projects is .None { all.push(.LinearProjects { team: .Some(team.id.clone()) }) }
+        if f.states is .None { all.push(.LinearStates { team: team.id.clone() }) }
+    }
+    [one.clone() for one in all if !f.asked.contains(one)]
+}
+
+/// Why it can't be made as it is, or nothing.
+fn Fresh.wrong(f: Fresh, d: Draft) -> str {
+    if !(f.kind is .Chores) && !f.is_connected { return NOT_CONNECTED }
     if f.kind is .Linear && f.team is .None { return "Choose a team." }
-    if f.kind is .Linear && f.states.is_empty() { return "Asking Linear for the team's columns…" }
-    if f.kind is .Day && base.Moment.of_day(f.day.value.trim()) is .None { return "Write the day as year-month-day, like 2026-12-31." }
+    if f.kind is .Linear && (f.states ?? []).is_empty() { return if f.trouble == "" { "Asking Linear for the team's columns…" } else { f.trouble.clone() } }
+    if f.kind is .Day && base.Moment.of_day(f.day.value.trim()) is .None { return NO_DAY }
     // Such a board is made at once with its tickets, and a picture from the web would come too late.
     if f.kind is .Day && d.icon is .Image && d.address.value.trim() != "" { return "Give it an icon from the web once it is there, or choose a file." }
     d.wrong(!(f.kind is .Chores))
 }
 
-/// The one command that makes it. `instructions` are a day's for its captain; when they are empty, those of the settings hold.
+/// The one command that makes it. `instructions` are its captain's. For a day without any, those of the settings hold.
 fn Fresh.command(f: Fresh, d: Draft, instructions: str) -> data.Command {
     let name = d.name.value.trim().clone()
     let edits: Vec<data.BoardEdit> = [.Symbol(d.symbol.clone())]
     if d.icon_edit() is .Some(edit) { edits.push(edit) }
     if d.is_review { edits.push(.Review(true)) }
+    if instructions.trim() != "" { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
     match f.kind {
         .Chores => {
             let columns = [data.ColumnDraft { id: .None, name: c.name.value.trim().clone(), role: c.role, color: c.colour.clone(), hidden: if c.hidden { .Some(true) } else { .None } } for c in d.columns]
@@ -87,11 +120,10 @@ fn Fresh.command(f: Fresh, d: Draft, instructions: str) -> data.Command {
                 }
                 edits.push(.Linear(.Some(link)))
             }
-            .Board(.Create { name, columns: [data.ColumnDraft { id: .None, name: state.name.clone(), role: state.column_role() } for state in f.states], edits })
+            .Board(.Create { name, columns: [data.ColumnDraft { id: .None, name: state.name.clone(), role: state.column_role() } for state in f.states ?? []], edits })
         }
         .Day => {
             edits.push(.Name(name))
-            if instructions.trim() != "" { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
             .Board(.DueToday { day: .Some(f.day.value.trim().clone()), include_overdue: .Some(f.overdue), issues: [], start_captain: true, edits })
         }
     }

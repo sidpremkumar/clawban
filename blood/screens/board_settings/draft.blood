@@ -92,14 +92,14 @@ priv fn ColumnEdit.hear(mut c: ColumnEdit, now: data.Column) {
 }
 
 /// The board's columns changed while the sheet is open, by an agent or by Linear. New ones come in and those that are gone go. What the
-/// user changed stays, and so does the order if they moved any.
+/// user changed stays, a column they removed included, and so does the order if they moved any.
 fn Draft.follow(mut d: Draft, board: data.Board) {
     if board.columns == d.was.columns { return }
-    let moved = d.ids() != ids_of(d.was)
-    let now = ids_of(board)
+    let (had, now) = (ids_of(d.was), ids_of(board))
+    let moved = d.ids() != had
     d.columns.retain({ c => if c.was is .Some(was) { now.contains(was.id) } else { true } })
     for column in board.columns {
-        if d.of_column(column.value.id) is .Some(at) { d.columns[at].hear(column.value) } else { d.add(.Some(column.value.clone())) }
+        if d.of_column(column.value.id) is .Some(at) { d.columns[at].hear(column.value) } else if !had.contains(column.value.id) { d.add(.Some(column.value.clone())) }
     }
     d.was.columns = board.columns.clone()
     if moved { return }
@@ -134,7 +134,7 @@ fn Draft.wrong(d: Draft, given: bool) -> str {
     ""
 }
 
-priv fn Draft.icon_edit(d: Draft) -> Option<data.BoardEdit> {
+fn Draft.icon_edit(d: Draft) -> Option<data.BoardEdit> {
     if d.icon is .Image {
         let from = if d.file != "" { d.file.clone() } else { d.address.value.trim().clone() }
         return if from == "" { .None } else { .Some(.IconFrom { path: from }) }

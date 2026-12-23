@@ -6,10 +6,10 @@ pub const WIDTH: f32 = 1400.0
 pub const HEIGHT: f32 = 900.0
 
 @derive(Copy, Eq, Show)
-pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, Missions, Canvases }
+pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, NewBoard, Missions, Canvases }
 
 /// The word that picks each scene, and what it shows.
-priv const SCENES: [(Scene, str, str); 10] = [
+priv const SCENES: [(Scene, str, str); 11] = [
     (.Board, "board", "Columns of cards, each scrolling by itself"),
     (.Chat, "chat", "The captain's chat, at its end"),
     (.Spinner, "spinner", "The same chat with a turn running"),
@@ -18,6 +18,7 @@ priv const SCENES: [(Scene, str, str); 10] = [
     (.Bridge, "bridge", "All that waits on the user, over all boards"),
     (.Settings, "settings", "The pages of Settings, with rows from the table"),
     (.BoardSettings, "board-settings", "The sheet with a board's settings"),
+    (.NewBoard, "new-board", "The form for a new board"),
     (.Missions, "missions", "A plan to approve, a build that waits and a proposal, as they stand over the chat"),
     (.Canvases, "canvases", "A board's canvases in tabs, with their menus and sheets"),
 ]
@@ -111,7 +112,7 @@ priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
         s.sheet[0].close()
         sheet_outs(mut s.sheet[0], mut s.asks)
     }
-    s.sheet = if scene is .Some(.BoardSettings) { [made_up_sheet(s.theme)] } else { [] }
+    s.sheet = if scene is .Some(.BoardSettings) { [made_up_sheet(s.theme)] } else if scene is .Some(.NewBoard) { [made_up_form(s.theme)] } else { [] }
     if s.sheet.len() > 0 { s.sheet[0].bars = s.bars }
     if s.chat.len() > 0 { for out in s.chat[0].close() { if move out is .Box { slot, order } { s.asks.push(.Box { win: .Main, slot, order: move order }) } } }
     for (id, _) in std.mem.replace(mut s.pictures, []) { s.asks.push(.DropPicture { win: .Main, id }) }
@@ -191,7 +192,7 @@ impl shell.App<Win, Msg> for Scenes {
                 .Some(.Both) => draw_both(s, mut v)
                 .Some(.Bridge) => v.scope("scene", { move what => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "bridge", s.bridge.s, s.theme) }
                 .Some(.Settings) => draw_settings(s.theme, s.settings[0], mut v)
-                .Some(.BoardSettings) => draw_sheet(s.theme, s.sheet[0], mut v)
+                .Some(.BoardSettings | .NewBoard) => draw_sheet(s.theme, s.sheet[0], mut v)
                 .Some(.Missions) => s.missions.draw(s.theme, mut v)
                 .Some(.Canvases) => draw_canvases(s.theme, s.canvases, mut v)
                 .Some(_) => v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v) })
@@ -314,7 +315,10 @@ impl shell.App<Win, Msg> for Scenes {
     fn asks(mut s: Self) -> Vec<shell.Ask<Win, Msg>> {
         let _ = s.heed()
         if s.settings.len() > 0 { settings_outs(mut s.settings[0], mut s.asks) }
-        if s.sheet.len() > 0 && sheet_outs(mut s.sheet[0], mut s.asks) { s.show(.Some(.BoardSettings)) }
+        if s.sheet.len() > 0 && sheet_outs(mut s.sheet[0], mut s.asks) {
+            let again = s.scene
+            s.show(again)
+        }
         let asks = std.mem.replace(mut s.asks, [])
         asks.append_move(board_asks(mut s.board))
         asks.append_move(s.sidebar.asks())
@@ -351,7 +355,7 @@ impl shell.App<Win, Msg> for Scenes {
         if s.chat.len() > 0 { s.chat[0].prepare(s.chat_room(size.w), s.theme, measure, stops) }
     }
     fn typed(s: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> {
-        if slot == SETTINGS_SLOT && s.scene is .Some(.BoardSettings) { return .Some(.BoardSettings { what: .Typed { heard: move heard } }) }
+        if slot == SETTINGS_SLOT && s.scene is .Some(.BoardSettings | .NewBoard) { return .Some(.BoardSettings { what: .Typed { heard: move heard } }) }
         if slot >= SETTINGS_SLOT { return .Some(.Settings { what: .Typed { at: (slot - SETTINGS_SLOT).to_u64(), heard: move heard } }) }
         .Some(.Chat { it: .Typed { slot, heard: move heard } })
     }

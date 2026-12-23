@@ -6,7 +6,7 @@ priv struct Rig { a: Shown, w: ui.Scene<In>, page: data.BoardPage, revision: u64
 
 priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
     v.stack("window", ui.Box.fill()) { mut v =>
-        draw(mut v, "sheet", a.s, a.t)
+        if a.s.fresh is .Some(_) { draw_form(mut v, "form", a.s, a.t) } else { draw(mut v, "sheet", a.s, a.t) }
         draw_over(mut v, "over", a.s, a.t)
     }
 }
@@ -28,7 +28,17 @@ priv fn from_linear() -> data.BoardPage {
 priv fn rig(move page: data.BoardPage) -> Rig {
     let t = kit.Theme.new(.Dark)
     let s = Screen.new(ui.key("window").child("sheet"), 10, page, 1, data.Settings {}, t)
-    let r = Rig { a: Shown { s: move s, t }, w: ui.Scene.open<In>(8192, 760.0, 700.0), page: move page }
+    rig_of(move s, t, move page)
+}
+
+/// A new board's form.
+priv fn rig_new(settings: data.Settings) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    rig_of(Screen.new_board(ui.key("window").child("form"), 10, settings, "2026-03-14", t), t, chores())
+}
+
+priv fn rig_of(move s: Screen, t: kit.Theme, move page: data.BoardPage) -> Rig {
+    let r = Rig { a: Shown { s: move s, t: t.clone() }, w: ui.Scene.open<In>(8192, 760.0, 700.0), page: move page }
     r.w.prefer(.Instant)
     r.settle()
     let _ = r.outs()
@@ -105,6 +115,7 @@ priv fn Rig.outs(mut r: Rig) -> str {
     for one in std.mem.replace(mut r.a.s.outs, []) {
         match one {
             .Do(command) => out.push("${std.json.encode(command)} ")
+            .Ask(what) => out.push("${std.json.encode(what)} ")
             .ChooseImage => out.push("choose ")
             .Delete { .. } => out.push("delete ")
             .Settings => out.push("settings ")
@@ -194,6 +205,85 @@ test "a Linear board's columns are only moved, hidden and colored" {
     r.press("Doing")
     let (last, first): (data.BoardCommand, data.BoardCommand) = (.MoveColumn { board: id(1), column: id(12), before: .Some(id(11)) }, .MoveColumn { board: id(1), column: id(10), before: .Some(id(12)) })
     assert r.saves() == [last, first, .EditColumn { board: id(1), column: id(11), edit: .Hidden(true) }]
+}
+
+test "a column the user removed stays away when the board changes, and one that is new comes in" {
+    let r = rig(chores())
+    r.a.s.draft.remove(1)
+    r.page.board.columns = [column(10, "To Do", .Todo), column(11, "Doing now", .InProgress), column(12, "Done", .Done), column(13, "New", .Review)]
+    r.news()
+    assert [c.name.value.clone() for c in r.a.s.draft.columns] == ["To Do", "Done", "New"]
+}
+
+test "a new board is one command, and what was typed is still there when it is refused" {
+    let r = rig_new(data.Settings {})
+    assert r.a.s.wrong() == "The board needs a name." && !r.says().contains("Delete Board") && !r.says().contains("Send agent updates")
+    r.a.s.save()
+    r.types("Board name", "Harbour")
+    r.press("cart")
+    assert r.outs() == ""
+    for _ in 0..2 { r.a.s.save() }
+    let sent = r.outs()
+    assert sent.starts_with("{\"Board\":") && sent.contains("\"Harbour\"") && sent.contains("\"cart\"") && sent.split("\"Create\"").len() == 2
+    r.a.s.answered("The disk is full.")
+    r.settle()
+    assert r.a.s.draft.name.value == "Harbour"
+    r.a.s.save()
+    assert r.outs() == sent
+    r.a.s.answered("")
+    assert r.outs() == "close "
+}
+
+test "a team's board asks Linear once it is connected, and shows what there is to choose" {
+    let r = rig_new(data.Settings {})
+    r.press("Linear")
+    assert r.says().contains("Connect Linear in Settings first.") && r.outs() == ""
+    // The first look at Linear ends late.
+    for _ in 0..2 { r.a.s.linear(true) }
+    r.settle()
+    assert r.outs() == "${std.json.encode<data.Source>(.LinearTeams)} " && r.says().contains("Asking Linear")
+    r.a.s.heard(.LinearTeams, .Err("Linear didn't answer."))
+    r.settle()
+    assert r.says().contains("Linear didn't answer.")
+    r.press("Try Again")
+    assert r.outs() == "${std.json.encode<data.Source>(.LinearTeams)} "
+    r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t1", more: "BOA", name: "Boats" }, data.Named { id: "t2", more: "DOC", name: "Docks" }]))
+    r.settle()
+    r.press("Team")
+    assert r.a.s.has_menu()
+    r.press("Docks")
+    let asks: Vec<data.Source> = [.LinearProjects { team: .Some("t2") }, .LinearStates { team: "t2" }]
+    assert !r.a.s.has_menu() && r.outs() == "${std.json.encode(asks[0])} ${std.json.encode(asks[1])} " && r.a.s.draft.name.value == "Docks"
+    // An answer about another team comes too late.
+    r.a.s.heard(.LinearStates { team: "t1" }, .Ok([data.Named { id: "s9", more: "started", name: "Elsewhere" }]))
+    assert r.a.s.wrong() == "Asking Linear for the team's columns…"
+    r.a.s.heard(asks[0], .Ok([data.Named { id: "p1", name: "Spring" }]))
+    r.a.s.heard(asks[1], .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    r.settle()
+    assert r.a.s.wrong() == "" && r.says().contains("Columns: Mooring")
+    r.press("Project")
+    r.press("Spring")
+    r.a.s.save()
+    let sent = r.outs()
+    assert sent.contains("Mooring") && sent.contains("\"p1\"") && !sent.contains("Doing")
+}
+
+test "a day's board is asked for by its day, and says what is wrong with it" {
+    let settings = data.Settings {}
+    settings.due_today.value.include_overdue = true
+    let r = rig_new(settings)
+    r.a.s.linear(true)
+    r.press("Due day")
+    assert r.outs() == "" && r.a.s.wrong() == ""
+    r.types("Day, text field", "soon")
+    assert r.says().contains("Write the day as year-month-day") && r.a.s.wrong() != ""
+    r.types("Day, text field", "2026-12-31")
+    r.press("Include overdue")
+    r.go(.Captain)
+    r.tell(.Typed { heard: .Text { edit: 99, text: "Oldest first.", links: [], from: 13, to: 13, height: 20.0 } })
+    r.a.s.save()
+    let sent = r.outs()
+    assert sent.contains("\"2026-12-31\"") && sent.contains("Oldest first.") && sent.contains("false") && sent.contains("DueToday")
 }
 
 test "what can't be saved says why" {

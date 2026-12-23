@@ -10,6 +10,8 @@ const SYMBOLS: [str; 22] = [
 @derive(Eq) pub enum Out {
     /// For the engine. Its answer goes to `answered`, or to the user when the sheet is gone by then.
     Do(data.Command)
+    /// Also for the engine. Its answer goes to `heard`.
+    Ask(data.Source)
     /// One picture on this Mac, for `chose`.
     ChooseImage
     /// The app asks the user first, as for a board in the sidebar. The sheet is closed.
@@ -19,10 +21,15 @@ const SYMBOLS: [str; 22] = [
     Close
 }
 
-/// The menu that is open is a column's, by its key.
-@derive(Copy, Eq) pub enum Menu { Role { column: u64 }, Colour { column: u64 } }
+/// The menu that is open. Of a column it is by the column's key.
+@derive(Copy, Eq) pub enum Menu { Role { column: u64 }, Colour { column: u64 }, Team, Project }
+
+/// What only a new board has. `Again` asks Linear once more.
+pub enum FreshIn { Kind { pick: kit.Pick }, Day { what: kit.FieldIn }, Overdue, Choose { ix: u64 }, Again }
 
 pub enum In {
+    Fresh { what: FreshIn }
+    Choose { what: kit.MenuIn }
     Name { what: kit.FieldIn }
     Icon { pick: kit.Pick }
     Symbol { ix: u64 }
@@ -51,7 +58,7 @@ pub enum In {
 }
 
 /// The groups of the page, from the top.
-@derive(Copy, Eq) enum Part { General, Linear, Review, Captain, Columns, Shared, Delete }
+@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Review, Captain, Columns, Shared, Delete }
 
 pub struct Screen {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -65,6 +72,8 @@ pub struct Screen {
     settings: data.Settings
     revision: u64
     draft: Draft
+    /// Beside the draft, when the board isn't there yet.
+    fresh: Option<Fresh> = .None
     text: kit.composer.Draft
     saving: bool = false
     /// Why it wasn't saved.
@@ -86,6 +95,56 @@ pub fn Screen.new(at: ui.Id, slot: u32, page: data.BoardPage, revision: u64, set
     s
 }
 
+/// For a board that isn't there yet. `at` is the id of the form's own view, and `today` is written as `2026-12-31`.
+pub fn Screen.new_board(at: ui.Id, slot: u32, settings: data.Settings, today: str, t: kit.Theme) -> Screen {
+    let d = Draft.fresh()
+    let s = Screen.new(at, slot, data.BoardPage { board: d.was.clone() }, 0, settings, t)
+    s.draft = move d
+    s.fresh = .Some(Fresh { day: field_of(today), overdue: settings.due_today.value.include_overdue })
+    s.lay()
+    s
+}
+
+/// The page has other groups now.
+priv fn Screen.lay(mut s: Screen) {
+    let sizes: Vec<f32> = [120.0 for _ in s.parts()]
+    s.list = kit.Scroll.new(sizes)
+}
+
+/// Whether Linear is connected, as often as the app hears of it.
+pub fn Screen.linear(mut s: Screen, is_connected: bool) {
+    let .Some(f) = s.fresh.clone() else { return }
+    f.is_connected = is_connected
+    s.fresh = .Some(f)
+    s.ask()
+}
+
+/// What came of an `Out.Ask`, or why nothing did, in words for the user.
+pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Named>, str>) {
+    let .Some(f) = s.fresh.clone() else { return }
+    f.hear(what, came)
+    s.fresh = .Some(f)
+}
+
+/// Asks for what is missing. After trouble it waits for the user to try again.
+priv fn Screen.ask(mut s: Screen) {
+    let .Some(f) = s.fresh.clone() else { return }
+    if f.trouble != "" { return }
+    for what in f.wants() {
+        s.outs.push(.Ask(what.clone()))
+        f.asked.push(what.clone())
+    }
+    s.fresh = .Some(f)
+}
+
+/// Why it can't be saved as it is, or nothing.
+pub fn Screen.wrong(s: Screen) -> str { if s.fresh is .Some(f) { f.wrong(s.draft) } else { s.draft.wrong(s.draft.is_linear()) } }
+
+pub fn Screen.is_new(s: Screen) -> bool { s.fresh is .Some(_) }
+
+/// Whether a menu is open, which Escape closes before anything else: `In.Shut`.
+pub fn Screen.has_menu(s: Screen) -> bool { s.menu is .Some(_) }
+
 /// The box again in the theme's colours and size.
 pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
     s.text.dress("", t)
@@ -93,6 +152,7 @@ pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
 }
 
 fn Screen.parts(s: Screen) -> Vec<Part> {
+    if s.fresh is .Some(f) { return match f.kind { .Chores => [.Kind, .General, .Columns, .Captain, .Review], .Linear => [.Kind, .Linear, .General, .Captain, .Review], .Day => [.Kind, .Day, .General, .Captain, .Review] } }
     if s.draft.is_linear() { [.General, .Linear, .Review, .Captain, .Columns, .Shared, .Delete] } else { [.General, .Review, .Captain, .Columns, .Shared, .Delete] }
 }
 
@@ -132,8 +192,14 @@ priv fn Screen.order(mut s: Screen) {
     for order in s.text.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
 }
 
-priv fn Screen.save(mut s: Screen) {
-    if s.saving || s.draft.wrong(s.draft.is_linear()) != "" { return }
+/// Sends what makes the board so, unless that is on its way or something is missing.
+pub fn Screen.save(mut s: Screen) {
+    if s.saving || s.wrong() != "" { return }
+    if s.fresh is .Some(f) {
+        s.saving = true
+        s.refused = ""
+        return s.outs.push(.Do(f.command(s.draft, s.text.text)))
+    }
     let parts = s.draft.changes(s.text.text)
     if parts.len() == 0 { return s.close() }
     s.saving = true
@@ -143,7 +209,7 @@ priv fn Screen.save(mut s: Screen) {
 
 /// The column whose menu is open.
 fn Screen.open_column(s: Screen) -> Option<u64> {
-    match s.menu { .Some(.Role { column } | .Colour { column }) => s.draft.at(column), .None => .None }
+    match s.menu { .Some(.Role { column } | .Colour { column }) => s.draft.at(column), _ => .None }
 }
 
 fn Screen.choice(s: Screen, at: u64, t: kit.Theme) -> kit.ColourChoice {
@@ -171,11 +237,15 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
 /// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
 pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
 
-fn Screen.body_id(s: Screen) -> ui.Id { s.at.child("place").child("raised").child("panel").child("body") }
+fn Screen.body_id(s: Screen) -> ui.Id { if s.fresh is .Some(_) { s.at } else { s.sheet_id() } }
+priv fn Screen.sheet_id(s: Screen) -> ui.Id { s.at.child("place").child("raised").child("panel").child("body") }
 
 /// `t` is what it is drawn in, for the colours a column has by itself.
 pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<In>) {
     match move input {
+        .Fresh { what } => s.on_fresh(move what, mut cmds)
+        .Choose { what: .Pick { ix } } => s.on_fresh(.Choose { ix }, mut cmds)
+        .Choose { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
         .Name { what: .Change { change } } => { let _ = s.draft.name.apply_change(change) }
         .Emoji { what: .Change { change } } => { let _ = s.draft.emoji.apply_change(change) }
         .Address { what: .Change { change } } => {
@@ -229,4 +299,34 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         .Close => s.close()
     }
     s.order()
+}
+
+/// What only a new board has.
+priv fn Screen.on_fresh(mut s: Screen, move what: FreshIn, mut cmds: ui.Cmds<In>) {
+    let .Some(f) = s.fresh.clone() else { return }
+    let parts = s.parts()
+    match move what {
+        .Kind { pick } => {
+            f.kind = [Kind.Chores, .Linear, .Day][pick.ix]
+            f.suggest(mut s.draft)
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Day { what: .Change { change } } => {
+            let _ = f.day.apply_change(change)
+            f.suggest(mut s.draft)
+        }
+        .Day { what: .Submit } => return s.save()
+        .Overdue => f.overdue = !f.overdue
+        .Choose { ix } => {
+            if s.menu is .Some(.Team) { if (f.teams ?? []).get_cloned(ix) is .Some(team) { f.pick_team(mut s.draft, team) } }
+            // The first row is for all of them.
+            if s.menu is .Some(.Project) { f.project = if ix == 0 { .None } else { (f.projects ?? []).get_cloned(ix - 1) } }
+            s.shut(mut cmds)
+        }
+        .Again => f.trouble = ""
+        .Day { .. } => ()
+    }
+    s.fresh = .Some(f)
+    if s.parts() != parts { s.lay() }
+    s.ask()
 }
