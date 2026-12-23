@@ -7,7 +7,7 @@ pub layer Rules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         check_agent(boards, command, by, now.seen)?
         if by == .Clawban { check_itself(boards, command)? }
-        match command {
+        let out: data.Outcome = match command {
             .Card(what) => card_command(mut boards, what, by, now)?
             .Agent(what) => agent_command(mut boards, what, now)?
             .Board(what) => board_command(mut boards, settings, what, by, now)?
@@ -17,7 +17,7 @@ pub layer Rules: data.BoardRules {
             .Pull(.Act { .. }) => outside(command)
             .Noticed(what) => {
                 if by != .Clawban { fail no("Only Clawban itself says what it saw.") }
-                noticed(mut boards, what, now)?
+                noticed(mut boards, settings, what, now)?
             }
             .Pull(.Watch { board, pull, thread, why }) => {
                 watch_pull(mut boards, board, pull, thread, why, by, now)?
@@ -30,9 +30,12 @@ pub layer Rules: data.BoardRules {
             // Missions and settings are not for these rules.
             .Mission(_) | .App(_) => fail no("The boards don't know that command.")
         }
+        tidy_asked(mut boards, now.seen.at)
+        out
     }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { page_of(boards, what, seen) }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { still_open(boards, board, seat, fence) }
 }
 
 /// What happens outside the boards is the engine's to do, once it was allowed here. By name, so that a new command is refused

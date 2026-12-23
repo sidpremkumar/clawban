@@ -55,14 +55,14 @@ priv fn proof_line(stage: data.Stage, me: str, head: Option<str>) -> str {
 }
 
 /// A stage's pull request is up, or merged already: see to its proof, then stop, wait or go on.
-fn checkpoint(m: data.Mission, i: u64, stands: Vec<Stand>, next: Option<Next>, pull: Option<data.PullRequest>, head: Option<str>) -> str {
+fn checkpoint(m: data.Mission, i: u64, stands: Vec<data.Stand>, next: Option<Next>, pull: Option<data.PullRequest>, head: Option<str>) -> str {
     let is_merged: bool = stands[i] == .Merged
     let about: str = if pull is .Some(p) { "has PR #${p.number} ${if is_merged { "merged" } else { "up" }} (${p.url})" } else if is_merged { "is merged" } else { "has its PR up" }
     let stage: view data.Stage = m.stages[i].value
     "[Clawban] Mission \"${m.title}\": ${tag(i)} \"${stage.title}\" $about. ${proof_line(stage, tag(i), head)}${what_next(m, i, stands, next)} Never merge; merging is the user's call."
 }
 
-priv fn what_next(m: data.Mission, i: u64, stands: Vec<Stand>, next: Option<Next>) -> str {
+priv fn what_next(m: data.Mission, i: u64, stands: Vec<data.Stand>, next: Option<Next>) -> str {
     let me: str = tag(i)
     let numbers: Vec<u64> = wave_numbers(m.stages)
     let wave: u64 = numbers[i]
@@ -113,7 +113,7 @@ fn merged(m: data.Mission, i: u64, now: Batch, most: u64) -> str {
 }
 
 /// The user pressed Continue: start what is ready, and wait for merges for the rest.
-fn continued(m: data.Mission, next: Next, stands: Vec<Stand>, active: Vec<u64>, most: u64) -> str {
+fn continued(m: data.Mission, next: Next, stands: Vec<data.Stand>, active: Vec<u64>, most: u64) -> str {
     if next.stages.len() == 1 && next.before.len() == 1 && next.size == 1 { return continued_one(m, next.stages[0], next.before[0], stands[next.before[0]] == .Merged) }
     let n: u64 = next.number
     let is_ready: Vec<u64> = next.stages.filter { i => prerequisites(m.stages, i).all({ p => stands[p] == .Merged }) }
