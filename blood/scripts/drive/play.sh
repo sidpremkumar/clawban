@@ -6,7 +6,8 @@
 # --takes-focus gives it the keyboard for at most 10 seconds, for what "keys" in a case can't do. It refuses, with 3,
 # unless nobody is at the Mac, and ends the app at the first touch: see "Nobody at the Mac" in ../measure/README.md. A case that
 # ends by itself puts the app that was in front there again.
-# It exits with drive.m's code: 5 is a picture that macOS refused, 6 an eyes.swift that hung.
+# It exits with drive.m's code: 5 is a picture that macOS refused, 6 an eyes.swift that hung. 7 is a watch for the first touch that didn't
+# start or died: without it no app starts with --takes-focus, and a running one is ended at once.
 # DRIVE_BIN plays into another program instead of building PACKAGE.
 set -euo pipefail
 usage() { sed -n '2,3p' "$0" >&2; exit 2; }
@@ -48,10 +49,12 @@ rm -f "$out"/launch-*.txt
 awk -v out="$out" '/^launch( |$)/ { n++ } n { print > (out "/launch-" n ".txt") }' "$script"
 [ -f "$out/launch-1.txt" ] || { echo "play: $script launches nothing" >&2; exit 2; }
 [ "$focus" = 0 ] || [ ! -f "$out/launch-2.txt" ] || { echo "play: with --takes-focus a case launches the app once" >&2; exit 2; }
+usage="$root/build/usage"
+[ -z "${MEASURE_FAKE:-}" ] || usage="${MEASURE_USAGE:-$usage}" # a test's stand-in for it
 if [ "$focus" = 1 ]; then
     # So that no window gets past the rule on a test's word.
     [ -z "${MEASURE_FAKE:-}" ] || [ "$(head -c 2 "$app/Contents/MacOS/app")" = "#!" ] || { echo "play: made-up facts are for a test's script, not for an app" >&2; exit 2; }
-    why="$("$root/build/usage" may)" || { echo "play: refused --takes-focus: ${why:-usage failed}" >&2; exit 3; }
+    why="$("$usage" may)" || { echo "play: refused --takes-focus: ${why:-usage failed}" >&2; exit 3; }
 fi
 caffeinate -d -w $$ &
 
@@ -70,6 +73,8 @@ end_one() {
     echo "play: ending $1, which was left over: $2" >&2
     kill -9 "$1" 2>/dev/null || true
 }
+# Ends PID, a child of this script, and all it started, children first.
+end_all() { local c; for c in $(pgrep -P "$1"); do end_all "$c"; done; kill -9 "$1" 2>/dev/null || true; }
 trap end_ours EXIT
 trap 'exit 130' INT TERM
 
@@ -82,15 +87,27 @@ for part in "$out"/launch-*.txt; do
     log="${part%.txt}.log" code=0
     # Into a file, not a pipe: a program that is left over can't keep this script waiting.
     # shellcheck disable=SC2086 # the launch line is a list of words
-    CLAWBAN_HOME="$out/home" DRIVE_SCRIPT="$part" DRIVE_OUT="$out" DRIVE_EYES="$tools/eyes" DRIVE_FOCUS="$focus" \
-        DYLD_INSERT_LIBRARIES="$tools/drive.dylib" "$app/Contents/MacOS/app" $words > "$log" 2>&1 &
-    app_pid=$! began=$SECONDS guard=""
-    [ "$focus" = 0 ] || { "$root/build/usage" end "$app_pid" > "$out/guard.txt" & guard=$!; }
-    while kill -0 "$app_pid" 2>/dev/null && [ $((SECONDS - began)) -lt "$LIMIT" ]; do sleep 0.1; done
-    if kill -0 "$app_pid" 2>/dev/null; then echo "play: the app didn't end in $LIMIT seconds" >&2; end_ours; code=142
+    # With --takes-focus it becomes the app, under the same number, only once the watch for a touch runs.
+    rm -f "$out/go" "$out/guard.txt"
+    (
+        while [ "$focus" = 1 ] && [ ! -e "$out/go" ]; do kill -0 $$ 2>/dev/null || exit 1; sleep 0.05; done
+        export CLAWBAN_HOME="$out/home" DRIVE_SCRIPT="$part" DRIVE_OUT="$out" DRIVE_EYES="$tools/eyes" DRIVE_FOCUS="$focus"
+        DYLD_INSERT_LIBRARIES="$tools/drive.dylib" exec "$app/Contents/MacOS/app" $words
+    ) > "$log" 2>&1 &
+    app_pid=$! began=$SECONDS guard="" watch=1
+    [ "$focus" = 0 ] || { "$usage" end "$app_pid" > "$out/guard.txt" & guard=$!; }
+    while kill -0 "$app_pid" 2>/dev/null && [ $((SECONDS - began)) -lt "$LIMIT" ]; do
+        [ -z "$guard" ] || kill -0 "$guard" 2>/dev/null || { end_all "$app_pid"; break; }
+        [ -z "$guard" ] || [ -e "$out/go" ] || ! grep -qs watching "$out/guard.txt" || touch "$out/go"
+        sleep 0.1
+    done
+    if [ $((SECONDS - began)) -ge "$LIMIT" ] && kill -0 "$app_pid" 2>/dev/null; then echo "play: the app didn't end in $LIMIT seconds" >&2; end_all "$app_pid"; end_ours; code=142
     else wait "$app_pid" || code=$?; end_ours; fi
     cat "$log"
-    if [ -n "$guard" ] && wait "$guard"; then echo "play: stopped: $(cat "$out/guard.txt")" >&2; code=3; fi
+    # Its end: 0 is a touch, 1 is the app's own end.
+    if [ -n "$guard" ]; then wait "$guard" && watch=0 || watch=$?; fi
+    if [ $watch = 0 ]; then echo "play: stopped: $(tail -1 "$out/guard.txt")" >&2; code=3
+    elif [ $watch != 1 ]; then echo "play: the watch for a touch didn't start or died ($watch), so the app was ended" >&2; code=7; fi
     [ $code = 0 ] || failed=$code
     case $code in
         5) echo "play: macOS doesn't let this terminal take pictures. The app is not at fault." >&2; break ;;

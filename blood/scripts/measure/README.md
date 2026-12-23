@@ -78,7 +78,7 @@ with the reason, and nothing when a window may open:
 
 `touched` and `end` wait. They look for a touch 50 times a second and for the rest once a second, and say 0 at once if the last touch is
 under 5 minutes ago, so ask `may` first. Give `end` the app, not your script, which has to clean up: start the app, then
-`usage end $app & guard=$!`, and after `wait $app` a `wait $guard` of 0 means that the run is worth nothing. `usage_tests.py` plays each of them with made-up facts, as part of `check.sh`.
+`usage end $app & guard=$!`, which says "watching" once it runs, and after `wait $app` a `wait $guard` of 0 means that the run is worth nothing. `usage_tests.py` plays each of them with made-up facts, as part of `check.sh`.
 
 ## What the figures leave out
 - **Scenes run without the focus**, on both sides: the window never becomes key and knows nothing of the real pointer. An app in use may
