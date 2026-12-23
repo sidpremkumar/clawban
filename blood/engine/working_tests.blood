@@ -16,6 +16,13 @@ test "what belongs together is done in its order, and nothing else waits for it"
     t.busy.retain({ lane => lane != "a" })
     let last: Option<Job> = t.begin()
     assert last is .Some(job) && job.lane == "a" && t.begin().is_none()
+    // While a canvas is drawn and the user signs in, all else begins. What goes to Linear stays in its order.
+    let draw: data.Command = .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "plan" }, path: .None, width: 800, scale: 2, pull: .None })
+    let notify: data.Command = .Crew(.NotifyUser { board: HOME, card: .None, mission: .None, title: "Done", text: "", action: .None })
+    let move_it: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
+    let all: Vec<data.Command> = [draw, .App(.SignIn), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
+    let each: Vec<Job> = lanes([Errand { command: command.clone(), by_user: true } for command in all])
+    assert each.len() == all.len() && lanes([pushes[0].clone(), Errand { command: move_it, by_user: false }]).len() == 1
 }
 
 test "a message that surely didn't get there waits, one that may have counts as tried, and a dry run keeps none" {
@@ -23,15 +30,25 @@ test "a message that surely didn't get there waits, one that may have counts as 
     for (fault, how) in [(outside.Fault.Unreachable, "later"), (.NotReady, "later"), (.Busy { until: .None }, "later"), (.Refused, "failed"), (.NotFound, "failed"), (.TimedOut, "failed"), (.Unreadable, "failed"), (.DryRun, "dry")] {
         let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(failing("agents.act", fault))
         defer Shared.release_mutex<outside.Known>(move state)
-        provide { outside.FakeAgents(state) } { assert match sent_to(m) { .Arrived => "there", .NotNow => "later", .Failed { .. } => "failed", .DryRun => "dry" } == how }
+        provide { outside.FakeAgents(state), Passed(state) } { assert match sent_to(m) { .Arrived => "there", .NotNow => "later", .Failed { .. } => "failed", .DryRun => "dry" } == how }
     }
 }
 
-/// A watcher has two commands done, and the app quits once it reads what couldn't be done.
+test "a dry run has one line in Health, however much it held back and whoever couldn't start" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        o.is_dry_run = true
+        o.start_ended(HOME, .Captain, .Some("This is a dry run."), AT)
+        for _ in 0..3 { assert o.grant(.HeldBack, AT) is .Done }
+        assert troubles(o)?.len() == 1 && troubles(o)?[0].contains("this is a dry run")
+    }
+}
+
+/// A watcher has three commands done, and the app quits once it reads what couldn't be done.
 fn uses(path: str) -> Vec<str> needs { Reach, Posts, std.sys.Unix, std.sys.Net, std.sys.Clock } {
     let out: Vec<str> = []
-    // The rules here take only the first.
-    for command in [data.Command.Agent(.Send { thread: text_id("third"), text: "Look.", deliver: .Steer }), .Agent(.Detach { card: FIRST })] {
+    // The rules here take the first, make something else of the second, and refuse the third.
+    for command in [data.Command.Agent(.Send { thread: text_id("third"), text: "Look.", deliver: .Steer }), .Agent(.Stop { thread: text_id("fourth") }), .Agent(.Detach { card: FIRST })] {
         let how: str = try { carry(command)?; "done" } catch { data.Refused { .. } => "refused", outside.Failed { why, .. } => why }
         out.push(how)
     }
@@ -48,7 +65,7 @@ fn uses(path: str) -> Vec<str> needs { Reach, Posts, std.sys.Unix, std.sys.Net, 
 }
 
 test "what the engine gives out is done, a message counts as sent once it is, and what couldn't be done is said" {
-    let known: outside.Known = outside.Known { fails: [("agents.act nobody", outside.Failed { fault: .Refused, why: "It didn't work." })] }
+    let known: outside.Known = outside.Known { fails: [("agents.act nobody", outside.Failed { fault: .Refused, why: "It didn't work with xoxb-1." })] }
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
     let works: Works = Works.open()
@@ -78,7 +95,7 @@ test "what the engine gives out is done, a message counts as sent once it is, an
                 std.tasks.Task.join_ok(move app)
             }
         }
-        assert said == ["done", "refused", "It didn't work."]
+        assert said == ["done", "The rules made something else of it, so it wasn't done.", "refused", "It didn't work with …."]
         assert letters(b.server.owner).is_empty()
         let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
         for line in ["agents.act somebody ", "agents.act nobody ", "agents.act captain ", "agents.act third "] { assert asked.filter({ a => a.starts_with(line) }).len() == 1 }

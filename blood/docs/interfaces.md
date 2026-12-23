@@ -219,7 +219,9 @@ where its packages' rows add up to more.
   or pull request goes in its order, and so does all that goes to Linear; nothing else waits for it. How long a call may take is for the live
   services to say: nobody can call one off, and one without an answer keeps its worker. What couldn't be done is in `Read.Health` for an
   hour. A message that surely didn't get there is tried again each minute and doesn't count as a try. `engine.carry` is for
-  `monitor.Carries`: the engine does the command as Clawban, and what is outside is done on the caller's thread.
+  `monitor.Carries`: the engine does the command as Clawban, and what is outside is done on the caller's thread. When the rules made
+  something else of it, that is a failure. Each command has a lane by name in `lane_of`, so a sign-in or a canvas that is drawn holds
+  up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may

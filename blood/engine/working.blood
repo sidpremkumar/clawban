@@ -56,14 +56,32 @@ fn lanes(errands: Vec<Errand>) -> Vec<Job> {
     out
 }
 
+/// All by name, so that a new one doesn't end up behind something that takes long unseen. What is only for the boards never comes here.
 priv fn lane_of(command: data.Command) -> str {
     match command {
-        .Agent(.Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .SetModel { thread, .. }) => thread.text.clone()
-        .Agent(.Start { card, .. } | .Settle { card, .. } | .Detach { card }) => card.text()
-        .Crew(.Start { board, .. } | .Replace { board, .. } | .Settle { board, .. } | .Seat { board, .. }) => board.text()
-        .Pull(.Act { pull, .. }) => data.pull_key(pull)
-        .Card(.PushIssue(_)) => "linear"
-        _ => ""
+        .Agent(what) => match what {
+            .Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .SetModel { thread, .. } | .Import { thread, .. } => thread.text.clone()
+            .Start { card, .. } | .Settle { card, .. } | .Detach { card } | .ResetLoop { card } => card.text()
+            .QuickTask { board, .. } => board.text()
+        }
+        .Crew(what) => match what {
+            .NotifyUser { .. } => "notifications"
+            .Start { board, .. } | .Replace { board, .. } | .Settle { board, .. } | .Seat { board, .. } | .Tell { board, .. } | .SendAgain { board } | .SendInbox { board } | .Post { board, .. } => board.text()
+        }
+        .Pull(what) => match what { .Act { pull, .. } | .Watch { pull, .. } | .Unwatch { pull, .. } => data.pull_key(pull) }
+        .Card(_) => "linear"
+        .Board(_) => "projects"
+        .Canvas(_) => "canvas"
+        .App(what) => match what {
+            .SignIn => "sign-in"
+            .SetSecret { name, .. } => "secret $name"
+            .Set { .. } => "settings"
+            .RexHook { cli, .. } => "hook ${std.json.encode<data.RexCli>(cli)}"
+            .Tools { cli, .. } => "tools ${std.json.encode<data.RexCli>(cli)}"
+            .Clove { folder, .. } => "clove $folder"
+            .Look { .. } | .Open { .. } => "window"
+        }
+        .Mission(_) | .Inbox(_) | .Noticed(_) => "boards"
     }
 }
 
@@ -121,8 +139,8 @@ priv fn do_job(work: Work) needs { Reach, Posts } {
         .Errands(errands) => {
             let failed: Vec<(u64, outside.Failed)> = carry_out(errands) catch { data.Gone { .. } => [] }
             for (i, why) in failed {
-                // A start says itself why it failed.
-                if !(errands[i].command is .Crew(.Start { .. } | .Replace { .. }) || errands[i].command is .Agent(.Start { .. })) { Posts.failed(in_words(why)) }
+                // A start says itself why it failed. Of a dry run one line says it all.
+                if why.fault == .DryRun { Posts.held_back() } else if !(errands[i].command is .Crew(.Start { .. } | .Replace { .. }) || errands[i].command is .Agent(.Start { .. })) { Posts.failed(safely(why)) }
             }
         }
         .Letter(m) => Posts.went(m.id, sent_to(m))
@@ -130,14 +148,14 @@ priv fn do_job(work: Work) needs { Reach, Posts } {
 }
 
 /// Neither app can say whether it has a message already, so the agent is told that it may.
-fn sent_to(m: Message) -> Sent needs { outside.Agents } {
+fn sent_to(m: Message) -> Sent needs { outside.Agents, Passes } {
     let text: str = if m.may_be_there { "$MAY_BE_THERE\n\n${m.text}" } else { m.text.clone() }
     match (try outside.Agents.act(m.to.thread_id, .Send { text, deliver: .AfterTurn }, false)) {
         .Ok(_) => .Arrived
         .Err(why) => match why.fault {
             .DryRun => .DryRun
             .Busy { .. } | .NotReady | .Unreachable => .NotNow
-            .Refused | .NotFound | .TimedOut | .Unreadable => .Failed { why: why.why.clone() }
+            .Refused | .NotFound | .TimedOut | .Unreadable => .Failed { why: Passes.clean(why.why) }
         }
     }
 }
@@ -148,6 +166,8 @@ pub shareable service Posts {
     fn went(id: str, how: Sent);
     /// What else couldn't be done.
     fn failed(why: str);
+    /// Something wasn't done because this is a dry run.
+    fn held_back();
     /// Does the command as Clawban, and gives what is to be done outside for it. What follows from it goes the usual way.
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed };
 }
@@ -155,6 +175,7 @@ pub shareable service Posts {
 pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
     fn went(id: str, how: Sent) { let _ = (try asked_of(desk, bell, .Went { id: id.clone(), how: how.clone() })).is_ok() }
     fn failed(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
+    fn held_back() { let _ = (try wished(desk, bell, .HeldBack)).is_ok() }
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed } {
         match asked_of(desk, bell, .Carry(command.clone())) catch { _ => fail gone_now() } { .Carries(errands) => errands, .Reply(.Refused(why)) => fail why, _ => fail gone_now() }
     }
@@ -164,5 +185,6 @@ pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
 /// thread.
 pub fn carry(command: data.Command) needs { Reach, Posts } fails { data.Refused, outside.Failed } {
     let errands: Vec<Errand> = Posts.begin(command)?
+    if errands.is_empty() && is_outside(command) { fail failed(.Refused, "The rules made something else of it, so it wasn't done.") }
     for (_, why) in (carry_out(errands) catch { data.Gone { .. } => fail gone_now() }) { fail why.clone() }
 }

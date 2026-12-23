@@ -251,10 +251,7 @@ priv fn reports(l: data.Letter, thread: base.TextId<base.of.Thread>) -> Vec<data
 /// happens outside.
 pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<Errand> needs { Rules, Saves } {
     let way: OnWay = o.on_way.remove(id) ?? return []
-    if how is .DryRun {
-        if o.dry_run is .None { o.dry_run = .Some(at) }
-        o.tell([.Health])
-    }
+    if how is .DryRun { o.held_back(at) }
     let next: json.Kept<data.Workspace> = o.boards.clone()
     let i: u64 = next.value.outbox.find_index({ l => l.value.id == id }) ?? return []
     let l: data.Letter = next.value.outbox[i].value.clone()

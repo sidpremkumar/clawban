@@ -67,7 +67,7 @@ fn start_card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Re
 }
 
 priv fn not_started(card: base.Id<base.of.Card>, why: outside.Failed) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
-    tell(.StartFailed { card, why: in_words(why) })?
+    tell(.StartFailed { card, why: safely(why) })?
     Chairs.card_ended(card)
     .Err(why.clone())
 }

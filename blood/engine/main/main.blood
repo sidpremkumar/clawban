@@ -75,6 +75,9 @@ fn Own.release(move o: Own) {
 /// Each layer sees those around it.
 priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes } {
     provide { web.Native.Live, work.OtherFiles, engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InApp(b.desk.door, b.desk.bell), keys.Stored(o.folder, o.redactor), KeptRestarts(o.folder, o.restarts) } {
+        // Each is known to `redactor` once it was read. The log has its own, which is told of those there are now.
+        for name in [outside.LINEAR_KEY, outside.LINEAR_SIGN_IN, outside.GRAFANA_TOKEN, outside.T3_TOKEN] { let _ = (try outside.Secrets.get(name)).is_ok() }
+        b.server.owner.redactor = Shared.with_mutex(o.redactor) { mut r => r.clone() }
     provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell), rex.Hooks(o.hook) } {
     provide { web.Apple, github.Gh(o.github), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3") } {
     provide { linear.Live, WithRex(o.panes, o.redactor, o.places) } {
