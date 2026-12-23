@@ -35,6 +35,8 @@ namespace data
     /// The cards of a board of which something is on its way to Linear and has no answer yet: a pass of the sync is over once there
     /// is none. Only within the engine's process, too. The next engine begins with none.
     Pushes { board: base.Id<base.of.Board> }
+    /// The app's last `Look`. Only within the engine's process and for the MCP server, whose `list_boards` says which board is open.
+    Looking
 }
 
 /// A list to choose from.
@@ -54,6 +56,8 @@ namespace data
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
     Pushes(Vec<base.Id<base.of.Card>>)
+    /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
+    Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
 }
 
 /// Why a card is under "Your Turn".

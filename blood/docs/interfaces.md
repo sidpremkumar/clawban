@@ -143,15 +143,21 @@ budget in `scripts/budget.txt`.
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
   What follows from a command isn't asked about: the rules made that themselves.
-- **What counts as told is what arrived.** A `CrewCommand.Tell` can carry notes, `Owed`: what a mission owes, and inbox items.
-  The engine reports them in the same save once the message got through, a mission's as
+- **What counts as told is what arrived.** A `CrewCommand.Tell` can carry notes, `Owed`: what a mission owes, inbox items, a pull
+  request somebody watches. The engine reports them in the same save once the message got through, a mission's as
   `Noticed.NoteTold` and the others together as `Noticed.Heard`; never after a dry run or a failure. Until then the rules ask
   again, `missions` at every `Noticed.LookAtMissions`. The engine keeps what is on its way over a restart, and never sends the same
   note beside itself. An agent can't send a note, so it can't make anything count as told. A text with notes goes in a message of
   its own, and a card that goes hands-off doesn't take it back. While nobody has the seat none is sent. After five tries it is given
-  up and shown like any other, and goes again when it is still owed an hour later.
+  up and shown like any other, and goes again when it is still owed an hour later. In a dry run it is held back once.
+- **When the engine sends a message, and when it doesn't:**
+  - What follows from something Clawban noticed waits five seconds for more; what somebody said goes at once and takes it along.
+  - All of these go into the turn. New instructions aren't among them: `crew` sends those with `Keeps.tell`.
+  - A plan's review that isn't the one asked for by now is dropped without a word.
+  - A plain message for a mission's mate goes to the captain once it was given up, or when the mission has no mate.
+  - Completing a board forgets all its messages, and opening it again brings none back.
 - **`BoardRules.reminders` and then `MissionRules.reminders` go behind the user's own words** when they send to a coordinator's
-  thread, never behind an agent's.
+  thread, never behind an agent's. The Inbox items in the first are an agent's words, so they come in the message's own fence.
 - **Who waits for an agent's answer** is `Workspace.asked`. The engine says `Noticed.Asked` once a coordinator's message to a card's
   agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
   the run ends, after twelve hours, and when the card is gone or has another agent or board.
@@ -171,6 +177,13 @@ budget in `scripts/budget.txt`.
   - `Noticed.Clock` says only that time went by: every 15 seconds while a board with a captain and a minion has something in its Inbox
     that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
     count reminders and notices themselves, so one that changes nothing is neither saved nor told.
+- **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
+  coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
+  only while its chat is open, and nobody is notified of what they see. Only the app says it. The watchers within the engine's process
+  read it, and the MCP server, so that `list_boards` can say which board is open. It is in memory and nowhere else, and empty once
+  the app's connections have ended. `board` is the board that place is on, and
+  `crew.Keeps.shown()` is answered with it. `Topic.Looking` says that the place or the chat is another one than before, or
+  none, as when the app goes to the back or ends. The same `Look` again says nothing, and over the socket nobody hears of it.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
