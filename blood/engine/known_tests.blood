@@ -80,19 +80,17 @@ test "only the MCP server hears who somebody is, and gets a refusal written down
     let denied: Shared<std.sync.Mutex<Vec<data.Denial>>> = Shared.new_mutex<Vec<data.Denial>>([])
     defer Shared.release_mutex<Vec<data.Denial>>(move denied)
     provide { std.sys.Host, Titles, Stranger, Quiet, Holds(.Nobody, denied) } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         let who: data.Call = .Read(.Who { token: .Some("a-hash"), block: .None, thread: .None })
         let no: data.Denial = data.Denial { by: .Minion { board: HOME }, reason: "role_allowlist", tool: "start_agent" }
         for (program, is_heard) in [(Option.Some(data.Program.Server), true), (.Some(.App), false)] {
             for call in [who.clone(), data.Call.Denied(no.clone())] {
-                let fd: std.os.Fd = b.joined(listener, program)?
+                let fd: std.os.Fd = b.joined(at.listener, program)?
                 defer std.sys.Net.close_quiet(move fd)
-                let _ = b.ask(listener, fd, .Hello { build: "7" })?
-                let reply: data.Reply = b.ask(listener, fd, call.clone())?
+                let _ = b.ask(at.listener, fd, .Hello { build: "7" })?
+                let reply: data.Reply = b.ask(at.listener, fd, call.clone())?
                 if is_heard { assert reply == .Page(.Who(.Nobody)) || reply is .Did(_) } else { assert is_refused(reply, "Clawban's engine doesn't take that from this program.") }
                 assert !std.json.encode<data.Reply>(reply).contains("a-hash")
             }
@@ -105,16 +103,14 @@ test "a secret that somebody else in the process learned stays out of the log" {
     let denied: Shared<std.sync.Mutex<Vec<data.Denial>>> = Shared.new_mutex<Vec<data.Denial>>([])
     defer Shared.release_mutex<Vec<data.Denial>>(move denied)
     provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, Holds(.Nobody, denied) } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
-        let app: std.os.Fd = b.joined(listener, .Some(.App))?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move app)
-        let _ = b.ask(listener, app, .Hello { build: "7" })?
-        assert b.ask(listener, app, .Act(asking("a", "to made-up-secret")))? is .Did(_)
-        let log: str = std.sys.Fs.read_text(dir.join("logs/moves.log")?)?
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        assert b.ask(at.listener, app, .Act(asking("a", "to made-up-secret")))? is .Did(_)
+        let log: str = std.sys.Fs.read_text(at.dir.join("logs/moves.log")?)?
         assert log.contains("To Do") && !log.contains("made-up-secret")
     }
 }

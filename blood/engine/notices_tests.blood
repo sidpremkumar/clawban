@@ -114,12 +114,10 @@ priv fn shown(state: Shared<std.sync.Mutex<Vec<data.Wish>>>) -> Vec<data.Wish> {
 test "the app hears the Dock number once it listens and when it changes, a new app anew, and what was settled is taken back" {
     let state: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
     defer Shared.release_mutex<Vec<data.Wish>>(move state)
-    provide { std.sys.Host, Titles, Stranger, Shown(state), NoBearers } { provide { BoardsBridge([paused()]) } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let s: Server = bench(dir.path(), listener)?.server
+    provide { std.sys.Host, Titles, Stranger, Shown(state), NoBearers } { provide { Boards(.Bridge([paused()])) } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let s: Server = bench(at.dir.path(), at.listener)?.server
         let peer: Peer = Peer { program: .Some(.App), token: Token {} }
         s.guests.insert(1, Guest { peer })
         s.tell_app()

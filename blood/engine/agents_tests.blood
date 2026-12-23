@@ -164,21 +164,10 @@ test "an agent whose card is gone by the time it runs is stopped, with its token
     }
 }
 
-/// Lets nobody start while another one is starting, as for stages that share a folder.
-layer Alone: data.MissionRules {
-    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { fail data.Refused { why: "Not for missions." } }
-    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
-        if command is .Agent(.Start { card, .. }) && seen.starting.any({ one => one != card }) { fail data.Refused { why: "Another one is starting." } }
-    }
-    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
-    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
-    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
-}
-
 fn start_of(change: str, card: base.Id<base.of.Card>) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Agent(.Start { card, how: how() }) } }
 
 test "one agent starts at a time on a card, and the rules see the others that are starting, also in one save" {
-    provide { files.Fake, PassesOn, Alone, Syncs, Plain, OnThisMac } {
+    provide { files.Fake, Boards(.PassesOn), Missions(.OneStart), Syncs, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         for is_later in [false, true] {
             let Done { answers, after } = o.act_all([start_of("a $is_later", FIRST), start_of("b $is_later", FIRST), start_of("c $is_later", SECOND)], AT)

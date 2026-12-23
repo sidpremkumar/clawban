@@ -99,11 +99,9 @@ test "what the engine gives out is done, a message counts as sent once it is, an
     let works: Works = Works.open()
     defer works.release()
     provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, SetsNothing, Notes(state) } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         seat_somebody(mut b.server.owner)
         owe(mut b.server.owner, "m", "News.", [], .Captain, today())
         b.server.owner.boards.value.outbox[0].value.is_out = true
@@ -116,7 +114,7 @@ test "what the engine gives out is done, a message counts as sent once it is, an
                 let path: str = b.path.clone()
                 let workers = fork { work_off() }
                 let app = fork { uses(path) }
-                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                let _ = (try b.server.serve(mut b.hub, at.listener, desk)).is_ok()
                 desk.close()
                 works.close()
                 std.tasks.Task.join_ok(move workers)
