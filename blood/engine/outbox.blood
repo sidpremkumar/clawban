@@ -201,7 +201,10 @@ pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<data
         o.seen.at = at
         let (told, made): (json.Kept<data.Workspace>, bool) = (next.clone(), false)
         let ask: data.Ask = data.Ask { change: "", by: .Clawban, command: .Noticed(.NoteTold { mission: owed.mission, note: owed.note }) }
-        if (try make(mut told, o.settings, ask, o.seen, mut made, mut after, mut moves)).is_ok() { next = told } else { after = [] }
+        if (try make(mut told, o.settings, ask, o.seen, mut made, mut after, mut moves)).is_ok() { next = told } else {
+            after = []
+            moves = Moves.new(next.value, o.on_way)
+        }
     }
     // When this can't be saved the message is asked for once more, as one that may be there.
     if o.commit(next, at) is .Some(_) { return [] }

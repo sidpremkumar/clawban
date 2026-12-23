@@ -19,6 +19,8 @@ enum {
     WEB_BYTES = 2,   ///< Some of the body.
     WEB_DONE = 3,    ///< The end. Repeats.
     WEB_FAILED = 4,  ///< `number` is one of WEB_E_*. Repeats.
+    WEB_OPENED = 5,  ///< The socket is up.
+    WEB_TEXT = 6,    ///< A whole message.
     WEB_MORE = 0x100 ///< Added when it didn't fit: the next `take` has more of the same.
 };
 
@@ -36,7 +38,9 @@ enum {
     WEB_E_UNTRUSTED = 10,
     WEB_E_TLS = 11,
     WEB_E_ADDRESS = 12, ///< The address or a header can't be sent.
-    WEB_E_STOPPED = 13
+    WEB_E_STOPPED = 13,
+    WEB_E_TOKEN = 14,    ///< The server doesn't take this token for a socket.
+    WEB_E_NO_SOCKET = 15 ///< The server answered, but not with a socket.
 };
 
 /// Starts a GET, or a POST of `body`. `typed` says that the user typed the address, which may then be plain http anywhere.
@@ -45,6 +49,17 @@ enum {
 /// 0 when there are no more file descriptors.
 uint64_t WEB(ask)(const uint8_t *url, size_t url_len, const uint8_t *headers, size_t headers_len, const uint8_t *body,
                   size_t body_len, uint32_t post, uint32_t typed, uint64_t timeout_ms, uint64_t max_bytes, uint32_t redirects);
+/// Opens a WebSocket to `ws://127.0.0.1`. `timeout_ms` is for the opening alone, `max_bytes` for one message.
+uint64_t WEB(connect)(const uint8_t *url, size_t url_len, const uint8_t *headers, size_t headers_len, uint64_t timeout_ms,
+                      uint64_t max_bytes);
+/// Sends a message. 0 when the socket is closed. A failure on the way ends the socket.
+int32_t WEB(say)(uint64_t id, const uint8_t *bytes, size_t len);
+/// Looks `host` up, once: the bytes are `address\0`...
+uint64_t WEB(lookup)(const uint8_t *host, size_t host_len, uint64_t timeout_ms);
+/// Sends `request` over TLS to exactly `address`, which must be a number, and brings what the server called `name` says until
+/// it hangs up.
+uint64_t WEB(pipe)(const uint8_t *address, size_t address_len, uint32_t port, const uint8_t *name, size_t name_len,
+                   const uint8_t *request, size_t request_len, uint64_t timeout_ms, uint64_t max_bytes);
 /// A file descriptor that can be read while there is something to take, or -1. It is the caller's to `unwatch`, and stays good
 /// when somebody else closes the exchange.
 int32_t WEB(watch)(uint64_t id);

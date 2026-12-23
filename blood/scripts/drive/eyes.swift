@@ -3,6 +3,7 @@
 //   eyes pixel PID TITLE X Y RRGGBB   waits up to 3 seconds until the window's picture has about that colour there
 //   eyes ax PID                     the accessibility tree, as VoiceOver reads it
 //   eyes expect PID WORDS           waits up to 3 seconds until some element's text has the words in it
+//   eyes gone PID WORDS             the same, until no element's text has them
 //   eyes see PID TITLE WORDS        the same, but reads the picture: a window can lag behind its accessibility tree
 //   eyes press PID LABEL            presses the first element with that label, through accessibility
 // It ends by itself: after a few seconds more than it may wait, and with the app it looks at. Exit codes: 0 done, 1 not found
@@ -26,7 +27,7 @@ func endInTime(_ pid: Int32, _ what: String) -> DispatchSourceProcess {
     gone.setEventHandler { stop("the app is gone", 6) }
     gone.resume()
     if kill(pid, 0) != 0 { stop("the app is gone", 6) }
-    let limit = (["expect", "see", "pixel"].contains(what) ? patience : 0) + answer
+    let limit = (["expect", "gone", "see", "pixel"].contains(what) ? patience : 0) + answer
     queue.asyncAfter(deadline: .now() + limit) { stop("\(what) got no answer in \(Int(limit)) seconds", 6) }
     return gone
 }
@@ -116,7 +117,7 @@ if args[1] == "pixel", args.count == 7, let x = Int(args[4]), let y = Int(args[5
     do { try await pixel(pid, args[3], x, y, args[6]) } catch { noPicture(error) }
     exit(0)
 }
-if args[1] == "expect", args.count == 4 {
+if ["expect", "gone"].contains(args[1]), args.count == 4 {
     var seen: [String] = []
     let end = Date(timeIntervalSinceNow: patience)
     repeat {
@@ -124,10 +125,10 @@ if args[1] == "expect", args.count == 4 {
         for window in get(AXUIElementCreateApplication(pid), "AXWindows") as? [AXUIElement] ?? [] {
             walk(window, 0) { e, _ in seen += ["AXTitle", "AXDescription", "AXValue"].compactMap { get(e, $0) as? String } }
         }
-        if seen.contains(where: { $0.contains(args[3]) }) { exit(0) }
+        if !seen.isEmpty, seen.contains(where: { $0.contains(args[3]) }) == (args[1] == "expect") { exit(0) }
         usleep(100_000)
     } while Date() < end
-    stop("\"\(args[3])\" isn't there, only: \(seen.filter { !$0.isEmpty }.joined(separator: " | "))")
+    stop("\"\(args[3])\" is\(args[1] == "gone" ? " still" : "n't") there, only: \(seen.filter { !$0.isEmpty }.joined(separator: " | "))")
 }
 guard let windows = get(AXUIElementCreateApplication(pid), "AXWindows") as? [AXUIElement], !windows.isEmpty else {
     stop("no windows to read. Is this terminal allowed under Privacy & Security, Accessibility?")

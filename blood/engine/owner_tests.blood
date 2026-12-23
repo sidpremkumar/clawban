@@ -11,7 +11,7 @@ const HOME: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { h
 const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","name":"Garden","columns":[],"createdAt":"2026-03-01T09:00:00Z","sortOrder":1.0}],"cards":[{"id":"00000000-0000-0001-0000-000000000001","boardID":"00000000-0000-0002-0000-000000000001","columnID":"00000000-0000-0003-0000-000000000001","createdAt":"2026-03-01T09:00:00Z","updatedAt":"2026-03-01T09:00:00Z","sortOrder":1.0,"title":"Water","fromTheFuture":{"kept":true}},{"id":"00000000-0000-0001-0000-000000000002","boardID":"00000000-0000-0002-0000-000000000001","columnID":"00000000-0000-0003-0000-000000000001","createdAt":"2026-03-01T09:00:00Z","updatedAt":"2026-03-01T09:00:00Z","sortOrder":2.0,"title":"Weed"}],"schema":3,"alsoNew":1}"#
 
 /// Stands in for `rules`. It gives a card its title. "done" also shows in the sidebar, "follow" changes the other card and
-/// opens a place outside, "spoil" makes a part and then fails, "speak" goes on with a mission in the user's
+/// opens a place outside, "spoil" makes a part and then fails, "half" is refused by the rule that made it, "speak" goes on with a mission in the user's
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
 /// there, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside.
 layer TitleRules: data.BoardRules {
@@ -39,6 +39,8 @@ layer TitleRules: data.BoardRules {
             c.value.title = title.clone()
             if title.starts_with("to ") { c.value.last_move = .Some(json.keep(data.CardMove { at: now.seen.at, by: "you", from: "To Do", to: title.replace("to ", "") })) }
         }
+        // No rule may do this.
+        if title == "half" { fail data.Refused { why: "Half of it." } }
         if title == "take" || title == "give" {
             boards.cards[0].value.hands_off = .Some(title == "take")
             if title == "take" { boards.boards[0].value.watched_prs.clear() }
@@ -159,6 +161,22 @@ test "of several at once each is answered for itself, and one that fails halfway
         // Together they are told as one.
         assert o.news("one", 0).events == [.Changed(.Card(FIRST)), .Changed(.Board(HOME))]
         assert o.boards.value.changes.map({ c => c.value.id.clone() }) == ["a", "c"]
+    }
+}
+
+test "a rule that changes something and then refuses leaves nothing of it, alone and among others" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let start: std.json.Value = parsed(o)?
+        assert why(try o.act(asking("a", "half"), AT)) == "Half of it."
+        assert parsed(o)? == start && o.last() == 0 && !std.sys.Fs.exists("$FOLDER/$FILE")?
+        let good: data.Ask = data.Ask { change: "b", by: .User, command: titled(SECOND, "Prune") }
+        let last: data.Ask = data.Ask { change: "d", by: .User, command: titled(SECOND, "Mow") }
+        assert o.act_all([good, asking("c", "half")], AT).answers.map({ a => a.is_ok() }) == [true, false]
+        assert titles(o) == ["Water", "Prune"] && titles(opened("two")?) == ["Water", "Prune"]
+        assert o.act_all([asking("c", "half"), last], AT).answers.map({ a => a.is_ok() }) == [false, true]
+        assert titles(o) == ["Water", "Mow"] && titles(opened("two")?) == ["Water", "Mow"]
+        assert o.boards.value.changes.map({ c => c.value.id.clone() }) == ["b", "d"]
     }
 }
 

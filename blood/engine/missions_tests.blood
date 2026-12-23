@@ -13,6 +13,11 @@ layer Owes: data.MissionRules {
                 boards.boards[0].value.name = "told"
                 next.push(.Crew(.NotifyUser { board: HOME, card: .None, mission: .Some(mission), title: "t", text: "n", action: .None }))
             }
+            // Goes wrong halfway, after a card was moved.
+            .Noticed(.NoteTold { note: .ReviewAsked(2), .. }) => {
+                boards.boards[0].value.name = "half"
+                next = [titled(SECOND, "to Done"), titled(SECOND, "")]
+            }
             _ => fail data.Refused { why: "Not for missions." }
         }
         data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
@@ -73,6 +78,17 @@ test "a card that goes hands-off takes back its nudges, and nothing that a missi
         let _ = o.act(asking("b", "take"), AT)?
         assert texts(o) == ["All is merged.", "merged"]
         assert std.sys.Fs.read_text("/boards/logs/moves.log")?.ends_with("hands-off ON (suppressed 1 queued message(s))\n")
+    }
+}
+
+test "when the missions refuse to hear that a note was told, the message is gone and nothing else changed" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "Review it.", .Some(data.Owed { mission: MISSION, note: .ReviewAsked(2) }), AT)
+        assert o.due(AT).len() == 1 && o.sent("m", .Arrived, AT).is_empty()
+        assert letters(o).is_empty() && titles(o) == ["Water", "Weed"] && o.boards.value.boards[0].value.name == "Garden"
+        assert !std.sys.Fs.exists("/boards/logs/moves.log")?
     }
 }
 
