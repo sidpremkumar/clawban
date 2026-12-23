@@ -1,0 +1,34 @@
+/// A new card: what is typed, where it goes and the command that makes it. The board and the quick add in the menu bar share them.
+namespace screens.board
+
+@derive(Eq)
+pub struct NewCard { pub board: Option<base.Id<base.of.Board>> = .None, pub column: Option<base.Id<base.of.Column>> = .None, pub title: str = "" }
+
+/// For whoever isn't on a board: the one picked last if it is still there, else the first that isn't Linear's, else the first.
+pub fn board_for(boards: Vec<data.BoardRow>, last: Option<base.Id<base.of.Board>>) -> Option<base.Id<base.of.Board>> {
+    if last is .Some(id) && boards.any({ b => b.id == id }) { return last }
+    for b in boards { if !b.linear { return .Some(b.id) } }
+    if boards.is_empty() { .None } else { .Some(boards[0].id) }
+}
+
+/// The column that takes new work. The engine takes the same one for a command without a column.
+pub fn column_for(on: data.Board) -> Option<data.Column> {
+    for role in [data.ColumnRole.Todo, data.ColumnRole.Backlog] {
+        for c in on.columns { if c.value.role == role { return .Some(c.value.clone()) } }
+    }
+    for c in on.columns { if !c.value.hidden { return .Some(c.value.clone()) } }
+    .None
+}
+
+/// `.None` as long as there is no board or no title. The link of a pull request names the card after it, and goes into its notes.
+pub fn NewCard.command(new: NewCard) -> Option<data.Command> {
+    let .Some(board) = new.board else { return .None }
+    let title = new.title.trim()
+    if title.is_empty() { return .None }
+    let edits: Vec<data.CardEdit> = []
+    if std.text.lower(title).starts_with("https://github.com/") && data.pull_parts(title) is .Some(pull) {
+        edits.push(.Notes(title.clone()))
+        title = "#${pull.1} ${pull.0}"
+    }
+    .Some(.Card(.Add { board, cards: [data.CardDraft { title, column: new.column, local_only: false, edits }] }))
+}
