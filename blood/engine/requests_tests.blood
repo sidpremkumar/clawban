@@ -26,6 +26,8 @@ test "what an agent asks is on the Bridge and its card for as long as it waits, 
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         o.in_column("t")
+        // The sidebar's news about that agent comes with the first batch.
+        let _ = o.act_all([], AT)
         // What the watcher says, what is shown then, and whether that is news.
         let steps: Vec<(data.Ask, str, bool)> = [
             (asked_with("t", ["a-1", "a-2"]), "a-1 a-2", true), (asked_with("t", ["a-1", "a-2"]), "a-1 a-2", false), (asked_with("t", ["a-2"]), "a-2", true), (asked_with("other", ["b-1"]), "a-2", false)
