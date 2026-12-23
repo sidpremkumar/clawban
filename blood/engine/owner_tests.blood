@@ -153,3 +153,25 @@ test "a watcher's words are saved but not remembered as a change" {
         assert titles(opened("two")?) == ["seen", "Weed"] && o.boards.value.changes.is_empty()
     }
 }
+
+/// Stands in for `missions`: it says who it was asked by, and refuses a minion.
+layer Hears: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        if by is .Minion { .. } { fail data.Refused { why: "Not a minion." } }
+        data.Outcome { answer: data.Answer { made: [], notes: [std.json.encode<data.Caller>(by)] }, next: [] }
+    }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read) -> Option<data.Page> { .None }
+}
+
+test "the rules of missions hear who asked just as it came, and their no counts" {
+    provide { files.Fake, TitleRules, Hears } {
+        let o: Owner = opened("one")?
+        let mission: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }
+        for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .MissionMate { board: HOME, mission }, .CardAgent { board: HOME, card: FIRST }] {
+            let said: str = std.json.encode<data.Caller>(by)
+            assert o.act(data.Ask { change: said.clone(), by, command: .Mission(.Continue { mission, stage: .None }) }, AT)?.notes == [said]
+        }
+        let no: data.Ask = data.Ask { change: "m", by: .Minion { board: HOME }, command: .Mission(.Continue { mission, stage: .None }) }
+        assert why(try o.act(no, AT)) == "Not a minion."
+    }
+}

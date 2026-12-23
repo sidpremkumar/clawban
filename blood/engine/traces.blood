@@ -1,5 +1,4 @@
-/// What a saved change leaves behind in the data folder: a line for each card that moved and for each word of the user's that
-/// somebody passed on, and no files of what is gone.
+/// What a saved change leaves behind in the data folder: a line for each card that moved, and no files of what is gone.
 namespace engine
 
 /// Files whose canvas or icon is gone, as `canvases/<id>.html` and `icons/<name>`. They stand in `workspace.json` beside what
@@ -25,35 +24,10 @@ fn Moves.look(mut m: Moves, boards: data.Workspace) {
         let board: str = "?"
         for b in boards.boards { if b.value.id == c.value.board_id { board = b.value.name.clone() } }
         let card: str = if c.value.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${start_of(c.value.title, 60)}”" }
-        m.log(last.value.at, "$board: $card ${last.value.from} → ${last.value.to} by ${last.value.by}")
+        let line: str = "$board: $card ${last.value.from} → ${last.value.to} by ${last.value.by}"
+        m.lines.push("${last.value.at.text()} ${line.replace("\n", " ").replace("\r", " ")}\n")
     }
 }
-
-/// Who may answer a mission's question or let it go on: the user, or for the user the board's captain and that mission's own
-/// mate. Then the log says which of the two it was. `by` alone counts, whatever the answer says of itself.
-fn passed_on(boards: data.Workspace, command: data.Command, by: data.Caller) -> Option<str> fails { data.Refused } {
-    let (id, what): (base.Id<base.of.Mission>, str) = match command {
-        .Mission(.Answer { mission, .. }) => (mission, "a question was answered")
-        .Mission(.Continue { mission, .. }) => (mission, "it was told to go on")
-        _ => return .None
-    }
-    if by == .User { return .None }
-    for b in boards.boards {
-        for mission in boards.missions.lookup(b.value.id.text()) ?? [] {
-            if mission.value.id != id { continue }
-            let who: str = match by {
-                .Captain { board } if board == b.value.id => "the board's captain"
-                .MissionMate { board, mission } if board == b.value.id && mission == id => "the mission's mate"
-                _ => ""
-            }
-            if who.is_empty() { fail data.Refused { why: "Only the user, the board's captain or the mission's own mate may do that." } }
-            return .Some("${b.value.name}: mission “${start_of(mission.value.title, 60)}”: $what for the user, passed on by $who")
-        }
-    }
-    fail data.Refused { why: "That mission isn't there any more." }
-}
-
-fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${line.replace("\n", " ").replace("\r", " ")}\n") }
 
 priv fn start_of(text: str, most: u64) -> str {
     let (out, count): (str, u64) = ("", 0)
