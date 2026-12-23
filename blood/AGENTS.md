@@ -104,8 +104,8 @@ Put a new colour or size in those tables, never in a screen.
 
 ## When something goes wrong
 
-A trap ends the whole app. `recover` has a second process, the guard, that then writes `crash-<time>.txt` without anything
-private in it and opens the app again, at the third time within a minute with only a message. `Mac.work` says what comes
+A trap ends the whole app. `recover` has a second process, the guard, that then writes `crash-<time>.txt` without anything private in
+it and opens the app again, with only a message at the third time within a minute or the fifth within ten. `Mac.work` says what comes
 back: add the screen and the unsent text of every new screen there. So that it is rarely needed:
 
 - Read lists with `get_view(i)` and `let .Some(x) = … else { … }`. Write `v[i]` only where the line above proves `i`.

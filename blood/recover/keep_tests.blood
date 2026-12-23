@@ -46,25 +46,26 @@ test "text and screen come back with a sentence after a fault, without one after
     }
 }
 
-test "the third fault within a minute asks, and the board opens however late the answer is" {
+test "the third fault within a minute or the fifth within ten asks, and the board opens however late the answer is" {
     provide { files.Fake } {
-        let k: Keep = Keep.at("/keep")
-        assert k.save(Work { screen: "text", draft: "words" })
-        let answers: Vec<Next> = []
-        for s in [0i64, 5, 10] {
-            let _ = k.begin(ms(later(s)), false)
-            answers.push(k.stopped(TRAP, later(s + 1)))
+        for (gap, most) in [(5i64, 3i64), (31, 5), (140, 5)] {
+            let k: Keep = Keep.at("/keep-$gap")
+            assert k.save(Work { screen: "text", draft: "words" })
+            for n in 1..=most {
+                let _ = k.begin(ms(later(n * gap - 4)), false)
+                assert k.stopped(TRAP, later(n * gap)) == (if n < most { Next.Reopen } else { Next.Ask })
+            }
+            let last = most * gap
+            // Opened and quit in between: there is nothing to say.
+            k.end()
+            assert k.begin(ms(later(last + 4)), false) == Start { work: Work { screen: "text", draft: "words" } }
+            for (s, board) in [(10i64, false), (900, true)] {
+                let back = k.begin(ms(later(last + s)), board)
+                assert back.work == Work { draft: "words" } && back.notice.contains("several times")
+            }
+            // A slow one isn't one in a row.
+            assert k.stopped(TRAP, later(last + 1000)) == .Reopen
         }
-        assert answers == [.Reopen, .Reopen, .Ask]
-        // Opened and quit in between: there is nothing to say.
-        k.end()
-        assert k.begin(ms(later(15)), false) == Start { work: Work { screen: "text", draft: "words" } }
-        for (s, board) in [(20i64, false), (900, true)] {
-            let back = k.begin(ms(later(s)), board)
-            assert back.work == Work { draft: "words" } && back.notice.contains("3 times")
-        }
-        // A slow one isn't one in a row.
-        assert k.stopped(TRAP, later(1000)) == .Reopen
     }
 }
 

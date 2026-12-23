@@ -28,9 +28,9 @@ pub struct Keep {
     priv saved: Work = Work {}
 }
 
-/// This many faults within `QUICK_MS` and the app doesn't open itself again.
-priv const TOO_MANY: u64 = 3
-priv const QUICK_MS: u64 = 60_000
+/// So many faults within so many milliseconds and the app doesn't open itself again. The second is for a fault that comes only a
+/// while after each start, from a timer say.
+priv const TOO_MANY: [(u64, u64); 2] = [(3, 60_000), (5, 600_000)]
 priv const MOST_REPORTS: u64 = 10
 /// More than any draft. Nothing bigger is read, so nothing bigger is written either.
 priv const MOST_BYTES: u64 = 4_000_000
@@ -68,7 +68,10 @@ pub fn Keep.save(mut k: Keep, move work: Work) -> bool needs { std.sys.Fs, std.s
 /// When the app stopped by a fault, in milliseconds, the oldest first.
 fn Keep.faults(k: Keep) -> Vec<u64> needs { std.sys.Fs } { std.json.decode<Vec<u64>>(k.get("faults.json")) ?? [] }
 
-priv fn quick(faults: Vec<u64>, now_ms: u64) -> u64 { faults.count { t => t <= now_ms && now_ms - t < QUICK_MS } }
+priv fn too_many(faults: Vec<u64>, now_ms: u64) -> bool {
+    for (most, within) in TOO_MANY { if (faults.count { t => t <= now_ms && now_ms - t < within }) >= most { return true } }
+    false
+}
 
 /// The app opens. `board` is after `ask`, when the user wants the board and not the screen it stopped on.
 pub fn Keep.begin(mut k: Keep, now_ms: u64, board: bool) -> Start needs { std.sys.Fs, std.sys.Random } {
@@ -83,11 +86,11 @@ pub fn Keep.begin(mut k: Keep, now_ms: u64, board: bool) -> Start needs { std.sy
     let before = k.get("running")
     let _ = k.put("running", "$now_ms")
     let faults = k.faults()
-    let many = !before.is_empty() && quick(faults, now_ms) >= TOO_MANY
+    let many = !before.is_empty() && too_many(faults, now_ms)
     if board || many {
         // The screen itself may be what stops it.
         work.screen = ""
-        return Start { work, notice: "Clawban hit a bug $TOO_MANY times in a minute, so it opened on the board. Your text is still here." }
+        return Start { work, notice: "Clawban hit a bug several times in a row, so it opened on the board. Your text is still here." }
     }
     if before.is_empty() { return Start { work } }
     let began = std.num.parse_u64(before) ?? 0
@@ -115,7 +118,7 @@ pub fn Keep.stopped(k: Keep, printed: str, now: std.time.Timestamp) -> Next need
     }
     // A fault that can't be counted might go round for ever.
     if !k.put("faults.json", std.json.encode(faults)) { return .Nothing }
-    if quick(faults, now_ms) < TOO_MANY { .Reopen } else { .Ask }
+    if too_many(faults, now_ms) { .Ask } else { .Reopen }
 }
 
 pub fn ms(t: std.time.Timestamp) -> u64 { if t.ns < 0 { 0 } else { (t.ns / 1_000_000).to_u64() } }

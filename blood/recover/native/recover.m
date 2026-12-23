@@ -61,7 +61,7 @@ uint64_t recover_ask(void) {
     [NSApp finishLaunching];
     NSAlert *alert = [NSAlert new];
     alert.window.title = @"Clawban stopped";
-    alert.messageText = @"Clawban hit a bug three times in a minute";
+    alert.messageText = @"Clawban hit a bug several times in a row";
     alert.informativeText = @"It stays closed for now. What you typed is saved.";
     [alert addButtonWithTitle:@"Open the Board"];
     [alert addButtonWithTitle:@"Close"].keyEquivalent = @"\e";
