@@ -57,14 +57,6 @@ fn pressed(mut v: ui.View<In>, key: str, label: str, tip: str, flags: u8, w: ui.
     }
 }
 
-/// Words that show more or less of what is under them.
-fn unfolds(mut v: ui.View<In>, key: str, words: str, open: bool, t: kit.Theme, move msg: In) {
-    pressed(mut v, key, words, "", if open { ui.EXPANDED } else { 0u8 }, .Hug, ui.Style {}, t, move msg) { mut v =>
-        kit.symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextFaint))
-        v.text("words", words, t.words(mut v, .Meta, .TextFaint))
-    }
-}
-
 /// A mission's own menu on the control before it, and its mention with ⌘.
 priv fn hears_menu(mut v: ui.View<In>, mission: base.Id<base.of.Mission>) {
     let from = v.scope_id().child("press")
@@ -259,8 +251,7 @@ priv fn draw_overview(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: ki
     let open = s.own_at(id) is .Some(i) && s.own[i].details
     v.col("goal", ui.Box { gap: 6.0 }) { mut v =>
         lines(mut v, "goal", m.goal, if open { 0 } else { 2 }, .Meta, t)
-        let words = details_words(m)
-        unfolds(mut v, "details", words, open, t, .Details { mission: id })
+        kit.fold(mut v, "details", details_words(m), open, t, .Details { mission: id }) { _ => () }
         if !open { return }
         small(mut v, "how", how_it_runs(m), .TextFaint, t)
         draw_linear(mut v, s, m, t)
@@ -328,8 +319,7 @@ priv fn draw_ask(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, 
             small(mut v, "which", "Cards no agent has worked on. Cards with an agent, a branch or a PR, hands-off cards and Done cards are never deleted.$linear", .TextDim, t)
         }
     }, { mut v =>
-        v.space()
-        kit.button(mut v, "no", if cancels { "Keep mission" } else { "Cancel" }, kit.ButtonLook {}, t, .Layer { what: .Close })
-        kit.button(mut v, "yes", if cancels { "Cancel mission" } else if finishes { "Finish anyway" } else { "Approve anyway" }, kit.ButtonLook { kind: if cancels { .PrimaryDanger } else { .Primary } }, t, .Yes)
+        let go: str = if cancels { "Cancel mission" } else if finishes { "Finish anyway" } else { "Approve anyway" }
+        kit.foot(mut v, kit.Foot { close: if cancels { "Keep mission" } else { "Cancel" }, go, danger: cancels }, t, .Layer { what: .Close }, .Yes)
     })
 }

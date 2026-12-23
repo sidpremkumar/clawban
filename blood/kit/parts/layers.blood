@@ -234,6 +234,31 @@ pub fn sheet<Msg: std.Clone>(
     }
 }
 
+pub struct Foot {
+    /// What will happen, or which keys there are.
+    pub words: str = ""
+    /// The words say what is wrong.
+    pub wrong: bool = false
+    pub close: str = "Cancel"
+    /// What the sheet is for, and the key of that button.
+    pub go: str
+    pub key: str = "yes"
+    /// It takes something away for good.
+    pub danger: bool = false
+    pub can_go: bool = true
+    /// It is on its way, and can't be sent twice.
+    pub busy: bool = false
+}
+
+/// The end of a `sheet`: a few words, the button that closes it, which is `cancel`, and the one that does what it is for.
+pub fn foot<Msg>(mut v: ui.View<Msg>, f: Foot, t: Theme, move close: Msg, move go: Msg) {
+    v.row("says", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if f.words != "" { v.text_box("words", f.words, .Fill, .Hug, t.words(mut v, .Meta, if f.wrong { .RedText } else { .TextFaint })) }
+    }
+    button(mut v, "cancel", f.close, ButtonLook {}, t, move close)
+    button(mut v, f.key, f.go, ButtonLook { kind: if f.danger { .PrimaryDanger } else { .Primary }, disabled: !f.can_go, busy: f.busy }, t, move go)
+}
+
 /// A line across.
 pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, t: Theme, tone: Tone = .Hairline) {
     v.rect(key, ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(t.color(tone)) }) })

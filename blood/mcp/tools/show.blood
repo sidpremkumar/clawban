@@ -171,8 +171,6 @@ priv fn column_at(board: data.Board, id: base.Id<base.of.Column>) -> Option<data
 /// Whether its column is one where work ends.
 pub fn is_over(board: data.Board, card: data.Card) -> bool { if column_at(board, card.column_id) is .Some(column) { column.role is .Done | .Canceled } else { false } }
 
-pub fn priority_name(priority: u8) -> str { match priority { 1 => "urgent", 2 => "high", 3 => "medium", 4 => "low", _ => "none" } }
-
 /// A board in short, as `list_boards` has it.
 fn board_info(page: data.BoardPage) -> BoardInfo {
     let board: view data.Board = page.board
@@ -246,7 +244,7 @@ fn Call.card_info(call: Call, card: data.Card, board: data.Board, among: Vec<dat
     let syncs: bool = board.linear.is_some()
     let (local, hands_off): (bool, bool) = (card.local_only ?? false, card.hands_off ?? false)
     let info: CardInfo = CardInfo {
-        id: card.id.text(), title: card.title.clone(), column: column_name(board, card.column_id), priority: priority_name(card.priority), link: card_link(card.id)
+        id: card.id.text(), title: card.title.clone(), column: column_name(board, card.column_id), priority: data.priority_name(card.priority), link: card_link(card.id)
         local_only: yes(card.linear.is_none() && syncs && local), labels: card.labels.clone(), hands_off: yes(hands_off)
         notes: if card.notes.len() > base.first_chars(card.notes, NOTES).len() { "${base.first_chars(card.notes, NOTES)}…" } else { card.notes.clone() }
     }
