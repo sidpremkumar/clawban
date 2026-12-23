@@ -100,6 +100,10 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
             // Reading Linear is the engine's.
             next.push(.Board(command.clone()))
         }
+        .LabelPulls { board } => {
+            let _ = board_at(boards, board)?
+            next.push(.Board(command.clone()))
+        }
     }
     data.Outcome { answer: data.Answer { made, notes: [] }, next }
 }

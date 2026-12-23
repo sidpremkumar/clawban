@@ -89,7 +89,7 @@ where its packages' rows add up to more.
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,050 | 2,190 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they may name, from `tables` | `tables` | 6 | 131 | 52 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
-| `engine.main` | The engine's program, in `engine/main`: T3 Code and Rex as one `outside.Agents`, and `outside.Restarts` in its file. Its lines are among `engine`'s | what `engine` may, all of step 6 and the live packages | 6 | | |
+| `engine.main` | The engine's program, in `engine/main`: T3 Code and Rex as one `outside.Agents`, `outside.Restarts` in its file and how the program begins and ends. Its lines are among `engine`'s | what `engine` may, all of step 6 and the live packages | 6 | | |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,526 | 1,710 |
 | `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 950 | 990 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
@@ -103,6 +103,7 @@ where its packages' rows add up to more.
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
+| `screens.board` | The board's page as columns, counts and tools of `board`, and what is done there as commands; the new card that the menu bar shares | `data`, `kit`, `shell`, `board` | 8 | 1,200 | 700 |
 | `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
 | `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
@@ -201,7 +202,7 @@ where its packages' rows add up to more.
   - `Noticed.LookAtMissions` goes to a board whose missions have something to go on with, or a review or checks to ask for: at the start,
     once the board or its missions have news (at most every five seconds), and every five minutes for a message that was given up.
   - The watchers look at agents at work every 5 seconds while `Read.Looking` has a place, and every 20 while it has none: then the app
-    isn't in front.
+    isn't in front. A board that comes to the front is looked at right away, though not within ten seconds of the last.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
     20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
@@ -243,7 +244,9 @@ where its packages' rows add up to more.
   The page also has `refused`, why Linear didn't take a change, in Linear's own words, which go into no log; and `unsure`, when something
   wasn't sent, may have arrived, or was answered and couldn't be taken. Both are there in the same step as the last answer, and begin
   anew when the board's next `Noticed.Issues` is taken.
-- **What only the loops in the engine's process hear** `Event.is_inside` lists; over the socket it is never said. `Event.SyncNow { board }`
+- **What only the loops in the engine's process hear** `Event.is_inside` lists; over the socket it is never said. `Event.LabelNow { board }`
+  has `monitor` label a board's open pull requests again, for `BoardCommand.LabelPulls`, and the app hears once what came of it as
+  `Event.PullsLabelled { board, went }`. `Event.SyncNow { board }`
   comes once for each `Board.Sync` that was accepted. `Topic.LookAtPull(url)` and `Topic.LookAtThread(thread)` come once after each act of
   Clawban's that shows only at a look: a merge, labels, a comment, an answered or resolved review thread; a message taken back or
   pushed, an answer, a stop. They come also after a time-out or an answer nobody can read, and after no other failure. If `missed` is
@@ -259,7 +262,7 @@ where its packages' rows add up to more.
   `monitor` asks the first two, about what the user typed to an agent and whether a captain's chat is quiet; `crew` the last.
 - **What `monitor` wants done outside goes through `monitor.Carries`**, which the engine fills in: `carry(command)` is applied
   `by: .Clawban` like any command, and comes back once what it does outside has ended, with `Refused` or `outside.Failed` when it
-  failed. The rules refuse it for a hands-off card, but for the labels of its pull requests. `monitor` counts the tries, and says how
+  failed. The rules refuse it for a hands-off card, but for the labels of its pull requests and the mark on its thread. `monitor` counts the tries, and says how
   it ended as `Noticed.SettledInDone` or `Labelled`; the engine says neither.
 - A T3 that knows none of the threads it is asked for may only have a new database. Whoever acts on `Gone` keeps an `outside.Doubt` and
   asks it first: `monitor` from two threads on, `crew` from one.
@@ -559,10 +562,13 @@ shows both keeps them apart, and `mcp` marks the second as data.
   `Others` knows no disks, and its `part` needs a folder that the file has to be in. Take this as no pattern. Beside it only
   `shell/native/opening.m` looks at a file itself: at the start of a picture or a video that the user opens.
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others`, `Secrets`, `Desktop` and `Accounts`, so neither the engine nor
-  any other caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
+  any other caller checks for it. A `GET` passes, and so do loading a file or a key and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
   from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate:
   `Secrets.may_set` is asked before one is tried on its service.
+- **Where the engine lies decides whether it is a dry run, and nothing it is told**: in the installed app everything is real, and every
+  other build is a dry run. When nobody can tell, it doesn't begin. No argument, variable or switch changes that in either direction. A dry run
+  still reads `$HOME/.t3` and the like, so a development build refuses the user's own `HOME`, and a trial gives it a throwaway folder.
 - The bridge starts one program, `/usr/bin/open`, with the full path of the installed app it lies in: `opening` decides. `HOME` decides
   which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
   opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
@@ -775,6 +781,6 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
 | The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
-| The dry run without `--live`; Diagnostics with its timings | Both stay |
+| The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |
 | Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |
 | The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |
