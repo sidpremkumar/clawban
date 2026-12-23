@@ -67,13 +67,14 @@ test "a chat says that it opens until its first page came, and shows no other ch
 }
 
 test "a message whose answer was lost is sent by nobody again, and one that surely wasn't sent is in the box" {
-    for may_have_acted in [true, false] {
+    // The engine is gone, or it waited too long for the agent's app.
+    for (may_have_acted, gone) in [(true, true), (false, true), (true, false), (false, false)] {
         let r = rig()
         r.page(boards(1))
         r.board(1)
         r.chat(1, [entry("a", .Agent, "The pier is ready.")])
         let sent = r.types("Light the lamp")
-        r.came(.Ended { n: sent[0].0, how: .Gone(data.Gone { may_have_acted }) })
+        r.came(.Ended { n: sent[0].0, how: if gone { .Gone(data.Gone { may_have_acted }) } else { .Refused(data.Refused { why: "T3 Code didn't answer.", may_have_happened: may_have_acted }) } })
         r.came(.Joined)
         assert r.commands().is_empty() && r.draft() == if may_have_acted { "" } else { "Light the lamp" }
         assert r.says("may not have arrived") == may_have_acted
