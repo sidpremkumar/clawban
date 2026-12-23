@@ -629,8 +629,7 @@ priv fn noon(day: str, seen: data.Seen) -> Option<base.Moment> {
 }
 
 priv fn is_working(card: data.Card) -> bool {
-    let .Some(agent) = card.agent.clone() else { return false }
-    match agent.value.status { .Preparing | .Queued | .Starting | .Running => true, _ => false }
+    if card.agent is .Some(agent) { agent.value.status.is_active() } else { false }
 }
 
 /// Whether the board still syncs with that team and project.
