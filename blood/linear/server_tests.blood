@@ -78,6 +78,7 @@ layer Made(state: Shared<std.sync.Mutex<Server>>): outside.Web, outside.Secrets 
     fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } {
         Shared.with_mutex(state) { mut s => if s.secrets.lookup(name) is .Some(text) { .Some(outside.Secret.new(text)) } else { .None } }
     }
+    fn may_set() fails { outside.Failed } {}
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
         Shared.with_mutex(state) { mut s =>
             if !s.keeps { fail failed(.Refused, "The disk is full.") }

@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <netinet/in.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <stdatomic.h>
@@ -42,6 +43,15 @@ static void ask(uint64_t number, NSString *path, uint64_t w, uint64_t h) {
     NSData *d = [path dataUsingEncoding:NSUTF8StringEncoding];
     shell_picture_ask(1, number, d.bytes, d.length, w, h);
 }
+// The real disks and one more: `server`, which is somebody else's.
+#undef getmntinfo_r_np
+int getmntinfo_r_np(struct statfs **, int) __DARWIN_INODE64(getmntinfo_r_np);
+int disks(struct statfs **all, int flags) {
+    int n = getmntinfo_r_np(all, flags);
+    *all = realloc(*all, (size_t)(n + 1) * sizeof **all), (*all)[n] = (struct statfs){};
+    strlcpy((*all)[n].f_mntonname, [@"/private" stringByAppendingString:at(@"server")].UTF8String, sizeof (*all)->f_mntonname);
+    return n + 1;
+}
 // The next answer within 5 seconds, as "number width x height", with "-" for a picture that can't be shown.
 static NSString *answer(double seconds) {
     uint64_t is[5];
@@ -51,18 +61,19 @@ static NSString *answer(double seconds) {
 }
 
 // A half see-through red picture; `turned` as a phone writes one that it held upright.
-static NSData *picture(size_t w, size_t h, bool turned) {
+static NSData *kind(NSString *type, size_t w, size_t h, bool turned) {
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef c = CGBitmapContextCreate(NULL, w, h, 8, 0, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGContextSetRGBFillColor(c, 1, 0, 0, 0.5), CGContextFillRect(c, CGRectMake(0, 0, w, h));
     CGImageRef image = CGBitmapContextCreateImage(c);
     NSMutableData *out = [NSMutableData new];
-    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, CFSTR("public.png"), 1, NULL);
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, (__bridge CFStringRef)type, 1, NULL);
     CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)@{ (id)kCGImagePropertyOrientation: turned ? @6 : @1 });
     CGImageDestinationFinalize(to);
     CFRelease(to), CGImageRelease(image), CGContextRelease(c), CGColorSpaceRelease(srgb);
     return out;
 }
+static NSData *picture(size_t w, size_t h, bool turned) { return kind(@"public.png", w, h, turned); }
 
 // What the process has in memory, as Activity Monitor counts it.
 static double megabytes(void) {
@@ -86,12 +97,23 @@ int main(void) {
             @"text": [@"not a picture" dataUsingEncoding:NSUTF8StringEncoding], @"head": [good subdataWithRange:NSMakeRange(0, 40)] };
         for (NSString *name in files) [files[name] writeToFile:at(name) atomically:NO];
         mkfifo(at(@"pipe").UTF8String, 0600);
+        // By what is in it, whatever its name says.
+        for (NSString *type in @[@"public.jpeg", @"com.compuserve.gif", @"com.microsoft.bmp", @"com.microsoft.ico", @"com.apple.icns", @"public.tiff", @"com.adobe.pdf"])
+            [kind(type, 32, 32, false) writeToFile:at(type.pathExtension) atomically:NO];
+        [[[NSData alloc] initWithBase64EncodedString:@"UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA" options:0] writeToFile:at(@"webp") atomically:NO];
+        // As much as is allowed, and a byte more. Then one that lies on a server, there by its name and by a link.
+        for (NSString *name in @[@"most", @"more"]) [good writeToFile:at(name) atomically:NO], truncate(at(name).UTF8String, (20 << 20) + [name isEqual:@"more"]);
+        mkdir(at(@"server").UTF8String, 0700), [good writeToFile:at(@"server/good") atomically:NO];
+        symlink("server/../server", at(@"link").UTF8String), symlink("good", at(@"near").UTF8String), symlink("round", at(@"round").UTF8String);
         truncate(at(@"big").UTF8String, 0), [NSData.data writeToFile:at(@"big") atomically:NO], truncate(at(@"big").UTF8String, 1ll << 40);
 
         struct { NSString *name; uint64_t w, h; NSString *want; } cases[] = {
             { @"good", 100, 100, @"7 100x50" }, { @"good", 1000, 50, @"7 100x50" }, { @"good", 1000, 1000, @"7 400x200" }, { @"good", 0, 0, @"7 1x1" },
             { @"turned", 100, 100, @"7 50x100" }, { @"line", UINT32_MAX, UINT32_MAX, @"7 4096x1" }, { @"huge", 100, 100, @"7 -" }, { @"empty", 9, 9, @"7 -" }, { @"text", 9, 9, @"7 -" },
             { @"head", 9, 9, @"7 -" }, { @"pipe", 9, 9, @"7 -" }, { @"big", 9, 9, @"7 -" }, { @"missing", 9, 9, @"7 -" }, { @".", 9, 9, @"7 -" }, { @"/dev/zero", 9, 9, @"7 -" },
+            { @"jpeg", 99, 99, @"7 32x32" }, { @"gif", 99, 99, @"7 32x32" }, { @"bmp", 99, 99, @"7 32x32" }, { @"ico", 99, 99, @"7 32x32" }, { @"icns", 99, 99, @"7 32x32" },
+            { @"webp", 9, 9, @"7 1x1" }, { @"tiff", 9, 9, @"7 -" }, { @"pdf", 9, 9, @"7 -" }, { @"most", 50, 50, @"7 50x25" }, { @"more", 9, 9, @"7 -" },
+            { @"near", 50, 50, @"7 50x25" }, { @"round", 9, 9, @"7 -" }, { @"server/good", 9, 9, @"7 -" }, { @"SERVER/good", 9, 9, @"7 -" }, { @"link/good", 9, 9, @"7 -" },
         };
         for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
             ask(7, [cases[i].name hasPrefix:@"/"] ? cases[i].name : at(cases[i].name), cases[i].w, cases[i].h);

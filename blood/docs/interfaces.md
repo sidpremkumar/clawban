@@ -102,8 +102,8 @@ where its packages' rows add up to more.
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
-| `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
+| `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
+| `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
 | `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
@@ -290,7 +290,7 @@ where its packages' rows add up to more.
 | `canvases/<id>.html` | the page | the engine | the engine |
 | `renders/<name>.png` | a canvas's picture nobody named a file for | the app, where `engine.draw` says | who asked for it |
 | `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
-| `mcp.json`, 0600 | port and token | the MCP server | the bridge |
+| `mcp.json`, 0600 | port and token, while the server runs | the MCP server | the bridge |
 
 - **A key nobody knows stays where it was, at every level.** Each object in a file is a `json.Kept<T>`: the record in
   `.value`, the unknown keys in `.extras`. Change `.value` in place. Never build a new `Kept` from an old one's value, or its
@@ -340,6 +340,9 @@ either program works with the other app.
   after a week.
 - A notification of Claude Code's whose kind nobody here knows counts as `waiting`, like an approval.
 - Only the user answers approvals: for a message the user didn't type, `rex` looks at the file, and once more right before it types.
+- In T3 Code, while an agent waits for the user, whatever anybody else sends it waits in T3's queue for the end of that turn. Without a
+  turn it fails as `NotReady`, as stopping, restarting, settling and another model do then. Whoever settles by itself tries again later. A
+  question that comes up between Clawban's look and T3's receipt is missed.
 
 ### Opening the folder
 
@@ -371,7 +374,8 @@ Blood doesn't take over the Swift app's data; the Rust app does. When a folder h
 
 `store` finds it out before anything else (`Opened.OldSwift`) and has the test: a folder with only `store.json` is byte for byte the same
 afterwards and gives that refusal; with both files `workspace.json` counts; with neither it is a new user, who gets the first
-board. The engine then ends, `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
+board. The engine then writes a `data.Refused` as one line of JSON to its standard output, where it writes nothing
+else, and ends. No path with the user's name and no token stands in it. The app always sets `CLAWBAN_HOME` and passes on nothing but 0, 1 and 2. `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
 boards, with a button to quit. That screen is `update`'s, in step 10.
 A `workspace.json` of an older schema than 3 is refused in the same way.
 
@@ -478,6 +482,8 @@ Three things have to hold before any app starts the engine:
    were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
 3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp-server`, and only macOS says where that is
    (`Own.read`): no argument, environment or link does.
+4. **The bridge shows no token before the server has proved to be the one that wrote `mcp.json`**, at each request: after a crash another
+   program can have its port. The proof is `outside.server_proof`, over a question that is new each time and the port.
 
 `scripts/engine/check.sh` tries all three with programs of our own. This doesn't hold against a program that changes Clawban's
 own files.
@@ -507,6 +513,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
+| Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
@@ -542,12 +549,33 @@ shows both keeps them apart, and `mcp` marks the second as data.
   `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
   the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
   refuses one in our own folder, behind a link, or in the place of what is no PNG.
-- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
-  caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
+- **Such a file is read through `Others` too, but for a chat's pictures**, which `shell/native/picture.m` reads itself. Their paths come
+  from anyone and lie anywhere, so it tells a network's disk before it touches the path, and checks and reads through one open file.
+  `Others` knows no disks, and its `part` needs a folder that the file has to be in. Take this as no pattern. Beside it only
+  `shell/native/opening.m` looks at a file itself: at the start of a picture or a video that the user opens.
+- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others`, `Secrets`, `Desktop` and `Accounts`, so neither the engine nor
+  any other caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
-  from a real refusal by that, never by the text, and doesn't try again. Our own folder and `Secrets` aren't behind this gate.
+  from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate:
+  `Secrets.may_set` is asked before one is tried on its service.
+- The bridge starts one program, `/usr/bin/open`, with the full path of the installed app it lies in: `opening` decides. `HOME` decides
+  which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
+  opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
+  its app.
+- The app's guard, in `recover`, opens the app again after a fault: for the installed app `/usr/bin/open` with the bundle that
+  `store.installed_app` names, an empty environment, and `CLAWBAN_HOME` in `--env` alone. It opens nothing when it can't tell which app it is in.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
+
+- **Keys and sign-ins take minutes, and go past the owner.** `Server.came` gives what `engine.is_set_up` names straight to the workers,
+  through `Outside.set_up`, and only from the user. So neither such a command nor its answer is in a file, and `Bearers.hide` has the key out of every log
+  before anything is tried. `engine.InSettingUp` does it, `Owner.has_set_up` takes what came of it, and only then the caller hears: a refusal
+  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove. All of one call has to end within the five and a half minutes. All share one `SignIns`:
+  the live `Accounts.sign_in` goes on only while its number is the last, so a new sign-in and `EndSignIn` wait for none. A key goes nowhere before `may_set` passed, and is
+  taken out of every failure.
+- **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
+  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
+  calls `engine.note_grafana` once, which gives a token from before its address the first time and does nothing ever after.
 
 ## What the screens read
 
@@ -589,13 +617,18 @@ shows both keeps them apart, and `mcp` marks the second as data.
   temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
   `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
   has to be sent again still needs them.
+- **What the user sends stays on screen until a page has it**, and `chat` finds it there by its words. The app says how the command
+  ended: `taken`, `not_sent`, which puts it back into the box, or `unsure`, when the engine was gone and may have acted. Then
+  the message says so, and only the user sends it again. An answer goes the same way with `answer_went`; one to a secret is
+  shown nowhere and never comes back.
 - What the user is looking at goes to the engine as `AppCommand.Look`, so that nobody is notified of what they see.
 - **Updates are the app's own**, and no page or command has them. `update` tells the app one of: none, there is one,
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
   update is ready. The app then ends the engine, which answers what it has saved and refuses the rest, and starts both anew.
 - Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state.json` and stay in the app.
-- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own. **Pictures pasted into
-  that text don't come back yet**: the chat screen saves them too in step 8.
+- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own: each chat's
+  draft with its pasted pictures, and each message the engine hasn't answered for. That one says that it may have arrived, and a
+  button puts it back into the box. A picture whose file is gone is said. An answer to a question is never kept: it may be a secret.
 
 ## The iPhone
 
@@ -663,7 +696,8 @@ is in (none when it is set elsewhere) and what its menu offers. The sections sta
 - 3 (`mcpSession…`) the Rust app dropped already.
 
 A setting changes with `AppCommand.Set { key, value }`,
-and the engine refuses a key without a row or a value that doesn't decode.
+and the engine refuses a key without a row or a value that doesn't decode. Only the user changes one (`engine/settings.blood`). It is
+saved before the memory changes, by itself: never with the boards, whose rules don't see it, nor kept back when they refuse something.
 
 Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.
 
@@ -695,7 +729,7 @@ Sparkle's two settings (look for updates, install them by itself) stay in the pr
 | `mcp`: `registry`, `schemas`, `guides` | The tools and how agents should use them | `tables`; the guides in `mcp.tools` |
 | `mcp`: `server`, `auth`, `authz`, `fencing`, `profile` | The local server, tokens, who may do what, marks round outside text | `mcp`; what a caller may do in `engine` |
 | `mcp`: `tools` | The 55 tools | `mcp.tools` |
-| `mcp`: `setup`; `bins/clawban-mcp-bridge` | Telling the agents' command lines of Clawban; the bridge | `mcp.bridge` |
+| `mcp`: `setup`; `bins/clawban-mcp-bridge` | Telling the agents' command lines of Clawban; the bridge | `mcp`; `mcp.bridge` |
 | `kit`, `apps/workbench` | Parts of the screens, Markdown, the chat, web views; scenes | `kit`, `shell` and `scenes` (steps 2, 3) |
 | `apps/mac`: `board`, sidebar | The board and the sidebar | step 3 |
 | `apps/mac`: other `screens` | As their names say | `screens.*` |

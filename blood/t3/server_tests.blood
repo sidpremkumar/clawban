@@ -83,7 +83,7 @@ test "without a token only what the user did connects first, and a new title or 
         for (id, what, sent) in cases {
             for by_user in [true, false] {
                 let ran: Vec<outside.Ran> = [outside.Ran { status: 0, output: "sample-token\n", errors: "" }, outside.Ran { status: 0, output: "", errors: "" }]
-                let it = went(World { token: .None, by_user, ran, pauses: [set("r2", "running")] }, BUSY, id, what)?
+                let it = went(World { token: .None, by_user, ran, pauses: [set("r2", "running")] }, "$BUSY${if what is .Restart { ANSWERED } else { "" }}", id, what)?
                 let connects = by_user && sent > 0
                 assert it.token == (if connects { Option<str>.Some("sample-token") } else { .None })
                 if connects { assert it.failed.is_none() && it.said.len() == sent && it.said[0] == asks } else {

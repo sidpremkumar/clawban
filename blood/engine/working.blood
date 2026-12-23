@@ -7,7 +7,7 @@ namespace engine
 /// So many things are done at once.
 const WORKERS: u64 = 12
 
-pub enum Work { Errands(Vec<Errand>), Letter(Message) }
+pub enum Work { Errands(Vec<Errand>), Letter(Message), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str> } }
 /// Of one `lane` there is never more than one job at work.
 pub struct Job { lane: str, work: Work }
 pub struct Todo { jobs: Vec<Job> = [], busy: Vec<str> = [] }
@@ -34,6 +34,11 @@ pub fn Works.release(move w: Works) {
 pub layer InWorks(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>): Outside {
     fn after(errands: Vec<Errand>) { hand_out(todo, bell, lanes(errands)) }
     fn send(messages: Vec<Message>) { hand_out(todo, bell, [Job { lane: data.thread_key(messages[i].to.thread_id), work: .Letter(messages[i].clone()) } for i in 0..messages.len()]) }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {
+        // A new sign-in doesn't wait for the one before: it ends that.
+        let lane: str = if what is .SignIn { "sign-in $change" } else { lane_of(.App(what.clone())) }
+        hand_out(todo, bell, [Job { lane, work: .SetUp { change: change.clone(), what: what.clone(), grafana: grafana.clone(), repos: repos.clone() } }])
+    }
 }
 
 priv fn hand_out(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>, jobs: Vec<Job>) {
@@ -75,8 +80,12 @@ priv fn lane_of(command: data.Command) -> str {
         .Canvas(_) => "canvas"
         .App(what) => match what {
             .SignIn => "sign-in"
+            // They wait for no sign-in: the one ends it.
+            .EndSignIn => "end sign-in"
+            .Recheck => "recheck"
             .SetSecret { name, .. } => "secret $name"
-            .Set { .. } => "settings"
+            .ConnectT3 => "secret ${data.T3_TOKEN}"
+            .Set { .. } | .AddRepo { .. } => "settings"
             .RexHook { cli, .. } => "hook ${std.json.encode<data.RexCli>(cli)}"
             .Tools { cli, .. } => "tools ${std.json.encode<data.RexCli>(cli)}"
             .Clove { folder, .. } => "clove $folder"
@@ -117,7 +126,7 @@ pub layer InJobs(todo: Shared<std.sync.Mutex<Todo>>, rings: std.sync.Channel<boo
 }
 
 /// Does all of it until `Works.close`, on threads of its own.
-pub fn work_off(count: u64 = WORKERS) needs { Reach, Posts, Jobs, std.tasks.Tasks } {
+pub fn work_off(count: u64 = WORKERS) needs { Reach, Posts, SettingUp, Jobs, std.tasks.Tasks } {
     if count == 1 { return work() }
     scope {
         let one = fork { work() }
@@ -126,7 +135,7 @@ pub fn work_off(count: u64 = WORKERS) needs { Reach, Posts, Jobs, std.tasks.Task
     }
 }
 
-priv fn work() needs { Reach, Posts, Jobs } {
+priv fn work() needs { Reach, Posts, SettingUp, Jobs } {
     loop {
         let .Some(job) = Jobs.next() else { return }
         do_job(job.work)
@@ -134,7 +143,7 @@ priv fn work() needs { Reach, Posts, Jobs } {
     }
 }
 
-priv fn do_job(work: Work) needs { Reach, Posts } {
+priv fn do_job(work: Work) needs { Reach, Posts, SettingUp } {
     match work {
         // An engine that is gone needs no word of it.
         .Errands(errands) => {
@@ -145,6 +154,7 @@ priv fn do_job(work: Work) needs { Reach, Posts } {
             }
         }
         .Letter(m) => Posts.went(m.id, sent_to(m))
+        .SetUp { change, what, grafana, repos } => SettingUp.set_up(change, what, grafana, repos)
     }
 }
 

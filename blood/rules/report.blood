@@ -110,7 +110,7 @@ priv fn said_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> s
         .Stopped => match agent.status { .Missing => "agent's thread is missing", .Interrupted => "agent stopped (interrupted)", .RolledBack => "agent stopped (rolled back)", _ => "agent stopped (cancelled)" }
         .Failed => {
             let why: str = (agent.failure ?? "The run failed without saying why.").clone()
-            "agent failed${quoted(.Some(why), WORDS, fence)}. Suggested fix: ${fix_of(agent)}"
+            "agent failed${quoted(.Some(why), WORDS, fence)}. Suggested fix: ${agent.suggested_fix()}"
         }
         .PullOpened { pull } => "agent opened PR #${number_of(pull)} $pull"
         .PullMerged { pull } => "PR #${number_of(pull)} was merged"
@@ -133,21 +133,6 @@ priv fn change_words(url: str, name: str, change: data.PullChange) -> str {
         .ReadyToMerge => "$name is approved with checks passing and no conflicts: ready to merge: $url. ${YOUR_MOVE}merge it if the plan says so and it's not the user's call, otherwise bring it to the user, and update the board and canvas"
         .Closed => "$name was closed without merging: $url. Its agent isn't watching it. Find out whether that was intended (the PR's comments, the agent); if it's unclear, bring it to the user, and update the card"
     }
-}
-
-priv fn fix_of(agent: data.Agent) -> str {
-    let why: str = std.text.lower(agent.failure ?? "")
-    if why.contains("branch_already_exists") {
-        let name: str = if agent.branch is .Some(branch) { " ($branch)" } else { "" }
-        return "A git branch with this name$name already exists, often from an earlier attempt on this card. Check nothing still needs it, delete or rename it, then Retry in T3"
-    }
-    if why.contains("worktreelayout in t3.json") && why.contains("approved") {
-        return "This repo makes its worktrees with its own command (worktreeLayout in t3.json, e.g. Clove), and T3 runs it only once it's approved. Approve it in T3 Code (the project's settings, Worktree layout), then Retry in T3"
-    }
-    if why.contains("worktree layout command") {
-        return "The worktreeLayout command in the repo's t3.json failed. If it's Clove's, check clove is installed and `clove init` has run in the repo, then Retry in T3"
-    }
-    "Check the error, then Retry in T3"
 }
 
 /// For whoever wrote to the agent while its events go elsewhere. A question goes to them anyway, or to who talks with the user.
@@ -177,7 +162,7 @@ priv fn open_asks(mut board: data.Board, card: base.Id<base.of.Card>, at: base.M
         let item: data.InboxItem = board.inbox[i].value.clone()
         if !is_ask(item) || card_of(item) != .Some(card) { continue }
         board.inbox[i].value.user_spoke_at = .Some(at)
-        if asks.len() < MOST_ITEMS { asks.push("${item.id.text} [${kind_name(item.kind)}] ${fence.inline(cap(one_line(without_tag(item.summary)), 140))}") }
+        if asks.len() < MOST_ITEMS { asks.push("${item.id.text} [${kind_name(item.kind)}] ${fence.inline(cap(one_line(data.without_tag(item.summary)), 140))}") }
     }
     if asks.is_empty() { return "" }
     ". Still open in the Inbox about this card: ${std.text.join(asks, "; ")}. If what the user just said answers or overtakes one, clear it now with clawban_inbox_resolve {item, answer} (the board's minion: that withdraws its own item, `answer` is why; a captain: `answer` is the user's answer, in their words), so they aren't asked again. If it doesn't, leave it"

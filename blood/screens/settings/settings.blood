@@ -9,12 +9,17 @@ priv const LIT_MS: i64 = 1400
 /// The long texts, which are native boxes, each in the slot after `Screen.slot`.
 pub const LONG: [str; 2] = ["captain.instructions", "dueToday.instructions"]
 const TEMPLATE: str = "links.pullRequestTemplate"
+/// How the menus that aren't a setting's are called: a button's icon and a kind's colour, each before its id.
+const ICON_OF: str = "icon of "
+const COLOUR_OF: str = "color of "
 
 /// What only the app can do.
 @derive(Copy, Eq, Show) pub enum Wish {
     AskAlerts, OpenAlerts, TestAlert
     CheckUpdates, Restart, LookByItself(bool), InstallByItself(bool)
     Tour, CheckFiles
+    /// The page where Linear makes keys.
+    LinearKeys
 }
 
 @derive(Eq) pub enum Out {
@@ -62,6 +67,14 @@ pub enum In {
     Focus { at: u64 }
     Save { n: u64 }
     Build
+    /// One of a few that stand side by side; the arrow keys take the focus along.
+    Choose { key: str, ix: u64, focus: Option<ui.Id> }
+    Fold { key: str }
+    Entry { which: Entry, what: kit.FieldIn }
+    Press(Press)
+    Bot { login: str }
+    Act(ActionIn)
+    Colour { what: kit.ColourIn }
     Wish(Wish)
     Scroll { what: kit.ScrollIn }
     Close
@@ -98,8 +111,22 @@ pub struct Screen {
     /// The section to bring to the top, once a layout has found out how high those above it are.
     goal: Option<u64> = .None
     layers: kit.Layers = kit.Layers.new()
-    /// The setting whose menu is open.
+    /// The setting whose menu is open, or what else is changed there.
     menu: str = ""
+    /// What is folded out.
+    folds: Vec<str> = []
+    services: Services = Services {}
+    known: screens.theme.Known = screens.theme.Known {}
+    system_dark: bool = false
+    tiles: Vec<Tile> = []
+    /// The theme's colours for the kinds of columns.
+    kinds: Vec<kit.Srgb> = []
+    picker: kit.ColourPicker = kit.ColourPicker.new(kit.white(1.0))
+    actions: Vec<Action> = []
+    /// What `actions` were made from, or last saved as.
+    actions_from: str = ""
+    actions_changed: bool = false
+    board_actions: Vec<json.Kept<data.ReviewAction>> = []
 }
 
 pub fn Screen.new(at: ui.Id, slot: u32, t: kit.Theme) -> Screen {
@@ -113,6 +140,7 @@ pub fn Screen.new(at: ui.Id, slot: u32, t: kit.Theme) -> Screen {
 /// The boxes again in the theme's colours and size.
 pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
     for text in mut s.texts { text.draft.dress("", t) }
+    s.fill_kinds(t)
     s.order()
 }
 
@@ -133,9 +161,28 @@ fn long_at(key: str) -> Option<u64> {
     .None
 }
 
+/// The menu that is open. `choices` are as they are saved and as they are said, and `now` is the one that is picked.
+struct Menu { title: str, choices: Vec<(str, str)>, now: str }
+
+fn Screen.menu_of(s: Screen) -> Menu {
+    let choices: Vec<(str, str)> = []
+    if s.menu.starts_with(ICON_OF) {
+        let now = ICONS[0].0.clone()
+        for a in s.actions { if "$ICON_OF${a.kept.value.id}" == s.menu && a.kept.value.symbol is .Some(icon) { now = icon.clone() } }
+        for (icon, name) in ICONS { choices.push((icon.clone(), name.clone())) }
+        // One of a newer version's stays on offer.
+        if icon_name(now) == now { choices.push((now.clone(), now.clone())) }
+        return Menu { title: "Icon", choices, now }
+    }
+    let one = setting(s.menu)
+    if s.menu == THEME { for tile in s.tiles { choices.push((std.json.encode<str>(tile.offer.id), tile.offer.name.clone())) } } else { choices = one.choices.clone() }
+    Menu { title: one.title.clone(), choices, now: s.value(s.menu) }
+}
+
 /// The value of a setting as JSON. One that nobody set is `null`.
 fn Screen.value(s: Screen, key: str) -> str { s.now.get_cloned_str(key) ?? "null" }
 fn Screen.is_on(s: Screen, key: str) -> bool { s.value(key) == "true" }
+fn Screen.is_open(s: Screen, fold: str) -> bool { s.folds.view_of().any({ one => one == fold }) }
 fn Screen.text(s: Screen, key: str) -> str { std.json.decode<str>(s.value(key)) ?? "" }
 fn Screen.stages(s: Screen) -> u64 { data.stages_at_once(std.json.decode<u32>(s.value("missions.maxParallelStages")) ?? 0) }
 
@@ -155,6 +202,8 @@ pub fn Screen.show(mut s: Screen, page: data.SettingsPage, revision: u64) {
         s.saved.insert(one.key.clone(), value.clone())
         if (s.waits.get_cloned_str(one.key) ?? 0) == 0 { s.now.insert(one.key.clone(), move value) }
     }
+    s.board_actions = page.board_actions.clone()
+    s.show_services(page)
     s.fill()
 }
 
@@ -165,6 +214,8 @@ priv fn Screen.fill(mut s: Screen) {
         if !s.texts[i].changed && s.texts[i].draft.text != text { s.texts[i].draft.set(text) }
     }
     if !s.template_changed && s.template.value != s.text(TEMPLATE) { s.template.set(s.text(TEMPLATE)) }
+    s.fill_actions()
+    s.fill_tiles()
     s.order()
 }
 
@@ -172,19 +223,26 @@ priv fn Screen.fill(mut s: Screen) {
 pub fn Screen.answered(mut s: Screen, key: str, why: str) {
     let left = s.waits.get_cloned_str(key) ?? 0
     if left > 1 { s.waits.insert(key.clone(), left - 1) } else { let _ = s.waits.remove(key) }
+    if key == "grafana.url" { s.address_answered(why) }
     if why == "" { return }
     s.refused.insert(key.clone(), why.clone())
     if left <= 1 { s.now.insert(key.clone(), s.saved.get_cloned_str(key) ?? "null") }
     if long_at(key) is .Some(i) { s.texts[i].changed = true }
     if key == TEMPLATE { s.template_changed = true }
+    if key == ACTIONS {
+        s.actions_changed = true
+        s.actions_from = ""
+    }
+    if key == MODE { s.fill_tiles() }
 }
 
-priv fn Screen.set(mut s: Screen, key: str, value: str) {
+fn Screen.set(mut s: Screen, key: str, value: str) {
     let _ = s.refused.remove(key)
     if s.value(key) == value { return }
     s.now.insert(key.clone(), value.clone())
     s.waits.insert(key.clone(), (s.waits.get_cloned_str(key) ?? 0) + 1)
     s.outs.push(.Do(.App(.Set { key: key.clone(), value: value.clone() })))
+    if key == MODE { s.fill_tiles() }
 }
 
 /// Everything typed goes to the engine now: after a pause, with another page, before what goes by it and on closing.
@@ -193,9 +251,10 @@ fn Screen.save(mut s: Screen) {
         if std.mem.replace(mut s.texts[i].changed, false) { s.set(LONG[i], std.json.encode<str>(s.texts[i].draft.text)) }
     }
     if std.mem.replace(mut s.template_changed, false) { s.set(TEMPLATE, std.json.encode<str>(s.template.value)) }
+    s.save_actions()
 }
 
-priv fn Screen.typed_one(mut s: Screen, mut cmds: ui.Cmds<In>) {
+fn Screen.typed_one(mut s: Screen, mut cmds: ui.Cmds<In>) {
     s.keys += 1
     cmds.after(std.time.millis(PAUSE_MS), .Save { n: s.keys })
 }
@@ -222,6 +281,7 @@ priv fn Screen.open(mut s: Screen, page: str, section: str) {
 /// Ends it: what is typed is saved and the boxes go.
 pub fn Screen.close(mut s: Screen) {
     s.save()
+    s.forget_keys()
     for text in mut s.texts { text.draft.close() }
     s.order()
     s.outs.push(.Close)
@@ -254,6 +314,9 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
 pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
 
 fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("pane").child("page") }
+fn Screen.section_id(s: Screen, section: str) -> ui.Id { s.list_id().child("rows").child("strip").child(section).child("section").child("well") }
+/// Where Blood's focus is while someone types in the native box of `LONG[at]`.
+fn Screen.box_id(s: Screen, at: u64) -> ui.Id { kit.composer.stop_id(s.section_id(setting(LONG[at]).section).child(LONG[at]), "control") }
 pub fn Screen.search_id(s: Screen) -> ui.Id { s.at.child("rail").child("find").child("line").child("search").child("text") }
 
 pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
@@ -266,14 +329,18 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Dim { n } => if n == s.lights { s.lit = .None }
         .Set { key, value } => s.set(key, value)
         .Menu { key, what } => {
+            if what is .Open { .. } && kind_of(key) is .Some(i) { s.open_colour(i) }
             s.menu = move key
             s.layers.on(what, mut cmds)
         }
         .Pick { what: .Layer { what } } => s.layers.on(what, mut cmds)
         .Pick { what: .Pick { ix } } => {
             s.layers.on(.Close, mut cmds)
-            let one = setting(s.menu)
-            if ix < one.choices.len() { s.set(one.key, one.choices[ix].0) }
+            let choices = s.menu_of().choices
+            if ix < choices.len() {
+                let value = choices[ix].0.clone()
+                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else { s.set(s.menu.clone(), value) }
+            }
         }
         .Search { what: .Change { change } } => { let _ = s.query.apply_change(change) }
         .Search { what: .Submit } => {
@@ -294,6 +361,8 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Typed { at, heard } => if at < s.texts.len() {
             let was = s.texts[at].draft.text.clone()
             let leaves = heard is .Blur
+            // Tab goes on from there when it leaves the box.
+            if heard is .Focus { cmds.focus(s.box_id(at)) }
             let _ = s.texts[at].draft.hear(move heard, false)
             if s.texts[at].draft.text != was {
                 s.texts[at].changed = true
@@ -308,6 +377,17 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.save()
             s.outs.push(.Do(.Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: s.is_on("dueToday.startCaptain"), edits: [] })))
         }
+        .Choose { key, ix, focus } => {
+            let one = setting(key)
+            if ix < one.choices.len() { s.set(key, one.choices[ix].0) }
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Fold { key } => if s.is_open(key) { s.folds.retain({ one => one != key }) } else { s.folds.push(move key) }
+        .Entry { which, what } => s.type_in(which, move what)
+        .Press(what) => s.press(what)
+        .Bot { login } => s.flip_bot(login)
+        .Act(what) => s.act(move what, mut cmds)
+        .Colour { what } => s.colour(move what)
         .Wish(wish) => s.outs.push(.Wish(wish))
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
         .Close => s.close()

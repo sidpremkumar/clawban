@@ -24,7 +24,7 @@ test "what belongs together is done in its order, and nothing else waits for it"
     let draw: data.Command = .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "plan" }, path: .None, width: 800, scale: 2, pull: .None })
     let notify: data.Command = .Crew(.NotifyUser { board: .Some(HOME), card: .None, mission: .None, title: "Done", text: "", action: .None })
     let move_it: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
-    let all: Vec<data.Command> = [draw, .App(.SignIn), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
+    let all: Vec<data.Command> = [draw, .App(.SignIn), .App(.EndSignIn), .App(.Recheck), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
     let each: Vec<Job> = lanes([Errand { command: command.clone(), by_user: true } for command in all])
     assert each.len() == all.len() && lanes([pushes[0].clone(), Errand { command: move_it, by_user: false }]).len() == 1
 }
@@ -47,6 +47,8 @@ test "a dry run has one line in Health, however much it held back and whoever co
         assert troubles(o)?.len() == 1 && troubles(o)?[0].contains("this is a dry run")
     }
 }
+
+layer SetsNothing: SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {} }
 
 /// A watcher has three commands done, and the app quits once it reads what couldn't be done.
 fn uses(path: str) -> Vec<str> needs { Reach, Posts, std.sys.Unix, std.sys.Net, std.sys.Clock } {
@@ -74,7 +76,7 @@ test "what the engine gives out is done, a message counts as sent once it is, an
     defer Shared.release_mutex<outside.Known>(move state)
     let works: Works = Works.open()
     defer works.release()
-    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket, SetsNothing } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

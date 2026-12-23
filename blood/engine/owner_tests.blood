@@ -110,6 +110,9 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         let _ = std.sys.Fs.stat(home) catch { _ => fail data.Refused { why: "Nothing was changed. The folder is gone." } }
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {
+        try { files.Folder.open(home)?.save("settings.json", std.bytes.of_str(std.json.encode<json.Kept<data.Settings>>(settings)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+    }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
         files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders") }) catch { e => fail data.Refused { why: e.text() } }
     }
@@ -383,7 +386,7 @@ test "only the user answers approvals, whoever else asks" {
     for by in callers {
         provide { files.Fake, Titles } {
             let o: Owner = opened("one")?
-            assert o.act_all([data.Ask { change: "a", by, command: answer.clone() }], AT).after == [Errand { command: answer.clone(), by_user: by == .User }]
+            assert o.act_all([data.Ask { change: "a", by, command: answer.clone() }], AT).after == [Errand { command: answer.clone(), by_user: by == .User, asked_by: seat_as(by) }]
         }
     }
 }
