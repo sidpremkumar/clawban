@@ -8,12 +8,41 @@ pub fn changed(old: data.Workspace, new: data.Workspace) -> Vec<data.Topic> {
     topics.boards(old, new)
     topics.missions(old, new)
     topics.missions(new, old)
+    topics.letters(old.outbox, new.outbox)
+    topics.letters(new.outbox, old.outbox)
     topics.found
 }
 
 priv struct Topics { found: Vec<data.Topic>, seen: Set<data.Topic> }
 
 priv fn Topics.add(mut t: Topics, topic: data.Topic) { if t.seen.insert(topic.clone()) { t.found.push(topic.clone()) } }
+
+/// The pages that show one of the pull requests `news`, and the keys of all that a card or a board has.
+fn shown_with(boards: data.Workspace, news: Set<str>) -> (Vec<data.Topic>, Set<str>) {
+    let (topics, keys): (Topics, Set<str>) = (Topics { found: [], seen: Set.new() }, Set.new())
+    for c in boards.cards {
+        for pull in pulls(c.value) {
+            let key: str = data.pull_key(pull.value.url)
+            // The page of the card above it shows it, too.
+            if news.contains_str(key) && data.parent_of(boards, c.value) is .Some(at) { topics.add(.Card(boards.cards[at].value.id)) }
+            if news.contains_str(key) { for topic in [data.Topic.Card(c.value.id), .Board(c.value.board_id), .Missions(c.value.board_id), .Pulls(c.value.board_id), .Pull(pull.value.url.clone())] { topics.add(topic) } }
+            let _ = keys.insert(key)
+        }
+    }
+    for b in boards.boards {
+        for watch in b.value.watched_prs {
+            let key: str = data.pull_key(watch.value.url)
+            if news.contains_str(key) { for topic in [data.Topic.Pulls(b.value.id), .Pull(watch.value.url.clone())] { topics.add(topic) } }
+            let _ = keys.insert(key)
+        }
+    }
+    (topics.found, keys)
+}
+
+/// A board shows the messages that were given up.
+priv fn Topics.letters(mut t: Topics, a: Vec<json.Kept<data.Letter>>, b: Vec<json.Kept<data.Letter>>) {
+    for l in a { if l.value.given_up.is_some() && !b.contains(l) { t.add(.Board(l.value.board)) } }
+}
 
 /// The boards of `a` whose missions `b` has otherwise, or not at all. A board's own page shows who has its missions' seats, too.
 priv fn Topics.missions(mut t: Topics, a: data.Workspace, b: data.Workspace) {
@@ -33,22 +62,22 @@ priv fn Topics.cards(mut t: Topics, old: data.Workspace, new: data.Workspace) {
         let at: Option<u64> = if is_moved { places.remove(new.cards[i].value.id) } else { .Some(i) }
         if at is .Some(was) {
             if old.cards[was].value == new.cards[i].value { continue }
-            t.card(old.cards[was].value)
+            t.card(old, old.cards[was].value)
             t.pulls(old.cards[was].value.board_id, pulls(old.cards[was].value), new.cards[i].value.board_id, pulls(new.cards[i].value))
         } else { t.pulls(new.cards[i].value.board_id, pulls(new.cards[i].value), new.cards[i].value.board_id, []) }
-        t.card(new.cards[i].value)
+        t.card(new, new.cards[i].value)
     }
     for i in places.values_view() {
-        t.card(old.cards[i].value)
+        t.card(old, old.cards[i].value)
         t.pulls(old.cards[i].value.board_id, pulls(old.cards[i].value), old.cards[i].value.board_id, [])
     }
 }
 
 /// Everybody who shows this card.
-priv fn Topics.card(mut t: Topics, card: data.Card) {
+priv fn Topics.card(mut t: Topics, boards: data.Workspace, card: data.Card) {
     t.add(.Card(card.id))
     t.add(.Board(card.board_id))
-    if card.parent_card_id is .Some(parent) { t.add(.Card(parent)) }
+    if data.parent_of(boards, card) is .Some(at) { t.add(.Card(boards.cards[at].value.id)) }
     if card.mission_id.is_some() { t.add(.Missions(card.board_id)) }
     if card.agent is .Some(agent) { t.add(.Chat(agent.value.thread_id.clone())) }
 }

@@ -160,3 +160,28 @@ test "whoever hears first that nobody is signed in, all of the loop stops, and n
         } }
     }
 }
+
+test "what Linear refused is said of the board first, and nothing when nobody knows how it went" {
+    // What Linear refused, whether something is unsure, whether a mission is wrong too, and how what is said of the board goes.
+    let cases: Vec<(Vec<str>, bool, bool, str)> = [
+        ([], false, false, "one: fine"), ([], true, false, ""), (["GAR-1: no.", "GAR-2: no.", "GAR-1: no."], false, false, "one: GAR-1: no. GAR-2: no.")
+        (["GAR-1: no."], true, false, "one: GAR-1: no."), (["GAR-1: no."], false, true, "one: GAR-1: no. Mission “"), ([], true, true, "one: Mission “")
+    ]
+    for (refused, unsure, syncs, begins) in cases {
+        let night: Night = Night { boards: linked("p", syncs), ends_s: 30, refused: refused.clone(), unsure }
+        let said: Vec<str> = provide { std.sys.Clock.Test } { sync_through(night, outside.Known {}) }.told.filter { t => t.starts_with("one: ") }
+        assert said.len() == (if begins.is_empty() { 0 } else { 1 }) && (begins.is_empty() || (if syncs { said[0].starts_with(begins) } else { said[0] == begins }))
+    }
+}
+
+test "the user has one board synced now, also during a pause and without a sign-in" {
+    let w: data.Workspace = two_boards(0)
+    // What Linear says, when the user wants it, and how often each board is read or found out of reach by then.
+    let cases: Vec<(Option<outside.Failed>, Vec<i64>, u64, u64)> = [(.None, [], 1, 1), (.None, [20], 2, 1), (.Some(busy(.Some(at(900)))), [20], 2, 0), (.Some(NO_LINEAR), [20], 2, 2)]
+    for (fails, wanted, one, two) in cases {
+        let later: Vec<(i64, data.Workspace, data.Event)> = [(second, w.clone(), .SyncNow { board: ONE }) for second in wanted]
+        let known: outside.Known = outside.Known { fails: if fails is .Some(why) { [("linear.", why.clone())] } else { [] } }
+        let told: Vec<str> = provide { std.sys.Clock.Test } { sync_through(Night { boards: w.clone(), ends_s: 50, later }, known) }.told
+        assert told.count({ t => t.starts_with("one: ") }) == one && told.count({ t => t.starts_with("two: ") }) == two
+    }
+}
