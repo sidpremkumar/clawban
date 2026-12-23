@@ -241,10 +241,10 @@ priv fn Screen.arrange(mut s: Screen) {
     s.parts = move parts
 }
 
-/// Who has the mission: its own mate, else the captain. None on a board without one.
-fn Screen.seat_of(s: Screen, m: data.Mission) -> Option<data.Seat> {
-    if m.has_mate() { return .Some(.MissionMate(m.id)) }
-    if s.board is .Some(page) && page.board.captain.is_some() { .Some(.Captain) } else { .None }
+/// The thread of who has the mission: its own mate, else the captain. None on a board without one.
+fn Screen.runs(s: Screen, m: data.Mission) -> Option<base.TextId<base.of.Thread>> {
+    if m.has_mate() && m.mate is .Some(mate) { return .Some(mate.value.thread_id.clone()) }
+    if s.board is .Some(page) && page.board.captain is .Some(captain) { .Some(captain.value.thread_id.clone()) } else { .None }
 }
 
 /// Whether the plan the page has is the one that stood before the user.
@@ -256,7 +256,7 @@ fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
     let m: view data.Mission = s.rows[r].mission
     if s.own[o].waits is .Some(_) { return false }
     match act {
-        .Canvas => return is_started(m) && s.canvas_of(m).is_none() && s.seat_of(m).is_some()
+        .Canvas => return is_started(m) && s.canvas_of(m).is_none() && s.runs(m).is_some()
         .Sync => return s.has_project()
         .Answer { question } => return s.asked_at(o, question) is .Some(a) && !s.own[o].asked[a].done
         .Approve | .SendBack | .ApproveAnyway => if !s.has_read(m) { return false }
@@ -328,9 +328,9 @@ priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act, words:
             .Mission(.Answer { mission: id, question, answer: words.clone() })
         }
         .Canvas => {
-            let .Some(seat) = s.seat_of(m) else { return }
-            let .Some(page) = s.board else { return }
-            .Crew(.Tell { board: page.board.id, seat, card: .None, text: canvas_request(id), notes: [] })
+            // Straight into its chat, as if the user had written it there. By its seat it would become a note on the message board.
+            let .Some(thread) = s.runs(m) else { return }
+            .Agent(.Send { thread, text: canvas_request(id), deliver: .AfterTurn })
         }
     }
     s.own[o].waits = .Some(act)

@@ -198,7 +198,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
             if v.vp().w < t.scaled(ROOMY) { kit.icon_button(mut v, "canvas", "Workbench", look.icon, look, t, .Wish(.Workbench(id))) } else { kit.button(mut v, "canvas", "Workbench", look, t, .Wish(.Workbench(id))) }
         } else {
             let busy = s.own_at(id) is .Some(i) && s.own[i].waits == .Some(.Canvas)
-            let tip = if s.seat_of(m) is .None { "This board has no captain yet." } else { "Ask the mate to draw this mission's plan on a canvas" }
+            let tip = if s.runs(m) is .None { "This board has no captain yet." } else { "Ask the mate to draw this mission's plan on a canvas" }
             kit.icon_button(mut v, "canvas", "Make plan canvas", "plus", kit.ButtonLook { busy, disabled: !busy && !s.may(id, .Canvas), tip }, t, .Act { mission: id, act: .Canvas })
         }
         let alone = s.filter == .Some(id)

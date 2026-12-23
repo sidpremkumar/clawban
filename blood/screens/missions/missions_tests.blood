@@ -124,7 +124,7 @@ priv fn Rig.outs(mut r: Rig) -> str {
             .Do(.Mission(.FinishAnyway { .. })) => "finish"
             .Do(.Mission(.SyncToLinear { on, .. })) => "sync $on"
             .Do(.Mission(.ShowLive { mission, .. })) => if mission is .Some(id) { "show ${name_of(id)}" } else { "show the board" }
-            .Do(.Crew(.Tell { seat, text, .. })) => "tell ${if seat == .Captain { "the captain" } else { "the mate" }} ${text.contains(canvas_words())}"
+            .Do(.Agent(.Send { thread, text, deliver, .. })) => "tell ${thread.text} ${deliver == .AfterTurn && text.contains(canvas_words())}"
             .Do(command) => std.json.encode(command)
             .Wish(.Filter(to)) => if to is .Some(id) { "only ${name_of(id)}" } else { "all cards" }
             .Wish(.Workbench(id)) => "workbench ${name_of(id)}"
@@ -352,12 +352,12 @@ test "a mission's coordinator is asked for its canvas once, and one that is ther
     let r = planned()
     r.press("Make plan canvas")
     r.press("Make plan canvas")
-    assert r.outs() == "tell the captain true"
+    assert r.outs() == "tell made-up true"
     r.a.s.answered(made_up_id(1), "")
-    r.page.missions[0].mission.mate = r.board.board.captain.clone()
+    r.page.missions[0].mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 1 }, thread_id: base.TextId { text: "its-mate" } }))
     r.news()
     r.press("Make plan canvas")
-    assert r.outs() == "tell the mate true"
+    assert r.outs() == "tell its-mate true"
     r.a.s.answered(made_up_id(1), "")
     let canvas = data.Canvas { id: base.TextId { text: "pier" }, title: "The pier", updated_at: base.Moment { ms: 1 } }
     r.page.missions[0].mission.canvas_id = .Some(canvas.id.clone())
