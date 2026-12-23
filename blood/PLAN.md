@@ -57,22 +57,23 @@ The last two columns are filled in as each step closes.
 
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
-| [1 Measuring](#1-measuring) | 0 | 1,175 | | |
+| [1 Measuring](#1-measuring) | 0 | 1,300 | | |
 | [2 Window](#2-window) | 15,000 | 5,000 | | |
 | [3 Board and chat](#3-board-and-chat) | 10,000 | 4,000 | | |
 | [4 Early proofs](#4-early-proofs) | 2,000 | 1,000 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,000 | 3,000 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 32,000 | 14,000 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 8,000 | 5,000 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 5,875 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 5,750 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 1,000 | 0 | | |
 | **Total** | **94,000** | **41,050** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
-and 40,000 stands. Another 125 came from step 8's tests, for measuring only when nobody is at the Mac, which was asked for
-later.
+and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
+on a busy Mac, the pictures an app holds and the verdict on memory. That is the last increase. What serves only that verdict goes out again
+once it is written down, and its lines go back to step 8.
 
 Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays 94,000.
 
@@ -122,7 +123,7 @@ For every step, "done" also means its Blood tests pass plain and with Blood's sa
 
 ### 1 Measuring
 
-*Budget: no product code, 1,175 lines of tests, which is where scripts count.*
+*Budget: no product code, 1,300 lines of tests, which is where scripts count.*
 
 This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust baseline and the margins.
 
@@ -211,7 +212,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 16,000 lines, 5,875 of tests.*
+*Budget: 16,000 lines, 5,750 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
@@ -308,8 +309,9 @@ These points differ from the text the user approved, and count in its place:
 
   "Better" for a scene needs all three. "No worse" means that 1 is within the noise, 2 holds, and the total is at most 2 MB above Rust's.
 
-  **It applies only if the count of pictures proves that they cause the jumps.** If it doesn't, the old rule stays until the reason is
-  known. There is no second change to the rule once Blood figures exist. All runs stay in the table, the one of 95 MB too. Until the five
+  **It applies only if the count of pictures proves that they cause the jumps.** `scripts/measure/README.md` says what proves it. If the
+  count refutes it, the old rule stays until the reason is known. If there is no jump in five rounds, nor in up to five more, nothing is
+  proven or refuted: then the old rule counts together with part 3, because without jumps the old rule works. There is no second change to the rule once Blood figures exist. All runs stay in the table, the one of 95 MB too. Until the five
   Rust rounds with the count are complete, these Rust figures are called "partly measured" wherever they are quoted. The verdict comes
   from the script, not by hand.
 

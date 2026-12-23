@@ -46,10 +46,16 @@ spoiled runs left out. The ten runs without the count prove nothing either way. 
 2. **What the pictures take explains every difference.** For any two runs of the same scene, the difference in memory and the difference in
    the pictures' MB are no more than 5 MB apart. So a jump of 10 MB with an equal count refutes it, and so does another count without a jump.
 
-The 5 MB are a quarter of one picture. They were chosen knowing that the board had 4 MB more in round 3 that a picture doesn't explain. What
-is left stays in the memory without pictures and in its noise. If there is no jump in five rounds, there are up to five more. If there is
-none then, it is not proven. `table.py` says which it is, and `table.py --verdict PROOF.tsv RUST.tsv BLOOD.tsv` judges Blood's memory by
-the rule in `PLAN.md`: with the proof by its three parts, without it by the old rule.
+Why 5 MB: it is about a quarter of one picture, so it can't confuse none with one. It leaves room for the 4 MB that the board had more in
+round 3 of the first runs and that a picture doesn't explain; that was known when the number was chosen. What is left stays in the memory
+without pictures and in its noise.
+
+No jump in five rounds proves nothing and refutes nothing: then there are up to five more. If there is still none, the old noise rule
+applies together with part 3 of the new one, the middle totals, because without jumps the old rule works.
+
+`table.py` says which of the three it is. `table.py --verdict PROOF.tsv RUST.tsv BLOOD.tsv` then judges Blood's memory by the rule in
+`PLAN.md`. It wants five runs a side, taken in turn; one side may be two runs ahead, because a spoiled run is repeated at the end. **The
+verdict, and whatever else serves only this proof, goes out again once the verdict is written down**, and its lines go back to step 8.
 
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor

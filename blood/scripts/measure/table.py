@@ -56,8 +56,7 @@ def main(path):
             print("These runs lack the count of the pictures held.\n" if memory_only == 2 else "")
             memory_table(scenes, named)
             if memory_only == 1 and app == "screens":
-                proven, why = cause(counted(path))
-                print(f"\nThe pictures held are {'' if proven else 'not '}proven to cause the jumps{why and ': ' + why}.")
+                print("\nDo the pictures held cause the jumps:", cause(counted(path)))
             continue
         print("Every round:\n")
         table("Scene", "Average CPU", "Peak CPU", "Window server", "Memory", "Peak memory", "Frames", "Time", "Rest of the Mac")
@@ -113,17 +112,17 @@ def counted(path):
 
 
 def cause(by):
-    """Whether the pictures are proven to cause the jumps, and why not."""
+    """Whether the pictures cause the jumps: "proven", "refuted", or "open" without a jump."""
     pairs = [(x, y) for (app, _), runs in by.items() if app == "screens" for x, y in itertools.combinations(runs, 2)]
     if any(abs((x[1] - y[1]) - (x[3] - y[3])) > 5 for x, y in pairs):
-        return False, "two runs of a scene differ by over 5 MB more or less than their pictures do"
-    return (True, "") if any(abs(x[1] - y[1]) > 10 for x, y in pairs) else (False, "no scene had a jump of over 10 MB")
+        return "refuted"
+    return "proven" if any(abs(x[1] - y[1]) > 10 for x, y in pairs) else "open"
 
 
-def judge(ours, theirs, proven):
+def judge(ours, theirs, state):
     """Blood's runs of one scene against Rust's: the word, and the figures behind it."""
     middle = lambda runs, figure: statistics.median(map(figure, runs))
-    total, rest = lambda r: r[1], (lambda r: r[1] - r[3]) if proven else (lambda r: r[1])
+    total, rest = lambda r: r[1], lambda r: r[1] - (r[3] if state == "proven" else 0)
     if min(len(ours), len(theirs)) < 5:
         return f"not judged: {len(theirs)} Rust and {len(ours)} Blood runs of at least 5", []
     lead = list(itertools.accumulate(side for _, side in sorted([(r[0], 1) for r in ours] + [(r[0], -1) for r in theirs])))
@@ -131,20 +130,20 @@ def judge(ours, theirs, proven):
         return "not judged: the sides weren't measured in turn", []
     rust, noise, worse, better = rule([rest(r) for r in theirs], 0)
     blood, more = middle(ours, rest), middle(ours, total) - middle(theirs, total)
-    pictures = not proven or middle(ours, lambda r: r[2]) <= middle(theirs, lambda r: r[2])
-    word = "better" if blood < better and pictures and more < 0 else "no worse" if blood <= worse and pictures and (more <= 2 or not proven) else "WORSE"
+    pictures = state != "proven" or middle(ours, lambda r: r[2]) <= middle(theirs, lambda r: r[2])
+    word = "better" if blood < better and pictures and more < 0 else "no worse" if blood <= worse and pictures and (more <= 2 or state == "refuted") else "WORSE"
     ranges = lambda runs: f"{middle(runs, total):.1f} ({min(map(total, runs)):.1f} to {max(map(total, runs)):.1f})"
     return word, [f"{rust:.1f}", f"{noise:.1f}", f"{blood:.1f}", *(f"{middle(s, lambda r: r[2]):g}" for s in (theirs, ours)), ranges(theirs), ranges(ours)]
 
 
 def verdict(proof, rust, blood):
-    (proven, why), theirs, ours = cause(counted(proof)), counted(rust), counted(blood)
-    print("The pictures are proven to cause the jumps, so memory is judged without them, by their count and by the total.\n" if proven
-          else f"The pictures are not proven to cause the jumps: {why}. So the old rule counts, on the whole memory.\n")
+    state, theirs, ours = cause(counted(proof)), counted(rust), counted(blood)
+    print("Do the pictures cause the jumps:", {"proven": "proven. Judged without them, by their count and by the total.\n",
+          "open": "open, no jump. Judged by the old rule and by the total.\n", "refuted": "refuted. Judged by the old rule.\n"}[state])
     table("Scene", "Verdict", "Judged memory: Rust", "Noise", "Blood", "Pictures: Rust", "Blood", "Total: Rust (range)", "Blood (range)")
     table(*["---"] * 9)
     for key in sorted(theirs.keys() | ours.keys(), key=lambda k: (k[0], ORDER.index(k[1]))):
-        word, figures = judge(ours[key], theirs[key], proven)
+        word, figures = judge(ours[key], theirs[key], state)
         table(f"{NAMES[key[0]]}: {SCENES[key[1]]}", word, *(figures or ["n/a"] * 7))
 
 
