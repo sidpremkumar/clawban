@@ -17,7 +17,7 @@ struct Seen { asked: Vec<str> = [], opened: u64 = 0, token: str = "", slips: u64
 
 layer Watched(seen: Shared<std.sync.Mutex<Seen>>, folder: files.Folder, port: u16): Opens needs { std.sys.Fs, std.sys.Random } {
     /// The app that is opened has a server.
-    fn open(app: str) -> bool {
+    fn open(args: [str]) -> bool {
         Shared.with_mutex(seen) { mut s => { s.opened += 1; s.token = "new" } }
         wrote(folder, port, "new")
     }
@@ -88,7 +88,7 @@ priv fn is_whole(text: str) -> bool {
 priv fn env_in(folder: str) -> Env { Env { home: "/Users/nobody", root: folder.clone(), block: "b-1" } }
 
 /// Asks for the list, or calls a tool, as often as there are entries in `whats`, and gives what the agent reads each time.
-priv fn asked(whats: Vec<str>, script: Vec<Plays>, first_token: str, token_file: Option<str>, installed: Option<str>, seen: Shared<std.sync.Mutex<Seen>>) -> Vec<str>
+priv fn asked(whats: Vec<str>, script: Vec<Plays>, first_token: str, token_file: Option<str>, opens: Option<Vec<str>>, seen: Shared<std.sync.Mutex<Seen>>) -> Vec<str>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks, outside.Hashes } fails { std.sys.IoError, files.Failed, Trouble } {
     let dir = std.r#test.TempDir.new_in("/tmp", "bridge")?
     defer std.r#test.TempDir.close_quiet(move dir)
@@ -103,7 +103,7 @@ priv fn asked(whats: Vec<str>, script: Vec<Plays>, first_token: str, token_file:
         folder.save("pane", std.bytes.of_str(text))?
         .Some(std.path.join(dir.path(), "pane"))
     } else { .None }
-    let finder: Finder = Finder { app: installed.clone(), ..Finder.new(Env { token_file: own, ..env_in(dir.path()) }, "")? }
+    let finder: Finder = Finder { opens: opens.clone(), ..Finder.new(Env { token_file: own, ..env_in(dir.path()) }, "")? }
     provide { Watched(seen, folder, port) } {
         let bridge: Bridge = Bridge { app: App { finder, patience: SOON }, context: context(env_in("")) }
         scope {
@@ -154,7 +154,7 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
         for (name, whats, script, token, own, is_installed, want, sent, opened) in cases {
             let seen: Shared<std.sync.Mutex<Seen>> = Shared.new_mutex<Seen>(Seen {})
             defer Shared.release_mutex<Seen>(move seen)
-            let out: Vec<str> = asked(whats, script, token, own, if is_installed { .Some("/Applications/Made up.app") } else { .None }, seen)?
+            let out: Vec<str> = asked(whats, script, token, own, if is_installed { .Some(["-g", "/Applications/Made up.app"]) } else { .None }, seen)?
             std.test.assert_eq("$name: $out", out.len() == whats.len() && out[out.len() - 1].contains(want), true)
             let (all, times, slips): (str, u64, u64) = Shared.with_mutex(seen) { mut s => (std.text.join(s.asked, ", "), s.opened, s.slips) }
             std.test.assert_eq("$name: $all", all, sent)
@@ -172,7 +172,7 @@ test "a server that isn't there got nothing" {
     }
 }
 
-layer Closed: Opens { fn open(app: str) -> bool { false } }
+layer Closed: Opens { fn open(args: [str]) -> bool { false } }
 
 test "the protocol: what it is, what it doesn't know, and nothing for a notification" {
     provide { std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
@@ -196,11 +196,11 @@ test "the protocol: what it is, what it doesn't know, and nothing for a notifica
 
 priv fn place_of(env: Env) -> str needs { std.sys.Fs } {
     let f: Finder = Finder.new(env, "/usr/local/bin/clawban-mcp") catch { Trouble { why } => return why }
-    assert f.app.is_none()
+    assert f.opens.is_none()
     "${f.folder}/${f.name}"
 }
 
-test "any other bridge keeps away from the installed app's folder, and one that looks elsewhere opens nothing" {
+test "any other bridge keeps away from the installed app's folder" {
     let own: str = "/Users/nobody/Library/Application Support/Clawban"
     provide { std.sys.Host } {
         let base: Env = Env { home: "/Users/nobody" }
@@ -211,12 +211,51 @@ test "any other bridge keeps away from the installed app's folder, and one that 
         assert place_of(Env { root: "/tmp/a", config: "/tmp/b/c.json", ..base.clone() }) == "/tmp/b/c.json"
         assert place_of(Env {}).starts_with("HOME isn't set") && place_of(Env { root: "../x", ..base }).contains("full paths")
     }
-    let app: Option<str> = .Some("/Applications/Made up.app")
-    assert to_open(app, own, own) == app && to_open(app, "/tmp/a", own).is_none() && to_open(app, "$own/x", own).is_none() && to_open(.None, own, own).is_none()
+}
+
+/// As [[store.bundle_of]] gives it.
+priv fn at(real: str, info: str) -> Option<(str, str)> { .Some((real.clone(), info.clone())) }
+/// An `Info.plist` with this id. It is only text: no test makes a bundle with the installed app's.
+priv fn info_of(id: str) -> str { "<dict><key>CFBundleIdentifier</key><string>$id</string></dict>" }
+
+test "only the installed app's own bridge starts an app, and that one by its full path" {
+    let (own, released): (str, str) = ("/Users/nobody/Library/Application Support/Clawban", info_of(store.INSTALLED))
+    let inside: str = "/Applications/Made up.app/Contents/MacOS/clawban-mcp"
+    assert opening(at(inside, released), own, own) == .Some(["-g", "/Applications/Made up.app"])
+    for info in [info_of("com.example.made-up"), info_of("${store.INSTALLED}.dev"), ""] { std.test.assert_eq(info, opening(at(inside, info), own, own).is_none(), true) }
+    // In no bundle, elsewhere in it, and in one within.
+    for real in [
+        "", "/usr/local/bin/clawban-mcp", "/usr/local/Contents/MacOS/clawban-mcp", "/Applications/Made up.app/Contents/Resources/clawban-mcp", "/Applications/Made up.app/Contents/MacOS/in/clawban-mcp"
+        "/Applications/Made up.app/Contents/MacOS/B.app/Contents/MacOS/clawban-mcp"
+    ] { std.test.assert_eq(real, opening(at(real, released), own, own).is_none(), true) }
+    assert opening(.None, own, own).is_none()
+    // It looks in another folder.
+    for folder in ["/tmp/a", "$own/x"] { std.test.assert_eq(folder, opening(at(inside, released), folder, own).is_none(), true) }
+}
+
+test "a link counts for the bridge that it leads to" {
+    provide { std.sys.Host } {
+        let own: str = "/Users/nobody/Library/Application Support/Clawban"
+        let dir = std.r#test.TempDir.new_in("/tmp", "bridge")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let base: str = std.sys.Fs.resolve(dir.path())?
+        for app in ["A.app", "B.app"] {
+            std.sys.Fs.make_dir_all("$base/$app/Contents/MacOS")?
+            std.sys.write_text("$base/$app/Contents/Info.plist", info_of("com.example.${app[..1]}"))?
+        }
+        std.sys.write_text("$base/A.app/Contents/MacOS/clawban-mcp", "")?
+        // One outside, and one right among another app's programs.
+        for link in ["$base/clawban-mcp", "$base/B.app/Contents/MacOS/clawban-mcp"] {
+            std.sys.Fs.symlink("$base/A.app/Contents/MacOS/clawban-mcp", link)?
+            let .Some((real, info)) = store.bundle_of(link) else { return assert false }
+            assert info == info_of("com.example.A") && opening(at(real, info), own, own).is_none()
+            assert opening(at(real, info_of(store.INSTALLED)), own, own) == .Some(["-g", "$base/A.app"])
+        }
+    }
 }
 
 test "the app is opened behind the user's window, and with nothing of the agent's environment" {
-    let command: std.sys.Command = opening("/Applications/Made up.app")
+    let command: std.sys.Command = open_with(["-g", "/Applications/Made up.app"])
     assert command.program == "/usr/bin/open" && command.args == ["-g", "/Applications/Made up.app"] && command.env == .Some([])
 }
 

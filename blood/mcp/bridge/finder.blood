@@ -19,8 +19,8 @@ fn no(why: str) -> Trouble { Trouble { why: why.clone() } }
 @derive(Eq) struct Server { port: u16, own: str, shown: str }
 
 /// Finds the server, again at each try: each one has another port and token.
-/// `app` is the one it may open.
-struct Finder { folder: str, name: str, token_file: Option<str>, app: Option<str> = .None }
+/// `opens` is what `/usr/bin/open` gets, if this bridge may start the app: [[opening]].
+struct Finder { folder: str, name: str, token_file: Option<str>, opens: Option<Vec<str>> = .None }
 
 const MOST_FILE: u64 = 65_536
 const MOST_TOKEN: u64 = 4_096
@@ -34,7 +34,7 @@ fn Finder.new(env: Env, program: str) -> Finder needs { std.sys.Fs } fails { Tro
     try {
         let folder: str = store.Place.for_program(program, .Some(told), home)?.path()
         let own: str = store.Place.of_the_installed_app(home)?.path()
-        Finder { app: to_open(store.installed_app(program), folder, own), folder, name, token_file: env.token_file.clone() }
+        Finder { opens: opening(store.bundle_of(program), folder, own), folder, name, token_file: env.token_file.clone() }
     } catch {
         store.BadPlace.InstalledApp => fail no("This is a development build's bridge. It doesn't talk to the installed Clawban.")
         store.BadPlace.NotAbsolute => fail no("CLAWBAN_HOME and CLAWBAN_MCP_CONFIG have to be full paths without \"..\".")
@@ -42,9 +42,16 @@ fn Finder.new(env: Env, program: str) -> Finder needs { std.sys.Fs } fails { Tro
     }
 }
 
-/// The app that this bridge may open: its own, and only when it looks in that app's folder. An app that is opened has a server there and
-/// nowhere else.
-fn to_open(app: Option<str>, folder: str, own: str) -> Option<str> { if folder == own { app.clone() } else { .None } }
+/// The whole decision whether the app is started, and with which arguments: the bundle that the bridge lies in itself, by its full path. By
+/// its id or name macOS could start another copy. `bridge` is where it really lies, and the `Info.plist` there: [[store.bundle_of]]. Only the
+/// installed app counts, and only for a bridge right among its programs. It also has to look in that app's folder (`own`), since an app
+/// that is started has a server there and nowhere else. Nothing that a caller says gets in here.
+fn opening(bridge: Option<(str, str)>, folder: str, own: str) -> Option<Vec<str>> {
+    let (real, info) = bridge?
+    if folder != own { return .None }
+    // Behind the window the user works in.
+    .Some(["-g", store.app_of(real, info)?])
+}
 
 /// The caller has a token of its own, and never gets to use another.
 fn Finder.is_scoped(f: Finder) -> bool { f.token_file.is_some() }

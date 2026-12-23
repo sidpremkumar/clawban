@@ -5,15 +5,15 @@ namespace mcp.bridge
 const MOST_LINE: u64 = 16_777_216
 
 layer Opened: Opens needs { std.sys.Process } {
-    fn open(app: str) -> bool {
-        try { std.sys.Process.run_status(opening(app))?.status == .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+    fn open(args: [str]) -> bool {
+        try { std.sys.Process.run_status(open_with(args))?.status == .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
     }
 }
 
 /// `open` hands its environment on to the app, and an agent's has nothing to do there: `CLAWBAN_HOME` would lead the app elsewhere.
-fn opening(app: str) -> std.sys.Command {
+fn open_with(args: [str]) -> std.sys.Command {
     let command: std.sys.Command = std.sys.command("/usr/bin/open")
-    for arg in ["-g", app.clone()] { std.sys.arg(mut command, arg) }
+    for arg in args { std.sys.arg(mut command, arg) }
     command.env = .Some([])
     command
 }
