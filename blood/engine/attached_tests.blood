@@ -61,7 +61,7 @@ test "one picture that isn't a file of ours refuses the whole message" {
         assert !std.sys.Fs.exists("$home/attachments/${named("7")}")? && o.boards.value.changes.is_empty()
         let many: Vec<str> = []
         for _ in 0..11 { many.push(PASTED.clone()) }
-        assert why(try o.act(pasting("a", .User, many.clone()), AT)) == "A message can have 10 pictures. Nothing was sent."
+        assert why(try o.act(pasting("a", .User, many), AT)) == "A message can have 10 pictures. Nothing was sent."
         assert o.act_all([pasting("a", .User, many[..10].to_vec())], AT).after.len() == 1
     }
 }
@@ -75,7 +75,7 @@ test "the agent gets a line with each picture's path, and whoever hears of the m
     for (text, most, says) in cases {
         assert with_lines(text, paths.slice(0, most)) == says
     }
-    let came: Seen = does([Errand { command: pasting("", .User, paths.clone()).command, by_user: true }], false, outside.Known {})?
+    let came: Seen = does([Errand { command: pasting("", .User, paths).command, by_user: true }], false, outside.Known {})?
     assert came.asked[0].contains("/h/b/image.png]") && came.told == [.UserWrote { card: FIRST, text: "Look.", via: .Clawban }]
     // Behind the turn it has them, too.
     let steered: data.Command = pasting("", .User, paths).command
