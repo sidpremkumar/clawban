@@ -39,11 +39,11 @@ priv fn default_branch(folder: str) -> Option<str> needs { outside.Programs } {
     if head.trim().is_empty() || head.trim() == "HEAD" { .None } else { .Some(head.trim()) }
 }
 
-fn repo_at(folder: str) -> outside.Repo needs { outside.Programs, outside.Others, std.sys.Fs } fails { outside.Failed } {
+fn repo_at(folder: str, home: str) -> outside.Repo needs { outside.Programs, outside.Others, std.sys.Fs } fails { outside.Failed } {
     let top = said(git(folder, ["rev-parse", "--show-toplevel"]))?
     let path = real(without_newline(top)) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
     // Without Clove's list the repository is as good.
-    let known = clove_repos() ?? []
+    let known = clove_repos(home) ?? []
     let layout = if (try outside.Others.load("$path/t3.json")) is .Ok(file) { layout_of(file) } else { outside.Layout.Broken }
     outside.Repo { default_branch: default_branch(path), layout, in_clove: known.any({ r => r.id == path }), path }
 }

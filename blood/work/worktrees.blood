@@ -240,7 +240,7 @@ priv fn has_changed(path: str, when: base.Moment) -> bool needs { std.sys.Fs } {
 }
 
 /// All worktrees of a repository: those git lists, and Clove's clones, also when Clove itself is gone.
-fn worktrees_of(folder: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> needs { outside.Programs, std.sys.Fs, std.tasks.Tasks } fails { outside.Failed } {
+fn worktrees_of(folder: str, home: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> needs { outside.Programs, std.sys.Fs, std.tasks.Tasks } fails { outside.Failed } {
     let repo = real(folder) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
     let seen = Seen { listed: listed(repo), users: users() }
     let clones = real("$repo.clove") ?? "$repo.clove"
@@ -252,7 +252,7 @@ fn worktrees_of(folder: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> ne
             found.insert(path.clone(), Place { repo: repo.clone(), path, kind, branch: one.branch.clone() })
         }
     }
-    let known = clove_paths(said(outside.Run { tool: "clove", args: ["-C", repo.clone(), "ls", "--json"], reads: true }) ?? "", ["clones", "worktrees", "items"], [p.clone() for p in CLONE_PATHS])
+    let known = clove_paths(said(outside.Run { tool: "clove", args: ["-C", repo.clone(), "ls", "--json"], reads: true }) ?? "", ["clones", "worktrees", "items"], [p.clone() for p in CLONE_PATHS], home)
     for name in names_in(clones) { if !name.starts_with(".") && (std.sys.Fs.exists("$clones/$name/.git") ?? false) { known.push(("$clones/$name", .None)) } }
     for (path, branch) in known {
         let path = real(path) ?? continue
@@ -314,7 +314,7 @@ priv fn says(ran: outside.Ran, any: Vec<str>) -> bool {
 }
 
 /// When the name is taken it tries once more with a suffix. Without Clove, git makes it.
-fn make_worktree(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made needs { outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
+fn make_worktree(folder: str, home: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made needs { outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
     for name in [branch.clone(), base_branch.clone()] { if !is_branch_name(name) { fail refused("\"$name\" can't be the name of a branch.") } }
     let repo = real(folder) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
     let by_clove = kind is .Clove && outside.Programs.find("clove").is_some()
@@ -330,7 +330,7 @@ fn make_worktree(folder: str, branch: str, base_branch: str, kind: data.Worktree
         let ran = outside.Programs.run(run)?
         if ran.status == 0 {
             if !by_clove { return outside.Made { path, branch: name, kind: .Git } }
-            let made = created(ran.output) ?? fail outside.Failed { fault: .Unreadable, why: "Clove made a worktree and didn't say where." }
+            let made = created(ran.output, home) ?? fail outside.Failed { fault: .Unreadable, why: "Clove made a worktree and didn't say where." }
             return outside.Made { path: made, branch: name, kind: .Clove }
         }
         if is_second || !says(ran, ["already exists", "Already exists", "branch_already_exists"]) { fail unhappy(run.tool, ran) }
@@ -338,9 +338,9 @@ fn make_worktree(folder: str, branch: str, base_branch: str, kind: data.Worktree
     fail refused("No worktree was made.")
 }
 
-priv fn created(text: str) -> Option<str> {
+priv fn created(text: str, home: str) -> Option<str> {
     let doc = std.json.Doc.parse(text) ?? return .None
-    let path = path_in(doc.root(), [p.clone() for p in CLONE_PATHS]) ?? ""
+    let path = at_home(path_in(doc.root(), [p.clone() for p in CLONE_PATHS]) ?? "", home)
     if path.starts_with("/") { .Some(path) } else { .None }
 }
 

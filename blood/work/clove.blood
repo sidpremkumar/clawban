@@ -121,10 +121,10 @@ priv fn last(bytes: [u8], what: u8) -> u64 {
 }
 
 /// The repositories in which `clove init` has been run, by their real paths.
-fn clove_repos() -> Vec<data.Named> needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+fn clove_repos(home: str) -> Vec<data.Named> needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
     let all = said(outside.Run { tool: "clove", args: ["repos", "--json"], reads: true })?
     let out: Vec<data.Named> = []
-    for (path, _) in clove_paths(all, ["repos"], ["path", "repo_path", "root"]) {
+    for (path, _) in clove_paths(all, ["repos"], ["path", "repo_path", "root"], home) {
         let path = real(path) ?? path.clone()
         out.push(data.Named { id: path.clone(), name: file_name(path) })
     }
@@ -132,23 +132,23 @@ fn clove_repos() -> Vec<data.Named> needs { outside.Programs, std.sys.Fs } fails
 }
 
 /// The paths, and the branches where it gives them, in a list Clove prints: of texts, or of objects that have the path under one
-/// of `keys`. The list is the whole answer or under one of `lists`.
-fn clove_paths(text: str, lists: Vec<str>, keys: Vec<str>) -> Vec<(str, Option<str>)> {
+/// of `keys`. The list is the whole answer or under one of `lists`. A `~` in them is `home`.
+fn clove_paths(text: str, lists: Vec<str>, keys: Vec<str>, home: str) -> Vec<(str, Option<str>)> {
     let doc = std.json.Doc.parse(text) ?? return []
     let out: Vec<(str, Option<str>)> = []
     let from = doc.root()
-    for key in lists { if from.is_object() && from.get(key) is .Some(list) { if list.is_array() { return paths_in(list, keys) } } }
-    if from.is_array() { out = paths_in(from, keys) }
+    for key in lists { if from.is_object() && from.get(key) is .Some(list) { if list.is_array() { return paths_in(list, keys, home) } } }
+    if from.is_array() { out = paths_in(from, keys, home) }
     out
 }
 
-priv fn paths_in(list: std.json.DocNode, keys: Vec<str>) -> Vec<(str, Option<str>)> {
+priv fn paths_in(list: std.json.DocNode, keys: Vec<str>, home: str) -> Vec<(str, Option<str>)> {
     let out: Vec<(str, Option<str>)> = []
     let items = list.elems()
     while items.next(list) is .Some(item) {
         let path = if item.is_str() { item.as_str() } else { path_in(item, keys) }
         let branch: Option<str> = if item.is_object() { text_in(item, ["branch", "head_branch"]) } else { .None }
-        if path is .Some(p) { if !p.is_empty() { out.push((p.clone(), branch)) } }
+        if path is .Some(p) { if !p.is_empty() { out.push((at_home(p, home), branch)) } }
     }
     out
 }

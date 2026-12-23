@@ -112,7 +112,7 @@ test "a repository's branches, files and default branch are git's" {
             let branches = [b.id.clone() for b in outside.Repos.names(.Branches { folder: y.app.clone() })?]
             assert branches.len() == 2 && branches.contains("main") && branches.contains("feat/export")
             // Without a word from the remote it is the one that is checked out, and none when no branch is.
-            y.say("clove repos", "[{\"path\":\"${y.app}\"}]")
+            y.say("clove repos", "[{\"path\":\"~/app\"}]")
             assert outside.Repos.repo("${y.app}/src")? == outside.Repo { path: y.app.clone(), default_branch: .Some("feat/export"), layout: .Plain, in_clove: true }
             let _ = by_hand(y.app, ["checkout", "-q", "--detach"])?
             assert outside.Repos.repo(y.app)?.default_branch.is_none()
@@ -149,8 +149,8 @@ test "a worktree is made by git or by Clove, with another name when the first is
             let _ = y.changes()
 
             y.say("clove", "")
-            y.say("clove new", "{\"clone\":{\"path\":\"/clones/a\"}}")
-            assert outside.Repos.make(y.app, "feat/z", "main", .Clove, false)? == outside.Made { path: "/clones/a", branch: "feat/z", kind: .Clove }
+            y.say("clove new", "{\"clone\":{\"path\":\"~/clones/a\"}}")
+            assert outside.Repos.make(y.app, "feat/z", "main", .Clove, false)? == outside.Made { path: "${y.home.path}/clones/a", branch: "feat/z", kind: .Clove }
             let _ = outside.Repos.make(y.app, "feat/z", "main", .Clove, true)?
             assert y.changes() == ["clove -C ${y.app} new feat/z --base main --no-setup --json", "clove -C ${y.app} new feat/z --base main --json"]
             y.say("clove new", "", 1, "error: branch 'feat/z' already exists")
@@ -295,7 +295,7 @@ test "a repository's worktrees are listed in order with their size, and why each
                 let _ = by_hand(to, ["checkout", "-q", "-b", branch.clone()])?
             }
             y.say("clove", "")
-            y.say("clove ls", "[{\"path\":\"$clone\",\"branch\":\"feat/clone\"},{\"path\":\"/nothing/here\"}]")
+            y.say("clove ls", "[{\"path\":\"~/app.clove/clone\",\"branch\":\"feat/clone\"},{\"path\":\"/nothing/here\"}]")
             y.say("du", "42\t/x\n")
             y.opened("$clone/src")
             let head = by_hand(y.app, ["rev-parse", "HEAD"])?

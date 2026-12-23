@@ -51,8 +51,8 @@ test "a layout of the user's own and a broken t3.json are left alone" {
 test "what Clove lists is read in every shape" {
     let keys: Vec<str> = ["path", "worktree_path", "dir"]
     let bare: Vec<(str, Option<str>)> = [("/a", .None)]
-    assert clove_paths(r#"["/a", ""]"#, [], keys) == bare
-    let text = r#"{"clones":[{"path":"/a","branch":"x"},{"clone":{"path":"/b"},"head_branch":"y"},{"name":"z"},5]}"#
-    assert clove_paths(text, ["clones"], keys) == [("/a", .Some("x")), ("/b", .Some("y"))]
-    for text in ["{}", "nope", "5"] { assert clove_paths(text, ["clones"], keys).is_empty() }
+    assert clove_paths(r#"["/a", ""]"#, [], keys, "/h") == bare
+    let text = r#"{"clones":[{"path":"/a","branch":"x"},{"clone":{"path":"/b"},"head_branch":"y"},"~/c",{"name":"z"},5]}"#
+    assert clove_paths(text, ["clones"], keys, "/h") == [("/a", .Some("x")), ("/b", .Some("y")), ("/h/c", .None)]
+    for text in ["{}", "nope", "5"] { assert clove_paths(text, ["clones"], keys, "/h").is_empty() }
 }
