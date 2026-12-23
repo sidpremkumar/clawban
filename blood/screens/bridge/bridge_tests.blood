@@ -14,12 +14,12 @@ priv fn waits(board: u64, blocking: bool, hours: i64, what: data.Waits) -> data.
     data.BridgeRow { blocking, board: id(board), board_name: if board == 1 { "Harbour" } else { "Garden" }, since: if hours == 0 { .None } else { .Some(base.Moment { ms: NOW - hours * HOUR }) }, what: what.clone() }
 }
 priv fn card(n: u64, title: str, needs: data.Needs) -> data.CardRow {
-    data.CardRow { agent: .Some(if needs is .Failed { .Failed } else { .Completed }), board: id(1), column: id(50), id: id(n), needs: .Some(needs), order: json.Order { value: 1.0 }, says: .Some("Finished"), thread: .Some(base.TextId { text: "t-$n" }), title: title.clone() }
+    data.CardRow { agent: .Some(if needs is .Failed { .Failed } else { .Completed }), can_chat: true, board: id(1), column: id(50), id: id(n), needs: .Some(needs), order: json.Order { value: 1.0 }, says: .Some("Finished"), thread: .Some(base.TextId { text: "t-$n" }), title: title.clone() }
 }
 
 /// One of each, in the engine's order: a request, a decision, a Continue, an inbox item, a failure and finished work.
 priv fn one_of_each() -> Vec<data.BridgeRow> {
-    let ask = data.InboxItem { created_at: base.Moment { ms: NOW }, detail: "", id: base.TextId { text: "ib-1" }, kind: .Action, summary: "Renew the permit" }
+    let ask = data.InboxItem { created_at: base.Moment { ms: NOW }, detail: "", id: base.TextId { text: "ib-1" }, kind: .Action, summary: "[action] Renew the permit" }
     [
         waits(1, true, 3, .Card { row: data.CardRow { issue: .Some("HRB-4"), says: .Some("Which rope?"), ..card(4, "Moor the ferry", .Answer) }, requests: [] })
         waits(2, true, 2, .Question { mission: id(20), title: "Pond", question: data.Question { id: id(21), question: "How deep?" }, waiting: 1 })

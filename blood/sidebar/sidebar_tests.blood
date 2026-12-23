@@ -597,7 +597,7 @@ test "everything in the sidebar is reached with Tab, and has a name" {
 priv fn pull(n: u64) -> data.Pull { data.Pull { checks: .None, number: n, review: .None, state: .Open, title: "", url: "https://github.com/acme/widgets/pull/$n/files" } }
 
 priv fn agent(n: u64, title: str, status: data.AgentStatus) -> data.CardRow {
-    data.CardRow { id: id(n), title: title.clone(), agent: .Some(status), agent_since: .Some(base.Moment { ms: 0 }), thread: .Some(base.TextId { text: "t$n" }), runtime: .Some(.T3), board: id(1), column: id(50), order: json.Order { value: 1.0 } }
+    data.CardRow { id: id(n), title: title.clone(), agent: .Some(status), agent_since: .Some(base.Moment { ms: 0 }), thread: .Some(base.TextId { text: "t$n" }), can_chat: true, runtime: .Some(.T3), board: id(1), column: id(50), order: json.Order { value: 1.0 } }
 }
 
 test "agents of all boards are listed by what they are up to, and move as the time passes without another page" {
@@ -643,6 +643,9 @@ test "an agent with work to review opens its pull request, and of several the us
     assert r.outs()[0] is .Menu { of: .Reviews(card), y, .. } && card == id(32) && y > 0.0
     let (two, one) = (r.a.s.menu(.Reviews(id(32)), { what => what.clone() }).lines(), r.a.s.menu(.Agent(id(31)), { what => what.clone() }).lines())
     assert two.contains("widgets #42") && two.contains("widgets #43") && one.contains("Open PR on GitHub") && one.contains("Open Chat") && !one.contains("Mark as Read")
+    // One whose chat can't be shown leads to its card.
+    let gone = data.CardRow { can_chat: false, ..agent(33, "Three", .Missing) }
+    assert press_of(gone) == .Some(.Card)
     // Also of a repository with the name of a part of the address.
     assert pull_name(data.Pull { url: "https://github.com/acme/pull/pull/7", ..pull(7) }) == "pull #7" && pull_name(data.Pull { url: "", ..pull(7) }) == "#7"
 }

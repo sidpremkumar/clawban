@@ -103,8 +103,7 @@ fn answer(mut m: data.Mission, question: base.Id<base.of.Question>, words: str, 
     let .Some(said) = filled(.Some(words.clone())) else { fail no("A decision needs the user's answer.", "") }
     let at: Option<u64> = if is_open(m.phase) { m.questions.find_index { q => q.value.id == question } } else { .None }
     let .Some(i) = at else { fail no("That question isn't waiting any more.", "") }
-    let number: u32 = 1
-    for d in m.decisions { number = std.num.max(number, d.value.number + 1) }
+    let number: u32 = m.next_decision_number()
     let asked: json.Kept<data.Question> = m.questions.remove(i) ?? json.keep(data.Question { id: question, question: "" })
     m.decisions.push(json.keep(data.Decision { answer: said, answered_at: now, answered_by: by, number, question: asked.value.question.clone() }))
     m.updated_at = now

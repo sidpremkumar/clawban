@@ -22,7 +22,7 @@ priv fn triage(mut boards: data.Workspace, b: u64, look: data.InboxLook, now: da
         let is_time: bool = if both { item.reviewed_at.is_some() } else { at.ms >= item.created_at.plus(PATIENCE).ms }
         if !is_time || item.notified_at.is_some() || !may_raise(item, at) { continue }
         boards.boards[b].value.inbox[i].value.notified_at = .Some(at)
-        let text: str = without_tag(item.summary)
+        let text: str = data.without_tag(item.summary)
         let about: Option<base.Id<base.of.Card>> = card_of(item)
         if about is .Some(id) && (try card_at(boards, id)) is .Ok(c) { text = "${label(boards.cards[c].value)} — $text" }
         out.next.push(.Crew(.NotifyUser { board: .Some(boards.boards[b].value.id), card: about, mission: .None, title: if item.kind == .Decision { "Decision needed" } else { "Action needed" }, text, action: .None }))
@@ -134,7 +134,7 @@ priv fn heard_items(mut board: data.Board, items: Vec<base.TextId<base.of.InboxI
 priv fn item_lines(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> Vec<str> {
     let out: Vec<str> = []
     for item in items {
-        let line: str = "- ${item.id.text} [${kind_name(item.kind)}] ${fence.inline(one_line(without_tag(item.summary)))}"
+        let line: str = "- ${item.id.text} [${kind_name(item.kind)}] ${fence.inline(one_line(data.without_tag(item.summary)))}"
         if card_of(item) is .Some(id) && (try card_at(boards, id)) is .Ok(c) { line.push(" (${label(boards.cards[c].value)} clawban://card/${id.text()})") }
         out.push(line)
     }

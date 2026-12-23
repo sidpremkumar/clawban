@@ -97,6 +97,10 @@ pub const WIRE: u32 = 1
 /// No engine answered. With `may_have_acted` the caller asks again with the same `change`.
 @derive(std.Json, Copy, Eq, Show) pub struct Gone { pub may_have_acted: bool }
 
+/// How a command of a screen ended. An engine that only shows what it would do did nothing: that is `Refused`, or a button would wait
+/// for what never comes.
+pub enum How { Done, Refused(Refused), Gone(Gone) }
+
 pub shareable service Engine {
     fn act(ask: Ask) -> Answer fails { Refused, Gone };
     fn read(what: Read) -> Page fails { Refused, Gone };

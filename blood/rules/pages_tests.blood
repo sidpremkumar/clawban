@@ -106,7 +106,7 @@ test "a board's page has its cards by column, with their family and pull request
     let row: view data.CardRow = page.cards[1]
     assert row.subtasks == [1, 3] && page.cards[0].parent == .Some(n<base.of.Card>(1)) && row.says == .Some("PR open")
     // A hands-off card too leads the user to its agent.
-    assert row.hands_off && row.agent_since == .Some(NOW) && row.thread == .Some(base.TextId<base.of.Thread> { text: "t-1" })
+    assert row.hands_off && row.can_chat && row.agent_since == .Some(NOW) && row.thread == .Some(base.TextId<base.of.Thread> { text: "t-1" })
     // The one GitHub was asked about, and what the file knows of the other; nothing of one that was never read.
     assert row.pulls.len() == 2 && row.pulls[0].title == "Water it" && row.pulls[1].state == .Merged && row.pulls[1].title == ""
     let .Some(.Card(card)) = page_for(w, .Card(n<base.of.Card>(1)), seen) else { assert false; return }

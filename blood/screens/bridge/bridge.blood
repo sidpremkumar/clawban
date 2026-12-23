@@ -44,9 +44,6 @@ pub enum In {
     Pane { what: kit.ScrollIn }
 }
 
-/// How a command ended.
-pub enum How { Done, Refused(data.Refused), Gone(data.Gone) }
-
 /// A line of the list. `at` is the item's place in `rows`.
 @derive(Eq) enum Line { Heading { title: str, count: u64 }, Item { at: u64 } }
 
@@ -133,11 +130,7 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
         }
-        .Missions(all) => for one in all.missions {
-            let last: u32 = 0
-            for decided in one.mission.decisions { last = std.num.max(last, decided.value.number) }
-            let _ = s.numbers.insert(one.mission.id.text(), last + 1)
-        }
+        .Missions(all) => for one in all.missions { let _ = s.numbers.insert(one.mission.id.text(), one.mission.next_decision_number()) }
         _ => {}
     }
 }
@@ -237,13 +230,11 @@ pub fn Bridge.to_list(mut s: Bridge, mut cmds: ui.Cmds<In>) {
 /// What an item's main button leads to.
 fn place_of(row: data.BridgeRow) -> Place {
     match row.what {
-        .Card { row: card, .. } => if has_chat(card) { .Chat(card.id) } else { .Card(card.id) }
+        .Card { row: card, .. } => if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
         .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }
         .Question { mission, .. } | .Continue { mission, .. } => .Mission { board: row.board, mission }
     }
 }
-
-fn has_chat(card: data.CardRow) -> bool { card.thread.is_some() && card.agent != .Some(.Missing) }
 
 /// Whether something about it is on its way.
 fn Bridge.is_sent(s: Bridge, key: str) -> bool { s.sent.view_of().any({ one => one.key == key }) }
@@ -258,7 +249,7 @@ priv fn Bridge.asks(mut s: Bridge, key: str, command: data.Command) {
 }
 
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
-pub fn Bridge.went(mut s: Bridge, n: u64, how: How) -> bool {
+pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
     let .Some(i) = s.sent.view_of().find_index({ one => one.n == n }) else { return false }
     let (why, quoted) = match how {
         .Done => {
