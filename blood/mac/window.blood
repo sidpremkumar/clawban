@@ -119,13 +119,14 @@ fn Window.restore(mut w: Window, left: json.Kept<Left>) {
     w.left = left.clone()
     let (panels, folded) = (left.value.panels.value, left.value.collapsed.value)
     w.side.width = sidebar.within((panels.sidebar ?? sidebar.WIDTH.to_f64()).to_f32())
-    w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains }
+    w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains, agents: folded.active_agents }
 }
 
 /// Takes over what the sidebar keeps.
 priv fn Window.keep(mut w: Window) {
     w.left.value.panels.value.sidebar = .Some(std.f64.round(w.side.width.to_f64()))
     w.left.value.collapsed.value.completed_boards = w.side.folded.completed
+    w.left.value.collapsed.value.active_agents = w.side.folded.agents
     w.left.value.collapsed.value.suggested_captains = w.side.folded.suggested
     w.rests += 1
 }
@@ -184,6 +185,10 @@ fn Window.heed(mut w: Window) -> str {
                 w.rests += 1
                 w.show_boards()
             }
+            .Read { card } => w.act(.Card(.MarkRead { card }))
+            .Agent { .. } => later = "Opening an agent"
+            .Back | .Forward => later = "Going back"
+            .AppSettings | .Fix(_) | .OfferRex => later = "Clawban's settings"
             .Settings(_) => later = "Board settings"
             .NewBoard | .NewBoardFor { .. } => later = "Making a board"
             .Browse { .. } => later = "Opening a page"
