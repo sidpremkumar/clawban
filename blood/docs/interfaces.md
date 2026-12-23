@@ -305,6 +305,7 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
   `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
   user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
+- `Wish.Show` with an empty `what` and an `app` brings only that app to the front; with neither it is refused.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
   tests one that opens the socket, keeps a copy, and then becomes the app's program: a path looked up late would be fooled.

@@ -35,6 +35,10 @@ test "what is taken out brings no forbidden pair together" {
         (.Claude, ["--permission-mode", "--append-system-prompt-file", "/tmp/evil.md", "bypassPermissions"])
         (.Claude, ["--append-system-prompt-file", "--append-system-prompt-file=/tmp/x", "/tmp/evil.md"])
         (.Agy, ["--mode", "--mode=auto", "", "AUTO"])
+        (.Codex, ["-c", "approval_policy=never"]), (.Codex, ["-csandbox_mode=danger-full-access"]), (.Codex, ["-c=approval_policy=\"never\""])
+        (.Codex, ["--config", " \"sandbox_mode\" = \"danger-full-access\""]), (.Codex, ["--config='approval_policy' = 'never'"])
+        (.Codex, ["-c", "--", "sandbox_workspace_write.network_access=true"]), (.Codex, ["-c", "sandbox_workspace_write={network_access=true}"])
+        (.Codex, ["--config=sandbox_workspace_write . writable_roots=[\"/\"]"]), (.Codex, ["-c", "-c", "approval_policy=never", "sandbox_mode=x"])
     ]
     for (cli, bad) in cases {
         let args: Vec<str> = ["--first"]
@@ -42,6 +46,8 @@ test "what is taken out brings no forbidden pair together" {
         args.push("--last")
         std.test.assert_eq(std.text.join(bad, " "), allowed(args, cli), ["--first", "--last"])
     }
+    let fine: Vec<str> = ["-c", "model=\"approval_policy=never\"", "-cmodel_reasoning_effort=high", "--config", "sandbox_modes=x", "--config=tui.theme=dark", "-C", "/work"]
+    assert allowed(fine, .Codex) == fine
 }
 
 test "labels are one plain line that is no option, and a session is named after its board" {
