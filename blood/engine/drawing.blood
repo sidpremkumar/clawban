@@ -25,7 +25,7 @@ pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand)
         let png: Vec<u8> = folder.load(name, MOST_PNG) catch { files.Failed { .. } => fail undrawn("The picture can't be read.") } ?? fail undrawn("The canvas couldn't be drawn.")
         if !is_png(png) || png.len() < 24 { fail undrawn("What was drawn is no picture.") }
         // What was there before may be something else by now.
-        if path is .Some(to) { outside.Others.save(to, room_for(home, to)?, .Some(png.clone()))? }
+        if path is .Some(to) { outside.Others.save_unlinked(to, room_for(home, to)?, png)? }
         let (across, down): (u32, u32) = (number(png, 16), number(png, 20))
         let height: u32 = (down + scale - 1) / scale
         (data.Drawn { across, bytes: png.len(), down, height, is_cut: height >= MOST_DOWN, path: path.clone() ?? file.clone(), width }, png)
