@@ -33,6 +33,8 @@ layer Tried(stage: Shared<std.sync.Mutex<Stage>>): Runs needs { std.sys.Clock } 
             while is_held(stage) { pause() }
         }
         Shared.with_mutex(stage) { mut s => s.ran.push(asked.tool.clone()) }
+        // As a tool does with somebody else's board.
+        if asked.args.get_view("board").is_some() { return Ran { text: "Not your board.", is_error: true, reason: "cross_board" } }
         let role: str = match caller.by { .Minion { .. } => "minion", .Agent => "agent", _ => "?" }
         let from: str = "$role${if asked.thread is .Some(id) { " in ${id.text}" } else { "" }}"
         Ran { text: "$from: ${asked.tool} ${std.json.encode<std.json.Value>(asked.args)} ${fence.inline("from outside")}", is_error: false }
@@ -140,6 +142,8 @@ priv fn at_the_gate(a: Address) -> Vec<(str, str, str)> needs { std.sys.Net, out
     for (path, headers, want) in [
         ("/health?n=$n", host.clone(), "{\"proof\":\"${outside.server_proof(a.token, n, a.port)}\"}"), ("/health?n=$n", "Host: evil.example:${a.port}", " 403 "), ("/health?n=$n", "$host\r\nOrigin: null", " 403 ")
         ("/health?n=${n[1..]}", host.clone(), " 401 "), ("/health?n=${n}0", host.clone(), " 401 "), ("/health?n=${std.text.upper(n)}", host.clone(), " 401 "), ("/tools?n=$n", host.clone(), " 401 ")
+        // Where it comes from counts before the token does.
+        ("/health", "Host: evil.example:${a.port}\r\nAuthorization: Bearer wrong", " 403 "), ("/tools", "$host\r\nOrigin: null", " 403 ")
     ] { out.push((path.clone(), sent(a.port, ["GET $path HTTP/1.1\r\n$headers\r\n\r\n"]), want.clone())) }
     out
 }
@@ -168,6 +172,9 @@ priv fn from_a_pane(a: Address) -> Vec<(str, str, str)> needs { std.sys.Net } {
         // It stays who it is, whatever it names. For the user's own agents the thread goes along.
         ("another's thread", post(a, "pane-token", named("b-1", "t-captain")), "\"text\":\"Content enclosed in"), ("still itself", post(a, "pane-token", named("b-1", "t-captain")), "minion: clawban_get_board"), ("the user's", post(a, a.token, named("", "t-captain")), "agent in t-captain: clawban_get_board")
         ("another's pane and thread", post(a, "pane-token", named("b-2", "t-captain")), "REX_BLOCK (b-2)")
+        // Nobody looks at what a refused call has in it.
+        ("not its role's, with nonsense", post(a, "pane-token", "{\"name\":\"clawban_list_boards\",\"arguments\":{\"board\":[7]},\"context\":{\"rexBlockId\":\"b-1\"}}"), "not allowed for role"), ("a stranger's nonsense", post(a, "stranger", "[]"), "HTTP/1.1 401 ")
+        ("another's board", post(a, "pane-token", "{\"name\":\"clawban_get_board\",\"arguments\":{\"board\":\"x\"},\"context\":{\"rexBlockId\":\"b-1\"}}"), "Not your board.")
         ("no pane", post(a, "pane-token", call("clawban_get_board", "")), "REX_BLOCK (missing)"), ("another's", post(a, "pane-token", call("clawban_get_board", "b-2")), "REX_BLOCK (b-2)")
     ]
 }
@@ -214,7 +221,7 @@ priv fn checked(what: str, limits: Limits, is_held: bool) -> (u64, Vec<str>, Vec
 }
 
 test "only a well-formed request from this Mac with a token gets in, and no answer has the token" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("gate", Limits { workers: 2 }, false)? == (21, [], []) }
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("gate", Limits { workers: 2 }, false)? == (23, [], []) }
 }
 
 test "it answers what it is asked, and ends when another engine is there" {
@@ -224,10 +231,10 @@ test "it answers what it is asked, and ends when another engine is there" {
 test "a pane's token opens its pane's part, and each refusal is noted" {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
         let (count, denied, ran): (u64, Vec<str>, Vec<str>) = checked("pane", Limits { workers: 2 }, false)?
-        assert count == 18
+        assert count == 21
         // Whoever was refused never reached a tool.
-        std.test.assert_eq("ran", ran, ["clawban_get_board" for _ in 0..4u64])
-        std.test.assert_eq("denied", denied, ["clawban_delete_board interactive_only", "clawban_list_boards role_allowlist", "clawban_get_board rex_block_mismatch", "clawban_get_board rex_block_mismatch", "clawban_get_board rex_block_mismatch"])
+        std.test.assert_eq("ran", ran, ["clawban_get_board" for _ in 0..5u64])
+        std.test.assert_eq("denied", denied, ["clawban_get_board not_an_agent", "clawban_get_board not_an_agent", "clawban_delete_board interactive_only", "clawban_list_boards role_allowlist", "clawban_get_board rex_block_mismatch", "clawban_list_boards role_allowlist", "clawban_get_board cross_board", "clawban_get_board rex_block_mismatch", "clawban_get_board rex_block_mismatch"])
     }
 }
 
