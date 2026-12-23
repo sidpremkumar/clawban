@@ -5,9 +5,10 @@ namespace engine
 /// What one of them asks, and where the answer goes. Closed without one, the engine is gone.
 pub linear struct Question { what: Within, back: std.sync.Sink<Told> }
 
-/// `Wish` is only for `InKeeps`.
-pub enum Within { Call(data.Call), Wish(Wish) }
-pub enum Told { Reply(data.Reply), Granted(Granted) }
+/// `Wish` is only for `InKeeps`, `Late` and `Found` for `InLates`, and `Went` and `Carry` for `InPosts`.
+pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply }, Found { change: str, seen: data.Seen }, Went { id: str, how: Sent }, Carry(data.Command) }
+/// `Carries` is what whoever asked does itself now.
+pub enum Told { Reply(data.Reply), Granted(Granted), Carries(Vec<Errand>) }
 
 /// Where they ask. The engine looks at it whenever `bell` wakes it.
 /// `door` and `bell` are for `Inside`.
@@ -88,7 +89,30 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
         let call: data.Call = match move what {
             .Call(call) => call
             .Wish(wish) => {
-                give(move back, .Granted(s.owner.grant(wish, today())))
+                give(move back, .Granted(s.owner.grant(wish, s.now())))
+                continue
+            }
+            .Late { change, reply } => {
+                s.over(mut hub, change, reply)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Found { change, seen } => {
+                s.found(mut hub, change, seen)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Went { id, how } => {
+                let next: Vec<Errand> = s.owner.sent(id, how, s.now())
+                if !next.is_empty() { Outside.after(next) }
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Carry(command) => {
+                let Done { answers, after } = s.owner.act_all([data.Ask { change: "", by: .Clawban, command: command.clone() }], s.now())
+                let follows: Vec<Errand> = after.filter({ e => e.command != command })
+                if !follows.is_empty() { Outside.after(follows) }
+                give(move back, match answers[0] { .Ok(_) => .Carries(after.filter({ e => e.command == command })), .Err(why) => .Reply(.Refused(why.clone())) })
                 continue
             }
         }
@@ -111,7 +135,7 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
             _ => answer(move back, .Refused(data.Refused { why: "Not from inside." }))
         }
     }
-    let Done { answers, after } = if asks.is_empty() { Done { answers: [], after: [] } } else { s.owner.act_all(asks, today()) }
+    let Done { answers, after } = if asks.is_empty() { Done { answers: [], after: [] } } else { s.owner.act_all(asks, s.now()) }
     let n: u64 = 0
     for back in move backs {
         answer(move back, match answers[n] { .Ok(said) => .Did(said.clone()), .Err(why) => .Refused(why.clone()) })

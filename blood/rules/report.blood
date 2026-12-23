@@ -75,12 +75,12 @@ priv fn for_user(card: data.Card, agent: data.Agent, what: data.Happening) -> Op
     }
 }
 
-priv fn label(card: data.Card) -> str { "${if issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }}${card.title}" }
+priv fn label(card: data.Card) -> str { "${if data.issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }}${card.title}" }
 priv fn number_of(url: str) -> str { if data.pull_parts(url) is .Some(parts) { "${parts.1}" } else { "?" } }
 
 /// `[Clawban] PLA-1 "Title": <text>. Card: clawban://card/<id>.`
 priv fn card_line(card: data.Card, text: str) -> str {
-    let issue: str = if issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }
+    let issue: str = if data.issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }
     "[Clawban] $issue\"${cap(one_line(card.title), 60)}\": $text. Card: clawban://card/${card.id.text()}."
 }
 
@@ -162,7 +162,7 @@ priv fn open_asks(mut board: data.Board, card: base.Id<base.of.Card>, at: base.M
         let item: data.InboxItem = board.inbox[i].value.clone()
         if !is_ask(item) || card_of(item) != .Some(card) { continue }
         board.inbox[i].value.user_spoke_at = .Some(at)
-        if asks.len() < MOST_ITEMS { asks.push("${item.id.text} [${kind_name(item.kind)}] ${fence.inline(cap(one_line(without_tag(item.summary)), 140))}") }
+        if asks.len() < MOST_ITEMS { asks.push("${item.id.text} [${kind_name(item.kind)}] ${fence.inline(cap(one_line(data.without_tag(item.summary)), 140))}") }
     }
     if asks.is_empty() { return "" }
     ". Still open in the Inbox about this card: ${std.text.join(asks, "; ")}. If what the user just said answers or overtakes one, clear it now with clawban_inbox_resolve {item, answer} (the board's minion: that withdraws its own item, `answer` is why; a captain: `answer` is the user's answer, in their words), so they aren't asked again. If it doesn't, leave it"

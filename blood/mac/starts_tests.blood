@@ -1,0 +1,14 @@
+namespace mac
+
+test "an engine that dies at once is started five times in a minute, later each time, and then not until the user asks" {
+    let s = Starts {}
+    let waits: Vec<i64> = []
+    let now: i64 = 1_000
+    while s.next(now) is .Some(wait) {
+        waits.push(wait)
+        now += wait + 100
+    }
+    assert waits == [0, 250, 1_000, 3_000, 8_000] && s.next(now).is_none()
+    // One start a minute later is nothing out of the ordinary.
+    assert s.next(now + WITHIN_MS) == .Some(0)
+}

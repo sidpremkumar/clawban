@@ -11,7 +11,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/engine/tests.rs` `a_command_that_changes_nothing_tells_nothing` | `engine/owner_tests.blood` "only what changed is told, once" |
 | `clawban-engine/src/engine/tests.rs` `subscribers_hear_only_from_when_they_ask_and_may_leave` | `engine/owner_tests.blood` "only what changed is told, once" |
 | `clawban-engine/src/engine/tests.rs` `editing_a_card_copies_no_other_board` | later: step 6: `engine`: what a change copies, with the figures at the end |
-| `clawban-engine/src/engine/tests.rs` `commands_from_several_threads_all_count` | later: step 6: `engine`: the owner of the boards |
+| `clawban-engine/src/engine/tests.rs` `commands_from_several_threads_all_count` | `engine/inside_tests.blood` "whoever asks at once, one thread writes the log: every move has its line, whole and once" |
 | `clawban-engine/src/engine/tests.rs` `a_canvas_page_loads_later_and_a_new_version_loads_anew` | later: step 6: `engine`: a page is read from the disk when it is asked for |
 | `clawban-engine/src/engine/tests.rs` `a_page_that_is_read_at_once_is_there_on_the_first_ask` | later: step 6: `engine`: a page is read from the disk when it is asked for |
 | `clawban-engine/src/engine/tests.rs` `a_page_that_cannot_be_read_says_so_and_can_be_tried_again` | later: step 6: `engine`: a page is read from the disk when it is asked for |
@@ -43,8 +43,8 @@ What the engine's own code did in Rust. A row that names another package is fill
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-engine/src/outbound/tests.rs` `a_dry_run_reaches_no_runtime_github_or_linear` | later: step 6: `engine`: the gate |
-| `clawban-engine/src/outbound/tests.rs` `with_leave_every_act_is_done` | later: step 6: `engine`: the gate |
+| `clawban-engine/src/outbound/tests.rs` `a_dry_run_reaches_no_runtime_github_or_linear` | `outside/dry_run_tests.blood` "in a dry run a request passes when it is a GET or says that it reads", `outside/dry_run_tests.blood` "in a dry run a socket opens and hears, and says only what reads", `outside/dry_run_tests.blood` "in a dry run only a program that reads is run or started", `t3/act_tests.blood` "nothing gets past a dry run" |
+| `clawban-engine/src/outbound/tests.rs` `with_leave_every_act_is_done` | `engine/doing_tests.blood` "an act says whether the user did it, and none is done again by itself" |
 | `clawban-engine/src/outbound/tests.rs` `a_linear_project_is_made_once_with_leave_and_not_in_a_dry_run` | `engine/first_tests.blood` "a new project is made in Linear, then its board in one change with the link", `engine/first_tests.blood` "without its project there is no board, and when nobody knows whether it was made, that is said"; the gate itself is `outside.DryRun` |
 | `clawban-engine/src/outbound/tests.rs` `an_answer_is_written_down_without_what_it_says` | later: step 6: `engine`: the gate |
 | `clawban-engine/src/outbound/tests.rs` `what_only_t3_can_do_is_refused_for_a_pane_in_rex` | `rex/agents_tests.blood` "what Rex can't do is refused" |
@@ -71,13 +71,13 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/outbound/real/tests.rs` `a_repo_only_gets_clove_and_loses_worktrees_with_leave` | later: step 6: `work`: Clove and worktrees; that a dry run doesn't is `engine`'s gate |
 | `clawban-engine/src/outbound/real/tests.rs` `a_github_act_goes_through_gh_and_a_review_command_through_the_shell` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all", `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
 | `clawban-engine/src/outbound/real/tests.rs` `labels_are_put_on_and_taken_off_a_pull_request` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
-| `clawban-engine/src/outbound/github/tests.rs` `a_dry_run_writes_each_github_act_down_and_sends_nothing` | later: step 6: `engine`: the gate |
-| `clawban-engine/src/outbound/github/tests.rs` `with_leave_each_github_act_is_sent_once_and_written_down` | later: step 6: `engine`: the gate |
+| `clawban-engine/src/outbound/github/tests.rs` `a_dry_run_writes_each_github_act_down_and_sends_nothing` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all", `engine/working_tests.blood` "a dry run has one line in Health, however much it held back and whoever couldn't start" |
+| `clawban-engine/src/outbound/github/tests.rs` `with_leave_each_github_act_is_sent_once_and_written_down` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `clawban-engine/src/outbound/github/tests.rs` `a_thread_is_answered_resolved_and_reopened_by_its_id` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `clawban-engine/src/outbound/github/tests.rs` `a_review_command_gets_its_values_as_variables_and_says_how_it_went` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
 | `clawban-engine/src/outbound/github/tests.rs` `githubs_refusal_comes_back` | `github/acts_tests.blood` "what GitHub refuses comes back in its words, and nothing is sent a second time" |
 | `clawban-engine/src/outbound/github/tests.rs` `a_github_act_is_held_once_the_shipped_app_opens_its_data` | later: step 6: `engine`: whether an `origin` in the file still counts |
-| `clawban-engine/src/outbound/github/tests.rs` `a_dry_run_posts_no_picture` | later: step 6: `engine`: the gate |
+| `clawban-engine/src/outbound/github/tests.rs` `a_dry_run_posts_no_picture` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
 | `clawban-engine/src/outbound/github/tests.rs` `with_leave_a_picture_is_stored_then_posted_and_written_down_without_its_bytes` | `github/acts_tests.blood` "a picture is stored and then shown, in a comment or in the description" |
 | `clawban-engine/src/outbound/github/tests.rs` `a_picture_that_isnt_stored_or_is_too_large_is_not_posted` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
 
@@ -90,7 +90,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/tokens/tests.rs` `a_token_for_t3_that_cant_be_read_is_not_forgotten` | later: step 6: `t3`: its token, through `outside.Secrets` |
 | `clawban-engine/src/tokens/tests.rs` `subscribers_hear_when_t3_is_connected_and_disconnected` | later: step 6: `engine`: a key that comes or goes changes `Settings` |
 | `clawban-engine/src/tokens/tests.rs` `a_panes_token_works_from_its_start_until_it_is_revoked` | `engine/tokens_tests.blood` "a pane's token works from its start until it is ended, and it is only in its file" |
-| `clawban-engine/src/tokens/tests.rs` `tokens_of_panes_that_never_started_or_are_gone_end` | `engine/tokens_tests.blood` "tokens of panes that never started, are gone or were on a board that ends, end" |
+| `clawban-engine/src/tokens/tests.rs` `tokens_of_panes_that_never_started_or_are_gone_end` | `engine/tokens_tests.blood` "tokens of panes that never started, are gone or were on a board that ends, end", `engine/seats_tests.blood` "a pane whose captain is taken off the board goes on without Clawban, and its token ends" |
 | `clawban-engine/src/tokens/tests.rs` `an_id_that_would_leave_the_folder_is_refused` | `engine/tokens_tests.blood` "an id that leads out of the folder is no agent's, and a list that can't be read is left alone" |
 | `clawban-engine/src/tokens/tests.rs` `a_broken_list_is_reported_and_left_alone` | `engine/tokens_tests.blood` "an id that leads out of the folder is no agent's, and a list that can't be read is left alone" |
 | `clawban-engine/src/tokens/tests.rs` `a_token_that_cannot_be_read_is_an_error_and_never_replaced` | later: step 6: `engine`: the tokens of Rex's panes |
@@ -111,7 +111,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/ports/fakes/lookups.rs` `linear_answers_from_the_sample_or_with_its_error` | not covered: it tests a fake Blood doesn't have: a test there writes a layer with what it needs |
 | `clawban-engine/src/ports/fakes/outside.rs` `services_run_on_it_and_have_nothing_to_act_with` | not covered: it tests a fake Blood doesn't have: a test there writes a layer with what it needs |
 | `clawban-engine/src/ports/this_mac/tests.rs` `tokens_for_t3_and_for_a_pane_are_still_good_after_a_restart` | later: step 6: `engine`: the tokens of Rex's panes; T3's is `t3`'s |
-| `clawban-engine/src/ports/this_mac/tests.rs` `deleting_a_board_ends_the_tokens_of_everybody_on_it` | later: step 6: `engine`: the tokens of Rex's panes |
+| `clawban-engine/src/ports/this_mac/tests.rs` `deleting_a_board_ends_the_tokens_of_everybody_on_it` | `engine/tokens_tests.blood` "tokens of panes that never started, are gone or were on a board that ends, end" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `rex_writes_to_the_log_that_others_are_given` | later: step 6: `rex`: its audit log |
 | `clawban-engine/src/ports/this_mac/tests.rs` `whoever_reads_github_waits_for_the_same_rate_limit` | `github/reading_tests.blood` "each way gh fails means one thing, and polling waits after those that asking again won't help" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `the_hook_writes_into_the_data_folder_where_the_telemetry_reads` | later: step 6: `rex`: the hook and the telemetry agree on the folder |
@@ -133,18 +133,18 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/services/tests.rs` `a_dry_run_keeps_the_board_current_and_only_writes_down_what_it_would_do` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
 | `clawban-engine/src/services/tests.rs` `live_services_act` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
 | `clawban-engine/src/services/tests.rs` `live_is_refused_for_imported_boards_beside_the_installed_app` | later: step 6: `engine`: whether an `origin` in the file still counts |
-| `clawban-engine/src/services/tests.rs` `everybody_gets_the_one_set_for_as_long_as_it_runs` | later: step 6: `engine`: one engine for a data folder |
-| `clawban-engine/src/services/tests.rs` `many_at_once_start_one_set` | later: step 6: `engine`: one engine for a data folder |
+| `clawban-engine/src/services/tests.rs` `everybody_gets_the_one_set_for_as_long_as_it_runs` | `store/store_tests.blood` "one engine and one app at a time, and the refused one learns who it is" |
+| `clawban-engine/src/services/tests.rs` `many_at_once_start_one_set` | `store/store_tests.blood` "one engine and one app at a time, and the refused one learns who it is" |
 | `clawban-engine/src/services/tests.rs` `one_set_runs_without_an_outside_too` | not covered: an engine in Blood always has an outside; its dry run is the gate's |
 | `clawban-engine/src/services/tests.rs` `a_service_that_keeps_panicking_is_among_the_troubles_and_the_others_go_on` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
 | `clawban-engine/src/services/tests.rs` `without_an_outside_there_is_nothing_to_act_with` | not covered: an engine in Blood always has an outside; its dry run is the gate's |
 | `clawban-engine/src/services/tests.rs` `rex_is_listened_to_while_it_is_turned_on` | later: step 6: `monitor`: when it listens to Rex |
 | `clawban-engine/src/services/tests.rs` `what_a_mission_leaves_to_do_is_done_by_itself` | later: step 6: `monitor`: a mission mate starts by itself |
 | `clawban-engine/src/services/tests.rs` `a_broken_outbox_is_among_the_troubles` | `engine/rusts_tests.blood` "a list that can't be read stays, and the user hears of it" |
-| `clawban-engine/src/services/tests.rs` `boards_whose_saving_panics_are_among_the_troubles_until_they_are_saved` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
+| `clawban-engine/src/services/tests.rs` `boards_whose_saving_panics_are_among_the_troubles_until_they_are_saved` | `engine/owner_tests.blood` "a save that fails is said, puts the boards back, and the change can be asked for again" |
 | `clawban-engine/src/services/tests.rs` `keys_that_cant_be_read_are_among_the_troubles_and_stay_as_they_are` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
 | `clawban-engine/src/services/tests.rs` `the_view_state_is_saved_a_moment_after_it_changed` | later: step 8: `mac`: `ui-state.json` is the app's |
-| `clawban-engine/src/services/tests.rs` `stopping_saves_what_is_left` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
+| `clawban-engine/src/services/tests.rs` `stopping_saves_what_is_left` | `engine/owner_tests.blood` "a change is on the disk before it is answered, and the same one again changes nothing" |
 | `clawban-engine/src/services/care.rs` `a_service_that_panics_once_runs_again` | later: step 6: `engine`: an engine that traps is started again, and one that keeps trapping not for ever |
 | `clawban-engine/src/services/care.rs` `one_that_always_panics_stops_after_three_and_is_reported` | later: step 6: `engine`: an engine that traps is started again, and one that keeps trapping not for ever |
 | `clawban-engine/src/services/care.rs` `a_service_that_starts_again_is_no_trouble_any_more` | later: step 6: `engine`: an engine that traps is started again, and one that keeps trapping not for ever |

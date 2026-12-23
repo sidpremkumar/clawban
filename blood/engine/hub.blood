@@ -77,6 +77,12 @@ pub fn Hub.accept(mut h: Hub, listener: std.os.Fd) -> Option<std.os.Fd> from {} 
     .Some(fd)
 }
 
+/// Nobody new is let in from now on. Whoever has the listener closes it.
+pub fn Hub.shut(mut h: Hub) needs { std.sys.Poll } {
+    if h.rests_until.is_none() { let _ = (try std.sys.Poll.deregister(mut h.poll, h.listener)).is_ok() }
+    h.rests_until = .None
+}
+
 priv fn Hub.at(h: Hub, id: u64) -> Option<u64> { h.conns.find_index { c => c.id == id } }
 
 /// Takes a connection in. Hangs up when there are `most` already, or when the system has no room for it.

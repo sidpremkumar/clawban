@@ -214,9 +214,7 @@ fn board_info(page: data.BoardPage) -> BoardInfo {
     }
     if board.captain is .Some(who) { info.mate = .Some(thread_info(who.value, board.notify_captain ?? true)) }
     if board.minion is .Some(who) { info.minion = .Some(thread_info(who.value, true)) }
-    for canvas in board.linked_canvases {
-        info.canvases.push(LinkedInfo { id: canvas.value.id.text.clone(), title: canvas.value.title.clone(), link: canvas_link(canvas.value.id) })
-    }
+    info.canvases = linked_info(board)
     if board.icon is .Some(icon) {
         if icon.value.emoji is .Some(emoji) { info.icon.insert("emoji", emoji.clone()) }
         if icon.value.image is .Some(image) { info.icon.insert("image", image.value.file_name.clone()) }

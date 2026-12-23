@@ -1,0 +1,114 @@
+/// The tools that judge a mission: the proof that a stage works, the review of its plan and its closing checks.
+namespace mcp.tools
+
+/// The board whose missions the caller reviews and checks: its minion, its captain, a mission's mate, or a chat that no board knows.
+fn Call.judges_on(call: Call) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board_or_own()?
+    let may: bool = match call.by {
+        .Captain { board } | .Minion { board } | .MissionMate { board, .. } => board == page.board.id
+        .Agent => call.thread.is_none()
+        _ => false
+    }
+    if !may { fail refused("clawban_${call.tool} is for \"${page.board.name}\"'s minion or captain.") }
+    page
+}
+
+/// Whether the caller judges for somebody else, who then hears of it, and what to say of that.
+priv fn Call.told(call: Call, m: data.Mission, answer: data.Answer) -> Option<str> {
+    if !(call.by is .Minion { .. }) { return .None }
+    let who: str = if m.has_mate() { "he mission's mate" } else { "he captain" }
+    .Some(if answer.dry_run == .Some(true) { "This is a dry run, so t$who wasn't told." } else { "T$who was told." })
+}
+
+fn stage_proof(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.runs_missions_on()?
+    let id: base.Id<base.of.Mission> = call.picked(page.board)?.mission.id
+    let stage: Option<str> = call.words("stage")?
+    let card: Option<base.Id<base.of.Card>> = .None
+    // The stage wins, so a card beside it needn't be found.
+    if stage.is_none() && call.words("card")? is .Some(named) { card = .Some(find_card(named, .Some(page.clone()))?.id) }
+    let answer: data.Answer = call.act("prove", .Mission(.Prove { mission: id, stage, card, proof: call.or_blank("proof")?, head: call.words("head_sha")?, meets: call.passing()? }))?
+    with_mission(std.text.join(answer.notes, " "), page.board.id, mission_row(page.board.id, id)?)?
+}
+
+/// The criteria the proof shows met: each with its evidence, or only its id when a line of the proof says the rest.
+priv fn Call.passing(call: Call) -> Vec<data.PassingDraft> fails { data.Refused } {
+    let .Some(all) = call.given("passing_ac") else { return [] }
+    if !all.is_array() { fail call.wrong("passing_ac", "a list of {id, evidence, head_sha?}") }
+    let out: Vec<data.PassingDraft> = []
+    for i in 0..all.len() {
+        let item: std.json.Value = if all.at_view(i) is .Some(there) { there.to_owned() } else { .Null }
+        if item.as_str() is .Some(id) { out.push(data.PassingDraft { id }); continue }
+        if !item.is_object() { fail call.wrong("passing_ac", "a list of {id, evidence, head_sha?}") }
+        let one: Call = call.with(item)
+        let head: Option<str> = one.words("head_sha")?
+        // Some agents write it like the app's own files do.
+        if head.is_none() { head = one.words("headSHA")? }
+        out.push(data.PassingDraft { id: one.or_blank("id")?, evidence: .Some(one.or_blank("evidence")?), head })
+    }
+    out
+}
+
+@derive(std.Json) struct VerdictInfo {
+    mission: str, verdict: data.Verdict, raw_verdict: data.Verdict
+    @std.Json(omit_empty: true) plan_revision: Option<u32>
+    @std.Json(omit_empty: true) lenses: Vec<LensInfo>
+    @std.Json(omit_empty: true) disagreements: Vec<str>
+}
+@derive(std.Json, Copy) struct LensInfo { lens: data.Lens, verdict: data.Verdict }
+
+priv const VERDICTS: [data.Verdict; 3] = [.Pass, .NeedsWork, .Blocked]
+
+fn review_plan(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.judges_on()?
+    let row: data.MissionRow = call.picked(page.board)?
+    let title: str = row.mission.title.clone()
+    let .Some(verdict) = call.choice("verdict", VERDICTS)? else {
+        if row.mission.phase != .Approve { fail refused("\"$title\" has no plan waiting for approval (phase: ${row.mission.phase.label()}).") }
+        let words: str = "The plan for \"$title\" (plan_revision ${row.mission.plan_revision ?? 0}). Vet all 5 lenses, then call clawban_review_plan with a verdict."
+        return said(words, plan_info(row, cards_on(page.board.id)?))?
+    }
+    let review: data.ReviewDraft = data.ReviewDraft { verdict, summary: call.or_blank("summary")?, findings: call.texts("findings")? ?? [], disagreements: call.texts("disagreements")? ?? [] }
+    if call.number("plan_revision")? is .Some(number) {
+        if number < 0 || number > 1_000_000 { fail call.wrong("plan_revision", "the number that clawban_review_plan showed") }
+        review.plan_revision = .Some(number.to_u32())
+    }
+    for one in call.records("lenses")? ?? [] {
+        review.lenses.push(data.LensVerdict {
+            lens: one.chosen("lens", data.LENSES)?, verdict: one.chosen("verdict", VERDICTS)?
+            summary: one.or_blank("summary")?, findings: one.texts("findings")? ?? []
+        })
+    }
+    let answer: data.Answer = call.act("review", .Mission(.Review { mission: row.mission.id, review }))?
+    let now: data.MissionRow = mission_row(page.board.id, row.mission.id)?
+    let .Some(kept) = now.mission.review else { fail unexpected() }
+    let (raw, counts): (data.Verdict, data.Verdict) = (kept.value.verdict, now.verdict ?? kept.value.verdict)
+    let rolled: str = if raw == counts { "" } else { " (rolled up from ${raw.label()} to ${counts.label()} by max lens severity)" }
+    let told: str = if call.told(now.mission, answer) is .Some(more) { " $more" } else { "" }
+    said("Recorded ${counts.label()}$rolled on \"$title\". The user sees it on the approve card.$told", VerdictInfo {
+        mission: title, verdict: counts, raw_verdict: raw, plan_revision: kept.value.plan_revision, disagreements: kept.value.disagreements.clone()
+        lenses: [LensInfo { lens: one.value.lens, verdict: one.value.verdict } for one in kept.value.lenses]
+    })?
+}
+
+fn check_result(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.judges_on()?
+    let row: data.MissionRow = call.picked(page.board)?
+    let title: str = row.mission.title.clone()
+    if call.words("check")?.is_none() && call.words("result")?.is_none() {
+        if row.mission.phase != .Checks { fail refused("\"$title\" isn't in Checks (phase: ${row.mission.phase.label()}); the closing checks run once every stage is merged.") }
+        let words: str = "Mission \"$title\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call clawban_check_result once per check with check, result (pass or fail), summary and findings."
+        return said(words, build_info(row, cards_on(page.board.id)?))?
+    }
+    let kind: data.CheckKind = call.chosen("check", [data.CheckKind.Performance, .Bugs])?
+    let passed: bool = match std.text.lower(call.needed("result")?) { "pass" => true, "fail" => false, _ => fail call.wrong("result", "one of pass, fail") }
+    let check: data.CheckDraft = data.CheckDraft { kind, passed, summary: call.or_blank("summary")?, findings: call.texts("findings")? ?? [] }
+    let answer: data.Answer = call.act("check", .Mission(.Check { mission: row.mission.id, check }))?
+    let now: data.MissionRow = mission_row(page.board.id, row.mission.id)?
+    let is_done: bool = now.mission.phase == .Done
+    let words: str = "Recorded ${kind.label()} ${if passed { "PASS" } else { "FAIL" }} on \"$title\". The user sees it on the Checks card${if is_done { "; both checks passed, so the mission is done" } else { "" }}."
+    if call.told(now.mission, answer) is .Some(told) { words.push(" $told") }
+    else if is_done { words.push(" Tell the user in the chat that it's done, with what each check found.") }
+    else if !passed { words.push(" Tell the user what it found and propose fixes as new cards (`clawban_add_cards`, then `clawban_update_mission` add_cards); never merge.") }
+    with_mission(words, page.board.id, now)?
+}
