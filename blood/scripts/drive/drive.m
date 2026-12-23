@@ -12,7 +12,8 @@
 //   move X Y · down X Y · drag X Y MS · up · click X Y [COUNT] · right X Y · wheel X Y DY [TIMES]
 //   keys (from here on the window believes that it has the keyboard; the user's app keeps it. Plain keys then bypass AppKit's
 //   key path and macOS's text input, see believe_in_keys: this shows what a view does with a key, not that one gets there) ·
-//   key CODE [cmd,shift,opt,ctrl] [then TEXT] (TEXT waits already when the key is read, as on a busy Mac) · type TEXT · shot NAME · ax NAME · press LABEL (through accessibility)
+//   key CODE [cmd,shift,opt,ctrl] [then TEXT] (TEXT waits already when the key is read, as on a busy Mac) · type TEXT ·
+//   clip TEXT (puts it on the app's own pasteboard) · shot NAME · ax NAME · press LABEL (through accessibility)
 //   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
 //   a few tenths of a second behind that tree: use it before a shot)
 //   drop N (the display takes none of the next N frames) · turns MS LEAST MOST (fails unless the app looks for events that many
@@ -21,7 +22,7 @@
 //   cover on|off (as if other windows lay over it or not; it counts as seen until then) · hide · show · menu PATH (picks
 //   an item of the menu bar, such as View/Theme/Light) · pick PATH (the same in the right-click menu that opens next)
 // The app ends after the last line. Exit codes: 0 all done, 1 a command failed, 3 the focus isn't to be had, 4 the app
-// became active though it shouldn't, 5 macOS doesn't let us take pictures, 6 eyes.swift hung, 142 the script took over two minutes, or 27 seconds with the focus.
+// became active though it shouldn't, 5 macOS doesn't let us take pictures, 6 eyes.swift hung, 142 the script took over two minutes, or 8 seconds with the focus.
 #import <AppKit/AppKit.h>
 #import <CoreAudio/CoreAudio.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -42,7 +43,7 @@ static NSString *g_pick;
 static bool g_right;
 static atomic_int g_drop, g_turns;
 
-enum { IDLE_SECONDS = 300, LIMIT_SECONDS = 120, FOCUS_SECONDS = 30, PER_SECOND = 120 };
+enum { IDLE_SECONDS = 300, LIMIT_SECONDS = 120, FOCUS_SECONDS = 10, PER_SECOND = 120 };
 
 static bool give_back(void);
 
@@ -134,7 +135,7 @@ static void watch_the_user(void) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         for (;; usleep(10000)) {
             still_away();
-            if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began > (FOCUS_SECONDS - 3) * NSEC_PER_SEC) stop(142, "stopped: it took too long", "");
+            if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began > (FOCUS_SECONDS - 2) * NSEC_PER_SEC) stop(142, "stopped: it took too long", "");
         }
     });
 }
@@ -453,6 +454,7 @@ static void run_line(NSString *line) {
             if (parts.count == 2) letters(parts[1], ^(NSString *one) { key(0, 0, one); });
         });
     }
+    else if (is(@"clip")) [g_clip clearContents], [g_clip setString:words forType:NSPasteboardTypeString];
     else if (is(@"type")) {
         letters(words, ^(NSString *one) {
             on_main(^{ key(0, 0, one); });

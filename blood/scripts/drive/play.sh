@@ -3,7 +3,7 @@
 #   play.sh PACKAGE CASE OUT [--takes-focus]      play.sh mac empty /tmp/blood-2a
 # The case is cases/PACKAGE/CASE.txt: a line "launch ARGS" starts the app, the lines after it are drive.m's commands.
 # The app stays behind the user's windows and never gets the keyboard, so this can run while someone uses the Mac.
-# --takes-focus gives it the keyboard for at most 30 seconds, for what "keys" in a case can't do. It refuses unless nobody has
+# --takes-focus gives it the keyboard for at most 10 seconds, for what "keys" in a case can't do. It refuses unless nobody has
 # touched the Mac for 5 minutes, and with a locked screen, an app that fills one, or a microphone in use. It stops as soon as
 # someone touches the Mac, and puts the app that was in front there again.
 # It exits with drive.m's code: 5 is a picture that macOS refused, 6 an eyes.swift that hung.
