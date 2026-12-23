@@ -69,6 +69,14 @@ static void draw_twice(uint64_t host) {
 }
 
 static NSUInteger left(void) { @autoreleasepool { return g_made.allObjects.count; } }
+// The same after a turn's drain, and up to 2 s of the loop's own waiting: AppKit keeps a box that was in a window until the work is
+// done that it put off for then.
+static NSUInteger left_after_a_rest(void) {
+    shell_drain();
+    for (double end = CACurrentMediaTime() + 2; left() > 1 && CACurrentMediaTime() < end;)
+        @autoreleasepool { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]]; }
+    return left();
+}
 
 // Another thread wakes the loop and lives on: shell_drain is for the main one only.
 static dispatch_semaphore_t g_woke, g_done;
@@ -105,12 +113,11 @@ int main(void) {
     }
     turn(1);
     NSUInteger before = left();
-    shell_drain();
     // The menu bar keeps the menu it has.
-    NSUInteger after = left();
+    NSUInteger after = left_after_a_rest();
     // More than app.m has places for at a time.
     for (uint64_t host = 2; host <= 40; host++) turn(host), shell_drain();
-    NSUInteger closed = left();
+    NSUInteger closed = left_after_a_rest();
     @autoreleasepool {
         g_open = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
         g_open.releasedWhenClosed = NO;
