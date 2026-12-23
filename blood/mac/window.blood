@@ -270,7 +270,7 @@ fn Window.heed(mut w: Window) -> str {
             .Do(command) => w.act(.Board(command.clone()))
             .Menu { .. } => w.side.outs.push(one.clone())
             // Whoever goes somewhere by hand isn't taken elsewhere by a link from before.
-            .Show(_) => { w.goal = .None; w.missions.goal = .None }
+            .Show(_) => w.heads(.None)
             .Keep => w.keep()
             .Unsuggest { project } => {
                 w.left.value.dismissed.value.suggested_captains.push(project.clone())

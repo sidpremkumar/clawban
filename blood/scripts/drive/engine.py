@@ -51,6 +51,7 @@ def page(read):
         thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain"}
         return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread})
     if "Inbox" in read: return of("Inbox", [])
+    if "Missions" in read: return of("Missions", {})
     if read == "Connections": return of("Connections", {"rows": []})
     if read == "Settings": return of("Settings", {"settings": {}})
     return of("Bridge", []) if read == "Bridge" else None

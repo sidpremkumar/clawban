@@ -111,3 +111,39 @@ test "the Bridge leads to a mission, its name goes into the message, and only a 
     r.hear(.Missions { what: .Wish(.Filter(.Some(id))) })
     assert left_of(r, 2).filter_mission == .Some(id)
 }
+
+test "a mission the user was on the way to doesn't open once they went elsewhere" {
+    let id = screens.missions.made_up_missions().missions[0].mission.id
+    let gone = "clawban://board/${number<base.of.Board>(9).text()}"
+    let ways: Vec<Msg> = [
+        .Side { what: .Go(.Board(number(1))) }, .Do { it: .Back }, .Link { url: "clawban://board/${number<base.of.Board>(1).text()}" }, .Link { url: gone }
+        .Clicked { at: Opens { at: .Some(.Board(number(1))) } }, .Bridge { what: .Show(.Board(number(1))) }
+    ]
+    for way in ways {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        r.hear(.Bridge { what: .Show(.Mission { board: number(2), mission: id }) })
+        r.board(2)
+        // Its missions haven't come yet.
+        r.hear(way.clone())
+        r.hear(.Side { what: .Go(.Board(number(2))) })
+        r.board(2)
+        r.missions(2, screens.missions.made_up_missions())
+        assert r.a.window.has_missions() && r.a.window.missions.screen.on is .None
+    }
+}
+
+test "the chat of a mission's mate has the mission's name, and the captain's has its own again after it" {
+    let r = at_missions()
+    let page = screens.missions.made_up_missions()
+    page.missions[1].mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("mate") }))
+    let mission = page.missions[1].mission.clone()
+    r.missions(1, page)
+    r.hear(.Missions { what: .Tab { mission: .Some(mission.id) } })
+    let now = r.a.window.chats.screen.now
+    assert r.a.window.chats.thread == .Some(chat_of("mate")) && r.a.window.chats.screen.talks[now].name == "Sort the ropes" && r.a.window.chats.screen.talks[now].who == "The mission's mate"
+    r.hear(.Missions { what: .Tab { mission: .None } })
+    now = r.a.window.chats.screen.now
+    assert r.a.window.chats.thread == .Some(chat_of("captain-1")) && r.a.window.chats.screen.talks[now].name == "Captain"
+}

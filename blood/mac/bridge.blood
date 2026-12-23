@@ -39,23 +39,12 @@ fn Window.heed_bridge(mut w: Window) -> str {
                 w.bridge_asked.push((w.count, n))
             }
             .Show(place) => {
-                w.part = .None
                 match place {
-                    .Board(id) => w.goal = .Some(.Board(id))
-                    .Card(id) => w.goal = .Some(.Card(id))
-                    .Chat(id) => {
-                        w.goal = .Some(.Card(id))
-                        w.part = .Some(.Agent(id))
-                    }
-                    .Inbox { board, .. } => {
-                        w.goal = .Some(.Board(board))
-                        w.part = .Some(.Tab(.Inbox))
-                    }
-                    .Mission { board, mission } => {
-                        w.goal = .Some(.Board(board))
-                        w.part = .Some(.Tab(.Chat))
-                        w.missions.goal = .Some((board, mission))
-                    }
+                    .Board(id) => w.heads(.Some(.Board(id)))
+                    .Card(id) => w.heads(.Some(.Card(id)))
+                    .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
+                    .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
+                    .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
                     .App { .. } => later = "Opening the agent's app"
                     // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
                     .Page { url } | .Pull { url } => if base.is_web(url) { w.press_link(url) }
