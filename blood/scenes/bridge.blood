@@ -44,7 +44,7 @@ priv fn BridgeScene.read(mut a: BridgeScene, mut cmds: ui.Cmds<screens.bridge.In
 
 fn BridgeScene.on(mut a: BridgeScene, what: screens.bridge.In, mut cmds: ui.Cmds<Msg>) {
     let asked = ui.Cmds.new<screens.bridge.In>()
-    a.s.on(what, mut asked)
+    a.s.on(what.clone(), mut asked)
     for out in std.mem.replace(mut a.s.outs, []) {
         if out is .Do { n, command: .Card(.DismissTurn { card, .. }) } {
             a.rows.retain({ row => !(row.what is .Card { row: one, .. } && one.id == card) })

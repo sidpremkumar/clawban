@@ -15,6 +15,10 @@ priv const GUESS: f32 = 48.0
     Chat(base.Id<base.of.Card>)
     Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
     Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
+    /// The app the card's agent runs in, T3 Code or Rex.
+    App { card: base.Id<base.of.Card>, is_rex: bool }
+    /// A page that an agent asks the user to open.
+    Page { url: str }
     /// A pull request, where the user reads them.
     Pull { url: str }
 }
@@ -36,10 +40,16 @@ pub enum In {
     Step { down: bool }
     /// From the list to what answers the picked item, and back.
     ToForm, ToList
-    /// What the picked item's main button does.
+    /// The picked item's main step.
     Submit
     Show(Place)
     Dismiss { key: str, card: base.Id<base.of.Card> }
+    /// `ask` is the question that was on screen.
+    Form { key: str, ask: str, what: kit.FormIn }
+    /// More or less of what stands behind that question.
+    More { key: str, ask: str }
+    /// Lets the next stages of a mission start.
+    Go { key: str }
     List { what: kit.ScrollIn }
     Pane { what: kit.ScrollIn }
 }
@@ -70,14 +80,15 @@ pub struct Bridge {
     keys: Vec<str> = []
     picked: str = ""
     cards: Vec<data.CardPage> = []
-    /// The number a mission's next decision gets, by the mission's id.
-    numbers: Map<str, u32> = Map.new()
+    /// Those that ask something, for a decision's number and what a stage waits for.
+    missions: Vec<data.MissionRow> = []
     now: base.Moment = base.Moment { ms: 0 }
     listed: base.Moment = base.Moment { ms: 0 }
     list: kit.Scroll
     pane: kit.Scroll
     sent: Vec<Sent> = []
     trouble: Option<Trouble> = .None
+    typed: Vec<Typed> = []
     count: u64 = 0
     /// The keyboard is on this screen.
     has_keys: bool = false
@@ -99,6 +110,7 @@ fn key_of(row: data.BridgeRow) -> str {
 }
 
 fn Bridge.item(s: Bridge, key: str) -> Option<data.BridgeRow> { s.rows.find { row => key_of(row) == key } }
+fn Bridge.mission_of(s: Bridge, id: base.Id<base.of.Mission>) -> Option<data.MissionRow> { s.missions.find { one => one.mission.id == id } }
 fn Bridge.page_of(s: Bridge, card: base.Id<base.of.Card>) -> Option<data.CardPage> { s.cards.find { page => page.card.id == card } }
 
 /// The pages it needs now. The window reads them, and gives it each new one with `take`.
@@ -108,7 +120,7 @@ pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
     for i in 0..s.lines.len() {
         let .Item { at } = s.lines[i] else { continue }
         let row = s.rows[at].clone()
-        if row.what is .Question { .. } && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
+        if row.what is .Question { .. } | .Continue { .. } && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
         // A wide window shows one item, a narrow one all that are in sight.
         let is_open = if s.is_wide() { key_of(row) == s.picked } else { i >= shown.first && i < shown.end }
         if is_open && row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
@@ -130,9 +142,13 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
         }
-        .Missions(all) => for one in all.missions { let _ = s.numbers.insert(one.mission.id.text(), one.mission.next_decision_number()) }
+        .Missions(all) => for one in all.missions {
+            s.missions.retain({ was => was.mission.id != one.mission.id })
+            s.missions.push(one.clone())
+        }
         _ => {}
     }
+    s.forget()
 }
 
 /// The time now. A card that a coordinator has had long enough is then the user's.
@@ -203,8 +219,9 @@ fn resolved(picked: str, was: Vec<str>, now: Vec<str>) -> str {
 priv fn Bridge.line_of(s: Bridge, key: str) -> Option<u64> { s.lines.view_of().find_index({ line => if line is .Item { at } { key_of(s.rows[at]) == key } else { false } }) }
 
 /// Another item starts at its top.
-priv fn Bridge.pick(mut s: Bridge, key: str) {
+fn Bridge.pick(mut s: Bridge, key: str) {
     s.picked = key.clone()
+    s.forget()
     s.pane = kit.Scroll.new([GUESS])
     // Its row has the keyboard, and stays when it is scrolled out of sight.
     s.list.kept = s.line_of(key)
@@ -230,7 +247,7 @@ pub fn Bridge.to_list(mut s: Bridge, mut cmds: ui.Cmds<In>) {
 /// What an item's main button leads to.
 fn place_of(row: data.BridgeRow) -> Place {
     match row.what {
-        .Card { row: card, .. } => if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
+        .Card { row: card, .. } => if card.needs == .Some(.Answer) { .App { card: card.id, is_rex: card.runtime == .Some(.Rex) } } else if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
         .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }
         .Question { mission, .. } | .Continue { mission, .. } => .Mission { board: row.board, mission }
     }
@@ -240,7 +257,7 @@ fn place_of(row: data.BridgeRow) -> Place {
 fn Bridge.is_sent(s: Bridge, key: str) -> bool { s.sent.view_of().any({ one => one.key == key }) }
 
 /// Sends something about an item, once.
-priv fn Bridge.asks(mut s: Bridge, key: str, command: data.Command) {
+fn Bridge.asks(mut s: Bridge, key: str, command: data.Command) {
     if s.is_sent(key) { return }
     s.trouble = .None
     s.count += 1
@@ -267,8 +284,8 @@ pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
     true
 }
 
-pub fn Bridge.on(mut s: Bridge, what: In, mut cmds: ui.Cmds<In>) {
-    match what {
+pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
+    match move what {
         .Order { by_board, focus } => {
             if by_board != s.by_board {
                 s.by_board = by_board
@@ -283,9 +300,15 @@ pub fn Bridge.on(mut s: Bridge, what: In, mut cmds: ui.Cmds<In>) {
             if to != at { s.pick(s.keys[to].clone()) }
             s.to_list(mut cmds)
         }
-        .ToForm => cmds.focus(s.main_id(s.picked))
+        .ToForm => s.to_form(mut cmds)
         .ToList => s.to_list(mut cmds)
-        .Submit => if s.item(s.picked) is .Some(row) { s.outs.push(.Show(place_of(row))) }
+        .Submit => s.submit(mut cmds)
+        .Form { key, ask, what } => s.heard(key, ask, move what, mut cmds)
+        .More { key, ask } => if s.item(key) is .Some(row) && s.asked(row) is .Some(it) && it.id == ask {
+            let i = s.typing(key, it)
+            s.typed[i].more = !s.typed[i].more
+        }
+        .Go { key } => s.go_on(key)
         .Show(place) => s.outs.push(.Show(place.clone()))
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })

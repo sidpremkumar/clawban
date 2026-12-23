@@ -51,12 +51,11 @@ test "the menu bar's item lists the agents, the most urgent first, and counts th
     assert long.menu.lines().contains("\t${"ä".repeat(60)}…\n")
 }
 
-test "a line of it brings the window, closed or not, and only the app's own window has the item" {
+test "a line of it brings the window, closed or not, and there is an item only in the app that the user opens" {
     let r = rig()
-    assert shell.App.tray(r.a) is .Some(_)
-    r.a.shows_window = false
     assert shell.App.tray(r.a) is .None
-    r.a.shows_window = true
+    r.a.has_tray = true
+    assert shell.App.tray(r.a) is .Some(_)
     for (what, says) in [(TrayIn.Open, ""), (.NewCard, "That isn't in this version yet."), (.Agent { card: number(32), what: .OpenApp }, "Opening an agent isn't in this version yet.")] {
         r.hear(.Closed)
         assert !r.a.open
