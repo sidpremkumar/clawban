@@ -33,18 +33,31 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
-/// Whether it is answered only when something outside is done, which can take minutes. Whoever asks gives it a thread of its own.
+/// Whether it is answered only once something outside is done, or surely isn't, which can take minutes. The engine keeps no word of how that
+/// went, so one that ended meanwhile can't say, and nobody asks a second time. By name, so that a new one is decided on.
 pub fn Command.takes_long(command: Command) -> bool {
     match command {
-        .Agent(what) => what is .Start { .. } | .QuickTask { .. }
-        .Crew(what) => what is .Start { .. } | .Replace { .. }
-        .Canvas(what) => what is .Draw { .. }
-        .Card(what) => what is .CreateTicket { .. }
-        // The user signs in, in the browser.
-        .App(what) => what is .SignIn
+        .Agent(what) => match what {
+            .Start { .. } | .QuickTask { .. } | .Send { .. } => true
+            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
+        }
+        .Crew(what) => match what {
+            .Start { .. } | .Replace { .. } => true
+            .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .SendInbox { .. } | .Post { .. } | .NotifyUser { .. } => false
+        }
+        .Canvas(what) => match what {
+            .Draw { .. } => true
+            .Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } => false
+        }
+        // The user signs in, in the browser. A key is put away outside the boards.
+        .App(what) => match what {
+            .SetSecret { .. } | .SignIn | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
+            .Set { .. } | .Look { .. } | .Open { .. } => false
+        }
         // A project in Linear, or an icon from the web.
         .Board(what) => what.asks_first()
-        .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
+        // The sync makes a ticket later, and the card shows it.
+        .Card(_) | .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
     }
 }
 
@@ -524,10 +537,10 @@ pub const INSTRUCTIONS: u32 = 28
     Asked { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, seat: Seat }
     /// The same for a message of anybody else's that was sent with `reset_loop`.
     LoopReset { card: base.Id<base.of.Card> }
+    /// The user's projects in Linear, all of them, for the sidebar. The engine keeps them in memory, and no rule hears of it.
+    Suggested { projects: Vec<Named> }
     /// These pull requests, which that seat watches, may be told to it now: they stayed like that long enough, and its chat is quiet.
     Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
     /// Time went by, for the reminders and for these boards' Inboxes.
     Clock { looks: Vec<InboxLook> }
-    /// The user's projects in Linear, all of them, for the sidebar. The engine keeps them in memory, and no rule hears of it.
-    Suggested { projects: Vec<Named> }
 }

@@ -97,14 +97,21 @@ fn Syncer.goes_off(mut s: Syncer, boards: data.Workspace, why: outside.Failed) n
     s.offer([])?
 }
 
-/// Asks what is still on its way of each pass, and says how a pass went once that is nothing.
+/// Asks what is still on its way of each pass, and says how a pass went once that is nothing. When something may be different at Linear
+/// and nobody knows why, it says nothing: the next pass finds out. Linear's own words are only for the board to show.
 fn Syncer.hear_pushes(mut s: Syncer) needs { data.Engine, std.sys.Clock } fails { data.Gone } {
     let left: Vec<Sending> = []
     for one in s.sending.clone() {
         let page: data.Page = try { data.Engine.read(.Pushes { board: one.board })? } catch { data.Refused { .. } => { left.push(one.clone()); continue }, _ => ? }
-        let .Pushes(cards) = page else { left.push(one.clone()); continue }
+        let .Pushes(data.Pushing { cards, refused, unsure }) = page else { left.push(one.clone()); continue }
         s.passes.sends(one.board, cards, moment())
-        if cards.is_empty() { let _ = tell_engine("", sync_ended(one.board, one.link, one.trouble))? } else { left.push(one.clone()) }
+        if !cards.is_empty() { left.push(one.clone()); continue }
+        // The same for ten cards is said once.
+        let whys: Vec<Option<str>> = []
+        for why in refused { if !whys.contains(.Some(why.clone())) { whys.push(.Some(why.clone())) } }
+        whys.push(one.trouble.clone())
+        let trouble: Option<str> = joined(whys)
+        if trouble.is_some() || !unsure { let _ = tell_engine("", sync_ended(one.board, one.link, trouble))? }
     }
     s.sending = left
 }
@@ -182,7 +189,10 @@ fn Syncer.run(mut s: Syncer) needs { Syncs } fails { data.Gone } {
     while true {
         let next: Option<base.Moment> = .Some(moment().plus(REMIND_EVERY))
         if everything()? is .Some(boards) { next = s.round(boards)? }
-        let news: data.News = ear.sleep(next, { e => is_of_boards(e) || e is .Changed(.Pushes(_) | .Settings) })?
+        let news: data.News = ear.sleep(next, { e => is_of_boards(e) || e is .Changed(.Pushes(_) | .Settings) | .SyncNow { .. } })?
+        for event in news.events { if event is .SyncNow { board } { s.passes.wanted(board, moment()) } }
+        // What was missed may have been the user's wish for a sync.
+        if news.missed { s.passes.at_once(moment()) }
         if news.missed || (news.events.any { e => e == .Changed(.Settings) }) { s.look_at_sign_in()? }
     }
 }
