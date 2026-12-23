@@ -16,6 +16,8 @@ pub struct Owner {
     pub name: str
     pub boards: json.Kept<data.Workspace>
     pub settings: data.Settings
+    /// What was seen outside. It is of the moment of the last command; no page says anything else at another one.
+    pub seen: data.Seen
     /// Since when the boards can't be saved, and why.
     pub trouble: Option<data.Trouble> = .None
     /// The data folder, by its path.
@@ -40,12 +42,12 @@ pub bundle Rules = { data.BoardRules, data.MissionRules }
 bundle Saves = { std.sys.Fs, std.sys.Random }
 
 /// `boards` are what the file in `home` has.
-pub fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move settings: data.Settings) -> Owner needs { data.BoardRules, std.sys.Fs } fails { files.Failed } {
+pub fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move settings: data.Settings, move seen: data.Seen) -> Owner needs { data.BoardRules, std.sys.Fs } fails { files.Failed } {
     let folder: files.Folder = files.Folder.open(home)?
     // What the engine before this one didn't come to.
     remove_noted(mut boards, home)
-    let sidebar: Option<data.Page> = data.BoardRules.page(boards.value, settings, .Boards)
-    Owner { name: name.clone(), boards, settings, home: home.clone(), folder, sidebar }
+    let sidebar: Option<data.Page> = data.BoardRules.page(boards.value, settings, .Boards, seen)
+    Owner { name: name.clone(), boards, settings, seen, home: home.clone(), folder, sidebar }
 }
 
 /// What a batch came to. `answers` are in the order of the asks. `after` is for outside, and may happen now that all is saved.
@@ -60,6 +62,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     // A refusal by its place. One that comes after a part of its command was made spoils the copy: then the rest is done anew
     // without it, so this goes round at most once for each ask.
     let refused: Map<u64, data.Refused> = Map.new()
+    o.seen.at = at
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<data.Command>) = ([], [])
@@ -70,7 +73,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
                 continue
             }
             let made: bool = false
-            let came = try { make(mut next, o.settings, asks[i], at, mut made, mut after, mut moves)? }
+            let came = try { make(mut next, o.settings, asks[i], o.seen, mut made, mut after, mut moves)? }
             if came is .Err(why) {
                 refused.insert(i, why.clone())
                 if made { break true }
@@ -100,7 +103,7 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     o.boards = next
-    let sidebar: Option<data.Page> = data.BoardRules.page(o.boards.value, o.settings, .Boards)
+    let sidebar: Option<data.Page> = data.BoardRules.page(o.boards.value, o.settings, .Boards, o.seen)
     if sidebar != o.sidebar { topics.push(.Boards) }
     o.sidebar = sidebar
     if o.trouble.take().is_some() || before != now { topics.push(.Health) }
@@ -119,10 +122,11 @@ pub fn Owner.act(mut o: Owner, ask: data.Ask, at: base.Moment) -> data.Answer ne
 }
 
 /// Makes one ask on `boards`, with all that follows from it. `made` tells whether something was changed, also when it fails.
-priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, at: base.Moment, mut made: bool, mut after: Vec<data.Command>, mut moves: Moves) -> data.Answer
+priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, mut made: bool, mut after: Vec<data.Command>, mut moves: Moves) -> data.Answer
     needs { Rules, std.sys.Random } fails { data.Refused } {
     // A watcher is in this process, so its answer can't get lost, and it says too much to be remembered.
     let is_kept: bool = ask.by != .Clawban
+    let at: base.Moment = seen.at
     let hash: u64 = if is_kept { hash_of(ask) } else { 0 }
     if is_kept {
         if ask.change.is_empty() { fail data.Refused { why: "A change needs an id." } }
@@ -147,7 +151,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         } else if i > 0 && is_outside(command) {
             outside.push(command)
         } else {
-            let now: data.Now = data.Now { at, ids: new_ids(ids)? }
+            let now: data.Now = data.Now { seen: seen.clone(), ids: new_ids(ids)? }
             let came: data.Outcome = apply(mut kept.value, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
             made = true
             moves.look(mut kept.value, at)
@@ -208,7 +212,14 @@ pub fn is_outside(command: data.Command) -> bool {
         .Agent(_) | .App(_) => true
         .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
         .Pull(what) => what is .Act { .. }
-        .Card(what) => what is .CreateTicket { .. }
+        // By name, so that a new one doesn't pass for a change of the boards unseen.
+        .Card(what) => match what {
+            .MoveIssue { .. } => true
+            // Of these the rules change the card, and the sync with Linear does the rest.
+            .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } => false
+            .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .Delete { .. } | .SetParent { .. } | .SetAutoMove { .. } => false
+            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } => false
+        }
         .Board(what) => what is .Sync { .. }
         .Canvas(what) => what is .Draw { .. }
         .Mission(_) | .Inbox(_) | .Noticed(_) => false
@@ -256,7 +267,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         }
         _ => ()
     }
-    if data.BoardRules.page(o.boards.value, o.settings, what) is .Some(page) { return page }
-    if data.MissionRules.page(o.boards.value, o.settings, what) is .Some(page) { return page }
+    if data.BoardRules.page(o.boards.value, o.settings, what, o.seen) is .Some(page) { return page }
+    if data.MissionRules.page(o.boards.value, o.settings, what, o.seen) is .Some(page) { return page }
     fail data.Refused { why: "That isn't there any more." }
 }

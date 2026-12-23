@@ -71,8 +71,7 @@ priv fn Topics.boards(mut t: Topics, old: data.Workspace, new: data.Workspace) {
     for board in new.boards {
         let id: base.Id<base.of.Board> = board.value.id
         let .Some(i) = before.remove(id) else {
-            t.add(.Board(id))
-            t.canvases(board.value.canvases, [])
+            t.whole(board.value)
             continue
         }
         if old.boards[i].value == board.value { continue }
@@ -83,9 +82,17 @@ priv fn Topics.boards(mut t: Topics, old: data.Workspace, new: data.Workspace) {
         if old.boards[i].value.review != board.value.review || old.boards[i].value.watched_prs != board.value.watched_prs { t.add(.Pulls(id)) }
     }
     for i in before.values_view() {
-        t.add(.Board(old.boards[i].value.id))
-        t.canvases(old.boards[i].value.canvases, [])
+        t.whole(old.boards[i].value)
     }
+}
+
+/// A board that came or went, with whatever is on it: lists of all boards show that, too.
+priv fn Topics.whole(mut t: Topics, board: data.Board) {
+    t.add(.Board(board.id))
+    t.canvases(board.canvases, [])
+    if !board.inbox.is_empty() { t.add(.Inbox(board.id)) }
+    if !board.crew_messages.is_empty() { t.add(.Missions(board.id)) }
+    if board.review.is_some() || !board.watched_prs.is_empty() { t.add(.Pulls(board.id)) }
 }
 
 priv fn Topics.canvases(mut t: Topics, one: Vec<json.Kept<data.Canvas>>, two: Vec<json.Kept<data.Canvas>>) {

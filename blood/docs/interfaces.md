@@ -71,13 +71,13 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,032 lines of product and 3,470 of tests, 32
-and 330 over, if every package there fills its share. The captain accepted up to 5,282 of product. The PR that goes over says so.
+budget in `scripts/budget.txt`, but for step 5's product: 5,122 lines, 122
+over, if every package there fills its share. The captain accepted up to 5,282. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,520 | 440 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,610 | 490 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
@@ -98,15 +98,15 @@ and 330 over, if every package there fills its share. The captain accepted up to
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,610 |
-| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 875 |
-| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,075 |
-| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 635 |
-| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 340 |
-| `screens.bridge` | The Bridge | the same | 8 | 900 | 340 |
-| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 245 |
-| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 415 |
-| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 200 |
+| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,513 |
+| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 823 |
+| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,011 |
+| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 597 |
+| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 320 |
+| `screens.bridge` | The Bridge | the same | 8 | 900 | 320 |
+| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 230 |
+| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 390 |
+| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 188 |
 | `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
@@ -122,6 +122,15 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
   engine lends them the boards. What follows from a command (a mission's step that makes cards, an agent to start) comes back
   as commands in `Outcome.next`: the engine runs changes to boards in the same save, and the rest after it.
+- **What was seen outside comes in as `data.Seen`**, to `page` and, in `Now`, to `apply`: the moment, the time zone, issues,
+  threads, pull requests, the states of the issues' teams, the cards being started, and the repo's file names when a plan is submitted.
+  - `CardCommand.MoveIssue` follows from a move and changes Linear. It comes only from `Outcome.next`, `by: .Clawban`; no
+    agent has it, and it goes through the gate for dry runs.
+  - The engine fills it in from what it has. For a command that names something, such as `LinkIssue` or `Import`, it looks
+    that up before it asks the rules. It never does so for a page.
+  - What isn't in it wasn't looked up, so a command takes it with `Seen.issue`, `.all_due`, `.thread`, `.pull` or
+    `.repo_files`. These refuse in Clawban's words, and nothing is changed.
+  - A page says the same for any `seen.at`. Each rules package has a test for that.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
 - `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
@@ -186,8 +195,10 @@ taken for a new user. `store` looks at the folder first and answers with one cas
 | `Unreadable` | anything else, also a file that may not be read | nothing is written, and Clawban says so |
 
 The sign lies next to the folder and not in it, since the folder can go: an empty file `<folder's name>.had-boards`, made after
-the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. `Opened.refusal(folder)` has the
+the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. So a folder of the Rust app's
+where somebody began empty and changed only a setting is `Missing`: rare, and nothing is lost. `Opened.refusal(folder)` has the
 words. Whoever wants to begin anew moves the sign away as well.
+After `New`, a `workspace.json` that turns up before the first save makes that save refuse: nobody has read it.
 `store`'s card tests each case on a real disk.
 
 ### A folder with only the old Swift data
@@ -334,6 +345,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
   `Pull(url)`, and `Pulls(board)` when its row did.
 - **The clock isn't an event.** A page has moments, not "3h ago". A list that depends on the time (a date passing, how long a
   card waits) is made again once a minute by the screen, from the page it has.
+  Two rules end by the clock: a coordinator has a card for three days at most, and a finished agent is news for twelve
+  hours. So a card's row has `held_until` and `finished_at`, and a board's row has `held`. `CardRow.asks`, `.has_news` and
+  `BoardRow.waiting` work out the rest for a moment. Whoever notifies the user reads there when to look again.
 - What the user is looking at goes to the engine as `AppCommand.Look`, so that nobody is notified of what they see.
 - **Updates are the app's own**, and no page or command has them. `update` tells the app one of: none, there is one,
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
@@ -375,7 +389,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `tell_mate`, `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
 | `ask_board_mate` | `CrewCommand.Tell`, then `Read.Chat` until there is a reply |
 | `post_to_board`, `notify_user` | `CrewCommand.Post`, `NotifyUser` |
-| `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss`, `Withdraw`, `Discuss` |
+| `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss` (`by: mate` is `on_own`), `Withdraw`, `Discuss` |
 | `start_mission` | `MissionCommand.Propose` |
 | `mission_ask` | `MissionCommand.Ask` |
 | `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`; `CardCommand.Edit` for its cards; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |

@@ -47,7 +47,7 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
-priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment { ms: std.sys.Clock.wall().ns / 1_000_000 } }
+priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, listener: std.os.Fd) needs { Serves } fails { std.sys.IoError } {
@@ -91,7 +91,7 @@ priv fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
 
 priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves } {
     loop {
-        let fd: std.os.Fd = std.sys.Unix.accept(listener) catch { std.sys.IoError { .. } => return }
+        let .Some(fd) = hub.accept(listener) else { return }
         let who: Option<Peer> = Who.is_there(fd.borrow())
         let id: Option<u64> = hub.add(move fd, if who.is_some() { MOST_CONNECTIONS } else { 0 })
         if id is .Some(id) && who is .Some(peer) { s.guests.insert(id, Guest { program: peer.program }) }

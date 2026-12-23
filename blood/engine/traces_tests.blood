@@ -4,7 +4,7 @@ fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? fa
 
 /// A board with two canvases and an icon, and their files in `home`. The second canvas's name leads out of the folder.
 fn furnished(home: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad } {
-    let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {})?
+    let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
     for id in ["Beds", "../workspace"] {
         o.boards.value.boards[0].value.canvases.push(json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: id.clone() }, title: "Beds", updated_at: AT }))
     }
@@ -39,7 +39,7 @@ test "files stay when the change isn't saved, and the next engine takes away wha
         // As an engine leaves it that ended right after the save. One of the names isn't ours, and one is needed again.
         set_noted(mut o.boards, ["canvases/beds.html", "canvases/../workspace.html", "canvases/other.html", "logs/x"])
         let left: json.Kept<data.Workspace> = o.boards.clone()
-        let next: Owner = Owner.new("two", dir.path(), left, data.Settings {})?
+        let next: Owner = Owner.new("two", dir.path(), left, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
         assert there(dir.join("canvases/Beds.html")?) && there(dir.join("workspace.html")?) && !there(dir.join("canvases/other.html")?)
         assert noted(next.boards) == .Some([])
     }
@@ -72,7 +72,7 @@ test "every move gets a line once it is saved, also two in one save" {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let log: str = dir.join("logs/moves.log")?
-        let o: Owner = Owner.new("one", dir.path(), std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {})?
+        let o: Owner = Owner.new("one", dir.path(), std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
         let done: Done = o.act_all([asking("a", "to Do\ning"), asking("b", ""), asking("c", "to Done")], AT)
         assert done.answers[0].is_ok() && done.answers[2].is_ok()
         let _ = o.act(asking("d", "Mow"), AT)?

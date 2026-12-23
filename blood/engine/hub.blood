@@ -11,6 +11,8 @@ const LINGER_NS: u64 = SECOND_NS
 const MOST_WAITING: u64 = 67_108_864
 pub const FOREVER: u64 = std.u64.MAX
 const READ_AT_ONCE: u64 = 65_536
+/// How long nobody is let in after macOS had no room for another connection.
+const REST_NS: u64 = SECOND_NS / 10
 const LISTENER: u64 = 9_223_372_036_854_775_808
 
 @derive(Copy)
@@ -46,6 +48,9 @@ pub struct Hub {
     priv poll: std.sys.Poller
     priv conns: Vec<Conn>
     priv last_id: u64
+    priv listener: i32
+    /// Until when the listener isn't looked at.
+    priv rests_until: Option<u64>
 }
 
 /// The listener stays open for as long as the process lives.
@@ -53,7 +58,19 @@ pub fn Hub.open(listener: std.os.Fd) -> Hub needs { std.sys.Net, std.sys.Poll } 
     std.sys.Net.set_nonblocking(listener, true)?
     let poll: std.sys.Poller = std.sys.Poll.open()?
     std.sys.Poll.register_fd(mut poll, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
-    Hub { poll: poll, conns: [], last_id: 0 }
+    Hub { poll: poll, conns: [], last_id: 0, listener: listener.borrow().raw_fd(), rests_until: .None }
+}
+
+/// The next connection that waits. When there is no room for it, such as no descriptor left, it goes on waiting, and that would
+/// wake `next` again and again. So the listener is left alone for a moment.
+pub fn Hub.accept(mut h: Hub, listener: std.os.Fd) -> Option<std.os.Fd> from {} needs { std.sys.Unix, std.sys.Poll, std.sys.Clock } {
+    let fd: std.os.Fd = std.sys.Unix.accept(listener) catch {
+        e => {
+            if !is_early(e) && (try std.sys.Poll.deregister(mut h.poll, h.listener)).is_ok() { h.rests_until = .Some(std.sys.Clock.now() + REST_NS) }
+            return .None
+        }
+    }
+    .Some(fd)
 }
 
 priv fn Hub.at(h: Hub, id: u64) -> Option<u64> { h.conns.find_index { c => c.id == id } }
@@ -161,7 +178,7 @@ priv fn is_early(e: std.sys.IoError) -> bool { (e.kind is .WouldBlock) || e.is_i
 /// Waits until something happens or the clock says `wake`, and tells what did.
 pub fn Hub.next(mut h: Hub, wake: u64) -> Vec<Happened>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let first: u64 = wake
+    let first: u64 = std.num.min<u64>(wake, h.rests_until ?? FOREVER)
     for c in h.conns { first = std.num.min<u64>(first, if c.is_lost { 0 } else { c.until }) }
     let left: Option<u64> = if first == FOREVER { .None } else { .Some(first.saturating_sub(std.sys.Clock.now())) }
     let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
@@ -174,6 +191,10 @@ pub fn Hub.next(mut h: Hub, wake: u64) -> Vec<Happened>
         } else if h.go_on(event.token.raw) is .Some(happened) { out.push(happened) }
     }
     let now: u64 = std.sys.Clock.now()
+    if h.rests_until is .Some(until) && until <= now {
+        std.sys.Poll.register(mut h.poll, h.listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+        h.rests_until = .None
+    }
     let late: Vec<u64> = []
     for i in 0..h.conns.len() {
         if h.conns[i].is_lost {

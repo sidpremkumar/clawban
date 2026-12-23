@@ -1,0 +1,403 @@
+// URLSession behind the C interface in web.h.
+#import "web.h"
+#import <Foundation/Foundation.h>
+#import <Security/Security.h>
+#import <fcntl.h>
+#import <pthread.h>
+#import <stdatomic.h>
+#import <unistd.h>
+
+/// Our own clock is the only one: Apple's are set out of its way.
+static const NSTimeInterval NEVER = 7 * 24 * 60 * 60;
+static const size_t MOST_HEADER_BYTES = 256 * 1024;
+
+/// Exchanges that aren't freed yet. Only the tests read it.
+static _Atomic uint64_t g_live;
+
+#ifdef WEB_TEST_BUILD
+/// In scripts/web. Whether `trust` holds with the test's own authority; `why` stays 0 when that has no part in it.
+static BOOL testTrusts(SecTrustRef trust, uint32_t *why);
+/// Whether a test may talk to `host`.
+static BOOL testReaches(NSString *host);
+#endif
+
+@interface WEB(Event) : NSObject {
+  @public
+    int32_t kind;
+    uint32_t number;
+    NSData *data;
+    size_t taken;
+}
+@end
+@implementation WEB(Event)
+@end
+typedef WEB(Event) Event;
+
+/// One request. Apple calls it on its own queues; Blood reads it through `take`.
+@interface WEB(Exchange) : NSObject <NSURLSessionDataDelegate> {
+  @public
+    pthread_mutex_t lock;
+    // Under `lock`.
+    int ends[2];
+    NSMutableArray<Event *> *events;
+    BOOL ended;
+    uint64_t total;
+    uint32_t followed, certificateError;
+    NSURLSessionTask *task;
+    // Set once, before the start.
+    uint64_t maxBytes;
+    uint32_t redirects;
+}
+@end
+typedef WEB(Exchange) Exchange;
+
+@implementation WEB(Exchange)
+
+- (instancetype)init {
+    if (!(self = [super init])) return nil;
+    atomic_fetch_add(&g_live, 1);
+    pthread_mutex_init(&lock, NULL);
+    events = [NSMutableArray new];
+    if (pipe(ends) != 0) {
+        ends[0] = ends[1] = -1;
+        return nil;
+    }
+    for (int i = 0; i < 2; i++) {
+        fcntl(ends[i], F_SETFD, FD_CLOEXEC);
+        fcntl(ends[i], F_SETFL, O_NONBLOCK);
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (ends[0] >= 0) close(ends[0]);
+    if (ends[1] >= 0) close(ends[1]);
+    pthread_mutex_destroy(&lock);
+    atomic_fetch_sub(&g_live, 1);
+}
+
+/// Adds an event unless the exchange is over. DONE and FAILED are the last: what Apple says after them is dropped, and the
+/// work behind them is stopped.
+- (BOOL)add:(int32_t)kind number:(uint32_t)number data:(NSData *)data {
+    BOOL last = kind == WEB_DONE || kind == WEB_FAILED;
+    NSURLSessionTask *old = nil;
+    pthread_mutex_lock(&lock);
+    BOOL open = !ended;
+    if (open) {
+        Event *event = [Event new];
+        event->kind = kind;
+        event->number = number;
+        event->data = data;
+        if (events.count == 0) (void)!write(ends[1], "!", 1);
+        [events addObject:event];
+        if (last) {
+            ended = YES;
+            old = task;
+            task = nil;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    [old cancel];
+    return open;
+}
+
+- (void)fail:(uint32_t)why {
+    [self add:WEB_FAILED number:why data:nil];
+}
+
+- (void)start:(NSURLSessionTask *)t within:(uint64_t)ms {
+    task = t;
+    t.delegate = self;
+    __weak Exchange *weak = self;
+    int64_t ns = (int64_t)(MIN(ms, (uint64_t)NEVER * 1000) * NSEC_PER_MSEC);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ns), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        [weak fail:WEB_E_TIMED_OUT];
+    });
+    [t resume];
+}
+
+- (int32_t)take:(uint8_t *)buffer size:(size_t)size len:(uint64_t *)len number:(uint32_t *)number {
+    pthread_mutex_lock(&lock);
+    Event *event = events.firstObject;
+    int32_t kind = event ? event->kind : WEB_PENDING;
+    BOOL stays = kind == WEB_DONE || kind == WEB_FAILED;
+    if (event) *number = event->number;
+    if (event && event->data) {
+        size_t left = event->data.length - event->taken, n = MIN(left, size);
+        if (n) memcpy(buffer, (const uint8_t *)event->data.bytes + event->taken, n);
+        event->taken += n;
+        *len = n;
+        if (n < left) {
+            stays = YES;
+            kind |= WEB_MORE;
+        }
+    }
+    if (event && !stays) [events removeObjectAtIndex:0];
+    if (events.count == 0) {
+        uint8_t drain[8];
+        while (read(ends[0], drain, sizeof drain) > 0) {}
+    }
+    pthread_mutex_unlock(&lock);
+    return kind;
+}
+
+// MARK: - URLSession
+
+static uint32_t reason(NSError *error) {
+    if (![error.domain isEqualToString:NSURLErrorDomain]) return WEB_E_LOST;
+    switch (error.code) {
+        case NSURLErrorTimedOut: return WEB_E_TIMED_OUT;
+        case NSURLErrorCannotFindHost:
+        case NSURLErrorDNSLookupFailed: return WEB_E_NOT_FOUND;
+        case NSURLErrorCannotConnectToHost:
+        case NSURLErrorNotConnectedToInternet: return WEB_E_UNREACHABLE;
+        case NSURLErrorServerCertificateHasBadDate:
+        case NSURLErrorServerCertificateNotYetValid: return WEB_E_EXPIRED;
+        // Apple says the same of a certificate for another name.
+        case NSURLErrorServerCertificateUntrusted:
+        case NSURLErrorServerCertificateHasUnknownRoot: return WEB_E_UNTRUSTED;
+        case NSURLErrorSecureConnectionFailed:
+        case NSURLErrorClientCertificateRejected:
+        case NSURLErrorClientCertificateRequired: return WEB_E_TLS;
+        case NSURLErrorBadURL:
+        case NSURLErrorUnsupportedURL:
+        case NSURLErrorAppTransportSecurityRequiresSecureConnection: return WEB_E_ADDRESS;
+        default: return WEB_E_LOST;
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)t
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    if (redirects == 0) return completionHandler(nil);
+    pthread_mutex_lock(&lock);
+    BOOL tooMany = ++followed > redirects;
+    pthread_mutex_unlock(&lock);
+    NSURL *to = request.URL;
+    BOOL allowed = [response.URL.scheme.lowercaseString isEqualToString:@"https"] &&
+                   [to.scheme.lowercaseString isEqualToString:@"https"] && to.host.length && !to.user && !to.password;
+#ifdef WEB_TEST_BUILD
+    allowed = allowed && testReaches(to.host);
+#endif
+    if (tooMany || !allowed) {
+        [self fail:tooMany ? WEB_E_REDIRECTS : WEB_E_REDIRECT];
+        return completionHandler(nil);
+    }
+    // A request of its own, so that nothing the caller sent goes along: any header can have a token in it.
+    NSMutableURLRequest *next = [NSMutableURLRequest requestWithURL:to];
+    next.timeoutInterval = NEVER;
+    completionHandler(next);
+}
+
+- (void)URLSession:(NSURLSession *)session
+                   task:(NSURLSessionTask *)t
+    didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+      completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completionHandler {
+    // A question for a password or a certificate of ours is never answered from the user's keychain.
+    if (![challenge.protectionSpace.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust])
+        return completionHandler(NSURLSessionAuthChallengeRejectProtectionSpace, nil);
+#ifdef WEB_TEST_BUILD
+    SecTrustRef trust = challenge.protectionSpace.serverTrust;
+    uint32_t why = 0;
+    if (testTrusts(trust, &why))
+        return completionHandler(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:trust]);
+    if (why) {
+        pthread_mutex_lock(&lock);
+        certificateError = why;
+        pthread_mutex_unlock(&lock);
+        return completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
+    }
+#endif
+    completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+}
+
+- (void)URLSession:(NSURLSession *)session
+              dataTask:(NSURLSessionDataTask *)t
+    didReceiveResponse:(NSURLResponse *)response
+     completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+    NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+    NSMutableData *headers = [NSMutableData new];
+    [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSString *value, BOOL *stop) {
+        for (NSString *part in @[ name.lowercaseString, value ]) {
+            [headers appendData:[part dataUsingEncoding:NSUTF8StringEncoding]];
+            [headers appendBytes:"" length:1];
+        }
+    }];
+    BOOL large = headers.length > MOST_HEADER_BYTES ||
+                 (response.expectedContentLength > 0 && (uint64_t)response.expectedContentLength > maxBytes);
+    if (large) [self fail:WEB_E_TOO_LARGE];
+    BOOL open = [self add:WEB_HEAD number:(uint32_t)http.statusCode data:headers];
+    completionHandler(open ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)t didReceiveData:(NSData *)data {
+    pthread_mutex_lock(&lock);
+    total += data.length;
+    BOOL over = total > maxBytes;
+    pthread_mutex_unlock(&lock);
+    if (over) return [self fail:WEB_E_TOO_LARGE];
+    // Apple's may be in pieces and point into its own memory: keep a flat copy.
+    [self add:WEB_BYTES number:0 data:[NSData dataWithBytes:data.bytes length:data.length]];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)t didCompleteWithError:(NSError *)error {
+    if (!error) {
+        [self add:WEB_DONE number:0 data:nil];
+        return;
+    }
+    pthread_mutex_lock(&lock);
+    uint32_t why = certificateError ? certificateError : reason(error);
+    pthread_mutex_unlock(&lock);
+    [self fail:why];
+}
+
+@end
+
+/// A session for one exchange: whoever starts its task then calls `finishTasksAndInvalidate`. With one session for all,
+/// URLSession uses connections again, and there it often misses that the server hung up in the middle of an answer. The
+/// request then waits for its time limit.
+static NSURLSession *session(void) {
+    static NSURLSessionConfiguration *c;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // Nothing is kept: no cache, cookies or passwords, neither on disk nor in memory.
+        c = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        c.URLCache = nil;
+        c.HTTPCookieStorage = nil;
+        c.HTTPShouldSetCookies = NO;
+        c.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
+        c.URLCredentialStorage = nil;
+        c.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        // Without this the system's proxies apply.
+        c.connectionProxyDictionary = @{
+            @"HTTPEnable" : @0, @"HTTPSEnable" : @0, @"SOCKSEnable" : @0,
+            @"ProxyAutoConfigEnable" : @0, @"ProxyAutoDiscoveryEnable" : @0,
+        };
+        c.TLSMinimumSupportedProtocolVersion = tls_protocol_version_TLSv12;
+        c.timeoutIntervalForRequest = NEVER;
+        c.timeoutIntervalForResource = NEVER;
+        // Left alone, URLSession sends the macOS version and the user's languages. It also asks for gzip, and then a small
+        // answer could grow past the limit.
+        c.HTTPAdditionalHeaders = @{
+            @"User-Agent" : @"Clawban", @"Accept-Language" : @"en", @"Accept" : @"*/*", @"Accept-Encoding" : @"identity",
+        };
+    });
+    return [NSURLSession sessionWithConfiguration:c];
+}
+
+// MARK: - The C functions
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static NSMutableDictionary<NSNumber *, Exchange *> *g_open;
+
+static Exchange *find(uint64_t id) {
+    pthread_mutex_lock(&g_lock);
+    Exchange *found = g_open[@(id)];
+    pthread_mutex_unlock(&g_lock);
+    return found;
+}
+
+static uint64_t keep(Exchange *exchange) {
+    static uint64_t last;
+    if (!exchange) return 0;
+    pthread_mutex_lock(&g_lock);
+    if (!g_open) g_open = [NSMutableDictionary new];
+    uint64_t id = ++last;
+    g_open[@(id)] = exchange;
+    pthread_mutex_unlock(&g_lock);
+    return id;
+}
+
+/// An exchange that has already failed, so that the caller hears why in the usual place.
+static uint64_t refuse(uint32_t why) {
+    Exchange *exchange = [Exchange new];
+    [exchange fail:why];
+    return keep(exchange);
+}
+
+static NSString *text(const uint8_t *bytes, size_t len) {
+    return len ? [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] : @"";
+}
+
+/// A request for `url` with these headers, or nil when that isn't allowed. `secure` may go anywhere. `plain` only to
+/// `127.0.0.1`, unless the user typed the address: any name is looked up, also `localhost`, and may turn out to be another
+/// machine.
+static NSMutableURLRequest *requestTo(NSString *url, NSString *secure, NSString *plain, BOOL typed, const uint8_t *headers,
+                                      size_t headers_len) {
+    NSURL *address = [NSURL URLWithString:url ?: @""];
+    NSString *scheme = address.scheme.lowercaseString;
+    if (!address.host.length || address.user || address.password) return nil;
+    BOOL here = [address.host isEqualToString:@"127.0.0.1"];
+    if (![scheme isEqualToString:secure] && !([scheme isEqualToString:plain] && (typed || here))) return nil;
+#ifdef WEB_TEST_BUILD
+    if (!testReaches(address.host)) return nil;
+#endif
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:address];
+    request.timeoutInterval = NEVER;
+    if (headers_len == 0) return request;
+    // What follows the last NUL is nothing.
+    NSArray<NSString *> *parts = [text(headers, headers_len) componentsSeparatedByString:@"\0"];
+    if (parts.count % 2 == 0) return nil;
+    NSCharacterSet *control = NSCharacterSet.controlCharacterSet;
+    for (NSUInteger i = 0; i + 1 < parts.count; i += 2) {
+        NSString *name = parts[i], *value = parts[i + 1];
+        // A line break would start a header of its own.
+        if (!name.length || [name containsString:@":"] || [name rangeOfCharacterFromSet:control].length ||
+            [value rangeOfCharacterFromSet:control].length)
+            return nil;
+        [request setValue:value forHTTPHeaderField:name];
+    }
+    return request;
+}
+
+uint64_t WEB(ask)(const uint8_t *url, size_t url_len, const uint8_t *headers, size_t headers_len, const uint8_t *body,
+                  size_t body_len, uint32_t post, uint32_t typed, uint64_t timeout_ms, uint64_t max_bytes, uint32_t redirects) {
+    @autoreleasepool {
+        NSMutableURLRequest *request = requestTo(text(url, url_len), @"https", @"http", typed, headers, headers_len);
+        if (!request) return refuse(WEB_E_ADDRESS);
+        if (post) {
+            request.HTTPMethod = @"POST";
+            request.HTTPBody = [NSData dataWithBytes:body length:body_len];
+        }
+        Exchange *exchange = [Exchange new];
+        if (!exchange) return 0;
+        exchange->maxBytes = max_bytes;
+        exchange->redirects = redirects;
+        NSURLSession *own = session();
+        [exchange start:[own dataTaskWithRequest:request] within:timeout_ms];
+        [own finishTasksAndInvalidate];
+        return keep(exchange);
+    }
+}
+
+int32_t WEB(watch)(uint64_t id) {
+    @autoreleasepool {
+        Exchange *exchange = find(id);
+        return exchange ? fcntl(exchange->ends[0], F_DUPFD_CLOEXEC, 0) : -1;
+    }
+}
+
+void WEB(unwatch)(int32_t fd) {
+    if (fd >= 0) close(fd);
+}
+
+int32_t WEB(take)(uint64_t id, uint8_t *buffer, size_t size, uint64_t *len, uint32_t *number) {
+    @autoreleasepool {
+        *len = 0;
+        *number = WEB_E_STOPPED;
+        Exchange *exchange = find(id);
+        return exchange ? [exchange take:buffer size:size len:len number:number] : WEB_FAILED;
+    }
+}
+
+void WEB(close)(uint64_t id) {
+    @autoreleasepool {
+        pthread_mutex_lock(&g_lock);
+        Exchange *exchange = g_open[@(id)];
+        [g_open removeObjectForKey:@(id)];
+        pthread_mutex_unlock(&g_lock);
+        [exchange fail:WEB_E_STOPPED];
+    }
+}

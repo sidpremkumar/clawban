@@ -13,7 +13,7 @@ struct Bench { server: Server, hub: Hub, path: str }
 
 fn bench(dir: str, listener: std.os.Fd) -> Bench needs { Serves } fails { std.sys.IoError, files.Failed, std.json.Bad } {
     let boards: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(START)?
-    let owner: Owner = Owner.new("one", dir, boards, data.Settings {})?
+    let owner: Owner = Owner.new("one", dir, boards, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
     Bench { server: Server.new(owner, "7"), hub: Hub.open(listener)?, path: std.path.join(dir, SOCKET) }
 }
 
@@ -228,4 +228,36 @@ test "a message goes out right after the change it comes from, and the engine wa
         b.server.turn(mut b.hub, listener)?
         assert Shared.with_mutex(state) { mut all => all.clone() } == ["tell one", "tell one"]
     } }
+}
+
+/// macOS has no descriptor left.
+layer Full: std.sys.Unix {
+    fn listen(path: str, backlog: i32) -> std.os.Fd fails { std.sys.IoError } { fail full() }
+    fn connect(path: str) -> std.os.Fd fails { std.sys.IoError } { fail full() }
+    fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail full() }
+    fn pair() -> (std.os.Fd, std.os.Fd) fails { std.sys.IoError } { fail full() }
+    fn pair_nonblocking() -> (std.os.Fd, std.os.Fd) fails { std.sys.IoError } { fail full() }
+    fn peer(fd: std.os.Fd) -> std.os.UnixPeer fails { std.sys.IoError } { fail full() }
+}
+fn full() -> std.sys.IoError { std.sys.IoError { kind: .Other { code: 24 }, path: "" } }
+
+test "while there is no room for a connection the engine rests, and lets it in afterwards" {
+    provide { std.sys.Host, Titles, Stranger, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let fd: std.os.Fd = std.sys.Unix.connect(b.path)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.set_nonblocking(fd, true)?
+        // For a quarter of a second: it looks three or four times, not all the time.
+        let (end, turns): (u64, u64) = (std.sys.Clock.now() + SECOND_NS / 4, 0)
+        while std.sys.Clock.now() < end {
+            provide { Full } { b.server.turn(mut b.hub, listener)? }
+            turns += 1
+        }
+        assert turns >= 2 && turns <= 8
+        provide { From(.Some(.App)) } { assert b.ask(listener, fd, .Hello { build: "7" })? is .Hello { .. } }
+    }
 }
