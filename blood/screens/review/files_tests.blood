@@ -70,8 +70,13 @@ test "files stand in their folders, folders first, and a folder with nothing but
 test "a diff has its threads under their lines, those whose line is gone first, and a resolved one folded" {
     let d = on_files(with_files())
     std.test.assert_eq("rows", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 0 1 2 t2 H2 - H3 -")
-    for words in ["added line 3: let c = 4", "Why four?", "Because.", "Lost words", "Outdated", "Review thread on src/ui/water.rs:3", "Resolved thread · linus · 1 comment", "GitHub doesn't show this diff", "No content changes", "Diff of src/new.rs, renamed, before old.rs"] {
+    for words in ["added line 3: let c = 4", "Why four?", "Because.", "Lost words", "Outdated", "Review thread on src/ui/water.rs:3", "Resolved thread · linus · 1 comment", "GitHub shows no lines for this file", "Renamed, without changes to its content.", "Diff of src/new.rs, renamed, before old.rs"] {
         std.test.assert_eq(words, d.says(words), true)
+    }
+    // For a picture GitHub counts no lines, whether it was added or changed.
+    for change in [data.FileChange.Added, .Modified] {
+        let one = on_files(data.PullPage { files: [data.PullFile { change, added: 0, removed: 0, ..a_file("src/ui/tap.png") }], ..a_page() })
+        assert one.says("GitHub shows no lines for this file") && !one.says("without changes")
     }
     // A thread on a file that the page doesn't have can't stand anywhere, but it counts.
     assert !d.says("On no file") && !d.says("Settled words") && d.a.s.threads() == (4, 3)

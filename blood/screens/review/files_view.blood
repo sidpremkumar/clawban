@@ -72,10 +72,10 @@ priv fn draw_file(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.Pull
     }
 }
 
-/// GitHub gives no lines for some files.
+/// GitHub gives no lines for some files, and for a picture it counts none either. Only of a file that was just renamed is it sure that nothing changed.
 priv fn draw_nothing(mut v: ui.View<PageIn>, s: PullScreen, i: u64, file: data.PullFile, t: kit.Theme) {
     v.row("nothing-$i", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
-        v.text_box("words", if file.added + file.removed == 0 { "No content changes (renamed or mode change)." } else { "GitHub doesn't show this diff (binary, or too large)." }, .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+        v.text_box("words", if file.change is .Renamed && file.added + file.removed == 0 { "Renamed, without changes to its content." } else { "GitHub shows no lines for this file (binary, too large, empty, or only its mode changed)." }, .Fill, .Hug, t.words(mut v, .Body, .TextDim))
         // Made from the repository and the number, as the button in the header.
         if data.pull_parts(s.url) is .Some(parts) { kit.button(mut v, "github", "Open its files on GitHub", kit.ButtonLook { icon: "arrow.up.right.square" }, t, .Do(.Web("https://github.com/${parts.0}/pull/${parts.1}/files"))) }
     }
