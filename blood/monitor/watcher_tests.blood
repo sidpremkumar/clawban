@@ -18,7 +18,8 @@ test "an hour with nothing to watch has no wake-up at all" {
     for agents in cases {
         provide { std.sys.Clock.Test } {
             let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: HOUR }, outside.Known {}, true)
-            assert m.wakes == 0 && m.reads == 1 && m.asked.is_empty() && m.asks.is_empty()
+            // At the start it reads the boards and what the user looks at.
+            assert m.wakes == 0 && m.reads == 2 && m.asked.is_empty() && m.asks.is_empty()
         }
     }
 }
