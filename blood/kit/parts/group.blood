@@ -1,4 +1,4 @@
-/// A part of a page of settings: its heading, its rows in a well, and what they mean under it.
+/// A part of a page of settings: its heading, its rows in a well, what they mean under it, and rows that fold away.
 namespace kit
 
 pub struct GroupLook {
@@ -34,5 +34,23 @@ pub fn labelled<Msg>(mut v: ui.View<Msg>, key: str, name: str, t: Theme, control
     v.row(key, ui.Box { align: .Center, gap: SPACE_LG }) { mut v =>
         v.row("name", ui.Box { w: .Fill }) { mut v => v.text("words", name, t.words(mut v, .Body, .TextDim)) }
         control(mut v)
+    }
+}
+
+/// A line that shows and hides what stands under it. `beside` is drawn at its right end, for the eye alone.
+@inline
+pub fn fold<Msg>(mut v: ui.View<Msg>, key: str, label: str, open: bool, t: Theme, move msg: Msg, beside: |mut ui.View<Msg>| -> ()) {
+    v.stack(key, ui.Box { h: pt(std.num.max(t.control(), t.touch())) }) { mut v =>
+        let clear = ui.Color.clear()
+        let style = ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(t.wash(0.05)), pressed_bg: .Some(t.wash(0.08)), radius: RADIUS_MD, focus_for: v.scope_id().child("press") }
+        v.button_box("press", label, .Fill, .Fill, v.style(style), move msg)
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+        v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: SPACE_MD, pad: ui.Insets.xy(SPACE_XS, 0.0) }) { mut v =>
+            v.decorative()
+            symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextDim))
+            v.text("words", label, t.words(mut v, .Body, .TextDim))
+            v.space()
+            beside(mut v)
+        }
     }
 }

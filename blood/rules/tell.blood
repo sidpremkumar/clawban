@@ -91,7 +91,7 @@ priv fn notify_user(boards: data.Workspace, asked: data.CrewCommand, by: data.Ca
     if by is .MissionMate { board: on, mission: its } { if board == .Some(on) && mission_of(boards, on, its).is_some() { own = .Some(its) } }
     if card is .Some(id) {
         let about: view data.Card = boards.cards[card_at(boards, id)?].value
-        words = "${if issue_of(about) is .Some(link) { "${link.value.identifier} " } else { "" }}${about.title} — $words"
+        words = "${if data.issue_of(about) is .Some(link) { "${link.value.identifier} " } else { "" }}${about.title} — $words"
     }
     let named: str = title.trim().clone()
     if named.is_empty() {
