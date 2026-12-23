@@ -2,14 +2,12 @@ namespace monitor
 
 /// The mission of `linked`, in that phase and with these words.
 priv fn mission(phase: data.Phase, title: str, goal: str) -> data.Mission {
-    let m: data.Mission = (linked("p", true).missions.get_cloned_str(ONE.text()) ?? [])[0].value.clone()
-    m.goal = goal.clone(); m.phase = phase; m.title = title.clone()
-    m
+    data.Mission { goal: goal.clone(), phase, title: title.clone(), ..(linked("p", true).missions.get_cloned_str(ONE.text()) ?? [])[0].value.clone() }
 }
-/// What a pass says and asks, with the milestones Linear has, or with a failure.
-priv fn synced(m: data.Mission, there: Vec<data.Named>, fails: Vec<(str, outside.Failed)>) -> (Missions, Vec<str>) {
+/// What a pass over these missions says and asks, with the milestones Linear has, or with a failure.
+priv fn synced(all: Vec<data.Mission>, there: Vec<data.Named>, fails: Vec<(str, outside.Failed)>) -> (Missions, Vec<str>) {
     let w: data.Workspace = linked("p", true)
-    w.missions.insert(ONE.text(), [json.keep(m.clone())])
+    w.missions.insert(ONE.text(), [json.keep(m.clone()) for m in all])
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { fails: fails.clone(), names: [(.LinearMilestones { project: "p" }, there.clone())] })
     defer Shared.release_mutex<outside.Known>(move state)
     provide { outside.FakeLinear(state) } { let done: Missions = sync_missions(w, ONE); (done, Shared.with_mutex(state) { mut k => k.asked.clone() }) }
@@ -37,27 +35,36 @@ test "a goal or title goes to the side that didn't change it, and nothing is wri
 }
 
 test "while a plan waits nothing is written or taken over, and a goal changed in Linear meanwhile isn't forgotten" {
-    let amended: data.Mission = mission(.Build, "Rain", "Old goal")
-    amended.amendments = [json.keep(data.Amendment { reason: "rain", seq: 1, summary: "" })]
+    let amended: data.Mission = data.Mission { amendments: [json.keep(data.Amendment { reason: "rain", seq: 1, summary: "" })], ..mission(.Build, "Rain", "Old goal") }
     let lists: Vec<Vec<data.Named>> = [[ms_named("Snow", "Theirs")], []]
     for wait in [mission(.Approve, "Rain", "Old goal"), amended] {
         for goal in ["Old goal", "Ours"] {
             for there in lists {
-                let (done, asked): (Missions, Vec<str>) = synced(data.Mission { goal: goal.clone(), ..wait.clone() }, there, [])
+                let (done, asked): (Missions, Vec<str>) = synced([data.Mission { goal: goal.clone(), ..wait.clone() }], there, [])
                 assert done.said.is_empty() && done.trouble.is_none() && asked.len() == 1
             }
             // The first read after it, approved or sent back.
             for next in [data.Phase.Build, .Planning] {
-                let (done, asked): (Missions, Vec<str>) = synced(mission(next, "Rain", goal), [ms_named("Rain", "Theirs")], [])
+                let (done, asked): (Missions, Vec<str>) = synced([mission(next, "Rain", goal)], [ms_named("Rain", "Theirs")], [])
                 assert asked.len() == 1 && done.said.is_empty() == (goal == "Ours") && done.trouble.is_some() == (goal == "Ours")
             }
         }
     }
 }
 
+test "a goal changed on both sides is told in the same words at every pass, by the mission's name, until it is settled" {
+    // The goals of two missions, one after the other, and whose name is told.
+    for (rain, snow, told) in [("Ours", "Old goal", "Rain"), ("Ours", "Old goal", "Rain"), ("Ours", "Mine", "Rain Snow"), ("Their  goal", "Mine", "Snow"), ("Their goal\n", "Their\r\ngoal", ""), ("Ours", "Their goal", "Rain")] {
+        let two: data.Mission = mission(.Build, "Snow", snow)
+        if two.linear.clone() is .Some(to) { to.value.milestone_id.text = "ms2"; to.value.pushed_name = "Snow"; two.linear = .Some(to) }
+        let (done, asked): (Missions, Vec<str>) = synced([mission(.Build, "Rain", rain), two], [ms_named("Rain", "Their goal"), data.Named { id: "ms2", more: "Their goal ", name: "Snow" }], [])
+        let words: Vec<str> = ["Mission “$name”: its goal was changed here and in Linear, so neither was changed. Make them the same to sync it again." for name in told.split(" ") if !name.is_empty()]
+        assert (done.trouble ?? "") == std.text.join(words, " ") && asked.len() == 1
+    }
+}
+
 test "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" {
-    let new: data.Mission = mission(.Build, "Rain", "Old goal")
-    new.linear = .None
+    let new: data.Mission = data.Mission { linear: .None, ..mission(.Build, "Rain", "Old goal") }
     // One from before there was a sync has none.
     assert !std.json.decode<data.Mission>(std.json.encode<data.Mission>(new).replace("\"syncToLinear\":true,", ""))?.sync_to_linear && new.sync_to_linear
     let (known, planned, elsewhere): (data.Mission, data.Mission, data.Mission) = (mission(.Build, "Rain", "Old goal"), data.Mission { phase: .Planning, ..new.clone() }, mission(.Build, "Rain", "Old goal"))
@@ -73,7 +80,7 @@ test "a mission gets one milestone, also when an answer got lost, and one that L
         (known.clone(), [], [], "gone", 1, true, 0), (known.clone(), [], [(list.clone(), none)], "", 1, false, 0), (known.clone(), many, [], "", 1, false, 100), (data.Mission { sync_to_linear: false, ..known }, [], [], "", 0, false, 0)
     ]
     for (m, there, fails, said, asks, is_trouble, knows) in cases {
-        let (done, asked): (Missions, Vec<str>) = synced(m, there, fails)
+        let (done, asked): (Missions, Vec<str>) = synced([m.clone()], there, fails)
         let told: Vec<str> = [match what { .MilestoneSaved { linear, .. } => "saved ${linear.milestone_id.text}", .MilestoneGone { .. } => "gone", _ => "?" } for what in done.said]
         assert std.text.join(told, " ") == said && asked.len() == asks && done.trouble.is_some() == is_trouble && (done.milestones ?? []).len() == knows
     }

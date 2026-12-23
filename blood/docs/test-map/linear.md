@@ -135,7 +135,9 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
   mission: it is written. Goals that differ only in spaces and line ends count as the same.
 - While a plan waits nothing is taken over or written, neither goal nor title, since the user is reading it, and `pushed_goal` stays.
 - A goal changed on both sides: none of the two is written and `pushed_goal` stays. `Synced.trouble` names the mission and says that
-  its goal was changed in both places, until the two are the same again.
+  its goal was changed in both places, in the same words at each pass, so the board says it once. It is gone when the two are the same
+  again, but for spaces and line ends, and comes anew for another mission or the same one later. The cases are in
+  `monitor/milestones_tests.blood`.
 - A name changed on both sides: the mission's title wins.
 - A milestone just like the mission that no mission has is taken instead of a second one: it was made by an earlier try whose answer
   got lost.
