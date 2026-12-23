@@ -49,7 +49,6 @@ impl AppState {
                 self.open_sheet(Route::Settings, about);
             }
             Command::Diagnostics => self.over = Over::Diagnostics,
-            Command::ShowBackup => self.show_backup(tx),
             Command::GettingStarted => self.open_sheet(Route::Tour, About::Nothing),
             Command::Quit => tx.quit(),
             Command::Zoom(step) => self.zoom(step),
