@@ -42,6 +42,11 @@ test "what got stuck shows on its board, and only the user has the Inbox sent ag
     let first: data.Stuck = .Item { item: item_id("ib-1"), was_sent: true, since: NOW.plus(base.Span.seconds(-700)) }
     assert stuck == [.Letter { id: "l-1", seat: .Minion, parts: 1, tries: 5, why: "T3 said no", since: NOW }, first, .Item { item: item_id("ib-2"), was_sent: false, since: NOW }]
     assert [one.shows(NOW) for one in stuck] == [true, true, false]
+    // Without a captain nobody looks at the Inbox, and a completed board waits for nothing.
+    let (alone, over): (data.Workspace, data.Workspace) = (w.clone(), w.clone())
+    alone.boards[0].value.captain = .None
+    over.boards[0].value.completed_at = .Some(NOW)
+    assert stuck_on(alone, alone.boards[0].value) == stuck[..1] && stuck_on(over, over.boards[0].value).is_empty()
     let again: data.Command = .Crew(.SendInbox { board: b(GARDEN) })
     assert run(mut w, again, .Captain { board: b(GARDEN) }) == ONLY_THE_USER
     let next: Vec<data.Command> = send_inbox(w, b(GARDEN), .User, now())?
