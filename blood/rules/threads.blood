@@ -214,10 +214,9 @@ priv fn agent_of(thread: data.Thread, old: Option<data.Agent>, at: base.Moment) 
 
 /// The kinds of column a thread's card may go in, the best first. A settled thread that still runs is at work too.
 priv fn roles_of(agent: data.Agent) -> Vec<data.ColumnRole> {
-    if is_active(agent.status) || agent.status == .Waiting { return [.InProgress, .Todo] }
-    if agent.pull_requests.any({ pull => pull.value.state == .Some(.Open) }) { return [.Review, .InProgress, .Todo] }
-    let merged: bool = agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) })
-    if merged && agent.pull_requests.all({ pull => pull.value.state.is_some() }) { return [.Done, .Todo] }
+    if agent.status.is_active() || agent.status == .Waiting { return [.InProgress, .Todo] }
+    if agent.has_open_pull() { return [.Review, .InProgress, .Todo] }
+    if agent.is_all_merged() { return [.Done, .Todo] }
     [.Todo]
 }
 

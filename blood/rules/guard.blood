@@ -87,7 +87,7 @@ priv fn has_thread(card: data.Card, thread: base.TextId<base.of.Thread>) -> bool
 
 priv fn has_pull(card: data.Card, pull: str) -> bool {
     let .Some(agent) = card.agent.clone() else { return false }
-    agent.value.pull_requests.any({ own => pull_key(own.value.url) == pull_key(pull) })
+    agent.value.pull_requests.any({ own => data.pull_key(own.value.url) == data.pull_key(pull) })
 }
 
 /// Agents that work in the project's own folder, and not in a worktree, could undo each other's work. So that is the user's choice.
@@ -146,5 +146,5 @@ priv fn check_start(card: Option<data.Card>, board: data.Board, how: data.Start)
 /// Its agent is at work, or waits, on the user or on what it started.
 priv fn is_live(card: data.Card) -> bool {
     let .Some(agent) = card.agent.clone() else { return false }
-    is_active(agent.value.status) || agent.value.status == .Waiting || needs_input(agent.value)
+    agent.value.status.is_active() || agent.value.status == .Waiting || agent.value.needs_input()
 }

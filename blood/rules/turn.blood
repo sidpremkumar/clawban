@@ -7,26 +7,7 @@ namespace rules
 const HELD_FOR: base.Span = base.Span { ms: 259_200_000 }
 const NUDGES: u32 = 3
 
-priv fn is_active(status: data.AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
-
-/// It can't go on until the user answers. A T3 agent that waits without a request watches something, such as its checks.
-priv fn needs_input(agent: data.Agent) -> bool {
-    agent.pending_request_count > 0 || agent.waiting_request.is_some() || (agent.runs_in() == .Rex && agent.status == .Waiting)
-}
-
-/// At work, or waiting for something it started.
-priv fn is_working(agent: data.Agent) -> bool {
-    is_active(agent.status) || agent.background_work.is_some() || (agent.runs_in() == .T3 && agent.status == .Waiting && !needs_input(agent))
-}
-
 priv fn is_paused(agent: data.Agent) -> bool { if agent.loop_guard is .Some(guard) { guard.value.paused_at.is_some() } else { false } }
-
-/// It finished and gave the work back. With a pull request that is open or merged, that is what the work goes on with.
-priv fn gave_back(agent: data.Agent) -> bool {
-    if !(agent.status is .Completed | .Idle) || needs_input(agent) || is_working(agent) { return false }
-    if (agent.settled ?? false) || (agent.turn_dismissed ?? false) { return false }
-    !agent.pull_requests.any({ pull => pull.value.state != .Some(.Closed) })
-}
 
 /// What a card waits with.
 @derive(Copy) struct Turn {
@@ -44,11 +25,11 @@ priv fn turn_of(boards: data.Workspace, board: data.Board, card: data.Card) -> T
     let is_open: bool = !is_closed(board, card.column_id)
     let finished: Option<base.Moment> = if agent.last_finished_at.is_some() { agent.last_finished_at } else { agent.updated_at }
     if is_open && ((agent.status == .Failed && !(agent.settled ?? false)) || is_paused(agent)) { turn.needs = .Some(.Failed) }
-    else if needs_input(agent) {
+    else if agent.needs_input() {
         turn.needs = .Some(.Answer)
         turn.since = agent.updated_at
         return turn
-    } else if is_open && gave_back(agent) {
+    } else if is_open && agent.gave_back() {
         turn.needs = .Some(.Look)
         turn.held_until = held_until(boards, board, card, agent, finished)
     } else { return turn }
