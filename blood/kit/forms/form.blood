@@ -63,6 +63,26 @@ pub fn FormLook.answer(f: FormLook, what: FormIn, words: str) -> Option<str> {
     }
 }
 
+/// What the user has put into a form and not sent: words, and the options marked where there may be several.
+pub struct FormDraft { pub words: ui.TextField = ui.TextField {}, pub marks: Vec<u64> = [] }
+
+/// A press on an option, or Send: the options that go out as they were written, and own words. None when it only marked one, or nothing
+/// can be sent.
+pub fn FormDraft.sends(mut d: FormDraft, f: FormLook, what: FormIn) -> Option<(Vec<str>, Option<str>)> {
+    if !f.many {
+        let said: str = f.answer(what, d.words.value) ?? { return .None }
+        return .Some(if what is .Pick { .. } { ([said], .None) } else { ([], .Some(said)) })
+    }
+    if f.disabled || f.busy || what is .Words { .. } { return .None }
+    if what is .Pick { ix } {
+        if d.marks.contains(ix) { d.marks.retain({ m => m != ix }) } else { d.marks.push(ix) }
+        return .None
+    }
+    let picked: Vec<str> = [f.choices[ix].text.clone() for ix in 0..f.choices.len() if d.marks.contains(ix)]
+    let words: str = d.words.value.trim().clone()
+    if picked.is_empty() && words == "" { .None } else { .Some((picked, if words == "" { .None } else { .Some(words) })) }
+}
+
 /// `label` names the field for a screen reader.
 pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui.TextField, f: FormLook, t: Theme, send: |move FormIn| -> Msg from {}) {
     let off = f.disabled || f.busy

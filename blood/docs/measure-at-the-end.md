@@ -36,6 +36,8 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   The script is `scripts/engine/measure.py` on the branch of 6c. Every save copies, compares and writes all boards: see what that takes.
 - **6c, the list of secrets:** `Server.now` copies the whole redactor for every turn of the engine. See what that takes with many keys and tokens,
   and under many small changes; 6c's script can take it.
+- **6c, the number on the Dock:** `Server.tell_app` reads the whole Bridge after each change and once a minute. See what that takes with 5,000
+  cards. 6c's script can take it.
 - **6h, waiting for a program** (`work`): each wait opens a poller and copies a descriptor. One poller kept for all programs would save
   both. Whether it is worth it shows with the event streams of a dozen agents at once.
 - **6a, the pages with 5,000 cards:** `Read.Boards` and `Read.Board` with 5,000 cards on 50 boards, and a search at each key press.
