@@ -68,6 +68,28 @@ fn uses(path: str) -> Vec<str> needs { Reach, Posts, std.sys.Unix, std.sys.Net, 
     out
 }
 
+test "word for a coordinator who waits for the user stays, and goes once later, behind the turn and never as the user's" {
+    let no: outside.Failed = outside.Failed { fault: .NotReady, why: "It waits for the user." }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move state)
+    provide { files.Fake, Titles, outside.FakeAgents(state), Passed(state) } {
+        for by in [data.Caller.Agent, .Clawban] {
+            Shared.with_mutex(state) { mut k => { k.asked = []; k.fails = [("agents.act", no.clone())] } }
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            // What Clawban reminds of by itself is its own `Tell`.
+            let _ = o.act(data.Ask { change: "a", by, command: .Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: "News.", notes: [] }) }, AT)?
+            for m in o.due(AT) { o.sent(m.id, sent_to(m), AT) }
+            assert letters(o).len() == 1 && letters(o)[0].tries == 0 && o.due(later(59)).is_empty()
+            Shared.with_mutex(state) { mut k => { k.fails = [] } }
+            for m in o.due(later(60)) { o.sent(m.id, sent_to(m), later(60)) }
+            assert letters(o).is_empty() && o.due(later(600)).is_empty()
+            let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+            assert asked.len() == 2 && asked.all({ a => a.starts_with("agents.act captain ") && a.contains("\"AfterTurn\"") && !a.ends_with(" by the user") })
+        }
+    }
+}
+
 test "what the engine gives out is done, a message counts as sent once it is, and what couldn't be done is said" {
     let known: outside.Known = outside.Known { fails: [("agents.act nobody", outside.Failed { fault: .Refused, why: "It didn't work with xoxb-1." })] }
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)

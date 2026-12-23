@@ -34,7 +34,7 @@ fn issue(id: str) -> data.Issue { data.Issue { link: link(id), description: "Dig
 struct Ran { asked: Vec<str>, failed: Vec<outside.Failed>, agent: Option<data.Agent>, inbox: Vec<data.InboxItem>, starting: u64, left: Vec<str> }
 
 /// The user starts an agent on the first card, on a board of T3 Code or of Rex. The card is about the issue `ENG-7`.
-fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")]) -> Ran
+fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")], rex_is_on: bool = true) -> Ran
     needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, files.Failed, std.json.Bad, data.Refused, data.Gone } {
     provide { rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         // Else the same change was made before.
@@ -42,6 +42,7 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
         std.sys.Fs.remove_tree(FOLDER)?
         let o: Owner = opened("one")?
         in_t3(mut o)
+        o.settings.rex.value.enabled = rex_is_on
         let known: outside.Known = outside.Known { issues: issues.clone(), made: [outside.Made { path: MADE, branch: "pond", kind: .Git }] }
         if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
             let new: data.Agent = agent.value.clone()
@@ -94,6 +95,17 @@ test "an agent that can't start leaves the card as it was, and says so in the in
             let came: Ran = starts_on(false, how(), [("agents.start", fault)])?
             assert came.agent.is_none() && came.starting == 0 && came.failed.len() == 1 && came.inbox.len() == 1 && came.inbox[0].detail.contains(said)
         }
+    }
+}
+
+test "while Rex is turned off no agent starts there, and the one that is there stays" {
+    provide { files.Fake } {
+        let .Everything(boards) = with_agent(true)? else { assert false; return }
+        let .Some(old) = boards.cards[0].value.agent.clone() else { assert false; return }
+        old.value.status = .Completed
+        let came: Ran = starts_on(true, how(), [], .Some(old.value.clone()), .Nothing, [], false)?
+        assert came.failed.len() == 1 && came.failed[0].why.contains("Rex is turned off") && came.asked.is_empty() && came.agent == .Some(old.value) && came.starting == 0
+        assert starts_on(false, how(), [], .None, .Nothing, [], false)?.failed.is_empty()
     }
 }
 
