@@ -7,6 +7,11 @@ fn wrote(thread: str, text: str) -> data.Ask { data.Ask { change: text.clone(), 
 fn said_in(errands: Vec<Errand>) -> Vec<str> { errands.map({ e => if e.command is .Agent(.Send { text, .. }) { text.replace(" [I1]", "") } else { "" } }) }
 fn is_not(g: Granted, fault: outside.Fault) -> bool { g is .Not(why) && why.fault == fault }
 
+/// The message that has the thread is over.
+fn over(mut o: Owner, thread: str) {
+    if o.holds.find_index({ h => data.same_thread(h.thread, text_id(thread)) }) is .Some(i) { o.send_ended(o.holds[i].turn) }
+}
+
 test "a thread gets one thing at a time, in its order, and another thread waits for none of it" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
@@ -16,7 +21,7 @@ test "a thread gets one thing at a time, in its order, and another thread waits 
         owe(mut o, "m", "News.", [])
         assert o.due(AT).is_empty() && o.next_sends(AT).is_empty() && is_not(o.grant(.Hold { who: sits_as("captain"), leaves: false }, AT), .Busy { until: .None })
         for next in ["two", "three"] {
-            o.send_ended(text_id("captain"))
+            over(mut o, "captain")
             assert o.next_free(AT) == .Some(AT) && said_in(o.next_sends(AT)) == [next.clone()]
         }
         // One that nobody says the end of has the thread for three minutes, and then the outbox gets it.
@@ -41,7 +46,7 @@ test "a thread is lent only to whoever has the seat, and all others wait until i
         assert o.act_all([wrote("captain", "one")], AT).after.is_empty() && o.due(AT).is_empty()
         assert o.grant(.Free { who: sits_as("captain"), has_left: false }, AT) is .Done
         assert said_in(o.next_sends(AT)) == ["one"]
-        o.send_ended(text_id("captain"))
+        over(mut o, "captain")
         assert o.due(AT).len() == 1
     }
 }
@@ -70,9 +75,26 @@ test "a thread of T3 Code is one by each of its names, and every pane of Rex is 
     for (one, other, is_one) in [("t", "mcp:T", true), ("t", "u", false), ("rex:a:1", "rex:a:1", true), ("rex:a:1", "rex:b:1", false), ("rex:p", "rex:P", false)] {
         provide { Real } {
             let o: Owner = opened("one")?
-            assert o.may_send(sending(one), AT) && o.may_send(sending(other), AT) != is_one
-            assert o.grant(.SendEnded(text_id(one)), AT) is .Done && o.next_sends(AT).len() == (if is_one { 1 } else { 0 })
+            let .Some(first) = o.may_send(sending(one), AT) else { assert false; return }
+            assert o.may_send(sending(other), AT).is_none() == is_one
+            assert o.grant(.SendEnded(first.turn), AT) is .Done && o.next_sends(AT).len() == (if is_one { 1 } else { 0 })
         }
+    }
+}
+
+test "a message that took longer than its thread was held for frees the thread for nobody else" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let .Some(slow) = o.may_send(sending("captain"), AT) else { assert false; return }
+        let .Some(second) = o.may_send(sending("captain"), later(181)) else { assert false; return }
+        o.send_ended(slow.turn)
+        let who: crew.Sitter = sits_as("captain")
+        assert o.may_send(sending("captain"), later(182)).is_none() && is_not(o.grant(.Hold { who: who.clone(), leaves: false }, later(182)), .Busy { until: .None })
+        o.waiting = []
+        // `crew` had it longer too, and gives it back while a message has it.
+        assert o.grant(.Hold { who: who.clone(), leaves: false }, later(400)) is .Sits(_) && o.may_send(sending("captain"), later(600)).is_some()
+        assert o.grant(.Free { who, has_left: false }, later(601)) is .Done && o.may_send(sending("captain"), later(602)).is_none() && second.turn != slow.turn
     }
 }
 
