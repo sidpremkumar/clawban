@@ -1,6 +1,16 @@
 /// A row whose parts go under each other where there is little room.
 namespace kit
 
+/// How the parts of one row stand.
+@derive(Copy)
+pub enum Along {
+    Middle
+    /// The last at the right end, unless it has a row alone.
+    Apart
+    /// At the upper edge.
+    Top
+}
+
 /// How many of `widths`, from `first` on, stand beside each other in `room`. At least one.
 fn fitting(widths: [f32], first: u64, room: f32, gap: f32) -> u64 {
     let (n, used) = (0u64, 0.0f32)
@@ -13,18 +23,19 @@ fn fitting(widths: [f32], first: u64, room: f32, gap: f32) -> u64 {
 }
 
 /// Draws `item` for each of `widths`, which is what it takes without breaking or cutting a word. Without a `room` yet all are in
-/// one row. They keep their names there; in more rows each is in one named by its number. With `apart` the last stands at the right
-/// end, unless it has a row alone.
+/// one row. They keep their names there; in more rows each is in one named by its number.
 @inline
-pub fn flow<Msg>(mut v: ui.View<Msg>, key: str, room: f32, gap: f32, widths: [f32], item: |mut ui.View<Msg>, u64| -> (), apart: bool = false) {
+pub fn flow<Msg>(mut v: ui.View<Msg>, key: str, room: f32, gap: f32, widths: [f32], item: |mut ui.View<Msg>, u64| -> (), along: Along = .Middle) {
+    let row = ui.Box { w: .Fill, gap }
+    if !(along is .Top) { row.align = .Center }
     let one = room <= 0.0 || fitting(widths, 0, room, gap) >= widths.len()
-    let all = if one { v.open_row(key, ui.Box { w: .Fill, align: .Center, gap }) } else { v.open_col(key, ui.Box { w: .Fill, gap: SPACE_XS }) }
+    let all = if one { v.open_row(key, row) } else { v.open_col(key, ui.Box { w: .Fill, gap: std.num.min(gap, 5.0) }) }
     let first = 0u64
     while first < widths.len() {
-        let line: Option<ui.Group> = if one { .None } else { .Some(v.open_row_at("line", first, ui.Box { w: .Fill, align: .Center, gap })) }
+        let line: Option<ui.Group> = if one { .None } else { .Some(v.open_row_at("line", first, row)) }
         let next = if one { widths.len() } else { first + fitting(widths, first, room, gap) }
         for i in first..next {
-            if apart && i > first && i + 1 == widths.len() { v.space() }
+            if along is .Apart && i > first && i + 1 == widths.len() { v.space() }
             item(mut v, i)
         }
         match move line { .Some(done) => v.end(move done), .None => () }

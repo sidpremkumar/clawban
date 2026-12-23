@@ -165,8 +165,8 @@ priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: 
     if (try simply(errand)) is .Err(why) {
         // Only when it surely isn't there: nobody is told the same twice.
         if deliver != .Steer || may_have_happened(why) || why.fault == .DryRun { fail why.clone() }
-        let .Agent(.Send { text, .. }) = errand.command else { return }
-        outside.Agents.act(thread, .Send { text: text.clone(), deliver: .AfterTurn }, errand.by_user)?
+        let .Agent(.Send { text, pictures, .. }) = errand.command else { return }
+        outside.Agents.act(thread, .Send { text: with_lines(text, pictures), deliver: .AfterTurn }, errand.by_user)?
         more.notes.push("Couldn't send it right away, so it is queued behind the agent's current turn.")
         return
     }
@@ -187,11 +187,12 @@ priv fn agent_now(thread: base.TextId<base.of.Thread>) -> Option<data.Agent> nee
 priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
     let by: bool = errand.by_user
     match errand.command {
-        .Agent(.Send { thread, text, deliver, .. }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
+        .Agent(.Send { thread, text, deliver, pictures, .. }) => outside.Agents.act(thread, .Send { text: with_lines(text, pictures), deliver }, by)?
         .Agent(.Unsend { thread, message }) => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
         .Agent(.Push { thread, message, deliver }) => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
         .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
         .Agent(.Stop { thread }) => outside.Agents.act(thread, .Stop, by)?
+        .Agent(.Show { thread }) => outside.Agents.act(thread, .Show, by)?
         .Agent(.SetModel { thread, model, options }) => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
         .Agent(.Rename { thread, title }) => outside.Agents.act(thread, .Rename(title.clone()), by)?
         .Pull(.Act { pull, act }) => outside.GitHub.act(pull, act)?

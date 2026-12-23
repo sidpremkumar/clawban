@@ -60,7 +60,7 @@ priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, waits: bo
     } }
     if s.own_at(id) is .Some(i) { kit.field(mut v, "note", "What's missing", s.own[i].note, kit.FieldLook { hint: "What's missing? (for Keep planning)" }, t, { move what => In.Note { mission: id, what: move what } }) }
     let title = "Approve and make ${kit.counted(row.stages.len(), "card")}"
-    draw_pair(mut v, "acts", s.inside(), (title, "Keep planning"), t) { mut v, i =>
+    draw_pair(mut v, "acts", s.inside(), (title.clone(), "Keep planning"), t) { mut v, i =>
         let tip = if blocked { "Blocked by plan review. Keep planning to resolve." } else if waits { "Waiting for the minion's 5-lens review on rev $revision." } else { "" }
         if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: .Primary, tip }, s, id, .Approve, t) }
         else { act_button(mut v, "keep", "Keep planning", kit.ButtonLook {}, s, id, .SendBack, t) }
@@ -91,7 +91,8 @@ priv fn draw_review(mut v: ui.View<In>, s: Screen, row: data.MissionRow, review:
             let on = s.lens(id, review)
             let widest = 0.0f32
             for one in lenses { widest = std.num.max(widest, v.measure_text(one.lens.label(), t.font_in(.Micro, ui.FACE_SEMIBOLD)) + t.icon(.Micro) * 1.2 + 20.0) }
-            kit.flow(mut v, "lenses", s.inside(), 4.0, [widest for _ in lenses]) { mut v, i =>
+            let widths: Vec<f32> = [widest for _ in lenses]
+            kit.flow(mut v, "lenses", s.inside(), 4.0, widths) { mut v, i =>
                 let one = lenses[i]
                 let ((name, _), short, tone) = (lens_words(one.lens), one.lens.label(), verdict_tone(one.verdict))
                 let is_on = on == .Some(one.lens)
@@ -109,13 +110,13 @@ priv fn draw_review(mut v: ui.View<In>, s: Screen, row: data.MissionRow, review:
                 boxed(mut v, "lens", name, .Some(tone), t) { mut v =>
                     let widths = [v.measure_text(name, t.font_in(.Meta, ui.FACE_SEMIBOLD)) + t.icon(.Meta) * 1.2 + 7.0, kit.badge_width(mut v, one.verdict.label(), t), t.icon_button()]
                     kit.flow(mut v, "heading", s.inside() - 18.0, 6.0, widths, { mut v, i => match i {
-                        0 => v.row("lens", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                        0 => v.row("lens", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
                             kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.written(t.shade(tone)))
                             v.text("name", name, t.strong(mut v, .Meta, .Text))
                         }
                         1 => tag(mut v, "is", one.verdict.label(), tone, t)
                         _ => kit.icon_button(mut v, "close", "Collapse lens findings", "xmark", kit.ButtonLook {}, t, .Lens { mission: id, lens: one.lens })
-                    } }, true)
+                    } }, .Apart)
                     small(mut v, "summary", one.summary, .Text, t)
                     if one.findings.len() == 0 { small(mut v, "none", "No issues raised for this lens.", .TextFaint, t) }
                     bullets(mut v, "finding", one.findings, .TextDim, t)
@@ -156,7 +157,7 @@ priv fn draw_stage(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: dat
         v.row("line", ui.Box { gap: 6.0 }) { mut v =>
             if wave > 0 { code(mut v, "wave", "W$wave", "", t) }
             v.text("tag", one.tag, t.strong(mut v, .Mono, .TextDim))
-            if s.is_tight(t) { v.space() } else { draw_stage_words(mut v, row, one, s.inside() - t.scaled(90.0), t) }
+            if s.is_tight(t) { v.space() } else { draw_stage_words(mut v, row, one, s.inside() - t.scaled(78.0), t) }
             draw_size(mut v, one, t)
         }
         if s.is_tight(t) { draw_stage_words(mut v, row, one, s.inside(), t) }
@@ -183,13 +184,12 @@ fn draw_needs(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, room
     let all: Vec<(str, str)> = if on == "" { [] } else { [(on.clone(), "Depends on: $on")] }
     for i in 0..std.num.min(scopes.len(), 2) { all.push((short_scope(scopes[i]), "Write scope: ${scopes[i]}")) }
     if scopes.len() > 2 { all.push(("+${scopes.len() - 2}", "All write scopes: ${std.text.join(scopes, ", ")}")) }
-    let builds = |i: u64| on != "" && i == 0
-    let widths: Vec<f32> = [v.measure_text(all[i].0, t.font(.Mono)) + 13.0 + (if builds(i) { t.icon(.Micro) * 1.2 + 3.0 } else { 0.0 }) for i in 0..all.len()]
+    let widths: Vec<f32> = [v.measure_text(all[i].0, t.font(.Mono)) + 13.0 + (if i == 0 && on != "" { t.icon(.Micro) * 1.2 + 3.0 } else { 0.0 }) for i in 0..all.len()]
     v.col("needs", ui.Box { pad: ui.Insets { top: 2.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         v.describe(0, "${if on == "" { "" } else { "Depends on $on. " }}${if scopes.len() == 0 { "" } else { "Writes ${std.text.join(scopes, ", ")}." }}")
-        kit.flow(mut v, "line", room, 4.0, widths) { mut v, i =>
-            if builds(i) { kit.badge(mut v, "after", all[i].0, kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Amber)), icon: "arrow.turn.down.right", tip: all[i].1.clone() }, t) } else { code(mut v, "scope-$i", all[i].0, all[i].1, t) }
-        }
+        kit.flow(mut v, "line", room, 4.0, widths, { mut v, i =>
+            if i == 0 && on != "" { kit.badge(mut v, "after", all[i].0, kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Amber)), icon: "arrow.turn.down.right", tip: all[i].1.clone() }, t) } else { code(mut v, "scope-$i", all[i].0, all[i].1, t) }
+        }, .Top)
     }
 }
 
@@ -202,7 +202,8 @@ fn draw_scoping(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
         sum(mut v, "title", s.inside(), "SCOPING · 4 LENSES", scoping_sum(m), .TextDim, t)
         // Two beside each other, or one where its words need the room.
         let each = std.num.max(t.scaled(110.0), (s.inside() - 5.0) / 2.0)
-        kit.flow(mut v, "places", s.inside(), 5.0, [each for _ in SCOPES]) { mut v, i =>
+        let widths: Vec<f32> = [each, each, each, each]
+        kit.flow(mut v, "places", s.inside(), 5.0, widths) { mut v, i =>
             let (name, short, _) = scope_words(SCOPES[i])
             let found = scoped(m, SCOPES[i])
             let tone: kit.Tone = if found is .Some(one) { scope_tone(one.status) } else { .TextFaint }

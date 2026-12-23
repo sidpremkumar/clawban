@@ -64,11 +64,8 @@ priv fn hears_menu(mut v: ui.View<In>, mission: base.Id<base.of.Mission>) {
 }
 
 fn heard(mission: base.Id<base.of.Mission>, from: ui.Id, e: ui.InputEvent) -> ui.Reply<In> {
-    match e.kind {
-        .Down { button, .. } => if button is .Right || button is .Left && e.mods.ctrl { .Send(.Menu { mission, from }) } else if button is .Left && e.mods.cmd { .Send(.Wish(.Mention(mission))) } else { .Pass }
-        .Key { key: .F { n: 10 }, .. } => if e.mods.shift { .Send(.Menu { mission, from }) } else { .Pass }
-        _ => .Pass
-    }
+    if kit.menu_press(e) is .Some(_) { return .Send(.Menu { mission, from }) }
+    if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Wish(.Mention(mission))) } else { .Pass }
 }
 
 fn small(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Meta, tone)) }
@@ -91,7 +88,7 @@ fn sum_with(mut v: ui.View<In>, key: str, room: f32, name: str, says: str, tone:
     if says != "" { widths.push(kit.badge_width(mut v, says, t)) }
     kit.flow(mut v, key, room, 6.0, widths, { mut v, i =>
         if i == 0 { label(mut v, "name", name, t) } else if tagged { tag(mut v, "sum", says, tone, t) } else { v.text("sum", says, t.words(mut v, .Micro, tone)) }
-    }, true)
+    }, .Apart)
 }
 
 /// Two buttons beside or under each other. The second may have no words, and isn't there then.
