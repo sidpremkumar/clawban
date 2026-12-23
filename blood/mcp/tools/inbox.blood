@@ -49,8 +49,9 @@ priv fn Call.pick(call: Call, options: Vec<data.InboxOption>) -> Option<u32> fai
     let .Some(given) = call.given("pick") else { return .None }
     if options.is_empty() { fail refused("`pick` needs `options` to pick from.") }
     let name: str = (given.as_str() ?? "").trim()
-    let written: Option<i64> = try std.text.parse_i64(name)
-    let place: Option<i64> = whole(given) ?? written ?? options.find_index({ option => is_same(option.label, name) }).map({ move at => at.to_i64() })
+    let place: Option<i64> = whole(given)
+    if place.is_none() { place = try std.text.parse_i64(name) }
+    for i in 0..options.len() { if place.is_none() && is_same(options[i].label, name) { place = .Some(i.to_i64()) } }
     if place is .Some(at) && at >= 0 && at < options.len().to_i64() { return .Some(at.to_u32()) }
     fail refused("`pick` must be an option's 0-based index (0…${options.len() - 1}) or its exact label.")
 }
