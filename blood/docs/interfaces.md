@@ -85,7 +85,7 @@ over, if every package there fills its share. The captain accepted up to 5,282. 
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 216 |
 | `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say | `json`, `data`, `prompts` | 6 | 5,000 | 2,400 |
-| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside`, `prompts` | 6 | 4,900 | 2,380 |
+| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `prompts` | 6 | 4,900 | 2,380 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share | | 6 | 100 | 20 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
@@ -136,8 +136,8 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   - A page says the same for any `seen.at`. Each rules package has a test for that.
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
-- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with a `MissionNote`, and again at every
-  `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
+- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with an `Owed`, which has the mission and the note, and
+  again at every `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
   through, keeps what is on its way over a restart, and never sends the same note of a mission beside itself. An agent can't
   send a note, so it can't make one count as told.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
@@ -267,13 +267,14 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
-  too, and so is the user's word inside a record. What an agent hands in comes as `StageDraft`, `AmendmentDraft` or `InboxDraft`,
-  which have no room for it or for what became of it. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
+  too, and so is the user's word inside a record. What an agent hands in comes as a draft, such as `StageDraft`,
+  `AcceptanceDraft`, `ReviewDraft` or `InboxDraft`, which has no room for it, for who sent it, or for what became of it. A tool
+  that takes a `status` for a criterion refuses any but `failing`. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
   `Decision.answered_by` and `Stage.continued_by` say whose word it was, by who asked and never by what they claim. Missing is
   "not known". `Approve`, `SendBack`, `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
-- **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
+- **`Together` is one tool call that changes several things of a mission**, its `Cards` included, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` edit by an agent that changes the board's `project_folder`.
@@ -303,7 +304,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Other programs' files: `t3.json`, the command lines' hooks and tools | `outside.Others` | `work` | `FakeSystem` |
 | Keys and tokens | `outside.Secrets` | `keys` | `FakeSystem` |
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
-| SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
+| SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes. `missions.Hashes` is the same for that package alone; the entry passes it on to this one | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
 | GitHub | `outside.GitHub` | `github` | `FakeGitHub` |
@@ -408,7 +409,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss` (`by: mate` is `on_own`), `Withdraw`, `Discuss` |
 | `start_mission` | `MissionCommand.Propose` |
 | `mission_ask` | `MissionCommand.Ask` |
-| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`; `CardCommand.Edit` for its cards; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
+| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`, and `Cards`, in one `Together`; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
 | `submit_plan`, `stage_proof` | `MissionCommand.Submit`, `Prove` |
 | `review_plan`, `check_result` | `MissionCommand.Review`, `Check` |
 | `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `ForMission`, `Delete` |

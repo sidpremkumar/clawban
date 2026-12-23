@@ -66,7 +66,7 @@ test "an agent gets only what a tool does" {
         .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
         .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Continue { mission: mission(), stage: .None }])),
-        submit(), amend(), note(), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        .Mission(.Cards { mission: mission(), add: [card()], remove: [] }), submit(), amend(), note(), .Inbox(.Discuss { board: board(), item: item(), on: true }),
         .Inbox(.Answer { board: board(), item: item(), answer: "a", on_own: false }), .Inbox(.Dismiss { board: board(), item: item(), on_own: true }),
         .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
     ]
@@ -78,7 +78,7 @@ test "an agent gets only what a tool does" {
     let refused: Vec<Command> = [
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), skip_review: true }])),
         .Mission(.Together([.Together([])])),
-        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(.AllMerged) }),
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(Owed { mission: mission(), note: .AllMerged }) }),
         .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
         due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
         .Board(.Complete { board: board(), done: true }),
@@ -162,7 +162,18 @@ test "an agent gets only what a tool does" {
 
 test "a draft has no room for the user's word, or for what only the rules know" {
     let at: str = "\"2026-03-01T09:00:00Z\""
+    let ours: str = "\"status\":\"Passing\",\"status\":\"passing\",\"evidence\":\"Saw it\",\"verified_at\":$at,\"verifiedAt\":$at,\"superseded_by\":\"AC-2\","
+    let made: str = "\"id\":\"00000000-0000-4000-8000-000000000001\",\"by\":\"minion\",\"at\":$at,\"asked_at\":$at,\"recorded_at\":$at,"
+    let criterion: AcceptanceDraft = AcceptanceDraft { id: "AC-1", proof_signal: "p", stage_tag: "S1", text: "t" }
+    let mine: base.Id<base.of.Mission> = mission()
     let sly: Vec<(Command, str, str)> = [
+        (.Mission(.Edit { mission: mine, edits: [.Acceptance([criterion.clone()])] }), "\"text\":", "$ours\"text\":")
+        (.Mission(.Submit { mission: mine, plan: "p", stages: [], edits: [.Acceptance([criterion])] }), "\"text\":", "$ours\"text\":")
+        (.Mission(.Prove { mission: mine, stage: .None, card: .None, proof: "p", head: .None, meets: [PassingDraft { id: "AC-1" }] }), "\"id\":", "\"status\":\"passing\",\"verified_at\":$at,\"stage_tag\":\"S2\",\"id\":")
+        (.Mission(.Review { mission: mine, review: ReviewDraft { summary: "s", verdict: .Pass } }), "\"summary\":", "$made\"summary\":")
+        (.Mission(.Check { mission: mine, check: CheckDraft { kind: .Bugs, passed: false, summary: "s" } }), "\"summary\":", "$made\"state\":\"passed\",\"summary\":")
+        (.Mission(.Ask { mission: mine, question: QuestionDraft { question: "q" } }), "\"question\":\"q\"", "$made\"question\":\"q\"")
+        (.Mission(.Escaped { mission: mine, escapes: [EscapeDraft { description: "d", kind: .Scope, stage_tag: "S1" }] }), "\"description\":", "$made\"description\":")
         (submit(), "\"title\":", "\"continued_at\":$at,\"continuedAt\":$at,\"continued_by\":\"user\",\"continuedBy\":\"user\",\"proof\":\"Saw it\",\"title\":")
         (amend(), "\"summary\":", "\"status\":\"approved\",\"approved_at\":$at,\"approvedAt\":$at,\"seq\":7,\"summary\":")
     ]
