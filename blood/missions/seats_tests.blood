@@ -1,0 +1,122 @@
+/// A mission's own mate, its milestone in Linear, and what goes along with the user's words.
+namespace missions
+
+priv fn seated(thread: str) -> data.Coordinator { data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } } }
+priv fn World.gets_mate(mut w: World, now: data.Coordinator, handoff: Option<data.HandoffDigest>) {
+    assert w.notices(.Crew { board: board_id(), seat: .MissionMate(mission_id()), was: .None, now: now.clone(), handoff: handoff.clone() }) == ""
+}
+priv fn World.mate(w: World) -> str { if w.m().mate is .Some(mate) { "${mate.value.thread_id.text}${if mate.value.settled ?? false { " settled" } else { "" }}" } else { "" } }
+/// Its milestone in Linear, as last written there.
+priv fn as_written() -> data.MissionLinear {
+    data.MissionLinear {
+        milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms-1" }, project_id: base.TextId<base.of.LinearProject> { text: "p-1" }
+        pushed_goal: "Saved trails work offline", pushed_name: "Offline mode"
+    }
+}
+/// A mission the user just started planning.
+priv fn fresh() -> World fails { std.json.Bad } {
+    let w: World = World.new()?
+    let m: data.Mission = w.m()
+    m.decisions = []
+    w.set(m)
+    w
+}
+priv fn World.reminds(w: World, seat: data.Seat) -> str { provide { Folded, Rules } { data.MissionRules.reminders(w.boards, w.settings, w.seen(), board_id(), seat) } }
+
+test "a new mission's mate is told, and so is the captain" {
+    let w: World = fresh()?
+    w.gets_mate(seated("t-1"), .None)
+    assert w.mate() == "t-1" && w.told().starts_with("to mission mate: Offline mode: Mission started; it has its own mate.\nmate: [Clawban] The user started planning")
+    assert w.told().ends_with("captain: [Clawban] Mission \"Offline mode\" started planning with its own mate.\n")
+    // A second one that was started beside it doesn't get the mission, but one that takes over does.
+    w.gets_mate(seated("t-2"), .None)
+    assert w.mate() == "t-1" && w.told() == ""
+    w.gets_mate(seated("t-3"), .Some(data.HandoffDigest { path_or_canvas: "/tmp/handoff.md", session_id: base.TextId<base.of.Thread> { text: "t-1" }, written_at: LATER }))
+    assert w.mate() == "t-3" && w.told() == ""
+    // It goes only when the mission is over.
+    let gone: data.Coordinator = data.Coordinator { settled: .Some(true), ..seated("t-3") }
+    w.gets_mate(gone, .None)
+    assert w.mate() == "t-3"
+    w.phase(.Done)
+    w.gets_mate(seated("t-4"), .None)
+    w.gets_mate(gone, .None)
+    assert w.mate() == "t-3 settled"
+}
+
+test "a mission that was under way is handed to its mate, and the captain hears so" {
+    let w: World = World.new()?
+    w.gets_mate(seated("t-1"), .None)
+    assert w.mate() == "t-1" && w.told().starts_with("to mission mate: Offline mode: Mission handed to its own mate.\ncaptain: [Clawban] \"Offline mode\" moved to its own mate.")
+    assert w.told().contains("the mission's phase (Plan), decisions") && !w.told().contains("mate: [Clawban] The user started")
+}
+
+test "without a mate the captain keeps the mission, and the Inbox says so once" {
+    let w: World = fresh()?
+    assert w.notices(.MateFailed { mission: mission_id(), why: "T3 Code isn't running." }) == ""
+    assert w.told().starts_with("inbox: Couldn't start a mate for mission \"Offline mode\": T3 Code isn't running.\n\nThe board's captain keeps the mission for now.")
+    assert w.told().contains("captain: [Clawban] The user started planning") && w.mate() == ""
+    for next in w.last.next { if next is .Inbox(.Add { item, .. }) { w.boards.boards[0].value.inbox.push(json.keep(data.InboxItem { created_at: LATER, detail: item.detail.clone(), id: item.id.clone(), kind: item.kind, summary: item.summary.clone() })) } }
+    assert w.notices(.MateFailed { mission: mission_id(), why: "Still not." }) == "" && w.told() == ""
+    let m: data.Mission = w.m()
+    m.notes = .Some("Under way")
+    w.set(m)
+    assert w.notices(.MateFailed { mission: mission_id(), why: "Still not." }) == "" && w.told() == ""
+    // A mission that is gone by then is no trouble.
+    assert w.notices(.MateFailed { mission: nil<base.of.Mission>(), why: "" }) == "" && w.told() == ""
+}
+
+test "a mate that couldn't start is asked for again when the same tab is opened, and once it is there no more" {
+    let w: World = fresh()?
+    w.phase(.Proposed)
+    let opens: data.MissionCommand = .ShowLive { board: board_id(), mission: .Some(mission_id()) }
+    assert w.does(.User, .Plan { mission: mission_id(), autonomy: .RunToEnd }) == "" && w.told() == "starts a mate\n"
+    assert w.boards.boards[0].value.live_mission_id == .Some(mission_id())
+    assert w.notices(.MateFailed { mission: mission_id(), why: "T3 Code isn't running." }) == ""
+    assert w.does(.User, opens) == "" && w.told() == "starts a mate\n"
+    w.gets_mate(seated("t-1"), .None)
+    assert w.mate() == "t-1" && w.does(.User, opens) == "" && w.last.next.is_empty()
+}
+
+test "a change in Linear is taken over, unless the mission changed too" {
+    let w: World = World.new()?
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == "" && w.m().title == "Offline mode"
+    assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Goal("Trails open offline")] }) == ""
+    let read: data.MissionLinear = data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Offline trails", ..as_written() }
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: read }) == ""
+    assert w.m().title == "Offline trails" && w.m().goal == "Trails open offline"
+    assert w.last.log == ["Trailhead: Linear's own change to mission \"Offline mode\" gave way to the one made in Clawban. The goal there was: Their goal"]
+    // Once the mission's own is written there, nothing is lost.
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { pushed_goal: "Trails open offline", pushed_name: "Offline trails", ..as_written() } }) == "" && w.last.log == []
+    for by in [mate(), data.Caller.Agent] { assert w.does(by, .SyncToLinear { mission: mission_id(), on: true }).starts_with("Only the user") }
+    assert w.does(.User, .SyncToLinear { mission: mission_id(), on: true }) == "" && w.m().sync_to_linear
+    assert w.notices(.MilestoneGone { mission: mission_id() }) == ""
+    assert !w.m().sync_to_linear && w.m().linear.is_none() && w.m().linear_note == .Some("The Linear milestone was deleted, so sync was turned off.")
+    assert w.does(.User, .SyncToLinear { mission: mission_id(), on: true }) == "" && w.m().linear_note.is_none()
+}
+
+test "a change in Linear waits while the user reads the plan" {
+    let w: World = World.new()?
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == "" && w.does(mate(), submitting(numbered(2), [])) == ""
+    let there: data.Noticed = .MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Theirs", ..as_written() } }
+    let before: data.Mission = w.m()
+    // The mission's own words are still the last written ones, so nothing is sent over the new ones there.
+    assert w.notices(there) == "" && w.m() == before && w.last.next.is_empty()
+    for what in [data.MissionCommand.Approve { mission: mission_id(), plan_revision: .Some(1), skip_review: true }, .SendBack { mission: mission_id(), plan_revision: .Some(1), note: .None }] {
+        let own: World = w.clone()
+        assert own.does(.User, what) == "" && own.notices(there) == "" && own.m().goal == "Their goal" && own.m().title == "Theirs"
+    }
+}
+
+test "what waits on the user goes along with their words" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    for seat in [data.Seat.Captain, .Minion, .MissionMate(mission_id())] { assert w.reminds(seat) == "" }
+    w.pr(0, .Open)
+    let go_on: str = w.reminds(.Captain)
+    assert missing(go_on, ["\n\n[Clawban] Missions waiting on Continue on the user", "Continue to Wave 2 (S2 \"Stage 2\", S3 \"Stage 3\", S4 \"Stage 4\")", "mission \"Offline mode\" (id $MISSION)"]) == []
+    assert w.reminds(.MissionMate(mission_id())) == go_on && w.reminds(.Minion) == "" && w.reminds(.MissionMate(nil<base.of.Mission>())) == ""
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Which edit\nwins?" } }) == ""
+    assert missing(w.reminds(.Captain), ["\n\n[Clawban] Mission decisions waiting on the user", "- mission \"Offline mode\" (id $MISSION) Q1 Which edit wins?"]) == []
+    assert w.reminds(.MissionMate(mission_id())).starts_with("\n\n[Clawban] Question cards still waiting on the user") && w.reminds(.MissionMate(mission_id())).ends_with("\n- Q1 Which edit wins?")
+    w.phase(.Cancelled)
+    assert w.reminds(.Captain) == ""
+}
