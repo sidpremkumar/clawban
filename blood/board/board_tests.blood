@@ -390,6 +390,20 @@ test "a card lands at the top of a collapsed column, which opens again" {
     r.stands_well()
 }
 
+test "at the end of a long column nothing else moves when a card lifts and goes back" {
+    let r = rig(cols([60, 1]))
+    r.tell(.Cards { column: "a", what: .End })
+    r.settle()
+    let top = r.a.b.lanes[0].list.first() + 1
+    let (was, at, ends) = (r.card(0, top).y, r.card(0, 59), r.a.b.lanes[0].list.offset())
+    // The gap follows by itself, so the pointer stays over the card's own place.
+    r.carry(0, 59, at.x + 14.0, at.y + 14.0)
+    assert r.a.b.drag.floats() is .Some(_) && (r.card(0, top).y - was).abs() < 0.6
+    r.key(.Escape)
+    r.land()
+    assert (r.card(0, top).y - was).abs() < 0.6 && (r.a.b.lanes[0].list.offset() - ends).abs() < 0.6
+}
+
 test "a landing card can be caught again" {
     let r = rig(cols([3, 3]))
     r.carry(0, 0, 326.0, 300.0)
@@ -453,7 +467,7 @@ test "a card that somebody else moves or deletes while it is in hand is let go o
 test "new cards over those on screen don't move them" {
     let r = rig(cols([100]))
     for _ in 0..3 { r.tell(.Cards { column: "a", what: .PageDown }) }
-    let top = row_at(r.a.b.lanes[0].list, r.a.b.lanes[0].list.offset())
+    let top = r.a.b.lanes[0].list.first()
     let (id, was) = (r.a.b.cols[0].cards[top].id.clone(), r.card(0, top))
     let more = cols([100])
     more[0].cards.insert(0, Card { id: "new", title: "New" })?

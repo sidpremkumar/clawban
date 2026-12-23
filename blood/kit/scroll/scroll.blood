@@ -100,6 +100,9 @@ pub fn Scroll.can_move(s: Scroll) -> bool { s.most() > 0.0 }
 pub fn Scroll.at_end(s: Scroll) -> bool { s.offset() + 1.0 >= s.most() }
 /// Where a row starts; for `len()`, where the last ends.
 pub fn Scroll.top(s: Scroll, row: u64) -> f32 { ui.engine.points(s.list.rows.top(row)) }
+pub fn Scroll.size(s: Scroll, row: u64) -> f32 { ui.engine.points(s.list.rows.height(row)) }
+/// The row at the top of the view.
+pub fn Scroll.first(s: Scroll) -> u64 { s.list.anchor.row }
 /// The rows to draw.
 pub fn Scroll.shown(s: Scroll) -> ui.ListAt { s.list.shown() }
 
@@ -145,11 +148,18 @@ pub fn Scroll.prepend(mut s: Scroll, size: f32) {
 /// Makes room in a full list, with one more row at its start or its end.
 priv fn Scroll.relist(mut s: Scroll, size: f32, first: bool) {
     let sizes: Vec<f32> = if first { [size] } else { [] }
-    for i in 0..s.len() { sizes.push(ui.engine.points(s.list.rows.height(i))) }
+    for i in 0..s.len() { sizes.push(s.size(i)) }
     if !first { sizes.push(size) }
-    let (row, holds) = (s.list.anchor.row, s.holds_end)
+    let (row, holds) = (s.first(), s.holds_end)
     s.refill(sizes, if first && sizes.len() > 1 { row + 1 } else { row })
     s.holds_end = holds
+}
+
+/// Gives one row another size. What is on screen stays. Of two changes the one that grows goes first, or a list at its end
+/// moves up in between.
+pub fn Scroll.resize(mut s: Scroll, row: u64, size: f32) {
+    s.holds_end = false
+    let _ = s.list.resize(row, size)
 }
 
 /// Takes other rows, as when a row in the middle goes: `row`, one of the new ones, takes the place of the one now at the
