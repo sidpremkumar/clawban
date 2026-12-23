@@ -1,16 +1,41 @@
-# Memory and speed: what to try in steps 11 and 12
+# What is measured at the end, in steps 11 and 12
 
+This is the one place for it: a card that leaves something to measure adds two lines here.
+
+## The other cards' measurements
+Everything that waits for the end is listed here and nowhere else. What isn't merged yet is named by its branch.
+
+- **1b, the Rust baseline:** five rounds of the two-screen app with the count of pictures (7 minutes for memory alone, 15 for every scene),
+  then the same for the whole app 0.1.514. The rule is in [PLAN.md](../PLAN.md#the-margins), beside the ten runs that are "partly measured".
+- **2c, pictures in a chat:** the same steps with a picture that is there and with a file that isn't; the difference is what pictures cost.
+  Open: whether the app gives the memory back once the pictures are dropped (branch `clawban/blood-2c-pictures`).
+- **2c, selecting text in a chat:** CPU of a frame while selecting and while scrolling, and memory, with 2,000 messages and with 10.
+  No script for it yet.
+- **2d, scrolling the list of 2,000 rows:** CPU a frame, slow and fast, three rounds, no window, 2 to 3 minutes. The goal is under 4 ms at p99.
+  No figure yet: tried only with a stand-in app. It is commit `bdc630ae3456c23e8e7daeb4f9eea64319cd6c1c` on the local branch
+  `clawban/blood-build-2d-scrolling-and-the-basic-s-71c4`, which adds only `spikes/list-sweep/`, with a README on how to run it.
+- **2e, the web view for canvases:** five rounds of memory, with the web view's own processes counted, on both sides.
+  The branch of 2e has the view (`shell/page.blood`); no script for this is on it yet.
+- **4a, engine and MCP server:** `quick`, `extra` and `idle`, three rounds, 75 seconds to 2.5 minutes, no window. At 200% of a core or more
+  for the rest of the Mac a case is spoiled and repeated once. How: [the proof's README](../proofs/engine-mcp/README.md), newest on the branch of 4a.
+- **6c, the engine with 5,000 cards:** its memory, and the time and CPU of reads and changes, beside the same with 200 cards. No window, about half a minute.
+  The script is `scripts/engine/measure.py` on the branch of 6c.
+
+**CPU only on a calm Mac:** the rest of the Mac under 150% of a core on average, and never over 200%. This comes on top of the limits
+in the scripts. Memory and frames at rest can be taken on a busy Mac, with `measure.sh --memory`.
+
+## Memory and speed of the window (2b)
 Build 2b left these open, because all measuring comes at the end. None of it is in the app: no code stays for a saving that isn't shown.
 The code for 1 and 2, and the script that took the figures below, are commit `5a4bb6e7` of a local branch,
 `blood-2b-memory`. It isn't pushed, and stays until step 12.
 
-## To try
+### To try
 | | What | It goes in if |
 | --- | --- | --- |
 | 1 | Two pictures a window for the display to swap between, not Blood's three | the peak in a drag falls, and scrolling loses no frame by it |
 | 2 | A hidden window gives up its pictures and shows one clear pixel | the hidden board or chat holds less, and pictures of the return show nothing empty or blurred |
 
-## To measure
+### To measure
 | | What | Why |
 | --- | --- | --- |
 | 3 | Start time, and the peaks while starting and in a drag | The trials were worse than Rust in all three |
@@ -18,7 +43,7 @@ The code for 1 and 2, and the script that took the figures below, are commit `5a
 | 5 | Memory each second while a menu of the menu bar is open for 8 seconds, or a window's edge is dragged | Blood then draws inside macOS's own loop. What its frames leave behind may stay until the menu closes or the user lets go, because `shell_drain` only runs between turns of our loop. A right-click menu isn't affected: nothing of ours draws behind it |
 | 6 | `footprint`'s biggest groups, beside those of the Rust board | They say where a difference sits |
 
-## How
+### How
 [`scripts/measure`](../scripts/measure/README.md) has the rules for a disturbed run and for an empty chair. For memory, also:
 - **Open the window at its final size**, and write down the size of every picture the app draws. A window made larger after it opened
   keeps a picture of the old size, which looks like a saving when it goes.
@@ -35,7 +60,7 @@ Rust's figures so far, from one run (start: the middle of five) of the [board](.
 | Board | 68.3 MB | 48.5 MB | 192.0 MB | 230.0 MB | 152 ms |
 | Chat | 216.0 MB with a spinner | 52.7 MB | 221 MB | none | none |
 
-## What is known so far
+### What is known so far
 From 11 minutes on a busy Mac on 22 December 2026. The window was enlarged after it opened, so **none of it is a before or an after**.
 
 **Measured**
@@ -43,13 +68,11 @@ From 11 minutes on a busy Mac on 22 December 2026. The window was enlarged after
 - With the window at rest, two pictures or three made no difference.
 - Trimming the scene, emptying the icon store and handing free memory back on hiding gained nothing. Neither did switching off AppKit's
   AutoFill: its helper never came up, with the switch or without. All of that is out again.
+- A picture of 1400 x 900 at 2x takes 19.6 MB by macOS's `footprint` (1b).
 
-**Worked out**
-- A picture of 1400 x 900 at 2x takes 19.2 MB, and one of 1090 x 720 takes 12.0.
-- Hiding seemed to save 12 MB. That was the leftover picture of the first size, so it was no saving. Without it the hidden board holds
-  about 50 MB even with nothing given up, close to Rust's 48.5.
-
-**Guessed**
-- The board trial's 71 MB hidden has the same leftover in it.
-- The drag peak was 31 MB lower with two pictures. One picture explains 19, and the leftover may be the other 12.
-- The chat gave nothing back on hiding, because macOS keeps the picture last shown. The clear pixel is meant for that, and is untried.
+**Not measured, so without figures**
+- Hiding seemed to save memory. That was the leftover picture of the first size, so it was no saving. The board trial's hidden figure may
+  have the same leftover in it.
+- The drag peak was lower with two pictures. How much of that is one picture less, and how much the leftover, is open.
+- The chat gave nothing back on hiding, perhaps because macOS keeps the picture last shown. The clear pixel is meant for that, and is
+  untried.
