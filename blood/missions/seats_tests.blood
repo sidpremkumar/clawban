@@ -204,3 +204,25 @@ test "the notes a coordinator writes count as its handoff, and short ones don't 
         assert w.boards.boards[0].value.handoff_digest.clone() == of_board && w.m().handoff_digest == of_mission
     }
 }
+
+test "a cancelled mission, one that doesn't sync and one whose plan is read keep their milestone" {
+    let w: World = synced()?
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == ""
+    let gone: data.Noticed = .MilestoneGone { mission: mission_id(), milestone: as_written().milestone_id, project: as_written().project_id }
+    let there: data.Noticed = .MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Theirs", ..as_written() } }
+    let another: data.Noticed = .MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms-2" }, ..as_written() } }
+    let amendment: data.Amendment = data.Amendment { reason: "rain", seq: 1, summary: "" }
+    let same: Vec<(str, data.Mission, Vec<data.Noticed>)> = [
+        ("cancelled", data.Mission { phase: .Cancelled, ..w.m() }, [gone.clone(), there.clone(), another.clone()]), ("off", data.Mission { sync_to_linear: false, ..w.m() }, [gone.clone(), there.clone(), another])
+        ("its plan", data.Mission { phase: .Approve, ..w.m() }, [gone.clone(), there.clone()]), ("an amendment", data.Mission { amendments: [json.keep(amendment)], ..w.m() }, [gone.clone(), there])
+    ]
+    for (name, m, all) in same {
+        for what in all {
+            let own: World = w.clone()
+            own.set(m)
+            std.test.assert_eq("$name says", own.notices(what), "")
+            std.test.assert_eq("$name keeps", own.m() == m && own.last.log == [], true)
+        }
+    }
+    assert w.notices(gone) == "" && w.m().linear.is_none()
+}

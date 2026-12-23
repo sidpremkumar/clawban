@@ -5,6 +5,9 @@ namespace data
 /// says that Clawban has to be restarted, and nothing else.
 pub const WIRE: u32 = 1
 
+/// The name of this build, which all programs of one bundle say in `Hello`. Packing the app puts its own here.
+pub const BUILD: str = "dev"
+
 /// A command and who wants it. `change` is a name the caller makes up for this one change, such as a UUID: when the answer
 /// was lost, the same `Ask` again gets the first answer and changes nothing.
 @derive(std.Json, Eq) pub struct Ask { pub change: str, pub by: Caller, pub command: Command }
@@ -56,13 +59,22 @@ pub const WIRE: u32 = 1
     Pushes(base.Id<base.of.Board>)
     /// The user looks at another place or chat than before, or at none. Only what runs in the engine's process hears of it.
     Looking
+    /// Clawban just did something with this pull request or this agent, or may have. Whoever watches it looks at once, and nothing is
+    /// changed yet. Once for each act, also only within the process.
+    LookAtPull(str)
+    LookAtThread(base.TextId<base.of.Thread>)
 }
 
 @derive(std.Json, Eq) pub enum Event {
     Changed(Topic)
     /// The app's to do, once. It says how that went with `Call.Granted` and the same number.
     Wished { number: u64, wish: Wish }
+    /// The user wants this board synced with Linear now. Only within the engine's process.
+    SyncNow { board: base.Id<base.of.Board> }
 }
+
+/// Whether only what runs in the engine's own process hears of it. Over the socket it isn't said.
+pub fn Event.is_inside(event: Event) -> bool { event is .SyncNow { .. } | .Changed(.Pushes(_) | .Looking | .LookAtPull(_) | .LookAtThread(_)) }
 
 /// What only a Mac app can do for the engine, which has no window.
 @derive(std.Json, Eq) pub enum Wish {

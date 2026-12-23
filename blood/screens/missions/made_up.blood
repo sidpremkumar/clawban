@@ -61,8 +61,7 @@ pub fn made_up_missions() -> data.MissionsPage {
     let asked = data.Mission { id: made_up_id(3), title: "Paint the crane", goal: "The crane can be seen from the harbour's mouth." }
     // The first stage is up for review, and its pull request moved on since its proof.
     let count = stage(1, "Count the ropes", "", .Xs, [], 1, ["ropes/list"])
-    let pull = data.Pull { checks: .Passing, number: 12, review: .None, state: .Open, title: "Count the ropes", url: "https://example.com/harbour/pull/12" }
-    count.card = .Some(data.CardRow { board: made_up_id(9), column: made_up_id(8), id: made_up_id(30), order: json.Order { value: 1.0 }, title: "Count the ropes", pulls: [pull] })
+    count.stage.card_id = .Some(made_up_id(30))
     count.stands = .PrOpen
     count.head = .Some("def5678aa")
     count.stale_proof = true
@@ -106,5 +105,7 @@ pub fn made_up_closing(mut row: data.MissionRow) {
 pub fn made_up_board() -> data.BoardPage {
     let link = data.LinearLink { project_id: .Some(base.TextId { text: "harbour" }), team_id: base.TextId { text: "team" }, team_key: "HRB", team_name: "Harbour" }
     let captain = data.Coordinator { started_at: base.Moment { ms: 1 }, thread_id: base.TextId { text: "made-up" } }
-    data.BoardPage { board: data.Board { id: made_up_id(9), name: "Harbour", created_at: base.Moment { ms: 1 }, sort_order: json.Order { value: 1.0 }, linear: .Some(json.keep(link)), captain: .Some(json.keep(captain)) } }
+    let pull = data.Pull { checks: .Passing, number: 12, review: .None, state: .Open, title: "Count the ropes", url: "https://example.com/harbour/pull/12" }
+    let card = data.CardRow { board: made_up_id(9), column: made_up_id(8), id: made_up_id(30), order: json.Order { value: 1.0 }, title: "Count the ropes", pulls: [pull] }
+    data.BoardPage { cards: [card], board: data.Board { id: made_up_id(9), name: "Harbour", created_at: base.Moment { ms: 1 }, sort_order: json.Order { value: 1.0 }, linear: .Some(json.keep(link)), captain: .Some(json.keep(captain)) } }
 }

@@ -42,7 +42,7 @@ priv fn having(boards: data.Workspace, board: base.Id<base.of.Board>, issue: bas
     for i in 0..boards.cards.len() {
         let card: view data.Card = boards.cards[i].value
         if card.board_id != board || card.pending_archive || but == .Some(card.id) { continue }
-        if issue_of(card) is .Some(link) { if link.value.issue_id == issue { return .Some(i) } }
+        if data.issue_of(card) is .Some(link) { if link.value.issue_id == issue { return .Some(i) } }
     }
     .None
 }
@@ -127,7 +127,7 @@ priv fn link_issue(mut boards: data.Workspace, id: base.Id<base.of.Card>, issue:
     let is_linear: bool = boards.boards[b].value.linear.is_some()
     if target != card.board_id && !is_linear { fail no_for("That isn't a Linear board, so the card can't sync there.", boards.boards[b].value.name) }
     check_not_going(boards, issue, .Some(id))?
-    if issue_of(card) is .Some(link) { fail no_for("This card is linked to an issue already.", link.value.identifier) }
+    if data.issue_of(card) is .Some(link) { fail no_for("This card is linked to an issue already.", link.value.identifier) }
     // The one that a sync is having made for it would take this one's place, or get a second card.
     if boards.makes_issue(id).is_some() { fail no_for("Linear is just making a ticket for this card. Try again after the next sync.", card.title) }
     check_scope(issue, boards.boards[b].value)?

@@ -1,0 +1,59 @@
+/// Which function does which tool. Whether the caller may use it at all, the server asked before.
+namespace mcp.tools
+
+/// A call as it is meant today, without `clawban_`: threads from when captains were called masters still use those names. The new name
+/// counts when both are there. The server asks this too, before it looks up who may use the tool.
+pub fn with_new_names(tool: str, args: std.json.Value) -> (str, std.json.Value) {
+    let name: str = tool.strip_prefix("clawban_") ?? tool.clone()
+    let now: str = match name { "set_master" => "set_mate", "tell_master" => "tell_mate", _ => name }
+    let .Object { keys, values } = args else { return (now, args.clone()) }
+    let out: std.json.ObjectBuilder = std.json.object()
+    for i in 0..keys.len() {
+        let key: str = match keys[i] { "make_me_master" => "make_me_mate", "master_thread_id" => "mate_thread_id", "start_master" => "start_mate", _ => keys[i].clone() }
+        if key != keys[i] && args.get_view(key).is_some() { continue }
+        let is_captain: bool = key == "by" && (values[i].as_str() ?? "") is "master" | "mate"
+        out.push(key, if is_captain { .Str { value: "captain" } } else { values[i].clone() })
+    }
+    (now, out.finish())
+}
+
+/// `call.tool` is one of `tables.tools()`.
+pub fn run(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
+    match call.tool {
+        "list_boards" => list_boards(call)?
+        "get_board" => get_board(call)?
+        "board_status" => board_status(call)?
+        "show_board" => show_board(call)?
+        "open" => open(call)?
+        "list_repos" => list_repos(call)?
+        "list_t3_projects" => list_t3_projects(call)?
+        "list_linear_teams" => list_linear_teams(call)?
+        "list_linear_projects" => list_linear_projects(call)?
+        "add_cards" => add_cards(call)?
+        "update_card" => update_card(call)?
+        "set_pr_labels" => set_pr_labels(call)?
+        "import_linear_issue" => import_linear_issue(call)?
+        "import_t3_thread" => import_t3_thread(call)?
+        "import_rex_session" => import_rex_session(call)?
+        "watch_pr" => watch_pr(call)?
+        "start_agent" => start_agent(call)?
+        "send_to_agent" => send_to_agent(call)?
+        "read_agent" => read_agent(call)?
+        "answer_agent" => answer_agent(call)?
+        "detach_agent" => detach_agent(call)?
+        "settle_thread" => settle_thread(call)?
+        "start_mate" => start_mate(call)?
+        "set_mate" => set_mate(call)?
+        "ask_board_mate" => ask_board_mate(call)?
+        "notify_user" => notify_user(call)?
+        "tell_minion" => tell_minion(call)?
+        "tell_mission_mate" => tell_mission_mate(call)?
+        "post_to_board" => post_to_board(call)?
+        "create_board" => create_board(call)?
+        "update_board" => update_board(call)?
+        "set_board_icon" => set_board_icon(call)?
+        "create_due_today_board" => create_due_today_board(call)?
+        "delete_board" => delete_board(call)?
+        _ => fail data.Refused { why: "Unknown tool \"clawban_${call.tool}\". Call tools/list to see the clawban_* tools." }
+    }
+}

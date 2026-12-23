@@ -204,6 +204,35 @@ test "only the plan that stood before the user is approved or sent back" {
     assert r.outs() == "show the board, show 1, back 4 -"
 }
 
+test "a plan that comes on show by itself is read before it is approved, whichever stood there before" {
+    let r = planned()
+    let first = r.page.missions[0].clone()
+    r.page.missions.push(data.MissionRow { mission: data.Mission { id: made_up_id(6), title: "Light the quay", plan_revision: .Some(7), ..first.mission.clone() }, ..first })
+    for (i, live) in [(3u64, 6u64), (0, 1)] {
+        r.page.missions[i].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+        r.board.board.live_mission_id = .Some(made_up_id(live))
+        r.news()
+        assert r.shows("Approve the plan of ${r.page.missions[i].mission.title}") && !r.shows("The plan changed")
+        r.press("Approve and make 4 cards")
+        assert r.a.s.outs.len() > 0
+        let .Do(.Mission(.Approve { mission, plan_revision, .. })) = r.a.s.outs[r.a.s.outs.len() - 1] else { assert false; return }
+        assert mission == made_up_id(live) && plan_revision == r.page.missions[i].mission.plan_revision
+    }
+}
+
+test "only what the plan says is shown of its order, and no more stages at once than run" {
+    let r = planned()
+    for (chosen, most) in [(0u32, 2u64), (5, 5), (99, 12)] {
+        r.a.s.at_once = chosen
+        r.settle()
+        assert r.shows("UP TO $most IN PARALLEL") && r.shows("Depends on S2, S3.")
+    }
+    // The stages of a plan without an order still wait for each other, and it doesn't say so.
+    for i in 0..4u64 { r.page.missions[0].stages[i].stage.deps = .None }
+    r.news()
+    assert !r.shows("Depends on")
+}
+
 test "what the user typed stays until the engine has it" {
     let r = planned()
     r.types("  Fog ")
@@ -308,7 +337,7 @@ test "a folded mission keeps what it waits for in reach, and says what goes on" 
     assert r.shows("Continue W2 · S2, S3") && r.shows("Starts S2 Splice the long ones, S3 Label the hooks")
     let _ = r.outs()
     r.press("Continue W2")
-    assert r.outs() == "continue W2"
+    assert r.outs() == "continue Wave 2 (S2, S3)"
     r.a.s.answered(made_up_id(2), "")
     r.page.missions[1].next = [.Continue { wave: 3, stages: ["S3"], shared: false }]
     r.news()
@@ -360,7 +389,8 @@ test "a review opens on its worst lens, and a new one on its own" {
     r.page.missions[0].mission.review = .Some(json.keep(data.Review { summary: "Again.", ..made_up_review(2) }))
     r.news()
     assert r.shows("Give the first lamp another colour.")
-    // One of an earlier plan only counts while it blocks.
+    // One that doesn't count any more goes, and one of an earlier plan that still blocks stays.
+    r.page.missions[0].verdict = .None
     r.plan(3)
     assert !r.shows("REVIEW BY")
     r.page.missions[0].verdict = .Some(.Blocked)
@@ -373,15 +403,19 @@ test "a build shows its stages, what was proven, and all that a Continue starts"
     // On the board's tab it waits with its own words, before the proposals.
     for words in ["Sort the ropes is paused", "Continue to Wave 2 (S2, S3)?", "S3: Label the hooks", "Start planning a mission?"] { assert r.shows(words) }
     r.press("Continue to Wave 2 (S2, S3)")
-    assert r.outs() == "continue W2"
+    assert r.outs() == "continue Wave 2 (S2, S3)"
     r.a.s.answered(made_up_id(2), "")
     r.press("Sort the ropes, cards done")
     for words in ["S1, PR open: Count the ropes", "S1 proof stale, abc1234 → def5678", "S2, Not started: Splice the long ones", "One Continue authorizes all of Wave 2 (S2, S3); starts once S1 merges."] { if !r.shows(words) { assert words == "is on screen" } }
     r.press("#12")
     r.press("Continue to Wave 2 (S2, S3)")
     r.press("Continue to Wave 2 (S2, S3)")
-    assert r.outs() == "show 2, https://example.com/harbour/pull/12, continue W2"
+    assert r.outs() == "show 2, https://example.com/harbour/pull/12, continue Wave 2 (S2, S3)"
     r.a.s.answered(made_up_id(2), "")
+    // The page of the board has the card. Without it there is no pull request to open.
+    r.board.cards[0].pulls = []
+    r.news()
+    assert !r.shows("#12")
     r.press("S1 proof stale")
     for words in ["S1 proof · from the PR description · abc1234", "Walked the pier twice and counted 41 ropes both times.", "Proof stale (abc1234 → def5678): commits were pushed after it was recorded."] { assert r.shows(words) }
     // The proof is taken back, and what showed it goes with it.
@@ -471,20 +505,17 @@ test "a Continue says what starts at once, what waits, and what goes on once it 
             let of = if i == 1 { after.clone() } else { after3.clone() }
             row.stages[i].unblocked = of == ""
             row.stages[i].after = if of == "" { [] } else { [move of] }
-            row.stages[i].stage.continued_at = .Some(base.Moment { ms: 1 })
         }
         if !shared { row.stages.truncate(2) }
-        let .Some(go) = let_go(row) else { assert false; return }
+        let go = Go { wave: 2, stages: if shared { ["S2", "S3"] } else { ["S2"] }, shared }
         assert go.starts(row) == starts && go.goes_on(row, 3) == on
-        // Nothing was pressed yet, a stage before it isn't up, or it runs to the end: there is nothing to say.
-        let other = row.clone()
-        other.stages[1].stage.continued_at = .None
-        assert let_go(other) is .None
-        other = row.clone()
-        other.stages[0].stands = .Working
-        assert let_go(other) is .None
-        row.mission.autonomy = .RunToEnd
-        assert let_go(row) is .None
+        // The page says when that is, in place of the button.
+        let r = rig()
+        r.press("Sort the ropes, cards done")
+        r.a.s.at_once = 3
+        r.page.missions[1] = data.MissionRow { next: [], let_go: .Some(.Continue { wave: 2, stages: go.stages.clone(), shared }), ..row }
+        r.news()
+        assert r.shows(on) && !r.shows("Continue to")
     }
 }
 

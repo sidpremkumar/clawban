@@ -12,15 +12,15 @@ test "one pull request in words" {
         (Pull { signal: .AutoMerge, ..pull(31, .Open) }, "Review #31 · auto-merge")
         (Pull { signal: .Approved, failing: true, ..pull(31, .Open) }, "Review #31 · failing")
     ]
-    for (p, words) in table { assert pull_words([p], false) == words }
+    for (p, words) in table { assert pull_words([p.clone()], false) == words }
     assert pull_words([], false) == "" && pull_words([Pull { signal: .Queued { place: 0 }, ..pull(31, .Open) }], false) == "Review #31 · queued"
 }
 
 test "several pull requests, the short form, and the icon of the most pressing one" {
     let failing = Pull { failing: true, ..pull(1, .Open) }
     let mixed = [pull(189, .Open), pull(188, .Merged), pull(187, .Merged)]
-    assert pull_words([failing, pull(2, .Open)], false) == "Review 2 PRs · 1 failing"
-    assert pull_words([failing, pull(2, .Open)], true) == "2 PRs" && pull_words([pull(31, .Open)], true) == "#31"
+    assert pull_words([failing.clone(), pull(2, .Open)], false) == "Review 2 PRs · 1 failing"
+    assert pull_words([failing.clone(), pull(2, .Open)], true) == "2 PRs" && pull_words([pull(31, .Open)], true) == "#31"
     assert pull_words(mixed, false) == "Review #189 · 2 merged" && pull_words(mixed[1..], false) == "2 PRs merged"
     assert pull_words([pull(1, .Closed), pull(2, .Merged)], false) == "Merged · PR #2"
     assert pull_words([pull(1, .Closed), pull(2, .Closed)], false) == "2 PRs closed"

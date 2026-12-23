@@ -263,12 +263,12 @@ test "a completed board has a check in its row, under a title that folds" {
     assert title < row && row < next
     r.click(r.a.s.press_id("fold-completed"))
     assert !r.has(r.board(5)) && r.has(r.a.s.press_id("offer-billing"))
-    // As in Rust: the line over them ends where the edge begins, which is 5 points wide, and they have 4 points above and below.
+    // The line over them ends where the edge begins, which is 5 points wide, and they have 4 points above and below, over the foot with its own line.
     r = rig(page())
     r.click(r.a.s.press_id("fold-completed"))
     let (line, edge, first, end) = (r.rect(r.a.s.at.child("inside").child("line")), r.rect(r.a.s.edge_id()), r.rect(r.a.s.press_id("fold-completed")), r.rect(r.board(5)))
     assert line.x == 0.0 && line.w == r.a.s.width - 5.0 && line.w == edge.x && line.h == 1.0
-    assert first.y == line.y + 5.0 && end.y + end.h == 696.0
+    assert first.y == line.y + 5.0 && end.y + end.h == 696.0 - 29.0
 }
 
 test "a board is renamed in its row" {
@@ -572,6 +572,9 @@ test "everything in the sidebar is reached with Tab, and has a name" {
     let p = page()
     p.suggested = offers(["Offline"])
     let r = rig(move p)
+    r.a.s.can_back = true
+    r.a.s.can_forward = true
+    r.settle()
     let stops: Vec<ui.Id> = []
     r.key(.Tab)
     while !stops.contains(r.w.focused()) {
@@ -585,6 +588,93 @@ test "everything in the sidebar is reached with Tab, and has a name" {
         count += 1
         assert stops.contains(n.id) && !r.w.a11y.speak(n.id).starts_with("button")
     }
-    // The New button, the Bridge, four boards with their pencils, two sections, two offers of a review board, two folds, an offer and its cross.
-    assert count == 18 && stops.contains(r.a.s.edge_id())
+    // Back, Forward and New, the services and the settings, the Bridge, four boards with their pencils, two sections, two offers of a review board, two folds, an offer and its cross.
+    assert count == 22 && stops.contains(r.a.s.edge_id())
+}
+
+// Agents, services and history.
+
+priv fn pull(n: u64) -> data.Pull { data.Pull { checks: .None, number: n, review: .None, state: .Open, title: "", url: "https://github.com/acme/widgets/pull/$n/files" } }
+
+priv fn agent(n: u64, title: str, status: data.AgentStatus) -> data.CardRow {
+    data.CardRow { id: id(n), title: title.clone(), agent: .Some(status), agent_since: .Some(base.Moment { ms: 0 }), thread: .Some(base.TextId { text: "t$n" }), runtime: .Some(.T3), board: id(1), column: id(50), order: json.Order { value: 1.0 } }
+}
+
+test "agents of all boards are listed by what they are up to, and move as the time passes without another page" {
+    let p = page()
+    p.agents = [
+        agent(31, "Runs", .Running), data.CardRow { needs: .Some(.Failed), says: .Some("The build broke"), ..agent(32, "Broke", .Failed) }
+        data.CardRow { needs: .Some(.Answer), held_until: .Some(base.Moment { ms: 5000 }), ..agent(33, "Asks", .Waiting) }
+        data.CardRow { finished_at: .Some(base.Moment { ms: 0 }), ..agent(34, "Done", .Completed) }
+    ]
+    let r = rig(move p)
+    assert r.names().contains("[fold-agents] [group-Failed] [${agent_key(id(32))}] [group-With the Captain] [${agent_key(id(33))}] [group-Running] [${agent_key(id(31))}] [group-Recently Finished] [${agent_key(id(34))}]")
+    let says = r.says()
+    assert says.contains("Active Agents, 4") && says.contains("Runs, Running, button") && says.contains("The build broke")
+    // A second later is no reason for new rows. The end of what the captain holds is, and then each whole minute is drawn again.
+    for (ms, made, next) in [(1000i64, 1u64, 5001i64), (5000, 1, 5001), (5001, 2, 60_000), (60_000, 2, 120_000), (725_000, 2, 780_000)] {
+        r.a.s.now = base.Moment { ms }
+        r.a.s.show(r.p, r.revision)
+        r.settle()
+        assert r.a.s.made == made && r.a.s.next_look() == .Some(base.Moment { ms: next })
+    }
+    assert r.names().contains("[group-Needs Input] [${agent_key(id(33))}]") && r.has(r.a.s.row_id(agent_key(id(31))).child("face").child("time")) && !r.has(r.a.s.row_id(agent_key(id(32))).child("face").child("time"))
+    assert [ran(ms) for ms in [0i64, 59_000, 60_000, 725_000, 7_500_000]] == ["<1m", "<1m", "1m", "12m", "2h 5m"]
+    r.click(r.a.s.press_id(agent_key(id(31))))
+    r.click(r.a.s.row_id("group-Recently Finished").child("clear").child("press"))
+    assert r.outs() == [Out.Agent { card: id(31), what: .Chat }, .Read { card: .None }]
+    r.click(r.a.s.press_id("fold-agents"))
+    assert !r.names().contains("group-") && r.outs() == [Out.Keep]
+    // Folded, only the count changes, once the finished one is no news.
+    assert r.a.s.next_look() == .Some(base.Moment { ms: data.UNREAD_FINISH_MS })
+    let made = r.a.s.made
+    r.a.s.now = base.Moment { ms: data.UNREAD_FINISH_MS }
+    r.a.s.show(r.p, r.revision)
+    assert r.a.s.made == made + 1 && r.a.s.next_look() is .None
+}
+
+test "an agent with work to review opens its pull request, and of several the user picks one" {
+    let p = page()
+    p.agents = [data.CardRow { to_review: true, pulls: [pull(42)], ..agent(31, "One", .Completed) }, data.CardRow { to_review: true, pulls: [pull(42), pull(43)], ..agent(32, "Two", .Completed) }]
+    let r = rig(move p)
+    r.click(r.a.s.press_id(agent_key(id(31))))
+    assert r.outs() == [Out.Agent { card: id(31), what: .Review { url: pull(42).url, on_github: false } }]
+    r.click(r.a.s.press_id(agent_key(id(32))))
+    assert r.outs()[0] is .Menu { of: .Reviews(card), y, .. } && card == id(32) && y > 0.0
+    let (two, one) = (r.a.s.menu(.Reviews(id(32)), { what => what.clone() }).lines(), r.a.s.menu(.Agent(id(31)), { what => what.clone() }).lines())
+    assert two.contains("widgets #42") && two.contains("widgets #43") && one.contains("Open PR on GitHub") && one.contains("Open Chat") && !one.contains("Mark as Read")
+    // Also of a repository with the name of a part of the address.
+    assert pull_name(data.Pull { url: "https://github.com/acme/pull/pull/7", ..pull(7) }) == "pull #7" && pull_name(data.Pull { url: "", ..pull(7) }) == "#7"
+}
+
+priv fn of(service: data.Service, state: data.ServiceState) -> data.ServiceRow { data.ServiceRow { service, state } }
+
+test "the foot says how the services stand, lists them, and offers Rex when told to" {
+    let r = rig(page())
+    assert services_words([]) == "Set up integrations" && services_words([of(.T3, .Works), of(.Linear, .Unchecked), of(.Grafana, .Off)]) == "2 integrations connected"
+    assert services_words([of(.T3, .Works), of(.Linear, .NeedsSetup)]) == "Linear needs setup" && services_words([of(.T3, .Refused), of(.Linear, .Unreadable)]) == "2 integrations need attention"
+    r.a.s.services = [of(.T3, .Works), of(.Rex, .Off)]
+    r.settle()
+    assert !r.has(r.a.s.at.child("inside").child("rex"))
+    r.click(r.a.s.services_id().child("press"))
+    let list = r.a.s.over.child("services")
+    assert r.has(list)
+    r.key(.Escape)
+    assert !r.has(list)
+    r.a.s.offers_rex = true
+    r.settle()
+    r.click(r.a.s.at.child("inside").child("rex").child("press"))
+    assert r.outs() == [Out.OfferRex]
+}
+
+test "Back and Forward skip what is gone and where the user is already, and a new place drops what was ahead" {
+    let h = History.new<u64>()
+    for n in [1u64, 1, 2, 3] { h.visit(n) }
+    assert h.step(true, { p => if p == 2 { .None } else { .Some(p) } }) == .Some(1) && !h.can_back()
+    // Asked anew each time.
+    assert h.step(false, { p => .Some(p) }) == .Some(2) && h.step(true, { _ => .Some(2) }) is .None && h.can_forward()
+    h.visit(4)
+    assert !h.can_forward() && h.step(true, { p => .Some(p) }) == .Some(2) && h.step(true, { _ => .None }) is .None
+    for n in 10..200 { h.visit(n) }
+    assert h.places.len() == 100 && h.places[99] == 199 && !h.can_forward()
 }

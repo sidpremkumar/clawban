@@ -26,7 +26,7 @@ test "a mission's page says where each stage stands" {
     let _ = w.looks()
     let m: data.Mission = w.m()
     m.acceptance[0].value.status = .Passing
-    m.review = .Some(json.keep(data.Review { by: .Minion, lenses: [json.keep(data.LensVerdict { lens: .Design, summary: "", verdict: .NeedsWork })], summary: "", verdict: .Pass }))
+    m.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: m.plan_revision, lenses: [json.keep(data.LensVerdict { lens: .Design, summary: "", verdict: .NeedsWork })], summary: "", verdict: .Pass }))
     w.set(m)
     assert w.page(LATER).missions[0].stale.is_empty()
     w.read_pr(0, "## Proof\nSaw it.", .Some("def5678901234567890abcdef1234567890abcde"))
@@ -52,6 +52,17 @@ test "a page doesn't change because time goes by, and others' pages are not ours
     provide { Folded, Rules } {
         assert data.MissionRules.page(w.boards, w.settings, .Boards, w.seen()).is_none()
         assert data.MissionRules.page(w.boards, w.settings, .Missions(nil<base.of.Board>()), w.seen()) == .Some(.Missions(data.MissionsPage {}))
+    }
+}
+
+test "a review counts for its own plan, and for a later one only while it blocks" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [])?
+    for (read, now, verdict, counts) in [(1u32, Option<u32>.Some(1), data.Verdict.Pass, true), (1, .Some(2), .NeedsWork, false), (1, .Some(2), .Blocked, true), (1, .None, .Pass, true)] {
+        let m: data.Mission = w.m()
+        m.plan_revision = now
+        m.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: .Some(read), summary: "", verdict }))
+        w.set(m)
+        assert w.page(LATER).missions[0].verdict == (if counts { .Some(verdict) } else { .None })
     }
 }
 
@@ -81,6 +92,20 @@ test "the page names what the user can press" {
     assert line.buttons()[..2] == [data.Press.Rerun, .FinishAnyway]
     line.phase(.Done)
     assert line.buttons().is_empty()
+}
+
+test "the page says what was let go until it has started" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    assert w.page(LATER).missions[0].let_go.is_none()
+    assert w.does(.User, .Continue { mission: mission_id(), stage: .None }) == "" && w.buttons() == [STOP]
+    assert w.page(LATER).missions[0].let_go == .Some(on_to(2, ["S2", "S3", "S4"]))
+    w.agent(1, .Running)
+    assert w.page(LATER).missions[0].let_go == .Some(on_to(2, ["S3", "S4"]))
+    let m: data.Mission = w.m()
+    m.autonomy = .RunToEnd
+    w.set(m)
+    assert w.page(LATER).missions[0].let_go.is_none()
 }
 
 test "no Continue is offered while a decision waits" {
