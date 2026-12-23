@@ -1,0 +1,187 @@
+/// Just enough HTTP/1.1 for a guarded download: one GET, `Connection: close`, and an answer with a length, in chunks, or
+/// until the server hangs up. Strict: what isn't plainly right is an error.
+namespace web.http1
+
+pub const MAX_HEAD: u64 = 65_536
+
+/// The text of a GET. A line break in one of the parts would start a header, or a request, of its own. `std.url` has
+/// already taken those out of an address; this doesn't count on it.
+pub fn request(host: str, target: str, accept: str) -> str fails { web.Trouble } {
+    let encoded = std.bytes.Bytes.new()
+    for byte in std.bytes.of_str(target) {
+        if byte > 127 { encoded.push_str("%${std.enc.hex_str([byte])}") } else { encoded.push_byte(byte) }
+    }
+    let path = std.text.from_utf8_lossy(encoded.view_of())
+    for byte in std.bytes.of_str("$host$path$accept") {
+        if byte <= ' ' || byte >= 127 { fail web.Trouble { code: web.E_ADDRESS } }
+    }
+    "GET $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: Clawban\r\nAccept: $accept\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+}
+
+@derive(std.Eq, Copy)
+priv enum Stage {
+    Head
+    /// This many bytes to come.
+    Length(u64)
+    UntilClosed
+    ChunkSize
+    /// This many bytes of a chunk to come.
+    Chunk(u64)
+    ChunkEnd
+    Trailers
+    Done
+}
+
+/// Reads an answer in whatever pieces it comes.
+pub struct Parser {
+    priv stage: Stage
+    priv buffer: std.bytes.Bytes
+    priv max_bytes: u64
+    priv trailer_bytes: u64
+    priv answer: outside.Response
+}
+
+pub fn Parser.new(max_bytes: u64) -> Parser {
+    Parser {
+        stage: .Head,
+        buffer: std.bytes.Bytes.new(),
+        max_bytes,
+        trailer_bytes: 0,
+        answer: outside.Response { status: 0, headers: Map.new(), body: [] },
+    }
+}
+
+pub fn Parser.is_done(p: Parser) -> bool { p.stage == .Done }
+pub fn Parser.finish(move p: Parser) -> outside.Response { p.answer }
+
+/// The server has hung up.
+pub fn Parser.end(mut p: Parser) fails { web.Trouble } {
+    if p.stage == .UntilClosed { p.stage = .Done }
+    if p.stage != .Done { fail web.Trouble { code: web.E_LOST } }
+}
+
+pub fn Parser.feed(mut p: Parser, bytes: [u8]) fails { web.Trouble } {
+    p.buffer.push_bytes(bytes)
+    while p.step()? {}
+}
+
+/// One step on. `false` when that takes more bytes.
+priv fn Parser.step(mut p: Parser) -> bool fails { web.Trouble } {
+    match p.stage {
+        .Head => {
+            let .Some(line) = p.line()? else { return false }
+            if p.answer.status == 0 {
+                p.answer.status = status_of(line)?
+            } else if !line.is_empty() {
+                p.header(line)?
+            } else if p.answer.status < 200 {
+                // 100 Continue and its like come before the answer.
+                p.answer.status = 0
+                p.answer.headers = Map.new()
+            } else {
+                p.stage = p.after_head()?
+            }
+            true
+        }
+        .Length(left) => {
+            let taken = p.move_body(left)?
+            p.stage = if taken == left { .Done } else { .Length(left - taken) }
+            taken > 0
+        }
+        .UntilClosed => p.move_body(p.buffer.len())? > 0,
+        .ChunkSize => {
+            let .Some(line) = p.line()? else { return false }
+            let size = hex(line.split(";")[0].trim())?
+            p.stage = if size == 0 { .Trailers } else { .Chunk(size) }
+            true
+        }
+        .Chunk(left) => {
+            let taken = p.move_body(left)?
+            p.stage = if taken == left { .ChunkEnd } else { .Chunk(left - taken) }
+            taken > 0
+        }
+        .ChunkEnd => {
+            let .Some(line) = p.line()? else { return false }
+            if !line.is_empty() { fail web.Trouble { code: web.E_UNREADABLE } }
+            p.stage = .ChunkSize
+            true
+        }
+        .Trailers => {
+            let .Some(line) = p.line()? else { return false }
+            p.trailer_bytes += line.len() + 2
+            if p.trailer_bytes > MAX_HEAD { fail web.Trouble { code: web.E_TOO_LARGE } }
+            if line.is_empty() { p.stage = .Done }
+            true
+        }
+        .Done => false,
+    }
+}
+
+/// The next line without its CR LF, or `None` until it is whole.
+priv fn Parser.line(mut p: Parser) -> Option<str> fails { web.Trouble } {
+    let view = p.buffer.view_of()
+    let at = std.bytes.find_byte(view, 0, view.len(), '\n')
+    if at >= view.len() {
+        if view.len() > MAX_HEAD { fail web.Trouble { code: web.E_TOO_LARGE } }
+        return .None
+    }
+    if at > MAX_HEAD { fail web.Trouble { code: web.E_TOO_LARGE } }
+    if at == 0 || view[at - 1] != '\r' { fail web.Trouble { code: web.E_UNREADABLE } }
+    let line = std.text.from_utf8_lossy(view[0..at - 1])
+    p.buffer.consume(at + 1)
+    .Some(line)
+}
+
+/// Moves up to `most` bytes into the body, and says how many.
+priv fn Parser.move_body(mut p: Parser, most: u64) -> u64 fails { web.Trouble } {
+    let n = std.num.min(most, p.buffer.len())
+    if n > p.max_bytes - p.answer.body.len() { fail web.Trouble { code: web.E_TOO_LARGE } }
+    p.answer.body.push_bytes(p.buffer.view_of()[0..n])
+    p.buffer.consume(n)
+    n
+}
+
+priv fn Parser.header(mut p: Parser, line: str) fails { web.Trouble } {
+    let colon = line.find(":") catch { NotFound {} => fail web.Trouble { code: web.E_UNREADABLE } }
+    let written: str = line[0..colon].clone()
+    let name = std.text.ascii_lower_str(written).clone()
+    if name.is_empty() || name.contains(" ") || name.contains("\t") { fail web.Trouble { code: web.E_UNREADABLE } }
+    // Two lengths, or a length beside chunks, is how a request is hidden inside another.
+    if p.answer.headers.contains(name) && (name == "content-length" || name == "transfer-encoding") { fail web.Trouble { code: web.E_UNREADABLE } }
+    if p.answer.headers.len() >= 200 { fail web.Trouble { code: web.E_TOO_LARGE } }
+    p.answer.headers.insert(name, line[colon + 1..].trim().clone())
+}
+
+priv fn Parser.after_head(p: Parser) -> Stage fails { web.Trouble } {
+    if p.answer.status == 204 || p.answer.status == 304 { return .Done }
+    let length = p.answer.headers.lookup("content-length")
+    if p.answer.headers.lookup("transfer-encoding") is .Some(coding) {
+        if length is .Some(_) || std.text.ascii_lower_str(coding) != "chunked" { fail web.Trouble { code: web.E_UNREADABLE } }
+        return .ChunkSize
+    }
+    let .Some(text) = length else { return .UntilClosed }
+    if text.starts_with("+") { fail web.Trouble { code: web.E_UNREADABLE } }
+    let n = std.num.parse_u64(text) catch { _ => fail web.Trouble { code: web.E_UNREADABLE } }
+    if n > p.max_bytes { fail web.Trouble { code: web.E_TOO_LARGE } }
+    if n == 0 { .Done } else { .Length(n) }
+}
+
+/// `HTTP/1.1 200 Fine` is 200.
+priv fn status_of(line: str) -> u32 fails { web.Trouble } {
+    let parts = line.split(" ")
+    if !line.starts_with("HTTP/1.") || parts.len() < 2 || parts[1].len() != 3 { fail web.Trouble { code: web.E_UNREADABLE } }
+    let status = std.num.parse_u64(parts[1]) catch { _ => fail web.Trouble { code: web.E_UNREADABLE } }
+    if status < 100 || status > 599 { fail web.Trouble { code: web.E_UNREADABLE } }
+    status.to_u32()
+}
+
+priv fn hex(text: str) -> u64 fails { web.Trouble } {
+    // Fifteen digits can't overflow.
+    if text.is_empty() || text.len() > 15 { fail web.Trouble { code: web.E_UNREADABLE } }
+    let n: u64 = 0
+    for byte in std.bytes.of_str(text) {
+        let .Some(digit) = std.enc.hex_nibble(byte) else { fail web.Trouble { code: web.E_UNREADABLE } }
+        n = n * 16 + digit.to_u64()
+    }
+    n
+}
