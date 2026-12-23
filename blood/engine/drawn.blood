@@ -25,6 +25,13 @@ priv fn page_of(home: str, canvas: base.TextId<base.of.Canvas>) -> str needs { K
     std.text.from_utf8_lossy(page ?? fail undrawn("The canvas's page isn't there any more."))
 }
 
+/// A canvas's page comes from its file, which the rules don't see.
+fn with_html(home: str, move page: data.Page) -> data.Page needs { Keeper, std.sys.Fs } fails { data.Refused } {
+    let .Canvas(it) = page else { return page }
+    let html: str = page_of(home, it.canvas.id) catch { outside.Failed { why, .. } => fail data.Refused { why } }
+    .Canvas(data.CanvasPage { html, ..it.clone() })
+}
+
 /// The canvas as the boards have it now.
 fn Owner.canvas(o: Owner, board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>) -> Granted {
     for b in o.boards.value.boards {

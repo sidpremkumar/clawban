@@ -69,8 +69,8 @@ fn tab_words(tab: Tab, waits: u64) -> str {
 }
 
 priv fn draw_bar(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
-    let look = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
-    v.row("bar", ui.Box { w: .Fill, h: kit.pt(t.bar(.Header)), gap: kit.SPACE_MD, align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: look }) { mut v =>
+    let look = if k.agent is .None && k.captain is .None { kit.HeadLook { icon: "sailboat", title: "Captain" } } else { kit.HeadLook {} }
+    kit.head(mut v, "bar", look, t) { mut v =>
         if k.agent is .Some((title, who)) { draw_agent(mut v, title, who, k.captain is .Some(_), s.chats().len() > 0, t) }
         else if k.captain is .Some(captain) {
             let (alone, bare) = (k.minion is .None, !s.has_line(k))
@@ -87,14 +87,9 @@ priv fn draw_bar(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
             v.space()
             if app && s.on_seat() is .Some((seat, who)) { kit.icon_button(mut v, "app", "Open the ${seat.name()} in ${short_name(who.app)}", "arrow.up.right.square", kit.ButtonLook {}, t, .OpenChat { seat }) }
             kit.icon_button(mut v, "options", "Captain options", "ellipsis", kit.ButtonLook {}, t, .Menu { which: .Options })
-        } else {
-            kit.symbol(mut v, "icon", "sailboat", t.icon(.Body), t.color(.TextDim))
-            v.text("name", "Captain", t.words(mut v, .Title, .Text))
-            v.space()
         }
         kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook { tip: "Close the panel" }, t, .Close)
     }
-    kit.rule(mut v, "under", t, .ToolbarBorder)
     if s.has_line(k) { draw_line(mut v, s, k, t) }
 }
 
