@@ -8,9 +8,11 @@ namespace engine
 const AGAIN_NS: u64 = 100 * MS
 
 /// How a try ended without an answer.
-@derive(Copy, Eq) priv enum Lost {
-    /// The engine didn't get all of the call, or it isn't there, or is one of another build.
+@derive(Eq) priv enum Lost {
+    /// The engine didn't get all of the call, or it isn't there.
     Unheard
+    /// It is one of another build, which isn't asked anything.
+    Other { build: str }
     /// The connection broke after the call.
     Cut
     /// The time was up after the call.
@@ -42,6 +44,24 @@ pub fn tell_denied(path: str, build: str, what: data.Denial) needs { Wire } {
     let _ = (try once(path, build, line_of(.Denied(what.clone())), end, end)).is_ok()
 }
 
+/// The build of the engine that answers at `path`, also when it isn't the caller's, or `.None`.
+pub fn build_at(path: str, build: str, ms: u64) -> Option<str> needs { Wire } {
+    match (try told_once(path, build, .News { engine: "", after: 0, wait_ms: 0 }, ms)) { .Ok(_) => .Some(build.clone()), .Err(.Other { build: theirs }) => .Some(theirs.clone()), .Err(_) => .None }
+}
+
+/// Asks the engine to finish and end, and says whether it will. It takes that only from the app it lies beside.
+pub fn quit_at(path: str, build: str, ms: u64) -> bool needs { Wire } { (try told_once(path, build, .Quit, ms)) is .Ok(.Did(_)) }
+
+/// How a `Wish` went. Nothing waits on it.
+pub fn tell_granted(path: str, build: str, number: u64, granted: bool, why: str) needs { Wire } {
+    let _ = (try told_once(path, build, .Granted { number, granted, why: why.clone() }, 5_000)).is_ok()
+}
+
+priv fn told_once(path: str, build: str, call: data.Call, ms: u64) -> data.Reply needs { Wire } fails { Lost } {
+    let end: u64 = std.sys.Clock.now() + ms * MS
+    once(path, build, line_of(call.clone()), end, end)?
+}
+
 /// Whether the engine keeps what came of it before it answers. The others are answered only when something outside is done, which takes
 /// long, and an engine that ended meanwhile left no word of it.
 priv fn is_remembered(command: data.Command) -> bool {
@@ -67,7 +87,7 @@ priv fn reply_to(path: str, build: str, call: data.Call, ms: u64, patience: Pati
                 was_cut = true
                 back = std.num.min<u64>(end, std.sys.Clock.now() + patience.back_ms * MS)
             }
-            .Err(.Unheard) => if std.sys.Clock.now() >= back { fail data.Gone { may_have_acted: was_cut && acts } }
+            .Err(.Unheard | .Other { .. }) => if std.sys.Clock.now() >= back { fail data.Gone { may_have_acted: was_cut && acts } }
         }
         std.sys.Clock.sleep(std.time.Duration { ns: AGAIN_NS.to_i64() })
     }
@@ -91,7 +111,8 @@ priv fn once(path: str, build: str, line: str, back: u64, end: u64) -> data.Repl
     if !is_ready { fail Lost.Unheard }
     // The engine speaks first, and hangs up on whoever doesn't wait for it.
     let first: data.Reply = heard_back(fd, mut poll, back) catch { _ => fail Lost.Unheard }
-    if !(first is .Hello { build: theirs, .. } && theirs == build) { fail Lost.Unheard }
+    let .Hello { build: theirs, .. } = first else { fail Lost.Unheard }
+    if theirs != build { fail Lost.Other { build: theirs.clone() } }
     said(fd, mut poll, line_of(.Hello { build: build.clone() }), back)?
     let _ = heard_back(fd, mut poll, back) catch { _ => fail Lost.Unheard }
     said(fd, mut poll, line, end)?
