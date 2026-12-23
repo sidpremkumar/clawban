@@ -401,6 +401,10 @@ test "three failures pause a card and tell the user once" {
     settle(mut w.boards[0].value, 0, "Dismissed", at_minute(2))
     let _ = says_at(mut w, 3, .Pulls { pulls: [checked(.Failing, "555eeee")], happened: [] })?
     assert asks_open(w) == 1 && w.boards[0].value.inbox.len() == 2 && w.boards[0].value.inbox[1].value.id != item.id
+    // Their button lets the agent go on and closes that. A card without an agent has nothing to reset.
+    for _ in 0..2 { assert run(mut w, .Agent(.ResetLoop { card: c(1) }), .User) == "" && agent_in(w).loop_guard.is_none() && asks_open(w) == 0 }
+    w.cards[0].value.agent = .None
+    assert run(mut w, .Agent(.ResetLoop { card: c(1) }), .User) == "" && run(mut w, .Agent(.ResetLoop { card: c(99) }), .User) == "That card no longer exists."
 }
 
 test "a message of the user's frees a paused card, and one sent to reset the loop does only that" {
@@ -605,6 +609,21 @@ test "a thread is settled for one stay in Done, and leaving Done unsettles nothi
         let before: data.Workspace = w.clone()
         let _ = says_at(mut w, 3, .SettledInDone { card: c(1), thread: base.TextId<base.of.Thread> { text: "t-old" }, on: true })?
         assert w == before
+    }
+}
+
+test "an agent that was let go of leaves its card, and one that took its place stays" {
+    for agent in [pane_agent(.Running), in_t3(.Running, [.Open])] {
+        // The thread that was let go of, and whether the card has an agent after it.
+        for (thread, stays) in [("t-1", false), ("t-old", true)] {
+            let w: data.Workspace = followed(agent, 1)
+            let left: data.Workspace = w.clone()
+            if !stays { left.cards[0].value.agent = .None }
+            let gone: data.Noticed = .Detached { card: c(1), thread: text_of(thread) }
+            assert run(mut w, .Noticed(gone.clone()), .User) != "" && w.cards[0].value.agent.is_some()
+            // Said twice it changes nothing more.
+            for minutes in [1i64, 2] { assert says_at(mut w, minutes, gone)?.next.is_empty() && w == left }
+        }
     }
 }
 

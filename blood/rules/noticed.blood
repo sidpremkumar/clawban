@@ -21,6 +21,10 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
             boards.boards[b].value.linear = .Some(link)
         }
         .SettledInDone { card, thread, on } => settled_in_done(mut boards, card_at(boards, card)?, thread, on, mut out)?
+        .Detached { card, thread } => {
+            let i: u64 = card_at(boards, card)?
+            if boards.cards[i].value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) { boards.cards[i].value.agent = .None }
+        }
         .Labelled { card, pull, missing } => labelled(mut boards, card_at(boards, card)?, pull, missing)?
         .Told { board, items, card } => {
             let b: u64 = board_at(boards, board)?

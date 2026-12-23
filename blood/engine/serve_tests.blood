@@ -10,7 +10,7 @@ layer Stranger: Who {
     fn is_still(fd: std.os.BorrowedFd, peer: Peer) -> bool { true }
 }
 layer Quiet: Outside {
-    fn after(commands: Vec<data.Command>) {}
+    fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
 }
 
@@ -251,7 +251,7 @@ test "with 5,000 cards a page and a saved change are soon there (timed)" {
 }
 
 layer Keeps(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
-    fn after(commands: Vec<data.Command>) {}
+    fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) { Shared.with_mutex(state) { mut all => for m in messages { all.push(m.text.clone()) } } }
 }
 

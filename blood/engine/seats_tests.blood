@@ -1,0 +1,69 @@
+namespace engine
+
+/// Opening the mission's tab, or planning it, starts its mate when it has none: the rules know no more.
+layer Wants: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let next: Vec<data.Command> = [seating(.MissionMate(MISSION))]
+        if command is .Mission(.Cancel { .. }) { boards.boards[0].value.name = "spoilt" }
+        data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+    }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+}
+
+/// Passes on what it is asked for, as `rules` does.
+layer PassesOn: data.BoardRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] }
+    }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+}
+
+fn seating(seat: data.Seat) -> data.Command {
+    .Crew(.Start { board: HOME, seat, how: data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None } })
+}
+fn plan(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Mission(.Plan { mission: MISSION, autonomy: .RunToEnd }) } }
+fn open_tab(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Mission(.ShowLive { board: HOME, mission: .Some(MISSION) }) } }
+fn press(change: str, seat: data.Seat) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: seating(seat) } }
+
+test "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before" {
+    provide { files.Fake, PassesOn, Wants, Syncs, Plain, OnThisMac } {
+        let mate: data.Seat = .MissionMate(MISSION)
+        // In one batch, or one after the other.
+        let o: Owner = opened("one")?
+        assert o.act_all([plan("a"), open_tab("b")], AT).after.len() == 1 && o.act_all([open_tab("c")], later(3_600)).after.is_empty()
+        o.start_ended(HOME, mate, true, AT)
+        assert o.act_all([open_tab("d")], later(299)).after.is_empty()
+        assert o.act_all([open_tab("e")], later(300)).after.len() == 1 && o.act_all([open_tab("f")], later(301)).after.is_empty()
+        // Once it went well the rules see the mate. When it is gone again, a new one starts at once.
+        o.start_ended(HOME, mate, false, later(302))
+        assert o.act_all([open_tab("g")], later(303)).after.len() == 1
+    }
+}
+
+test "whoever asks for a start itself gets it at once after a failure, but no second one beside the first" {
+    provide { files.Fake, PassesOn, Wants, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        assert o.act_all([press("a", .Captain), press("b", .Captain), press("c", .Minion)], AT).after.len() == 2
+        o.start_ended(HOME, .Captain, true, AT)
+        // The minion's is still under way, and a handoff would start one, too.
+        let replace: data.Ask = data.Ask { change: "d", by: .User, command: .Crew(.Replace { board: HOME, seat: .Minion }) }
+        let after: Vec<Errand> = o.act_all([press("e", .Captain), press("f", .Minion), replace], later(1)).after
+        assert after.len() == 1 && after[0].command == seating(.Captain)
+    }
+}
+
+test "a start that wasn't saved with its change isn't under way" {
+    provide { files.Fake, PassesOn, Wants, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        std.sys.Fs.remove_tree(FOLDER)?
+        let cancel: data.Ask = data.Ask { change: "a", by: .User, command: .Mission(.Cancel { mission: MISSION, delete_unstarted: false }) }
+        let lost: Done = o.act_all([cancel], AT)
+        assert lost.answers[0].is_err() && lost.after.is_empty()
+        std.sys.Fs.make_dir_all(FOLDER)?
+        assert o.act_all([open_tab("b")], later(1)).after.len() == 1
+    }
+}

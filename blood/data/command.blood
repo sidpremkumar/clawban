@@ -121,6 +121,8 @@ pub struct CardDraft {
 @derive(std.Json, Eq) pub struct Start {
     pub prompt: Option<str>, pub runtime: Option<Runtime>, pub model: Option<T3Model>, pub rex: Option<RexChoice>
     pub base_branch: Option<str>, pub branch: Option<str>, pub worktree: Option<bool>
+    /// In the place of an agent that is still at work. Only the user may say so.
+    pub replace: bool = false
     /// What isn't here stays at the model's own default. Only T3 Code takes any.
     pub options: Vec<ModelOption> = []
 }
@@ -132,7 +134,11 @@ pub struct CardDraft {
     Start { card: base.Id<base.of.Card>, how: Start }
     /// A card with an agent at once.
     QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start }
-    Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver }
+    /// With `reset_loop` it also goes to the agent of a card whose loop is paused, and lets it go on. The engine reports
+    /// that once the message got through.
+    Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false }
+    /// The user's button on the card: what failed counts no more. Nothing is sent.
+    ResetLoop { card: base.Id<base.of.Card> }
     /// Takes back a message that still waits.
     Unsend { thread: base.TextId<base.of.Thread>, message: str }
     /// Has one that waits go into the running turn, or in its place.
@@ -404,6 +410,8 @@ pub struct CardDraft {
     /// Whether this thread was settled for its card's stay in Done. Off when the card left, so that its next stay counts anew.
     /// On a hands-off card nothing was done, and the log says that.
     SettledInDone { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, on: bool }
+    /// The card's agent was let go of: it leaves the card, unless the card has another thread by now.
+    Detached { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread> }
     /// A pull request of the card's agent got its labels, or GitHub has none of the `missing` names and so none were added.
     Labelled { card: base.Id<base.of.Card>, pull: str, missing: Vec<str> }
     /// The user was told of these inbox items, or reminded of this card.

@@ -165,7 +165,7 @@ test "a quick task is a card named after its first line, and its agent starts" {
         if in_rex { w.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/garden", repo_title: "garden" })) } else { w.boards[0].value.t3 = .Some(json.keep(a_place("p-1"))) }
         let came: data.Outcome = with_issues(mut w, task, saw([]), data.Settings {})?
         let card: view data.Card = w.cards[0].value
-        assert came.next == [.Agent(.Start { card: card.id, how: how.clone() })] && came.answer.made == [.Card(card.id)]
+        assert came.next == [.Agent(.Start { card: card.id, how: NOTHING_CHOSEN })] && came.answer.made == [.Card(card.id)]
         assert card.title == "/review it" && card.notes == "/review it" && card.column_id == col(GARDEN, 1) && card.hands_off == .Some(true) && card.allow_slash_passthrough == .Some(true)
         assert card.title_follows_thread.is_none() == in_rex && w.boards[0].value.last_task_project_id == .Some(base.TextId<base.of.Project> { text: project.clone() })
     }
