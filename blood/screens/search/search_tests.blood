@@ -33,7 +33,7 @@ priv fn rig() -> Rig {
     let r = Rig { a: Shown { s, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 1000.0, 700.0) }
     r.w.prefer(.Instant)
     r.settle()
-    r.input(.Focus { id: r.a.s.field_id() })
+    r.input(.Focus { id: r.a.s.find.field_id() })
     r.answer()
     r
 }
@@ -57,7 +57,7 @@ priv fn Rig.types(mut r: Rig, words: str) { r.input(.Commit { text: words.clone(
 priv fn Rig.finds(mut r: Rig, words: str) { r.types(words); r.answer() }
 priv fn Rig.click(mut r: Rig, at: ui.Id) { for ev in hands.click(r.w, at) { r.input(ev) } }
 priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
-priv fn Rig.press_of(r: Rig, i: u64) -> ui.Id { r.a.s.body_id().child("list").child("rows").child("strip").child(key_of(r.a.s.hits[i])).child("press") }
+priv fn Rig.press_of(r: Rig, i: u64) -> ui.Id { r.a.s.find.at.child("found").child("list").child("rows").child("strip").child(key_of(r.a.s.hits[i])).child("press") }
 priv fn Rig.says(r: Rig) -> str { hands.says(r.w) }
 priv fn Rig.places(mut r: Rig) -> Vec<Place> {
     let out: Vec<Place> = []
@@ -67,7 +67,7 @@ priv fn Rig.places(mut r: Rig) -> Vec<Place> {
 
 test "agents come first, then cards with those of the board on show before others, then boards" {
     let r = rig()
-    assert r.w.focused() == r.a.s.field_id()
+    assert r.w.focused() == r.a.s.find.field_id()
     // With agents alone there are no headings.
     assert r.a.s.lines == [Line.Found { at: 0 }, Line.Found { at: 1 }]
     r.finds("pier")
@@ -92,7 +92,7 @@ test "the arrows stop at the ends, the keyboard stays in the field, and Return o
     r.key(.Enter)
     r.key(.Up)
     r.key(.Enter)
-    assert r.w.focused() == r.a.s.field_id() && r.places() == [Place.Chat(id(1)), Place.Board(id(3)), Place.Card(id(5))]
+    assert r.w.focused() == r.a.s.find.field_id() && r.places() == [Place.Chat(id(1)), Place.Board(id(3)), Place.Card(id(5))]
     // What was picked is gone from what other words find.
     r.input(.Key { key: .Char(97), mods: ui.Mods { cmd: true } })
     r.finds("many")
@@ -117,7 +117,7 @@ test "a card is shown on its board, and an agent in the app it runs in" {
 test "a click picks and leaves the keyboard in the field, and a double click opens" {
     let r = rig()
     r.click(r.press_of(1))
-    assert r.w.focused() == r.a.s.field_id() && r.places().is_empty() && r.a.s.current() == .Some(1)
+    assert r.w.focused() == r.a.s.find.field_id() && r.places().is_empty() && r.a.s.current() == .Some(1)
     r.click(r.press_of(1))
     assert r.places() == [Place.Chat(id(2))]
 }
@@ -145,7 +145,7 @@ test "a long list shows sixty agents, and more when asked or when the arrows get
     assert r.a.s.lines.len() == 61 && r.a.s.lines[60] == .More { hidden: 10 }
     for _ in 0..60 { r.key(.Down) }
     assert r.a.s.current() == .Some(60) && r.a.s.lines[61] == .More { hidden: 9 } && r.w.rect_of(r.press_of(60)) is .Some(_)
-    r.a.s.rows.list.reveal(61)
+    r.a.s.find.rows.list.reveal(61)
     r.settle()
     r.press("Show 9 more")
     assert r.a.s.lines.len() == 70
@@ -158,9 +158,9 @@ test "every control is reached with Tab and has a name, and Escape and Close clo
     for _ in 0..12 { r.key(.Tab); seen.push(r.w.a11y.speak(r.w.focused())) }
     let all = std.text.join(seen, "\n")
     for name in ["Find an agent", "Clear", "Mend the pier", "Show on Board", "Open the agent in the app it runs in", "Close", "Open Chat"] { assert all.contains(name) }
-    r.input(.Focus { id: r.a.s.field_id() })
+    r.input(.Focus { id: r.a.s.find.field_id() })
     r.key(.Escape)
     assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Close
     r.press("Clear")
-    assert r.a.s.field.value == "" && r.w.focused() == r.a.s.field_id()
+    assert r.a.s.find.field.value == "" && r.w.focused() == r.a.s.find.field_id()
 }

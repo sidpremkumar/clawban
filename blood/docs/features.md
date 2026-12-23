@@ -71,8 +71,8 @@ line here is open**, that is until every line says "merged".
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | being built | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
-| Quick task | 8 | 6e | being built | 1,200 / 343, with the next two |
-| Search, and what a new session's words are about already | 8 | 6f | in PR #616 | |
+| Quick add from the menu bar, with the board picked in it | 8 | 6e | in PR #610 | 234 / 152 |
+| Search, and what a new session's words are about already | 8 | 6f | in PR #NEXT | 966 / 191, with the next line |
 | Import: Linear's issues, T3's sessions and Rex's panes | 8 | 6f | being built | |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
@@ -86,4 +86,9 @@ line here is open**, that is until every line says "merged".
 | The Getting Started tour, and Diagnostics | 8 | 6e | not begun | 500 / 167 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
+| The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
+| What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | not begun | – |
+| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
+| VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |
+| The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |

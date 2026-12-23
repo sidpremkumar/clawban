@@ -7,30 +7,13 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Search, t: kit.Theme) {
     let look = kit.SheetLook { title: "Find an Agent", icon: "magnifyingglass", subtitle: "Jump to any card with an agent, on any board.", w: 640.0, h: 520.0 }
     kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v =>
         v.col("all", ui.Box { gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL), ..ui.Box.fill() }) { mut v =>
-            v.key(.Down, ui.Mods {}, .Step { down: true })
-            v.key(.Up, ui.Mods {}, .Step { down: false })
+            screens.pick.keys(mut v, finds)
             v.key(.Enter, ui.Mods { cmd: true }, .Go { way: .OnBoard })
-            v.row("ask", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                let hint = "Find an agent by title, Linear id, board, PR number or PR URL"
-                kit.field(mut v, "field", "Find an agent", s.field, kit.FieldLook { hint }, t, { move what => In.Field { what: move what } })
-                if s.field.value != "" { kit.icon_button(mut v, "clear", "Clear", "xmark.circle.fill", kit.ButtonLook { kind: .Bare }, t, .Clear) }
-            }
-            if s.hits.is_empty() {
-                // Nothing is said before the first page is here.
-                let Some(query) = s.found_for else { return }
-                return kit.empty_state(mut v, "none", .Empty, "magnifyingglass", if query.trim() == "" { "No cards have an agent yet." } else { "No matching agents." }, "", t) { _ => }
-            }
-            kit.scroll(mut v, "list", "Results", s.rows.list, kit.ScrollLook { bars: s.bars }, t, { what => In.List { what } }) { mut v, i =>
-                match s.lines[i] {
-                    .Heading { title } => v.row("heading-$title", ui.Box { pad: ui.Insets { left: kit.SPACE_MD, right: kit.SPACE_MD, top: 8.0, bottom: 3.0 } }) { mut v =>
-                        v.text("words", std.text.upper(title), t.words(mut v, .Micro, .TextFaint))
-                    }
-                    .Found { at } => draw_hit(mut v, s, s.hits[at], s.current() == .Some(at), t)
-                    .More { hidden } => v.row("more", ui.Box { justify: .Center }) { mut v =>
-                        kit.button(mut v, "show", "Show ${std.num.min(hidden, STEP)} more ($hidden hidden)", kit.ButtonLook { kind: .Bare, icon: "chevron.down" }, t, .More)
-                    }
-                }
-            }
+            screens.pick.ask(mut v, "Find an agent", "Find an agent by title, Linear id, board, PR number or PR URL", s.find, t, finds) { mut _v => }
+            // Nothing is said before the first page is here.
+            let .Some(query) = s.found_for.clone() else { return }
+            let what: screens.pick.Found = if !s.hits.is_empty() { .Here } else { .Nothing { icon: "magnifyingglass", title: if query.trim() == "" { "No cards have an agent yet." } else { "No matching agents." } } }
+            screens.pick.found(mut v, "Results", s.find, what, t, finds) { mut v, i => draw_line(mut v, s, i, t) }
         }
     }, { mut v =>
         v.text("keys", "↩ open · ⌘↩ board · esc close", t.words(mut v, .Meta, .TextFaint))
@@ -43,6 +26,20 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Search, t: kit.Theme) {
         kit.button(mut v, "open", open, kit.ButtonLook { kind: .Primary, disabled: hit is .None }, t, .Go { way: .Open })
     })
 }
+
+priv fn draw_line(mut v: ui.View<In>, s: Search, i: u64, t: kit.Theme) {
+    match s.lines[i] {
+        .Heading { title } => v.row("heading-$title", ui.Box { pad: ui.Insets { left: kit.SPACE_MD, right: kit.SPACE_MD, top: 8.0, bottom: 3.0 } }) { mut v =>
+            v.text("words", std.text.upper(title), t.words(mut v, .Micro, .TextFaint))
+        }
+        .Found { at } => draw_hit(mut v, s, s.hits[at], t)
+        .More { hidden } => v.row("more", ui.Box { justify: .Center }) { mut v =>
+            kit.button(mut v, "show", "Show ${std.num.min(hidden, STEP)} more ($hidden hidden)", kit.ButtonLook { kind: .Bare, icon: "chevron.down" }, t, .More)
+        }
+    }
+}
+
+fn finds(move what: screens.pick.FindIn) -> In { .Find { what: move what } }
 
 /// The mark before an agent: what it is up to, or how it ended.
 priv fn mark(card: data.CardRow, now: base.Moment) -> (str, kit.Tone) {
@@ -68,7 +65,7 @@ fn Search.detail_of(s: Search, hit: Hit) -> str {
     }
 }
 
-priv fn draw_hit(mut v: ui.View<In>, s: Search, hit: Hit, chosen: bool, t: kit.Theme) {
+priv fn draw_hit(mut v: ui.View<In>, s: Search, hit: Hit, t: kit.Theme) {
     let (key, detail) = (key_of(hit), s.detail_of(hit))
     let title = match hit { .Agent(card) | .Card(card) => card.title.clone(), .Board(board) => board.name.clone() }
     let help = match hit {
@@ -76,27 +73,20 @@ priv fn draw_hit(mut v: ui.View<In>, s: Search, hit: Hit, chosen: bool, t: kit.T
         .Card(_) => "Double-click or press Return to show it on the board"
         .Board(_) => "Double-click or press Return to open the board"
     }
-    v.stack(key, ui.Box { h: kit.pt(t.scaled(34.0) + 12.0), pad: ui.Insets { bottom: 2.0 } }) { mut v =>
-        kit.pressable(mut v, if detail == "" { title } else { "$title, $detail" }, kit.RowLook { chosen, help }, t, .Pick { key: key.clone() })
-        v.on_input { move e => if e.kind is .Down { button: .Left, clicks: 2 } { .Send(.GoTo { key: key.clone() }) } else { .Pass } }
-        kit.row_face(mut v, kit.SPACE_MD, kit.SPACE_MD) { mut v =>
-            let size = t.icon(.Body)
-            match hit {
-                .Agent(card) => {
-                    let (icon, tone) = mark(card, s.now)
-                    kit.symbol(mut v, "icon", icon, size, t.color(tone))
-                }
-                .Card(_) => kit.symbol(mut v, "icon", "doc.text", size, t.color(.TextDim))
-                .Board(board) => kit.board_icon(mut v, "icon", if s.known(board.id) is .Some(it) { it.icon.clone() } else { .Symbol { name: board.symbol.clone() } }, t.scaled(14.0), t.color(.TextDim))
+    screens.pick.line(mut v, screens.pick.Line { key: move key, title: move title, under: move detail, help }, s.find, t, finds, { mut v =>
+        let size = t.icon(.Body)
+        match hit {
+            .Agent(card) => {
+                let (icon, tone) = mark(card, s.now)
+                kit.symbol(mut v, "icon", icon, size, t.color(tone))
             }
-            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-                kit.row_name(mut v, title, 1.0, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
-                v.row("under", ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", detail, t.words(mut v, .Meta, .TextFaint)) }
-            }
-            if hit is .Agent(card) { draw_badges(mut v, card, t) }
-            if hit is .Card(card) { draw_badges(mut v, card, t) }
+            .Card(_) => kit.symbol(mut v, "icon", "doc.text", size, t.color(.TextDim))
+            .Board(board) => kit.board_icon(mut v, "icon", if s.known(board.id) is .Some(it) { it.icon.clone() } else { .Symbol { name: board.symbol.clone() } }, t.scaled(14.0), t.color(.TextDim))
         }
-    }
+    }, { mut v =>
+        if hit is .Agent(card) { draw_badges(mut v, card, t) }
+        if hit is .Card(card) { draw_badges(mut v, card, t) }
+    })
 }
 
 /// The issue, and the first three pull requests.
