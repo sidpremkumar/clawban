@@ -74,11 +74,11 @@ priv fn added(saved: data.Answer, more: data.Answer) -> data.Answer {
 fn Server.is_late(s: Server, change: str) -> bool { !change.is_empty() && s.late.any({ l => l.change == change }) }
 
 /// For the thread that did it: says what came of the command that `change` names, or what was read for it, or for a page.
-pub shareable service Lates { fn over(change: str, reply: data.Reply); fn found(change: str, seen: data.Seen); fn read(what: data.Read, wants: Wants, came: Result<data.Page, data.Refused>); }
+pub shareable service Lates { fn over(change: str, reply: data.Reply); fn found(change: str, seen: data.Seen); fn read(what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>); }
 
 /// An engine that is gone needs no word of it.
 pub layer InLates(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Lates {
     fn over(change: str, reply: data.Reply) { let _ = (try asked_of(desk, bell, .Late { change: change.clone(), reply: reply.clone() })).is_ok() }
     fn found(change: str, seen: data.Seen) { let _ = (try asked_of(desk, bell, .Found { change: change.clone(), seen: seen.clone() })).is_ok() }
-    fn read(what: data.Read, wants: Wants, came: Result<data.Page, data.Refused>) { let _ = (try asked_of(desk, bell, .Read { what: what.clone(), wants: wants.clone(), came: came.clone() })).is_ok() }
+    fn read(what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) { let _ = (try asked_of(desk, bell, .Read { what: what.clone(), wants: wants.clone(), came: came.clone() })).is_ok() }
 }

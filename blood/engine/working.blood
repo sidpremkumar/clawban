@@ -7,7 +7,7 @@ namespace engine
 /// So many things are done at once.
 const WORKERS: u64 = 12
 
-pub enum Work { Errands(Vec<Errand>), Letter(Message), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str> }, Read { what: data.Read, wants: Wants } }
+pub enum Work { Errands(Vec<Errand>), Letter(Message), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str> }, Read { what: data.Read, wants: Needed } }
 /// Of one `lane` there is never more than one job at work.
 pub struct Job { lane: str, work: Work }
 pub struct Todo { jobs: Vec<Job> = [], busy: Vec<str> = [] }
@@ -39,7 +39,7 @@ pub layer InWorks(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>)
         let lane: str = if what is .SignIn { "sign-in $change" } else { lane_of(.App(what.clone())) }
         hand_out(todo, bell, [Job { lane, work: .SetUp { change: change.clone(), what: what.clone(), grafana: grafana.clone(), repos: repos.clone() } }])
     }
-    fn read(what: data.Read, wants: Wants) { hand_out(todo, bell, [Job { lane: "$READS${std.json.encode<data.Read>(what)}", work: .Read { what: what.clone(), wants: wants.clone() } }]) }
+    fn read(what: data.Read, wants: Needed) { hand_out(todo, bell, [Job { lane: "$READS${std.json.encode<data.Read>(what)}", work: .Read { what: what.clone(), wants: wants.clone() } }]) }
 }
 
 priv fn hand_out(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>, jobs: Vec<Job>) {

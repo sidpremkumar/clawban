@@ -7,14 +7,14 @@ layer Far(asked: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
-    fn read(what: data.Read, wants: Wants) { Shared.with_mutex(asked) { mut all => all.push("${std.json.encode<data.Read>(what)} ${std.text.join(wants.from, ",")} ${std.text.join(wants.named, ",")}") } }
+    fn read(what: data.Read, wants: Needed) { Shared.with_mutex(asked) { mut all => all.push("${std.json.encode<data.Read>(what)} ${std.text.join(wants.from, ",")} ${std.text.join(wants.named, ",")}") } }
 }
 bundle Lists = { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes }
 
 fn pull_at(number: u64, repo: str = "acme/garden", state: data.PrState = .Open) -> data.Pull {
     data.Pull { by: .Some("ann"), checks: .Pending, comments: 3, number, review: .None, state, title: "P$number", url: "https://github.com/$repo/pull/$number" }
 }
-fn row(pull: data.Pull) -> data.PullRow { data.PullRow { pull: pull.clone() } }
+fn pull_row(pull: data.Pull) -> data.PullRow { data.PullRow { pull: pull.clone() } }
 /// The first card's agent has number 7, and the board's repository is `/garden`.
 fn with_pull(mut boards: data.Workspace) {
     boards.cards[0].value.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(data.PullRequest { number: 7, url: SEVEN.clone() })], started_at: AT, status: .Running, thread_id: text_id("t") }))
@@ -50,11 +50,11 @@ test "whoever wants a page from outside waits for it, nobody else does, and who 
         // The engine answers all else meanwhile, and only one is under way.
         assert b.ask(listener, other, .Read(.Boards))? is .Page(_) && Shared.with_mutex(asked) { mut all => all.len() } == 1
         let page: data.Page = .Pull(data.PullPage { pull: pull_at(7) })
-        b.server.has_read(mut b.hub, what, Wants {}, .Ok(page.clone()))
+        b.server.has_read(mut b.hub, what, Needed {}, .Ok(page.clone()))
         assert std.json.decode<Says>(b.line(listener, first)?)?.reply == .Page(page.clone())
         // The second one's is read after it asked.
         assert Shared.with_mutex(asked) { mut all => all.clone() } == Vec.filled(2, "{\"Pull\":\"$SEVEN\"}  ")
-        b.server.has_read(mut b.hub, what, Wants {}, .Err(data.Refused { why: "Gone." }))
+        b.server.has_read(mut b.hub, what, Needed {}, .Err(data.Refused { why: "Gone." }))
         assert is_refused(std.json.decode<Says>(b.line(listener, again)?)?.reply, "Gone.") && b.server.reading.is_empty()
         // One that hung up has nothing read for it again, and an answer that nobody waits for does nothing.
         if true {
@@ -65,7 +65,7 @@ test "whoever wants a page from outside waits for it, nobody else does, and who 
             assert !b.server.reading[0].guests.is_empty() && b.server.reads(mut b.hub, 4, what) && b.server.reading[0].later == [4]
         }
         while b.server.guests.len() > 3 { b.server.turn(mut b.hub, listener)? }
-        for _ in 0..2 { b.server.has_read(mut b.hub, what, Wants {}, .Ok(page.clone())) }
+        for _ in 0..2 { b.server.has_read(mut b.hub, what, Needed {}, .Ok(page.clone())) }
         assert b.line(listener, first)?.contains("P7") && Shared.with_mutex(asked) { mut all => all.len() } == 3
         // For issues the day on this Mac goes along.
         send(first, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(.Sources(.DueIssues { overdue: true })) })}\n")?
@@ -75,7 +75,7 @@ test "whoever wants a page from outside waits for it, nobody else does, and who 
 }
 
 test "four pages are read at once, and what the user does never waits for them" {
-    let t: Todo = Todo { jobs: [Job { lane: "$READS$n", work: .Read { what: .Pull("$n"), wants: Wants {} } } for n in 0..6] }
+    let t: Todo = Todo { jobs: [Job { lane: "$READS$n", work: .Read { what: .Pull("$n"), wants: Needed {} } } for n in 0..6] }
     for job in lanes([to_thread("a")]) { t.jobs.push(job.clone()) }
     let begun: Vec<str> = []
     while t.begin() is .Some(job) { begun.push(job.lane.clone()) }
@@ -85,7 +85,7 @@ test "four pages are read at once, and what the user does never waits for them" 
 }
 
 /// What came of it, and what was asked for it.
-fn far(what: data.Read, wants: Wants, move known: outside.Known) -> (Result<data.Page, outside.Failed>, Vec<str>) {
+fn far(what: data.Read, wants: Needed, move known: outside.Known) -> (Result<data.Page, outside.Failed>, Vec<str>) {
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
     provide { outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
@@ -102,51 +102,51 @@ test "each list to choose from comes from the service that has it" {
     ]
     for (source, who) in named {
         let found: Vec<data.Named> = [data.Named { id: "n", name: "Found" }]
-        let (came, asked) = far(.Sources(source.clone()), Wants {}, outside.Known { names: [(source.clone(), found.clone())] })
+        let (came, asked) = far(.Sources(source.clone()), Needed {}, outside.Known { names: [(source.clone(), found.clone())] })
         assert came is .Ok(.Named(all)) && all == found && asked.len() == 1 && asked[0].starts_with("$who.names ")
     }
     let threads: Vec<data.Thread> = [data.Thread { id: text_id("$n"), runtime: if n == 0 { .T3 } else { .Rex }, status: .Running, title: "$n" } for n in 0..2]
     for (source, title) in [(data.Source.Threads { project: .None }, "0"), (.Panes, "1")] {
-        assert far(.Sources(source), Wants {}, outside.Known { threads: threads.clone() }).0 is .Ok(.Threads(all)) && all.len() == 1 && all[0].title == title
+        assert far(.Sources(source), Needed {}, outside.Known { threads: threads.clone() }).0 is .Ok(.Threads(all)) && all.len() == 1 && all[0].title == title
     }
-    let (due, asked) = far(.Sources(.DueIssues { overdue: false }), Wants { from: ["2026-03-14"] }, outside.Known {})
+    let (due, asked) = far(.Sources(.DueIssues { overdue: false }), Needed { from: ["2026-03-14"] }, outside.Known {})
     assert due is .Ok(.Issues(_)) && asked.len() == 1 && asked[0].contains("2026-03-14")
-    assert far(.Pull(SEVEN.clone()), Wants {}, outside.Known { pulls: [data.PullPage { pull: pull_at(7) }] }).0 is .Ok(.Pull(page)) && page.pull.title == "P7"
+    assert far(.Pull(SEVEN.clone()), Needed {}, outside.Known { pulls: [data.PullPage { pull: pull_at(7) }] }).0 is .Ok(.Pull(page)) && page.pull.title == "P7"
     // What has no way yet asks nobody.
     for what in [data.Read.Sources(.Skills { folder: .None, runtime: .T3 }), .Settings] {
-        let (came, asked) = far(what, Wants {}, outside.Known {})
+        let (came, asked) = far(what, Needed {}, outside.Known {})
         assert came is .Err(why) && why.fault == .NotReady && asked.is_empty()
     }
 }
 
 test "the open pull requests are read by repository, then those of cards, and nothing more once that is no use" {
     let pages: Vec<data.PullPage> = [data.PullPage { pull: pull_at(7) }, data.PullPage { pull: pull_at(8, "acme/garden", .Merged) }]
-    let wants: Wants = Wants { from: ["/garden", "/garden", "/shed"], named: ["$SEVEN/files", "https://github.com/acme/barn/pull/1"] }
+    let wants: Needed = Needed { from: ["/garden", "/garden", "/shed"], named: ["$SEVEN/files", "https://github.com/acme/barn/pull/1"] }
     let search: str = "github.search repo:acme"
     let (came, asked) = far(.AllPulls, wants, outside.Known { pulls: pages.clone(), fails: [("github.repo /shed", failed(.NotFound, "Not on GitHub."))] })
-    assert came is .Ok(.AllPulls(page)) && page.repos == [data.RepoPulls { repo: "acme/garden", pulls: [row(pull_at(7))] }] && page.trouble.is_none() && page.rest.len() == 2
+    assert came is .Ok(.AllPulls(page)) && page.repos == [data.RepoPulls { repo: "acme/garden", pulls: [pull_row(pull_at(7))] }] && page.trouble.is_none() && page.rest.len() == 2
     assert asked == ["github.repo /garden", "$search/garden is:pr is:open sort:created-desc", "github.repo /garden", "github.repo /shed", "github.search https://github.com/acme/barn/pull/1"]
     // What fails, how many searches there were, and whether it says until when.
     for (fault, count, is_paused) in [(outside.Fault.Busy { until: .Some(AT) }, 1, true), (.NotReady, 1, false), (.Unreachable, 1, false), (.TimedOut, 1, false), (.Refused, 3, false), (.Unreadable, 3, false)] {
-        let (came, asked) = far(.AllPulls, Wants { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { fails: [("github.search", failed(fault, "No, xoxb-1."))] })
+        let (came, asked) = far(.AllPulls, Needed { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { fails: [("github.search", failed(fault, "No, xoxb-1."))] })
         assert came is .Ok(.AllPulls(page)) && page.trouble == .Some("No, ….") && page.paused_until == (if is_paused { Option<base.Moment>.Some(AT) } else { .None }) && page.repos.is_empty()
         assert asked.filter({ line => line.starts_with("github.search") }).len() == count
     }
     // So many that there may be more.
     let many: Vec<data.PullPage> = [data.PullPage { pull: pull_at(n) } for n in 0..MOST_FOUND]
-    assert far(.AllPulls, Wants { from: ["/garden"] }, outside.Known { pulls: many }).0 is .Ok(.AllPulls(page)) && page.repos[0].is_cut
+    assert far(.AllPulls, Needed { from: ["/garden"] }, outside.Known { pulls: many }).0 is .Ok(.AllPulls(page)) && page.repos[0].is_cut
     // A review board's searches go as they are, and each pull request counts once.
-    let (came, asked) = far(.Pulls(HOME), Wants { from: ["is:open x", "y"], named: [SEVEN.clone()] }, outside.Known { pulls: pages })
-    assert came is .Ok(.AllPulls(page)) && page.rest == [row(pull_at(7))] && page.repos.is_empty() && asked == ["github.search is:open x", "github.search y"]
+    let (came, asked) = far(.Pulls(HOME), Needed { from: ["is:open x", "y"], named: [SEVEN.clone()] }, outside.Known { pulls: pages })
+    assert came is .Ok(.AllPulls(page)) && page.rest == [pull_row(pull_at(7))] && page.repos.is_empty() && asked == ["github.search is:open x", "github.search y"]
 }
 
 test "the list of all pull requests is good for two minutes, keeps what can't be read again, and says when one changed" {
     provide { Lists } {
         let o: Owner = opened("one")?
         with_pull(mut o.boards.value)
-        let wants: Wants = Wants { from: ["/garden"], named: [SEVEN.clone()] }
+        let wants: Needed = Needed { from: ["/garden"], named: [SEVEN.clone()] }
         assert o.wants(.AllPulls, AT) == .Some(wants.clone())
-        o.list(.AllPulls, wants, data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [row(pull_at(7))] }], rest: [row(pull_at(9))] }, AT)
+        o.list(.AllPulls, wants, data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [pull_row(pull_at(7))] }], rest: [pull_row(pull_at(9))] }, AT)
         // Its time, and whether it has to be read again. A clock that was set back makes it old.
         for (ms, is_old) in [(0i64, false), (119_999, false), (120_000, true), (-1, true)] { assert o.wants(.AllPulls, after_ms(ms)).is_some() == is_old }
         assert o.read(.AllPulls)? is .AllPulls(page) && page.repos[0].pulls[0].card == .Some(FIRST) && page.rest[0].card.is_none()
@@ -158,13 +158,13 @@ test "the list of all pull requests is good for two minutes, keeps what can't be
         }
         assert o.read(.AllPulls)? is .AllPulls(page) && page.repos[0].pulls[0].pull == data.Pull { checks: .Failing, ..pull_at(7) }
         // Another repository, and the one there was can't be read.
-        o.list(.AllPulls, wants, data.PullsPage { repos: [data.RepoPulls { repo: "acme/shed", pulls: [row(pull_at(9))] }], trouble: .Some("Later.") }, after_ms(1))
+        o.list(.AllPulls, wants, data.PullsPage { repos: [data.RepoPulls { repo: "acme/shed", pulls: [pull_row(pull_at(9))] }], trouble: .Some("Later.") }, after_ms(1))
         assert o.read(.AllPulls)? is .AllPulls(page) && [r.repo.clone() for r in page.repos] == ["acme/shed", "acme/garden"] && page.trouble == .Some("Later.")
         o.list(.AllPulls, wants, data.PullsPage {}, after_ms(2))
         assert o.read(.AllPulls)? is .AllPulls(page) && page == data.PullsPage {}
         // A card that is new to one, and a board that is done.
         o.boards.value.boards[0].value.completed_at = .Some(AT)
-        assert o.wants(.AllPulls, after_ms(3)) == .Some(Wants { named: [SEVEN.clone()] })
+        assert o.wants(.AllPulls, after_ms(3)) == .Some(Needed { named: [SEVEN.clone()] })
     }
 }
 
@@ -175,9 +175,9 @@ test "a review board shows what its searches found, asks again when they change,
         assert o.wants(page, AT).is_none()
         let config: data.ReviewConfig = data.ReviewConfig { pinned: [json.keep(data.ReviewPr { number: 7, repo: "acme/garden" })], queries: ["is:open x", " "] }
         o.boards.value.boards[0].value.review = .Some(json.keep(config.clone()))
-        let wants: Wants = Wants { from: ["is:open x"], named: [SEVEN.clone()] }
+        let wants: Needed = Needed { from: ["is:open x"], named: [SEVEN.clone()] }
         assert o.wants(page, AT) == .Some(wants.clone())
-        o.list(page, wants, data.PullsPage { rest: [row(pull_at(8)), row(data.Pull { mine: true, ..pull_at(9) }), row(data.Pull { mine: true, ..pull_at(7) })] }, AT)
+        o.list(page, wants, data.PullsPage { rest: [pull_row(pull_at(8)), pull_row(data.Pull { mine: true, ..pull_at(9) }), pull_row(data.Pull { mine: true, ..pull_at(7) })] }, AT)
         assert o.wants(page, after_ms(44_999)).is_none() && o.wants(page, after_ms(45_000)).is_some()
         // The user's own is there only pinned.
         assert o.read(page)? is .Pulls(rows) && [r.pull.number for r in rows] == [8, 7] && rows[0].group == "acme/garden"
