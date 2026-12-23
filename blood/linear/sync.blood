@@ -444,7 +444,8 @@ priv fn adopt(mut card: data.Card, mut look: Look, remote: Remote, mut taken: st
 priv fn follow(mut boards: data.Workspace, remote: Remote, mut look: Look, mut taken: std.Set<str>, mut told: Vec<str>) {
     for i in 0..boards.cards.len() {
         let card: data.Card = boards.cards[i].value.clone()
-        if card.board_id == remote.board || card.linear.is_some() || boards.makes_issue(card.id) != .Some(remote.board) { continue }
+        // One that was linked to another issue meanwhile keeps that.
+        if card.board_id == remote.board || card.linear.is_some() || card.imported_from.is_some() || boards.makes_issue(card.id) != .Some(remote.board) { continue }
         match adopt(mut card, mut look, remote, mut taken) {
             .Go(_) | .Wait => if card.linear.clone() is .Some(own) { boards.cards[i].value = sent_after(boards, card, own, remote.board) }
             .Unsure(issue) => if !card.pending_archive {
@@ -587,7 +588,7 @@ priv fn keep_agreed(mut boards: data.Workspace, board: base.Id<base.of.Board>, a
     let wanted: std.Set<str> = std.Set.new()
     let starts: Vec<str> = []
     for card in boards.cards {
-        if card.value.linear.is_none() { starts.push(data.issue_note(card.value.id)) } else if card.value.board_id == board {
+        if card.value.linear.is_none() && card.value.imported_from.is_none() { starts.push(data.issue_note(card.value.id)) } else if card.value.board_id == board {
             if card.value.linear is .Some(link) { let _ = wanted.insert(link.value.issue_id.text.clone()) }
         }
     }

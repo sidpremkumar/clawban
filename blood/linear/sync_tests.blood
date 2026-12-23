@@ -414,6 +414,14 @@ test "a card that moves on while its issue is being made gets no second one" {
                 // On a board of the user's own it had let go of the issue, which stays in Linear and gets a card there again.
                 if !is_linear { assert s.w.cards.is_empty(); continue }
             }
+            // Linked to another issue there, as an older build let the user: it keeps that, and nothing is being made for it any more.
+            if !is_linear {
+                let linked: Side = s.clone()
+                let other: data.IssueLink = data.IssueLink { identifier: "OPS-7", issue_id: issue_id("other"), url: "https://example.com/OPS-7" }
+                linked.w.cards[0].value.imported_from = .Some(json.keep(other.clone()))
+                assert linked.pass() == [] && linked.made == 1 && linked.w.cards.len() == 2
+                assert linked.w.cards[0].value.imported_from == .Some(json.keep(other)) && linked.w.makes_issue(linked.card(0).id).is_none()
+            }
             assert s.pass() == [] && s.made == 1 && s.w.cards.len() == 1 && s.card(0).board_id == there
             if !is_linear { assert s.card(0).linear.is_none() && s.card(0).imported_from.is_some(); continue }
             let next: Vec<data.IssuePush> = plan_there(s)
