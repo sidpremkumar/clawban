@@ -17,14 +17,14 @@ priv fn loaded() -> Rig {
 
 test "the canvas on show has its page, which loads again for another version or other colours alone" {
     let r = rig()
-    assert r.a.s.wants() == .Some(cv("status")) && r.a.s.web() == [] && r.says().contains("Loading canvas…")
+    assert r.a.s.wants() == .Some(cv("status")) && r.a.s.web() == [] && r.reads("Loading canvas…")
     // Late, and not on show any more.
     r.a.s.came(cv("plan"), a_page("plan", 1))
     assert r.a.s.web() == []
     r.a.s.came(cv("status"), a_page("status", 2))
     r.settle()
     let first = r.a.s.web()
-    assert first.len() == 1 && first[0].slot == 7 && r.says().contains("group, Canvas: Status\n") && !r.says().contains("Loading canvas")
+    assert first.len() == 1 && first[0].slot == 7 && r.reads("group, Canvas: Status\n") && !r.reads("Loading canvas")
     assert r.a.s.web_html(7).contains("<p>status 2</p>") && r.a.s.web_html(8) == ""
     r.a.s.came(cv("status"), a_page("status", 2))
     r.news()
@@ -87,17 +87,17 @@ test "a page that can't be shown says why, and Tab reaches Try Again" {
     let r = rig()
     r.a.s.came(cv("status"), .Failed { why: "The file is gone" })
     r.settle()
-    assert r.says().contains("Couldn't load this canvas") && r.says().contains("The file is gone")
+    assert r.reads("Couldn't load this canvas") && r.reads("The file is gone")
     for _ in 0..60 { if !r.w.a11y.speak(r.w.focused()).starts_with("Try Again") { r.input(.Key { key: .Tab }) } }
     assert r.w.a11y.speak(r.w.focused()).starts_with("Try Again")
     r.input(.Key { key: .Enter })
-    assert r.outs() == "again status\n" && r.says().contains("Loading canvas…")
+    assert r.outs() == "again status\n" && r.reads("Loading canvas…")
     // The engine has it, but WebKit stopped.
     r.a.s.came(cv("status"), a_page("status", 2))
     let first = r.a.s.web()[0].version
     assert r.a.s.heard(7, .Failed { why: "It stopped" }) && r.a.s.web() == []
     r.settle()
-    assert r.says().contains("It stopped")
+    assert r.reads("It stopped")
     r.press("Try Again")
     assert r.outs() == "" && r.a.s.web()[0].version != first
 }
@@ -129,4 +129,76 @@ test "a page gets the columns that show, and what the agents on their cards do" 
     page.cards[0].needs = .Some(.Answer)
     let next = told_board(page, NOW, base.Span.hours(2))
     assert next.contains("\"state\":\"open\",\"title\":\"Export trails\",\"checks\":\"none\",\"review\":\"none\",\"draft\":false}") && next.contains("\"needsInput\":true") && next.contains("\"waitingOnUser\":1")
+}
+
+/// The page of `loaded`, published with two queries.
+priv fn asking() -> Rig {
+    let r = rig()
+    let one = data.Canvas { id: cv("status"), title: "Status", updated_at: NOW, version: 2 }
+    for (name, expr) in [("latency", "p95"), ("traffic", "rate")] { one.queries.insert(name.clone(), json.keep(a_query(expr))) }
+    r.a.s.now = NOW
+    r.a.s.came(cv("status"), .Page(data.CanvasPage { canvas: one, html: "<p>1</p>" }))
+    let _ = r.a.s.heard(7, .Loaded { height: 10.0 })
+    r.settle()
+    r.a.s.outs.clear()
+    r
+}
+priv fn a_query(expr: str) -> data.CanvasQuery { data.CanvasQuery { datasource: "prom", expr: .Some(expr.clone()) } }
+
+/// The page asks, and what goes to the app at once.
+priv fn Rig.asks(mut r: Rig, id: u64, name: str, range: str = "1h") -> str {
+    let _ = r.a.s.heard(7, .Said { text: "{\"type\":\"query\",\"id\":$id,\"name\":\"$name\",\"range\":\"$range\"}" })
+    r.outs()
+}
+
+test "a page gets an answer to each query it was published with, or why there is none" {
+    let r = asking()
+    let none = "No query \\\"errors\\\" was declared when this canvas was published."
+    assert r.asks(1, "errors") == "tell 7 __clawbanReply {\"id\":1,\"error\":\"$none Declared: latency, traffic.\"}\n"
+    // Asked once for both, and each hears.
+    assert r.asks(2, "latency") == "ask p95 60\n" && r.asks(3, "latency") == "" && r.asks(4, "latency", "7d") == "ask p95 10080\n"
+    let found = data.Series { columns: ["time", "in"], rows: [["1000", "2.5"], ["2000", ""]], timed: true }
+    r.a.s.answered(a_query("p95"), 60, .Ok(found.clone()))
+    let says = "\"found\":{\"columns\":[\"time\",\"in\"],\"kind\":\"timeseries\",\"rows\":[[1000,2.5],[2000,null]],\"series\":[\"in\"]}}\n"
+    assert r.outs() == "tell 7 __clawbanReply {\"id\":2,${says}tell 7 __clawbanReply {\"id\":3,$says"
+    r.a.s.answered(a_query("p95"), 10_080, .Err(data.Refused { why: "Grafana said no.", quoted: "bad \"expr\"" }))
+    assert r.outs() == "tell 7 __clawbanReply {\"id\":4,\"error\":\"Grafana said no. bad \\\"expr\\\"\"}\n"
+    // One that went wrong is asked again, and a table has its cells as text.
+    assert r.asks(5, "latency", "7d") == "ask p95 10080\n"
+    r.a.s.answered(a_query("p95"), 10_080, .Ok(data.Series { columns: ["n"], rows: [["1"]] }))
+    assert r.outs().ends_with("{\"columns\":[\"n\"],\"kind\":\"table\",\"rows\":[[\"1\"]]}}\n")
+    // An answer to a page that was replaced goes nowhere, and one without queries is told so.
+    assert r.asks(6, "traffic") == "ask rate 60\n"
+    r.a.s.came(cv("status"), a_page("status", 3))
+    r.a.s.answered(a_query("rate"), 60, .Ok(found))
+    assert r.outs() == "" && r.asks(7, "errors") == "tell 7 __clawbanReply {\"id\":7,\"error\":\"$none\"}\n"
+}
+
+test "an answer is good for twenty seconds, and a page can't ask without end" {
+    let r = asking()
+    let _ = r.asks(1, "latency")
+    r.a.s.answered(a_query("p95"), 60, .Ok(data.Series {}))
+    let _ = r.outs()
+    for (ms, is_old) in [(0i64, false), (19_999, false), (20_000, true), (-1, true)] {
+        r.a.s.now = NOW.plus(base.Span { ms })
+        assert r.asks(2, "latency").starts_with("ask") == is_old
+        r.a.s.waiting.clear()
+    }
+    r.a.s.now = NOW
+    for n in 1..MOST_WAITING + 1 { assert r.asks(n, "traffic", "${n}m") == "ask rate $n\n" }
+    assert r.asks(99, "traffic", "99m").contains("This page asks too much at once.")
+}
+
+test "the button has the page ask Grafana again, and says so while it waits" {
+    let bare = loaded()
+    assert !bare.reads("Grafana")
+    let r = asking()
+    let _ = r.asks(1, "latency")
+    r.settle()
+    assert r.reads("Loading Grafana data…")
+    r.a.s.answered(a_query("p95"), 60, .Ok(data.Series {}))
+    r.settle()
+    let _ = r.outs()
+    r.press("Refresh the Grafana data on this canvas")
+    assert r.outs() == "tell 7 __clawbanRefresh null\n" && r.asks(2, "latency") == "ask p95 60\n"
 }
