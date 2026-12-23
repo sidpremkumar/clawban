@@ -128,12 +128,12 @@ priv fn Talk.all_rows(c: Talk) -> Vec<Row> {
 /// Takes other rows. One that was there keeps its height, and the one at the top of the view its place.
 priv fn Talk.take_rows(mut c: Talk, move rows: Vec<Row>) {
     let held = c.scroll.at_end()
-    let edge = c.rows[c.row_at(c.scroll.offset())]
+    let edge = c.rows[c.scroll.first()]
     let sizes: Vec<f32> = []
     let at: u64 = 0
     for r in rows {
         while at < c.rows.len() && c.rows[at].key() < r.key() { at += 1 }
-        sizes.push(if at < c.rows.len() && c.rows[at].key() == r.key() { c.scroll.top(at + 1) - c.scroll.top(at) } else { c.guess(r) })
+        sizes.push(if at < c.rows.len() && c.rows[at].key() == r.key() { c.scroll.size(at) } else { c.guess(r) })
     }
     c.rows = move rows
     c.scroll.refill(sizes, c.row_of(edge.seq, edge.part))
@@ -311,6 +311,7 @@ fn Talk.lay_near(mut c: Talk, room: Room, t: kit.Theme, index: kit.text.LinkInde
         c.laid_for = room
         c.near.clear()
     }
+    c.scroll.kept = if c.sel.grip is .Some((seq, part, _)) { .Some(c.row_of(seq, part)) } else { .None }
     let shown = c.scroll.shown()
     let had = std.mem.replace(mut c.near, [])
     let now: Vec<Near> = []
