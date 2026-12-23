@@ -1,0 +1,31 @@
+/// A made-up board with a mission for the tests of this package.
+namespace missions
+
+/// A brief an agent could work from.
+const GOOD_BRIEF: str = "**Goal** Store saved trails on the device so they open offline.\n**Context** Mission Offline mode, D1.\n**Steps** 1. Add TrailCache in Sources/Trails/TrailCache.swift. 2. Write each saved trail to it on save. 3. Read from it when the network is down.\n**Done when**\n- [ ] A saved trail opens in airplane mode\n**Verify** Run the app, save a trail, turn on airplane mode, open it.\n**Out of scope** Sync.\n**Proof** Run the app, save a trail, go offline, open it; save a screenshot of the trail open to /tmp/offline.png."
+
+fn stage_id(at: u64) -> base.Id<base.of.Stage> { base.Id<base.of.Stage> { uuid: std.Uuid { hi: 7, lo: at + 1 } } }
+
+/// A stage without order, files or size.
+fn plain(at: u64) -> data.StageDraft { data.StageDraft { brief: GOOD_BRIEF, id: stage_id(at), title: "Stage ${at + 1}" } }
+
+/// What a mission keeps of it.
+fn stage_of(d: data.StageDraft) -> data.Stage {
+    data.Stage { brief: d.brief.clone(), deps: d.deps.clone(), id: d.id, size: d.size, title: d.title.clone(), write_scopes: d.write_scopes.clone() }
+}
+
+/// A stage on those of these places, that writes these files.
+fn staged(at: u64, deps: Vec<u64>, scopes: Vec<str>) -> data.StageDraft {
+    data.StageDraft { deps: .Some(deps.map { d => stage_id(d) }), write_scopes: if scopes.is_empty() { .None } else { .Some(scopes.clone()) }, ..plain(at) }
+}
+
+/// Stands in for Apple's SHA-256 where a test only asks whether two plans differ.
+layer Folded: Hashes {
+    fn sha256(bytes: Vec<u8>) -> Vec<u8> {
+        let sum: u64 = 7
+        for b in bytes { sum = (sum * 257 + b.to_u64() + 1) % 1_000_000_007 }
+        Vec.from_fn(32, { i => ((sum >> (8 * (i % 4))) % 256).to_u8() })
+    }
+}
+/// A plan's digest by that stand-in.
+fn folded(m: data.Mission, amended: bool) -> str { provide { Folded } { digest(m, amended) } }

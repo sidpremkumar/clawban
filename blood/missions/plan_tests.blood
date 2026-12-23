@@ -1,0 +1,15 @@
+/// The plan: its order, what refuses it, and what planning may change.
+namespace missions
+
+priv fn kept(stages: Vec<data.StageDraft>) -> Vec<json.Kept<data.Stage>> { stages.map { s => json.keep(stage_of(s)) } }
+
+test "waves follow the order, and a plan without one goes stage by stage" {
+    assert wave_numbers(kept([plain(0), plain(1), plain(2)])) == [1, 2, 3]
+    assert prerequisites(kept([plain(0), plain(1), plain(2)]), 2) == [0, 1] && direct(kept([plain(0), plain(1), plain(2)]), 2) == [1]
+    let diamond: Vec<json.Kept<data.Stage>> = kept([staged(0, [], []), staged(1, [0], []), staged(2, [0], []), staged(3, [1, 2], [])])
+    assert wave_numbers(diamond) == [1, 2, 2, 3] && waves(diamond) == [[0], [1, 2], [3]]
+    assert named_tags(diamond, 3) == ["S2", "S3"] && runs_side_by_side(diamond)
+    assert wave_numbers(kept([staged(0, [], []), staged(1, [], []), staged(2, [0], []), staged(3, [1, 2], [])])) == [1, 1, 2, 3]
+    // A cycle in a damaged file ends too.
+    assert wave_numbers(kept([staged(0, [1], []), staged(1, [0], [])])).len() == 2
+}
