@@ -390,8 +390,9 @@ priv fn is_their_message(asked: data.Command, command: data.Command) -> bool {
 }
 
 /// The user's words to a coordinator, with what is new and what waits for the user, so that an answer in the chat settles that too.
+/// A mate that is settled, or whose mission is over, has nothing to settle there any more.
 priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command) -> Errand needs { Rules, std.sys.Random } fails { data.Refused } {
-    if command is .Agent(.Send { thread, text, deliver, reset_loop, pictures }) && seat_of(boards, thread) is .Some((board, seat)) {
+    if command is .Agent(.Send { thread, text, deliver, reset_loop, pictures }) && seat_of(boards, thread) is .Some((board, seat)) && boards.seats_on(board).any({ one => one.0 == seat }) {
         let aside: data.Aside = data.BoardRules.reminders(boards, board, seat, base.Fence.new(new_ids(1)?[0]))
         let words: str = "$text${aside.text}${data.MissionRules.reminders(boards, settings, seen, board, seat)}"
         let heard: Option<data.Noticed> = if aside.notes.is_empty() { .None } else { .Some(.Heard { board, seat, thread: thread.clone(), notes: aside.notes }) }
@@ -436,9 +437,10 @@ pub fn is_outside(command: data.Command) -> bool {
             .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .Delete { .. } | .SetParent { .. } | .SetAutoMove { .. } => false
             .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_) => false
         }
-        .Board(what) => what is .Sync { .. } || what.asks_first()
+        .Board(what) => what is .Sync { .. } || what is .LabelPulls { .. } || what.asks_first()
         .Canvas(what) => what is .Draw { .. }
-        .Mission(_) | .Inbox(_) | .Noticed(_) => false
+        .Noticed(what) => what is .PullsLabelled { .. }
+        .Mission(_) | .Inbox(_) => false
     }
 }
 
