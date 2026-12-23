@@ -1,10 +1,11 @@
 #!/usr/bin/python3
-"""The server the tests of `web` talk to: HTTPS and plain HTTP on this Mac, with certificates made for this run.
+"""The server the tests of `web` talk to: HTTPS, plain HTTP and WebSockets on this Mac, with certificates made for this run.
 
 server.blood starts it. It prints one line of JSON when it is ready and stops when its standard input closes, so it can't
 outlive a test. The keys are in a temporary folder that is gone before the first request.
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -245,6 +246,60 @@ class Handler(BaseHTTPRequestHandler):
 
     def on_log(self, _):
         self.reply(200, NOTES.about(self.q["about"]))
+
+    # WebSocket
+
+    def on_ws(self, _):
+        if "token" in self.q and self.headers.get("Authorization") != "Bearer " + self.q["token"]:
+            return self.reply(401, {"error": "no"})
+        accept = base64.b64encode(hashlib.sha1(
+            (self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101)
+        for name, value in (("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", accept)):
+            self.send_header(name, value)
+        self.end_headers()
+        self.close_connection = True
+        self.request.settimeout(20)
+        while True:
+            opcode, data = self.frame()
+            if opcode == 8:
+                NOTES.add(self.key + ":gone", path="gone")
+                return self.send_frame(8, data)
+            if data == b"drop":
+                return self.vanish()
+            elif data == b"bye":
+                self.send_frame(8, struct.pack("!H", 1001))
+            elif data.startswith(b"send "):
+                self.send_frame(1, b"y" * int(data[5:]))
+            elif data == b"binary":
+                self.send_frame(2, b"{}")
+            elif data == b"three":
+                for n in b"123":
+                    self.send_frame(1, bytes([n]))
+            else:
+                self.send_frame(opcode, data)
+
+    def exactly(self, n):
+        data = self.rfile.read(n)
+        if len(data) < n:
+            raise OSError("gone")
+        return data
+
+    def frame(self):
+        head, length = self.exactly(2)
+        length &= 127
+        if length == 126:
+            length = struct.unpack("!H", self.exactly(2))[0]
+        elif length == 127:
+            length = struct.unpack("!Q", self.exactly(8))[0]
+        mask = self.exactly(4)
+        return head & 15, bytes(b ^ mask[i % 4] for i, b in enumerate(self.exactly(length)))
+
+    def send_frame(self, opcode, data):
+        n = len(data)
+        size = bytes([n]) if n < 126 else b"\x7e" + struct.pack("!H", n) if n < 65536 else b"\x7f" + struct.pack("!Q", n)
+        self.wfile.write(bytes([0x80 | opcode]) + size + data)
+        self.wfile.flush()
 
 
 class Server(ThreadingHTTPServer):

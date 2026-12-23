@@ -33,14 +33,14 @@ static BOOL testReaches(NSString *host);
 @end
 typedef WEB(Event) Event;
 
-/// One request. Apple calls it on its own queues; Blood reads it through `take`.
-@interface WEB(Exchange) : NSObject <NSURLSessionDataDelegate> {
+/// One request or socket. Apple calls it on its own queues; Blood reads it through `take`.
+@interface WEB(Exchange) : NSObject <NSURLSessionDataDelegate, NSURLSessionWebSocketDelegate> {
   @public
     pthread_mutex_t lock;
     // Under `lock`.
     int ends[2];
     NSMutableArray<Event *> *events;
-    BOOL ended;
+    BOOL ended, opened;
     uint64_t total;
     uint32_t followed, certificateError;
     NSURLSessionTask *task;
@@ -97,7 +97,10 @@ typedef WEB(Exchange) Exchange;
         }
     }
     pthread_mutex_unlock(&lock);
-    [old cancel];
+    if ([old isKindOfClass:NSURLSessionWebSocketTask.class])
+        [(NSURLSessionWebSocketTask *)old cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
+    else
+        [old cancel];
     return open;
 }
 
@@ -111,9 +114,16 @@ typedef WEB(Exchange) Exchange;
     __weak Exchange *weak = self;
     int64_t ns = (int64_t)(MIN(ms, (uint64_t)NEVER * 1000) * NSEC_PER_MSEC);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ns), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        [weak fail:WEB_E_TIMED_OUT];
+        [weak timeIsUp];
     });
     [t resume];
+}
+
+- (void)timeIsUp {
+    pthread_mutex_lock(&lock);
+    BOOL stays = opened;
+    pthread_mutex_unlock(&lock);
+    if (!stays) [self fail:WEB_E_TIMED_OUT];
 }
 
 - (int32_t)take:(uint8_t *)buffer size:(size_t)size len:(uint64_t *)len number:(uint32_t *)number {
@@ -137,7 +147,9 @@ typedef WEB(Exchange) Exchange;
         uint8_t drain[8];
         while (read(ends[0], drain, sizeof drain) > 0) {}
     }
+    NSURLSessionTask *t = task;
     pthread_mutex_unlock(&lock);
+    if (kind == WEB_OPENED || kind == WEB_TEXT) [self hear:t];
     return kind;
 }
 
@@ -243,6 +255,11 @@ static uint32_t reason(NSError *error) {
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)t didCompleteWithError:(NSError *)error {
+    if ([t isKindOfClass:NSURLSessionWebSocketTask.class]) {
+        NSInteger status = [t.response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)t.response).statusCode : 101;
+        if (status != 101) return [self fail:status == 401 || status == 403 ? WEB_E_TOKEN : WEB_E_NO_SOCKET];
+        return [self fail:error ? reason(error) : WEB_E_LOST];
+    }
     if (!error) {
         [self add:WEB_DONE number:0 data:nil];
         return;
@@ -251,6 +268,51 @@ static uint32_t reason(NSError *error) {
     uint32_t why = certificateError ? certificateError : reason(error);
     pthread_mutex_unlock(&lock);
     [self fail:why];
+}
+
+// MARK: - WebSocket
+
+- (void)URLSession:(NSURLSession *)session
+          webSocketTask:(NSURLSessionWebSocketTask *)t
+    didOpenWithProtocol:(NSString *)protocol {
+    pthread_mutex_lock(&lock);
+    opened = YES;
+    pthread_mutex_unlock(&lock);
+    [self add:WEB_OPENED number:0 data:nil];
+}
+
+- (void)URLSession:(NSURLSession *)session
+       webSocketTask:(NSURLSessionWebSocketTask *)t
+    didCloseWithCode:(NSURLSessionWebSocketCloseCode)code
+              reason:(NSData *)reason {
+    [self fail:WEB_E_STOPPED];
+}
+
+/// Asks for one message. The next is asked for when this one has been taken, so at most one waits here and a server that is
+/// faster than its reader is held up.
+- (void)hear:(NSURLSessionTask *)t {
+    // Whole and binary messages alike: T3 Code sends JSON either way.
+    [(NSURLSessionWebSocketTask *)t receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *message, NSError *error) {
+        if (message) {
+            BOOL text = message.type == NSURLSessionWebSocketMessageTypeString;
+            [self add:WEB_TEXT number:0 data:text ? [message.string dataUsingEncoding:NSUTF8StringEncoding] : message.data];
+        } else if ([error.domain isEqualToString:NSPOSIXErrorDomain] && error.code == EMSGSIZE) {
+            [self fail:WEB_E_TOO_LARGE];
+        }
+        // Of any other error the delegate says why.
+    }];
+}
+
+- (int32_t)say:(NSData *)bytes {
+    pthread_mutex_lock(&lock);
+    NSURLSessionTask *t = opened ? task : nil;
+    pthread_mutex_unlock(&lock);
+    NSString *text = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+    if (!text || ![t isKindOfClass:NSURLSessionWebSocketTask.class]) return 0;
+    // A failure ends the task, and the delegate says so.
+    [(NSURLSessionWebSocketTask *)t sendMessage:[[NSURLSessionWebSocketMessage alloc] initWithString:text]
+                              completionHandler:^(NSError *error) {}];
+    return 1;
 }
 
 @end
@@ -365,6 +427,27 @@ uint64_t WEB(ask)(const uint8_t *url, size_t url_len, const uint8_t *headers, si
         exchange->redirects = redirects;
         [exchange start:[session() dataTaskWithRequest:request] within:timeout_ms];
         return keep(exchange);
+    }
+}
+
+uint64_t WEB(connect)(const uint8_t *url, size_t url_len, const uint8_t *headers, size_t headers_len, uint64_t timeout_ms,
+                      uint64_t max_bytes) {
+    @autoreleasepool {
+        // No `wss`: nothing the app talks to over a socket is on another machine.
+        NSMutableURLRequest *request = requestTo(text(url, url_len), @"", @"ws", NO, headers, headers_len);
+        if (!request) return refuse(WEB_E_ADDRESS);
+        Exchange *exchange = [Exchange new];
+        if (!exchange) return 0;
+        NSURLSessionWebSocketTask *task = [session() webSocketTaskWithRequest:request];
+        task.maximumMessageSize = (NSInteger)MIN(max_bytes, (uint64_t)NSIntegerMax);
+        [exchange start:task within:timeout_ms];
+        return keep(exchange);
+    }
+}
+
+int32_t WEB(say)(uint64_t id, const uint8_t *bytes, size_t len) {
+    @autoreleasepool {
+        return [find(id) say:[NSData dataWithBytes:bytes length:len]];
     }
 }
 

@@ -3,6 +3,8 @@ namespace webtest
 
 pub shareable extern service Sys {
     fn ask(url: [u8], headers: [u8], body: [u8], post: u32, typed: u32, timeout_ms: u64, max_bytes: u64, redirects: u32) -> u64 = "webt_ask";
+    fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64 = "webt_connect";
+    fn say(id: u64, bytes: [u8]) -> i32 = "webt_say";
     fn watch(id: u64) -> i32 = "webt_watch";
     fn unwatch(fd: i32) = "webt_unwatch";
     fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 = "webt_take";
@@ -16,6 +18,8 @@ pub layer Trusting: web.Native needs { Sys } {
     fn ask(url: [u8], headers: [u8], body: [u8], post: u32, typed: u32, timeout_ms: u64, max_bytes: u64, redirects: u32) -> u64 {
         Sys.ask(url, headers, body, post, typed, timeout_ms, max_bytes, redirects)
     }
+    fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64 { Sys.connect(url, headers, timeout_ms, max_bytes) }
+    fn say(id: u64, bytes: [u8]) -> i32 { Sys.say(id, bytes) }
     fn watch(id: u64) -> i32 { Sys.watch(id) }
     fn unwatch(fd: i32) { Sys.unwatch(fd) }
     fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 { Sys.take(id, mut buffer, mut len, mut number) }

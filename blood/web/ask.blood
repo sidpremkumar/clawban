@@ -42,7 +42,7 @@ priv fn answer(id: u64) -> outside.Response needs { Native, std.sys.Poll } fails
 priv fn gather(mut watch: Watch) -> outside.Response needs { Native, std.sys.Poll } fails { Trouble } {
     let answer = outside.Response { status: 0, headers: Map.new(), body: [] }
     loop {
-        let taken = watch.next()?
+        let .Some(taken) = watch.next(.None)? else { continue }
         if taken.kind == HEAD {
             answer.status = taken.number
             answer.headers = unpacked(taken.bytes)
