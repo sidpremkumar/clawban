@@ -1,6 +1,6 @@
 namespace t3
 
-priv fn line(kind: data.RequestKind, request: str) -> str { request_title(kind, parsed(request)) { text => text.replace("hunter2hunter2", "[REDACTED]") } }
+priv fn line(kind: data.RequestKind, request: str) -> str { request_title(kind, json.parsed(request)) { text => text.replace("hunter2hunter2", "[REDACTED]") } }
 
 test "a card says in one line what a request asks" {
     for (kind, request, says) in [
@@ -19,13 +19,13 @@ test "a card says in one line what a request asks" {
 }
 
 test "a request that was answered no longer waits" {
-    for open in ["{}", "{\"secretStatus\":\"pending\"}", "{\"linkStatus\":\"pending\"}"] { assert still_waits(parsed(open)) }
-    for over in ["{\"secretStatus\":\"saved\"}", "{\"linkStatus\":\"done\"}", "not json", "[]"] { assert !still_waits(parsed(over)) }
+    for open in ["{}", "{\"secretStatus\":\"pending\"}", "{\"linkStatus\":\"pending\"}"] { assert still_waits(json.parsed(open)) }
+    for over in ["{\"secretStatus\":\"saved\"}", "{\"linkStatus\":\"done\"}", "not json", "[]"] { assert !still_waits(json.parsed(over)) }
     assert request_kind("assistant_message").is_none() && request_kind("link_request") == .Some(.Link)
 }
 
 priv fn work(pulls: str, subagents: Vec<str>, tasks: str) -> str {
-    background_work(parsed("{\"pullRequests\":[$pulls]}"), subagents, (json.objects_in(parsed("{\"tasks\":[$tasks]}"), "tasks") ?? [])) ?? ""
+    background_work(json.parsed("{\"pullRequests\":[$pulls]}"), subagents, (json.objects_in(json.parsed("{\"tasks\":[$tasks]}"), "tasks") ?? [])) ?? ""
 }
 
 priv fn pull(number: u64, more: str) -> str { "{\"number\":$number,$more}" }
@@ -53,7 +53,7 @@ test "subagents and awaited tasks hold a thread, plain commands and monitors don
         (["Review"], other.clone(), "Subagent: Review"), ([""], "", "Subagent running"),
     ] { std.test.assert_eq(tasks, work("", subagents, tasks), says) }
     assert work(pull(9, "\"watch\":{}"), ["Review"], other) == "Watching PR #9"
-    assert background_work(parsed("not json"), [], []).is_none()
+    assert background_work(json.parsed("not json"), [], []).is_none()
 }
 
 test "a failure has T3's heading and message, each once" {

@@ -175,7 +175,8 @@ priv layer Moving(moves: u64, seen: Shared<std.sync.Mutex<u64>>): outside.Others
     fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: path.clone() } }
     fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } {
         if !path.ends_with(".log") { fail outside.Failed { fault: .Refused, why: path.clone() } }
-        .Some(outside.Part { bytes: log(1, [(THEME, .Some("iris"))]), file: "1", size: 1, modified_ns: 1 })
+        let all = log(1, [(THEME, .Some("iris"))])
+        .Some(outside.Part { bytes: all[from..from + std.num.min(most, all.len() - from)].to_vec(), file: "1", size: all.len(), modified_ns: 1 })
     }
     fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } {
         let n = Shared.with_mutex(seen) { mut s => s += 1; s }
@@ -190,5 +191,20 @@ test "a database that moves is read again, and only its data files are ever read
         let seen = Shared.new_mutex<u64>(0)
         defer Shared.release_mutex<u64>(move seen)
         assert provide { Moving(moves, seen) } { stored(DB, ORIGIN, THEME) }.contains(THEME) == found
+    }
+}
+
+test "a file larger than one part is read to its end, and one that is too large not at all" {
+    let small = table([(THEME, 1, "iris")], false)
+    // Its last bytes say where everything is.
+    let large = small[..small.len() - FOOTER].to_vec()
+    large.append_move(Vec.filled(outside.MOST_PART, 0))
+    large.append_move(small[small.len() - FOOTER..].to_vec())
+    let path = "$DB/000001.ldb"
+    let system = Shared.new_mutex<outside.System>(disk([(path.clone(), large.clone())]))
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { outside.FakeSystem(system) } {
+        assert stored(DB, ORIGIN, THEME).lookup(THEME) == .Some("iris")
+        assert whole(path, DB, large.len()) == .Some(large.clone()) && whole(path, DB, large.len() - 1).is_none() && whole("$DB/gone", DB, 9).is_none()
     }
 }
