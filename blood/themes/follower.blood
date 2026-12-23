@@ -1,0 +1,52 @@
+/// Follows the theme that is picked in T3 Code.
+namespace themes
+
+/// Reads the theme again when its files have changed, for as long as Clawban shows it or one the user made there.
+pub struct Follower {
+    priv at: ThemePlaces
+    /// Names, sizes and times of the files at the last look.
+    priv seen: Option<Vec<str>> = .None
+    priv theme: Option<data.T3Theme> = .None
+    priv own: Option<str> = .None
+}
+
+pub fn Follower.new(at: ThemePlaces) -> Follower { Follower { at: at.clone() } }
+
+/// As it was read last. `.None` when there is no sign of T3 Code.
+pub fn Follower.theme(f: Follower) -> Option<data.T3Theme> { f.theme.clone() }
+
+/// It looked, and there is no sign of T3 Code. Not so while it hasn't looked yet.
+pub fn Follower.is_missing(f: Follower) -> bool { f.seen.is_some() && f.theme.is_none() }
+
+/// [[Follower.refresh]], unless `picked` in Clawban's settings is a theme of Clawban's own. The first time it reads either way, to
+/// know which themes the user made. One of those is remembered, as its file may be gone for a moment while it is replaced.
+pub fn Follower.look(mut f: Follower, picked: str) -> bool needs { outside.Others } {
+    if f.theme is .Some(theme) {
+        if theme.made.any({ made => made.id == picked }) { f.own = .Some(picked.clone()) }
+        if picked != FOLLOWS_T3 && f.own != .Some(picked.clone()) { return false }
+    }
+    f.refresh()
+}
+
+/// Reads the theme if its files have changed. True when it is another one now, and when the first look finds none.
+pub fn Follower.refresh(mut f: Follower) -> bool needs { outside.Others } {
+    let now = marks(f.at)
+    if f.seen == .Some(now.clone()) { return false }
+    let is_first = f.seen.is_none()
+    let read = read_theme(f.at)
+    f.seen = .Some(now)
+    let is_other = f.theme != read
+    f.theme = read
+    is_other || is_first
+}
+
+/// How the files look from outside. None is opened.
+priv fn marks(at: ThemePlaces) -> Vec<str> needs { outside.Others } {
+    let out: Vec<str> = []
+    for file in entries_of(at.userdata, at.userdata) { if file.name == "settings.json" || file.name == "environment-id" { out.push(mark(at.userdata, file)) } }
+    for folder in at.databases { for file in entries_of(folder, folder) { out.push(mark(folder, file)) } }
+    for file in entries_of("${at.userdata}/themes", at.userdata) { out.push(mark("${at.userdata}/themes", file)) }
+    out
+}
+
+priv fn mark(folder: str, file: outside.Found) -> str { "$folder/${file.name} ${file.bytes} ${file.changed_at.ms}" }
