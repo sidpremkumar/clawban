@@ -113,15 +113,14 @@ test "a command that needs an issue changes nothing until it is read, goes on wi
         b.server.late = []
         assert b.ask(listener, first, importing("a"))? == said && given(works) == 1
 
-        // Nor for one who may not do it.
-        let plan: data.Ask = asked_by(.CardAgent { board: HOME, card: FIRST }, .Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] })
-        assert !b.server.looks_first(mut b.hub, 1, plan, AT) && given(works) == 1
-
         // What the rules say to it then is the answer.
         send(first, as_line(importing("b")))?
         b.server.turn(mut b.hub, listener)?
         assert given(works) == 2
-        b.server.found(mut b.hub, "b", data.Seen { issues: [], ..seen })
+        b.server.found(mut b.hub, "b", data.Seen { issues: [], ..seen.clone() })
         assert is_refused(std.json.decode<Says>(b.line(listener, first)?)?.reply, "Clawban hasn't read that issue") && b.server.owner.boards.value.cards.len() == 3
+        // Whoever may not hand in a plan is refused in the same words with the files as without.
+        let plan: data.Ask = asked_by(.CardAgent { board: HOME, card: FIRST }, .Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] })
+        assert b.server.owner.act_with(plan, data.Seen { files: .Some(["a.txt"]), ..seen.clone() }, AT).answers == b.server.owner.act_with(plan, seen, AT).answers && b.server.owner.act_with(plan, seen, AT).answers[0].is_err()
     }
 }

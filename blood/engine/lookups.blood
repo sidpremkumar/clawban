@@ -85,12 +85,11 @@ priv fn tracked(folder: str) -> Vec<str> needs { outside.Repos } fails { outside
 /// For whoever waits on it.
 fn unread(why: outside.Failed) -> data.Refused needs { Passes } { data.Refused { why: Passes.clean("${why.why} Nothing was changed."), quoted: Passes.clean(why.quoted) } }
 
-/// Whether something is read outside for the ask first. Then its answer comes later. One that was made before is only answered again, and
-/// for one that is refused anyway nobody is asked.
+/// Whether something is read outside for the ask first. Then its answer comes later. One that was made before is only answered
+/// again. Who may do it the rules say, once it is read: whoever is refused hears nothing of what was found.
 fn Server.looks_first(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, at: base.Moment) -> bool needs { Serves } {
     let what: Vec<Lookup> = lookups(s.owner.boards.value, ask.command, at.plus(base.Span.minutes(s.owner.seen.zone_minutes)).day())
     if what.is_empty() || ask.change.is_empty() || s.owner.boards.value.changes.any({ c => c.value.id == ask.change }) { return false }
-    if (try data.MissionRules.allows(s.owner.boards.value, s.owner.settings, s.owner.seen, ask.command, ask.by)).is_err() { return false }
     if s.waits(mut hub, id, ask) {
         s.late[s.late.len() - 1].ask = .Some(ask.clone())
         Outside.after([Errand { command: ask.command.clone(), by_user: false, change: ask.change.clone(), looks: what }])
