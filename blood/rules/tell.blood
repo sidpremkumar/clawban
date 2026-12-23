@@ -5,7 +5,7 @@ namespace rules
 const SETTLED_WITH: u64 = 160
 
 /// The message as whoever sits there reads it. The user's words are as they typed them. An agent's say who sends them, and
-/// those of an agent on no board are fenced: they may be anybody's.
+/// those of a card's agent, or of one on no board, are fenced: they may be anybody's.
 priv fn tell(
     mut boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat, card: Option<base.Id<base.of.Card>>, text: str, by: data.Caller, now: data.Now
 ) -> Vec<data.Command> fails { data.Refused } {
@@ -24,9 +24,11 @@ priv fn tell(
             .Minion => {
                 if by is .Minion { .. } { fail no("That is for the board's captain. The minion can't tell itself.") }
                 if by is .MissionMate { .. } { fail no("That is for the board's captain. A mission's mate reports to the board with a note.") }
-                if !(by is .CardAgent { .. }) { settle_named(mut boards.boards[b].value, words, by, now.seen.at) }
-                // The captain passes on what the user wants, so this isn't fenced.
-                said = "[Captain] $words (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
+                if by is .CardAgent { card: own, .. } { said = from_card(boards, own, words, now)? } else {
+                    settle_named(mut boards.boards[b].value, words, by, now.seen.at)
+                    // The captain passes on what the user wants, so this isn't fenced.
+                    said = "[Captain] $words (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
+                }
             }
             .MissionMate(mission) => {
                 if by == .Agent { said = question(words, "the mate of mission \"$title\" on \"${boards.boards[b].value.name}\"", now)? } else {
@@ -43,6 +45,13 @@ priv fn tell(
         }
     }
     [.Crew(.Tell { board: id, seat, card, text: said, note: .None })]
+}
+
+/// A card's agent doesn't speak for the captain, and what it says is no order.
+priv fn from_card(boards: data.Workspace, id: base.Id<base.of.Card>, words: str, now: data.Now) -> str fails { data.Refused } {
+    let title: str = boards.cards[card_at(boards, id)?].value.title.clone()
+    let fence: base.Fence = a_fence(now)?
+    "[Clawban] The agent of the card ${fence.inline(title)} (clawban://card/${id.text()}) writes: ${fence.inline(first_chars(words, NOTE_LIMIT))}\n${fence.instruction()}"
 }
 
 priv fn question(words: str, whom: str, now: data.Now) -> str fails { data.Refused } {
