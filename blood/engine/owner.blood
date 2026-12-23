@@ -44,6 +44,8 @@ pub struct Owner {
     /// Threads that something is done with, and the messages of others that wait for one of those.
     holds: Vec<Hold> = []
     waiting: Vec<Errand> = []
+    /// What came of pictures, until whoever waits for them is told: by the change that asked.
+    drawn: Vec<(str, Result<data.Drawn, outside.Failed>)> = []
     /// What `crew` saw last of the coordinators' threads.
     found: Vec<crew.Found> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
@@ -211,7 +213,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
             continue
         }
         let by_user: bool = ask.by == .User && is_the_ask(ask.command, answer, command)
-        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command) } else { move command }, by_user })
+        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command) } else { command.clone() }, by_user, change: if command is .Canvas(.Draw { .. }) { ask.change.clone() } else { "" } })
     }
     drop_completed(mut kept.value, at)
     // Before it is kept: the same change again hears what was so the first time.

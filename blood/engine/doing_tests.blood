@@ -41,6 +41,11 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
     fn sent(thread: base.TextId<base.of.Thread>) { let _ = (try outside.told(state, "chairs.sent ${thread.text}")).is_ok() }
 }
 
+/// Notes what is to be drawn.
+layer Notes(state: Shared<std.sync.Mutex<outside.Known>>): Drawer {
+    fn draw(errand: Errand) { let _ = (try outside.told(state, "drawer.draw ${errand.change}")).is_ok() }
+}
+
 fn failing(line: str, fault: outside.Fault) -> outside.Known { outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work.", quoted: "no" })] } }
 
 /// What was asked outside, what the engine was told, and what failed.
@@ -53,7 +58,7 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known, off
     defer Shared.release_mutex<outside.Known>(move state)
     let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, page.clone())] })
     defer Shared.release_mutex<data.Pretend>(move engine)
-    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer) } {
+    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer), Notes(state) } {
         let failed: Vec<(u64, outside.Failed)> = carry_out(errands)?
         let told: Vec<data.Noticed> = []
         let asks: Vec<data.Ask> = Shared.with_mutex(engine) { mut s => s.asks.clone() }

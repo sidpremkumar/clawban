@@ -13,7 +13,7 @@ bundle Draws = { Keeper, outside.Desktop, outside.Others, outside.GitHub, std.sy
 pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand) -> data.Drawn needs { Draws } fails { outside.Failed } {
     let .Draw { path, width, scale, pull, part, theme, caption, alt, in_text, .. } = what else { fail undrawn("That draws nothing.") }
     // Drawing takes a while, so a path that won't do is refused first.
-    if path is .Some(to) { let _ = room_for(home, to)? }
+    if path is .Some(to) { let _ = room_for(home, to)?; let _ = ground(real(to))? }
     let id: std.Uuid = std.Uuid.v4() catch { _ => fail undrawn("macOS gave no random numbers for a new file.") }
     let name: str = "canvas-${id.text()}.png"
     let (folder, file): (files.Folder, str) = try {
@@ -25,7 +25,16 @@ pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand)
         let png: Vec<u8> = folder.load(name, MOST_PNG) catch { files.Failed { .. } => fail undrawn("The picture can't be read.") } ?? fail undrawn("The canvas couldn't be drawn.")
         if !is_png(png) || png.len() < 24 { fail undrawn("What was drawn is no picture.") }
         // What was there before may be something else by now.
-        if path is .Some(to) { outside.Others.save_unlinked(real(to), room_for(home, to)?, png)? }
+        if path is .Some(to) {
+            let (file, there): (str, Option<Vec<u8>>) = (real(to), room_for(home, to)?)
+            let (folder, near): (str, str) = (std.path.parent(file) ?? "/", ground(file)?)
+            if near != folder {
+                outside.Others.make_folder(folder, near)?
+                // What is on the way may be another by now.
+                there = room_for(home, to)?
+            }
+            outside.Others.save_unlinked(file, there, png)?
+        }
         let (across, down): (u32, u32) = (number(png, 16), number(png, 20))
         let height: u32 = (down + scale - 1) / scale
         (data.Drawn { across, bytes: png.len(), down, height, is_cut: height >= MOST_DOWN, path: path.clone() ?? file.clone(), width }, png)
@@ -77,6 +86,17 @@ priv fn room_for(home: str, asked: str) -> Option<Vec<u8>> needs { outside.Other
     if !is_png(part.bytes) { fail undrawn("There is a file with that name that is no PNG, so it stays as it is.") }
     if part.size != part.bytes.len() { fail undrawn("The file with that name is too big to be replaced.") }
     .Some(part.bytes.clone())
+}
+
+/// The nearest folder above the file that is there; those between are made once there is a picture for them. [[room_for]] comes first and
+/// lets no link through. Only a folder that isn't there has no list.
+priv fn ground(file: str) -> str needs { outside.Others } fails { outside.Failed } {
+    let (at, top): (str, str) = (std.path.parent(file) ?? "/", "/${file.split("/")[1]}")
+    while (try outside.Others.list(at, top, 0, false)) is .Ok(.None) {
+        if at == top { fail undrawn("The picture can't go there: there is no folder $top.") }
+        at = std.path.parent(at) ?? top
+    }
+    at
 }
 
 /// Whether `folder` is above `path`, however either is written: macOS takes no notice of capitals, and has more than one name for a place.

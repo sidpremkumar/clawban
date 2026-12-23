@@ -16,12 +16,14 @@ layer DrawsIt(bytes: Vec<u8>, late: bool, wishes: Shared<std.sync.Mutex<Vec<data
 }
 
 /// What came of it in words, then the wishes, what became of `TO`, what GitHub was asked, and how many files are left among ours.
-priv struct Came { drawn: Option<data.Drawn>, why: str, wishes: Vec<data.Wish>, file: Option<Vec<u8>>, github: Vec<str>, left: u64 }
+priv struct Came { drawn: Option<data.Drawn>, why: str, wishes: Vec<data.Wish>, file: Option<Vec<u8>>, github: Vec<str>, made: Vec<str>, left: u64 }
 
 /// `bytes` are what the app draws. `in_home` takes the place of `to`, beside the data folder `Home`.
 priv struct Play {
     to: Option<str> = .None, bytes: Vec<u8>, late: bool = false, was: Option<Vec<u8>> = .None, links: Vec<str> = []
     pull: Option<str> = .None, fails: Vec<(str, outside.Failed)> = [], in_home: str = "", at: str = TO
+    /// Those on the way to `at` that are there. Without any all are.
+    folders: Vec<str> = []
     /// The data folder was moved, or another one is in its place.
     is_gone: bool = false
 }
@@ -39,7 +41,11 @@ priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails {
     let path: Option<str> = if play.in_home.is_empty() { play.to.clone() } else { .Some(dir.join(play.in_home)?) }
     let files: Map<str, Vec<u8>> = Map.new()
     if play.was is .Some(old) { files.insert(play.at.clone(), old.clone()) }
-    let system = Shared.new_mutex<outside.System>(outside.System { files, links: play.links.clone() })
+    let folders: Map<str, Vec<outside.Found>> = Map.new()
+    // One of them has something in it.
+    let there: Vec<str> = if play.folders.is_empty() { [std.path.parent(play.at) ?? "/"] } else { play.folders.clone() }
+    for folder in there { folders.insert(folder.clone(), [outside.Found { name: "a", is_folder: false, bytes: 1, changed_at: AT }]) }
+    let system = Shared.new_mutex<outside.System>(outside.System { files, folders, links: play.links.clone() })
     defer Shared.release_mutex<outside.System>(move system)
     let known = Shared.new_mutex<outside.Known>(outside.Known { fails: play.fails.clone() })
     defer Shared.release_mutex<outside.Known>(move known)
@@ -55,10 +61,12 @@ priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails {
     let (drawn, why): (Option<data.Drawn>, str) = match came { .Ok(made) => (.Some(made.clone()), ""), .Err(e) => (.None, in_words(e)) }
     Came {
         drawn, why, wishes: Shared.with_mutex(wishes) { mut all => all.clone() }, file: Shared.with_mutex(system) { mut s => s.files.lookup(play.at) }
+        made: outside.asked(system).filter({ line => line.starts_with("make ") })
         github: Shared.with_mutex(known) { mut k => k.asked.clone() }, left: (std.sys.Fs.list("$home/renders") ?? []).len()
     }
 }
 
+priv const DEEP: str = "/w/docs/img/plan.png"
 priv const PART: str = "\"]</script><b title='x'>"
 
 test "a picture goes to its file and onto the pull request, and nothing stays among ours" {
@@ -113,6 +121,31 @@ test "a picture that may not go there isn't drawn, and what is there stays" {
         for old in [std.bytes.of_str("<svg>"), [], PNG_SIGN[0..7].to_vec()] {
             let came: Came = drawing(Play { to: .Some(TO), bytes: png.clone(), was: .Some(old.clone()), pull: .Some("u/7") })?
             assert came.why == "There is a file with that name that is no PNG, so it stays as it is." && came.file == .Some(old.clone()) && came.github.is_empty()
+        }
+    }
+}
+
+test "folders on the way are made once there is a picture, below one that is there" {
+    provide { std.sys.Host } {
+        let png: Vec<u8> = DRAWN[..].to_vec()
+        let there: Vec<(Vec<str>, Vec<str>)> = [(["/w"], ["make /w/docs/img"]), (["/w", "/w/docs"], ["make /w/docs/img"]), (["/w", "/w/docs", "/w/docs/img"], [])]
+        for (folders, made) in there {
+            let came: Came = drawing(Play { to: .Some(DEEP), at: DEEP, folders: folders.clone(), bytes: png.clone() })?
+            assert came.why == "" && came.made == made && came.file == .Some(png.clone())
+        }
+        let refused: Vec<(Play, str)> = [
+            (Play { to: .Some(DEEP), at: DEEP, folders: ["/other"], bytes: png.clone() }, "The picture can't go there: there is no folder /w.")
+            (Play { to: .Some(DEEP), at: DEEP, folders: ["/w"], links: ["/w/docs"], bytes: png.clone() }, "The picture can't go there: something on the way is a link")
+            (Play { in_home: "Home/new/plan.png", folders: ["/tmp"], bytes: png.clone() }, "A picture can't go into Clawban's own folder.")
+        ]
+        for (play, why) in refused {
+            let came: Came = drawing(play)?
+            assert came.why.starts_with(why) && came.made.is_empty() && came.wishes.is_empty()
+        }
+        // A drawing that failed leaves no folder.
+        for (bytes, late) in [(Vec<u8>.new(), false), (std.bytes.of_str("<html> and more than a head"), false), (png.clone(), true)] {
+            let came: Came = drawing(Play { to: .Some(DEEP), at: DEEP, folders: ["/w"], bytes: bytes.clone(), late })?
+            assert came.why != "" && came.wishes.len() == 1 && came.made.is_empty() && came.file.is_none()
         }
     }
 }

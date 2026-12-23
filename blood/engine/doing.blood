@@ -11,9 +11,11 @@ namespace engine
     pub command: data.Command, pub by_user: bool
     /// Who lost their seat in a pane of Rex by a `Crew.Seat`. The boards don't know them any more.
     pub leaver: Option<data.Coordinator> = .None
+    /// The change that a `Canvas.Draw` comes from: whoever asked for it waits for the picture.
+    pub change: str = ""
 }
 
-pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes, Chairs }
+pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes, Chairs, Drawer }
 
 /// Does them in their order, and gives what failed, by its place.
 ///
@@ -59,6 +61,8 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
+        // Whoever asked hears itself what came of it.
+        .Canvas(.Draw { .. }) => { Drawer.draw(errand); .Ok(()) }
         _ => try simply(errand)
     }
 }

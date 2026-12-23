@@ -42,6 +42,7 @@ pub struct Server {
     pub owner: Owner
     priv build: str
     priv guests: Map<u64, Guest>
+    late: Vec<Late> = []
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
     priv has_quit: bool
@@ -65,6 +66,7 @@ pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk
         while !s.is_over() {
             s.turn(mut hub, listener, waits.fold(FOREVER, { first, w => std.num.min<u64>(first, w.until) }))?
             s.hear(mut hub, desk, mut waits)
+            s.show_drawn(mut hub)
         }
     }
     for w in move waits { gone(move w) }
@@ -80,7 +82,7 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
             .Knock => s.let_in(mut hub, listener)
             .Came { id } => s.came(mut hub, id, mut acts)
             .Gone { id } => s.gone(id)
-            .Due { id } => s.tell_news(mut hub, id)
+            .Due { id } => if s.awaits_picture(id) { s.gives_up_on(mut hub, id) } else { s.tell_news(mut hub, id) }
         }
     }
     s.act(mut hub, acts)
@@ -141,7 +143,7 @@ priv fn Server.gone(mut s: Server, id: u64) needs { std.sys.Clock } {
 priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, data.Ask)>) needs { Serves } {
     let guest: Guest = s.guests.lookup(id) ?? return
     // One call after another: whoever waits for news has nothing else to say.
-    if guest.waits_after.is_some() { return refuse(mut hub, id, "One call at a time.") }
+    if guest.waits_after.is_some() || s.awaits_picture(id) { return refuse(mut hub, id, "One call at a time.") }
     if hub.input(id).len() > MOST_BYTES { return refuse(mut hub, id, "That is too much at once.") }
     let .Some(line) = hub.take_line(id) else { return }
     if !hub.is_still(id, guest.peer) { return refuse(mut hub, id, "Another program uses this connection now.") }
@@ -194,6 +196,7 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
     for (_, ask) in acts { asks.push(ask.clone()) }
     let Done { answers, after } = s.owner.act_all(asks, today())
     for i in 0..acts.len() {
+        if answers[i] is .Ok(answer) && s.puts_off(mut hub, acts[i].0, acts[i].1, answer, after) { continue }
         let reply: data.Reply = match answers[i] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
         say(mut hub, acts[i].0, reply, false)
     }
