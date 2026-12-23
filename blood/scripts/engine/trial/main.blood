@@ -88,7 +88,10 @@ layer NoKeys: outside.Secrets {
     fn may_set() fails { outside.Failed } { fail nothing() }
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } { fail nothing() }
 }
-layer NoWeb: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail nothing() } }
+layer NoWeb: outside.Web, outside.Desktop {
+    fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail nothing() }
+    fn grant(wish: data.Wish) -> bool { false }
+}
 layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
 
 pub fn main() -> u8 {

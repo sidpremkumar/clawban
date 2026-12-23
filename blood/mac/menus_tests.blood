@@ -57,8 +57,7 @@ test "the menus have every command with its shortcut, and no shortcut twice" {
 }
 
 /// The flags of the item with this title, `.None` when there is none.
-priv fn flags(s: MenuState, title: str) -> Option<str> {
-    let bar = menu_bar(s)
+fn flags(bar: shell.Menu<Msg>, title: str) -> Option<str> {
     for row in bar.lines().split("\n") {
         let parts: Vec<str> = row.split("\t")
         if parts.len() == 4 && parts[3] == title { return .Some(parts[1].clone()) }
@@ -91,5 +90,5 @@ test "items are off when they can't do anything, and some come and go" {
         (MenuState { theme: .None }, "Light", .None),
         (MenuState { has_both_looks: false }, "Light", .None),
     ]
-    for (state, title, want) in cases { assert flags(state, title) == want }
+    for (state, title, want) in cases { assert flags(menu_bar(state), title) == want }
 }

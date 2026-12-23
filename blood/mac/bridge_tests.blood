@@ -34,6 +34,23 @@ test "the Bridge shows what waits, has its pages read only while it shows, and B
     assert next.a.window.bridge.by_board
 }
 
+test "the sidebar counts the rows that the Bridge shows, also those that come and those whose time is over while it is hidden" {
+    let r = at_bridge()
+    assert r.a.window.side.waiting == 2
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    // A coordinator has it for now.
+    let held = data.CardRow { board: number(1), column: number(70), held_until: .Some(base.Moment { ms: 5 }), id: number(9), needs: .Some(.Look), order: json.Order {}, title: "Rake" }
+    r.page(.Bridge([data.BridgeRow { blocking: false, board: number(1), board_name: "Board 1", what: .Card { row: held, requests: [] } }]))
+    assert r.a.window.side.waiting == 0
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert !r.says("Rake") && !r.says("Weed the path")
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.hear(.Now { at: base.Moment { ms: 6 } })
+    assert r.a.window.side.waiting == 1
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert r.says("Rake")
+}
+
 test "an answer from the Bridge goes out once and hidden, and the Bridge says there why something wasn't done" {
     let r = at_bridge()
     let _ = r.commands()

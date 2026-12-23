@@ -114,14 +114,42 @@ test "each engine hears what the user looks at, and that it is nothing once the 
     r.came(.Joined)
     r.hear(.Front { is: true })
     r.board(2)
+    r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
     // The chat goes with its board: the next one never has it.
     r.hear(.Side { what: .Go(.Board(number(1))) })
     let _ = r.commands()
     let want: Vec<(Option<data.Place>, Option<base.TextId<base.of.Thread>>)> = [
         (.Some(.Board(number(1))), .None), (.Some(.Board(number(2))), .None), (.None, .None), (.None, .None)
-        (.Some(.Board(number(2))), .None), (.Some(.Board(number(2))), .Some(chat_of("captain-2"))), (.Some(.Board(number(1))), .None)
+        (.Some(.Board(number(2))), .None), (.Some(.Board(number(2))), .Some(chat_of("captain-2"))), (.Some(.Inbox(number(2))), .None), (.Some(.Board(number(1))), .None)
     ]
     assert r.looks == [data.Command.App(.Look { at: w.0.clone(), chat: w.1.clone() }) for w in want]
+}
+
+test "a board can be synced from both menus once Linear is connected, and not before" {
+    for (state, can) in [(data.ServiceState.Works, true), (.Unchecked, true), (.Off, false), (.NeedsSetup, false)] {
+        let r = rig()
+        r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Garden", symbol: "tray", linear: true }, data.BoardRow { id: number(2), name: "Home", symbol: "tray" }] }))
+        r.page(.Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state }] }))
+        for (board, on) in [(1u64, can), (2, false)] {
+            r.hear(.Side { what: .Go(.Board(number(board))) })
+            assert flags(shell.App.menus(r.a), "Sync with Linear") == .Some(if on { "e" } else { "" })
+        }
+        // "Sync Now" in the sidebar's menu goes by this alone.
+        assert r.a.window.side.can_sync == can
+        let _ = r.commands()
+        r.hear(.Side { what: .Go(.Board(number(1))) })
+        r.hear(.Do { it: .SyncLinear })
+        assert !can || r.commands().any({ c => c.1 == .Board(.Sync { board: number(1) }) })
+    }
+}
+
+test "a card that a coordinator has counts at the Bridge only once its time is over" {
+    let r = rig()
+    let card = data.CardRow { board: number(1), column: number(70), held_until: .Some(base.Moment { ms: 5 }), id: number(9), needs: .Some(.Look), order: json.Order {}, title: "Rake" }
+    r.page(.Bridge([data.BridgeRow { blocking: false, board: number(1), board_name: "Garden", what: .Card { row: card, requests: [] } }]))
+    assert r.a.window.side.waiting == 0
+    r.hear(.Now { at: base.Moment { ms: 6 } })
+    assert r.a.window.side.waiting == 1
 }
 
 test "the sidebar's agents stay folded the next time, and one is marked as read by the engine" {
@@ -132,4 +160,26 @@ test "the sidebar's agents stay folded the next time, and one is marked as read 
     let next = Window.new()
     next.restore(r.a.window.left)
     assert next.side.folded.agents
+}
+
+test "an app that a script of ours plays shows no notification, as macOS would ask the user for the permission" {
+    let note: data.Wish = .Notify { id: "n", title: "t", text: "t", at: .None, board: .None, sound: false }
+    assert gets_out(note, false) && !gets_out(note, true) && gets_out(.Badge(1), true)
+}
+
+test "a click on a notification opens the window at its board, also before the first page, and says so when that is gone" {
+    let r = rig()
+    r.hear(.Closed)
+    r.hear(.Clicked { at: opened_by(std.json.encode<Opens>(Opens { at: .Some(.Mission(number(9))), board: .Some(number(2)) })) })
+    r.page(boards(3))
+    r.hear(.Clicked { at: opened_by("https://example.com") })
+    assert r.a.open && r.a.window.side.on == .Board(number(2)) && !r.says("That is gone.")
+    // The part that a link before it waits to open stays closed, and one about the inbox opens that.
+    r.hear(.Link { url: "clawban://card/${number<base.of.Card>(31).text()}/chat" })
+    r.hear(.Clicked { at: Opens { at: .Some(.Board(number(3))) } })
+    assert r.a.window.side.on == .Board(number(3)) && !r.a.window.panel.left.open
+    r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(2))) } })
+    assert r.a.window.side.on == .Board(number(2)) && r.a.window.panel.left.open && r.a.window.panel.left.tab == .Inbox
+    r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(4))) } })
+    assert r.a.window.side.on == .Board(number(2)) && r.says("That is gone.")
 }

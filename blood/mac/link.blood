@@ -13,6 +13,8 @@ pub enum Came {
     Unread { it: data.Unread }
     /// How the command `n` ended. Nothing asks for it a second time after this.
     Ended { n: u64, how: Ended }
+    /// For `carry_out`.
+    Wished { wish: data.Wish }
 }
 
 pub enum Ended { Did(data.Answer), Refused(data.Refused), Gone(data.Gone) }
@@ -163,7 +165,11 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
             let news: data.News = ForApp.listen(engine, last, NEWS_MS) catch { data.Gone { .. } => break }
             engine = news.engine.clone()
             last = news.last
-            for event in news.events { if event is .Wished { number, .. } { ForApp.answer(number, false, "This Clawban can't do that yet.") } }
+            for event in news.events {
+                let .Wished { number, wish } = event else { continue }
+                // Yes means that the window has it: whether macOS shows it nobody can tell.
+                if is_ours(wish) { tell(came, .Wished { wish: wish.clone() }); ForApp.answer(number, true, "") } else { ForApp.answer(number, false, "This Clawban can't do that yet.") }
+            }
             if news.missed || !news.events.is_empty() { let _ = wants.send(.News(news)) }
         }
         if !tries.is_closed() { tell(came, .Apart { why: data.Refused { why: "Clawban's engine stopped. It starts again by itself." }, gave_up: false }) }
