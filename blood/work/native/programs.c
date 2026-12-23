@@ -68,7 +68,8 @@ static struct program *use(uint64_t id) {
 // is there, for two seconds at most. The group's number is ours only until the program is reaped, so its caller reaps it later.
 // A group in which all have exited counts as empty: `kill` fails with EPERM then.
 static void end_group(pid_t pid) {
-    for (int i = 0; i < 2000 && !kill(-pid, SIGKILL); i++) nanosleep(&(struct timespec){0, 1000000}, NULL);
+    uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 2000000000;
+    while (!kill(-pid, SIGKILL) && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until) nanosleep(&(struct timespec){0, 1000000}, NULL);
 }
 
 // The last one to leave reaps it, and ends it first when it still runs.
