@@ -19,7 +19,7 @@ pub fn Known.new(folder: str) -> Known { Known { kept: [Db.at("$folder/userdata/
 
 /// Closes the database, for when the engine ends.
 pub fn Known.close(mut known: Known) needs { Sqlite } {
-    for i in 0..known.kept.len() { known.kept[i].close() }
+    for db in mut known.kept { db.close() }
     known.kept = []
 }
 

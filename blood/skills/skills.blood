@@ -206,7 +206,7 @@ priv fn is_meant(place: std.json.Value, project: Option<str>) -> bool {
 fn plain_path(path: str) -> str {
     let parts: Vec<str> = []
     for part in path.split("/") {
-        if part == ".." { let _ = try parts.pop() } else if part != "" && part != "." { parts.push(part.clone()) }
+        if part == ".." { if !parts.is_empty() { parts = parts[..parts.len() - 1].to_vec() } } else if part != "" && part != "." { parts.push(part.clone()) }
     }
     "/${std.text.join(parts, "/")}"
 }
