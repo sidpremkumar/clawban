@@ -13,7 +13,7 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// Stands in for `rules`. It gives a card its title. "done" also shows in the sidebar, "follow" changes the other card and
 /// opens a place outside, "spoil" makes a part and then fails, "half" is refused by the rule that made it, "speak" goes on with a mission in the user's
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
-/// there, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside.
+/// there, "complete" completes the board, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside. What a thread heard is in the board's name, except an "untold" pull request.
 layer TitleRules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         if command is .Agent(.Answer { .. } | .Send { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
@@ -31,6 +31,10 @@ layer TitleRules: data.BoardRules {
             }
             return data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
         }
+        if command is .Noticed(.Heard { thread, notes, .. }) && !notes.any({ note => note is .Pull { url, .. } && url == "untold" }) {
+            boards.boards[0].value.name = "${boards.boards[0].value.name}, ${thread.text} heard ${notes.len()}"
+            return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+        }
         let .Card(.Edit { card, edits }) = command else { fail data.Refused { why: "Only titles." } }
         let title: str = if edits[0] is .Title(text) { text.clone() } else { "" }
         if title.is_empty() { fail data.Refused { why: "A card needs a title." } }
@@ -45,6 +49,7 @@ layer TitleRules: data.BoardRules {
             boards.cards[0].value.hands_off = .Some(title == "take")
             if title == "take" { boards.boards[0].value.watched_prs.clear() }
         }
+        if title == "complete" { boards.boards[0].value.completed_at = .Some(now.seen.at) }
         if title == "clear" {
             boards.boards[0].value.canvases.clear()
             boards.boards[0].value.icon = .None
@@ -53,7 +58,7 @@ layer TitleRules: data.BoardRules {
             "follow" => [titled(SECOND, "followed"), .App(.Open { at: .Card(card) })]
             "spoil" => [titled(SECOND, "spoilt"), titled(SECOND, "")]
             "speak" => [.Mission(.Continue { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }, stage: .None })]
-            _ if title.starts_with("tell ") => [.Crew(.Tell { board: HOME, seat: .Captain, card: .Some(card), text: title.clone(), note: .None })]
+            _ if title.starts_with("tell ") => [.Crew(.Tell { board: HOME, seat: .Captain, card: .Some(card), text: title.clone(), notes: [] })]
             "refers" => [.Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })]
             "round" => [titled(card, "round")]
             _ => []

@@ -16,14 +16,14 @@ struct Moves {
     /// How many pull requests a board watches.
     watched: Map<base.Id<base.of.Board>, u64>
     /// Messages that are just being sent.
-    on_way: Map<str, bool>
+    on_way: Map<str, OnWay>
     lines: Vec<str>
     /// Files for `icons`, by their names.
     pictures: Vec<(str, Vec<u8>)>
     redactor: keys.Redactor
 }
 
-fn Moves.new(boards: data.Workspace, on_way: Map<str, bool>, redactor: keys.Redactor) -> Moves {
+fn Moves.new(boards: data.Workspace, on_way: Map<str, OnWay>, redactor: keys.Redactor) -> Moves {
     let seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>> = Map.new()
     for c in boards.cards { if c.value.last_move is .Some(last) { seen.insert(c.value.id, last.clone()) } }
     let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), on_way: on_way.clone(), lines: [], pictures: [], redactor: redactor.clone() }

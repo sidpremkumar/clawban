@@ -25,10 +25,12 @@ pub struct Owner {
     pub folder: files.Folder
     /// Takes secrets out of the log. Whoever starts the engine tells it those in use.
     pub redactor: keys.Redactor = keys.Redactor.new()
-    /// Messages somebody is sending for this engine, by their ids, and whether they may have been there before.
-    on_way: Map<str, bool> = Map.new()
+    /// Messages somebody is sending for this engine, by their ids.
+    on_way: Map<str, OnWay> = Map.new()
     /// Since when messages weren't sent because this is a dry run.
     dry_run: Option<base.Moment> = .None
+    /// Those of them that somebody has to hear.
+    held: Vec<data.Letter> = []
     /// No message goes before this, since the last one couldn't be noted.
     not_before: base.Moment = base.Moment { ms: 0 }
     /// Captains, minions and mates that are being started, or couldn't be.
@@ -88,6 +90,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             answers.push(move came)
         } else { false }
         if is_spoilt { continue }
+        o.leave_out(mut next.value)
         if next == o.boards {
             // What a rule left out it says also when that was all.
             let _ = moves.write(o.home)
@@ -185,16 +188,17 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
     }
     for command in move outside {
         // A message is saved with the change, and goes out by itself.
-        if command is .Crew(.Tell { board, seat, card, text, note }) {
+        if command is .Crew(.Tell { board, seat, card, text, notes }) {
             // Nobody is there to hear it. It stays owed, and is asked for again.
-            if note.is_some() && seated(kept.value, board, seat).0.is_none() { continue }
-            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, note, at)
+            if !notes.is_empty() && seated(kept.value, board, seat).0.is_none() { continue }
+            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, notes, at, ask.by == .Clawban && notes.is_empty())
             continue
         }
         // What a rule made of the user's word isn't the user's word.
         let by_user: bool = ask.by == .User && command == ask.command
         after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command) } else { move command }, by_user })
     }
+    drop_completed(mut kept.value, at)
     if is_kept {
         kept.value.changes.push(json.keep(data.Done { answer: std.json.encode<data.Answer>(answer), hash, id: ask.change.clone() }))
         let count: u64 = kept.value.changes.len()

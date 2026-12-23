@@ -142,12 +142,13 @@ budget in `scripts/budget.txt`.
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
   What follows from a command isn't asked about: the rules made that themselves.
-- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with an `Owed`, which has the mission and the note, and
-  again at every `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
-  through, keeps what is on its way over a restart, and never sends the same note of a mission beside itself. An agent can't
-  send a note, so it can't make one count as told. A note goes in a message of its own, and a card that goes hands-off doesn't
-  take it back. While nobody has the seat none is sent. After five tries it is given up and shown like any other, and goes again
-  when it is still owed an hour later.
+- **What counts as told is what arrived.** A `CrewCommand.Tell` can carry notes, `Owed`: what a mission owes, inbox items, a pull
+  request somebody watches, new instructions. The engine reports them in the same save once the message got through, a mission's as
+  `Noticed.NoteTold` and the others together as `Noticed.Heard`; never after a dry run or a failure. Until then the rules ask
+  again, `missions` at every `Noticed.LookAtMissions`. The engine keeps what is on its way over a restart, and never sends the same
+  note beside itself. An agent can't send a note, so it can't make anything count as told. A text with notes goes in a message of
+  its own, and a card that goes hands-off doesn't take it back. While nobody has the seat none is sent. After five tries it is given
+  up and shown like any other, and goes again when it is still owed an hour later.
 - **`MissionRules.reminders` go behind the user's own words** when they send to a coordinator's thread, never behind an agent's.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a

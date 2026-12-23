@@ -46,8 +46,8 @@ pub fn Command.has_tool(command: Command) -> bool {
         .Crew(what) => match what {
             .Start { seat, .. } => !(seat is .MissionMate(_))
             .Seat { seat, .. } => seat == .Captain
-            // A note says that a mission's message counts as told. Only the engine may say so.
-            .Tell { note, .. } => note.is_none()
+            // A note makes something count as told. Only Clawban's own rules may say so.
+            .Tell { notes, .. } => notes.is_empty()
             .Post { .. } | .NotifyUser { .. } => true
             _ => false
         }

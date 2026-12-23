@@ -165,8 +165,21 @@ pub struct CardDraft {
     ChecksAsked(RunBy)
 }
 
-/// A mission's note as a `Tell` carries it. The seat alone doesn't say which mission it is: many may talk to one captain.
-@derive(std.Json, Copy, Eq) pub struct Owed { pub mission: base.Id<base.of.Mission>, pub note: MissionNote }
+/// Something that somebody has to hear, as a `Tell` carries it: what counts as told once the message got through, and not before.
+@derive(std.Json, Eq) pub enum Owed {
+    /// The seat alone doesn't say which mission it is: many may talk to one captain.
+    Mission { mission: base.Id<base.of.Mission>, note: MissionNote }
+    Inbox { items: Vec<base.TextId<base.of.InboxItem>>, mark: InboxMark }
+    /// A pull request the coordinator watches, as the message says it stands.
+    Pull { url: str, seen: PrSeen }
+    /// All its instructions, for a thread that began with those of an earlier version. It goes in a message of its own, which never
+    /// reaches a turn that is under way.
+    Instructions { thread: base.TextId<base.of.Thread>, version: u32 }
+}
+
+/// What a captain heard of an inbox item: that it is there or was taken back, the same again after its run failed, or that the
+/// user has the chat open and can be asked now.
+@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, Presented }
 
 @derive(std.Json, Eq) pub enum CrewCommand {
     Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
@@ -175,8 +188,9 @@ pub struct CardDraft {
     /// A new thread takes over with the old one's handoff.
     Replace { board: base.Id<base.of.Board>, seat: Seat }
     /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
-    /// With a `note` the engine reports `Noticed.NoteTold` once the message got through, and only then.
-    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, note: Option<Owed> }
+    /// With `notes` the engine reports once the message got through, and only then: `Noticed.NoteTold` for each of a mission, and one
+    /// `Noticed.Heard` for the others.
+    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<Owed> }
     /// Settles the thread of whoever sits there, or takes it back out. Only `Outcome.next` has it, when a board is completed or reopened.
     Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
@@ -388,6 +402,8 @@ pub struct CardDraft {
     MateFailed { mission: base.Id<base.of.Mission>, why: str }
     /// The message with that note got through.
     NoteTold { mission: base.Id<base.of.Mission>, note: MissionNote }
+    /// The message with these notes got through, to that thread. None of them is a mission's.
+    Heard { board: base.Id<base.of.Board>, seat: Seat, thread: base.TextId<base.of.Thread>, notes: Vec<Owed> }
     /// Something about the board's cards or pull requests is new: `missions` answers with all that is still owed.
     LookAtMissions { board: base.Id<base.of.Board> }
     /// `.None` when it went well.
