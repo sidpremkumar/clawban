@@ -259,10 +259,58 @@ fn run_beside(
     }
 }
 
-/// `mac [light|dark|text] [canvas]`, or `mac parts [light|dark]` for the scene viewer. Without a word it looks like the rest of the Mac.
-/// "text" is the page of `text.blood`. "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
+/// The app: takes the data folder and opens the window with the engine beside it. Without the folder the window says why, and nothing is
+/// started. A second copy shows the first and is over, before it writes anything down about how it ran.
+priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Waker } {
+    let place = store.Place.for_development(std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
+        e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
+    }
+    let held = store.Held.take(place, .App) catch { e => {
+        if e is .Busy { pid: .Some(pid) } { return shell.Native.show_other(pid) }
+        return say_why(word, e.refusal(place))
+    } }
+    defer held.release()
+    let own = Shared.new_mutex<Own>(Own {})
+    defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+    let starts = Shared.new_mutex<Starts>(Starts {})
+    defer Shared.release_mutex<Starts>(move starts)
+    let (socket, folder) = ("${place.path()}/${engine.SOCKET}", std.path.parent(std.sys.Process.self_path() ?? "") ?? "")
+    let link = Link.new()
+    defer link.release()
+    let (a, s) = began(word)
+    a.shows_window = true
+    let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
+    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", own, starts) } {
+        run_beside(data.BUILD, mut l, mut s, link, link.wants, link.orders, link.long, link.came, link.tries)
+    }
+}
+
+/// Only the window, with a line in it.
+priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Native, std.sys.Host } {
+    let (a, s) = began(word)
+    a.shows_window = true
+    a.window.stand = .Apart { why: why.clone(), gave_up: false }
+    let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
+    while turn(mut l, mut s, { mut _a => }) {}
+    s.kept.end()
+}
+
+/// With what was typed when it ended the last time.
+priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host } {
+    let kept = recover.watched()
+    let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new() }
+    a.restore(kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped"))
+    a.set_theme()
+    (a, Saving { kept })
+}
+
+/// `mac` is the app and looks like the rest of the Mac. `mac light|dark|text [canvas]` shows a page for tests, without an engine, as
+/// does `mac parts [light|dark]` for the scene viewer. "text" is the page of `text.blood`. "guard" and "stopped" are for the app itself,
+/// see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Composers, recover.Native, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Waker, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
+        // Before anything is opened. Else somebody could speak to the engine in our name.
+        if !engine.begins_clean() { return 1 }
         if std.sys.Env.arg(0) is .Some(what) && what == "parts" {
             open_parts(if std.sys.Env.arg(1) is .Some(look) && look == "light" { .Light } else { .Dark })
             return 0
@@ -276,9 +324,11 @@ pub fn main() -> u8 {
             shell.Native.start()
             if recover.Native.ask() == 0 { return 0 }
         }
-        let kept = recover.watched()
-        let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new() }
-        a.restore(kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped"))
+        if word == "" || word == "stopped" {
+            open_app(word)
+            return 0
+        }
+        let (a, s) = began(word)
         match word {
             "light" => a.menu.mode = .Light
             "dark" => a.menu.mode = .Dark
@@ -287,7 +337,7 @@ pub fn main() -> u8 {
         }
         a.canvas.on = std.sys.Env.arg(1) == .Some("canvas")
         a.set_theme()
-        let (l, s) = (shell.Loop.open<Mac, Win, Msg>(move a, Live.frame()), Saving { kept })
+        let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
         while turn(mut l, mut s, { mut _a => }) {}
         s.kept.end()
         0

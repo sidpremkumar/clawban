@@ -53,8 +53,9 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
    trap takes about 0.1 s. Nobody has to call at intervals, so both sleep while nothing happens.
 3. **When the engine dies, the app starts it again** and reads all it shows anew (`News.missed`). An `Answer` comes only
    after the save, so nothing confirmed is lost; what wasn't confirmed is asked again with the same `change`.
-4. **Both say their build first**, with `Hello`. The app ends an engine of any other build, older or newer, and starts its
-   own. The MCP server starts and ends none: it waits up to 10 seconds for one of its own build, then says that Clawban
+4. **Both say their build first**, with `Hello`. An engine of any other build, older or newer, takes no word from this app, not
+   even `Quit`: it ends by itself 30 seconds after its own app is gone. The app waits for that and starts its own.
+   The MCP server starts and ends none: it waits up to 10 seconds for one of its own build, then says that Clawban
    isn't running.
 5. **One engine for a data folder**, whichever copy of the app starts it. It takes the folder's lock (`store`) before it reads
    anything, and ends at once when another has it. The app then talks to that one, if it is of its build.
@@ -103,7 +104,7 @@ budget in `scripts/budget.txt`.
 | `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 724 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
-| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
+| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 635 |
 | `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |
 | `screens.bridge` | The Bridge | the same | 8 | 900 | 281 |
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
@@ -288,7 +289,8 @@ Blood doesn't take over the Swift app's data; the Rust app does. When a folder h
 
 `store` finds it out before anything else (`Opened.OldSwift`) and has the test: a folder with only `store.json` is byte for byte the same
 afterwards and gives that refusal; with both files `workspace.json` counts; with neither it is a new user, who gets the first
-board. The engine then ends, `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
+board. The engine then writes a `data.Refused` as one line of JSON to its standard output, where it writes nothing
+else, and ends. `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
 boards, with a button to quit. That screen is `update`'s, in step 10.
 A `workspace.json` of an older schema than 3 is refused in the same way.
 

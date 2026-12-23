@@ -16,12 +16,12 @@ fn Starts.next(mut s: Starts, now_ms: i64) -> Option<i64> {
     .Some(wait)
 }
 
-/// Before each start: waits as long as it has to.
+/// Before each start: waits as long as it has to. After the last one nobody but the user has it started, so then they count anew.
 pub fn wait_to_start(starts: Shared<std.sync.Mutex<Starts>>) needs { std.sys.Clock } fails { data.Refused } {
     let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
-    let .Some(wait) = Shared.with_mutex(starts) { mut s => s.next(now_ms) } else { fail data.Refused { why: "Clawban's engine stopped several times in a row." } }
+    let .Some(wait) = Shared.with_mutex(starts) { mut s => s.next(now_ms) } else {
+        Shared.with_mutex(starts) { mut s => s.at_ms.clear() }
+        fail data.Refused { why: "Clawban's engine stopped several times in a row." }
+    }
     std.sys.Clock.sleep(std.time.Duration { ns: wait * 1_000_000 })
 }
-
-/// The user asked for it.
-pub fn forget_starts(starts: Shared<std.sync.Mutex<Starts>>) { Shared.with_mutex(starts) { mut s => s.at_ms.clear() } }

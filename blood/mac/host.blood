@@ -1,0 +1,100 @@
+/// The engine's program, which lies beside the app's own in the bundle: started, looked after and ended.
+namespace mac
+
+/// Its name, there and nowhere else.
+priv const PROGRAM: str = "clawban-engine"
+priv const MS: u64 = 1_000_000
+/// How long one is waited for: until it is up, until it ended, and until it answers once.
+priv const UP_MS: u64 = 20_000
+priv const DOWN_MS: u64 = 30_000
+priv const ANSWER_MS: u64 = 10_000
+/// Between two looks.
+priv const LOOK_MS: u64 = 50
+
+/// The engine that this app started. It is the only program that the app ever ends by force.
+linear struct Own { child: Option<std.sys.IoChild> = .None }
+
+fn Own.release(move own: Own) needs { std.sys.Process } {
+    let Own { child } = move own
+    if move child is .Some(left) { std.sys.IoChild.abort(move left) }
+}
+
+/// How the started one is doing.
+priv enum Doing { Runs, Ended { said: str } }
+
+bundle Hosts = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, engine.Codes }
+
+/// `socket` is where the engines of this data folder answer, and `program` the engine's own.
+///
+/// One that can't begin says why in a line on its standard output, a `data.Refused`, and ends. Otherwise it writes nothing there.
+layer Beside(socket: str, build: str, program: str, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>): data.EngineHost needs { Hosts } {
+    fn hello(mine: str) -> Option<str> { engine.build_at(socket, mine, ANSWER_MS) }
+
+    fn start() fails { data.Refused } {
+        let end = std.sys.Clock.now() + UP_MS * MS
+        loop {
+            wait_to_start(starts)?
+            // Nobody answered, so if ours is still there, it hangs.
+            let is_there = Shared.with_mutex(own) { mut o => o.started(program) }
+            if !is_there { fail data.Refused { why: "Clawban's engine can't be started. Install Clawban again." } }
+            loop {
+                if engine.build_at(socket, build, ANSWER_MS).is_some() { return }
+                let doing = Shared.with_mutex(own) { mut o => o.doing() }
+                if doing is .Ended { said } {
+                    if (try std.json.decode<data.Refused>(said)) is .Ok(why) { fail why.clone() }
+                    // A fault, which may not come again.
+                    break
+                }
+                if std.sys.Clock.now() >= end { fail data.Refused { why: "Clawban's engine doesn't start." } }
+                nap(LOOK_MS)
+            }
+        }
+    }
+
+    /// One of another build takes no word from this app. It ends by itself, `data.ALONE_MS` after its own app is gone.
+    fn end() fails { data.Refused } {
+        let _ = engine.quit_at(socket, build, ANSWER_MS)
+        let end = std.sys.Clock.now() + (data.ALONE_MS.to_u64() + UP_MS) * MS
+        while engine.build_at(socket, build, ANSWER_MS).is_some() {
+            if std.sys.Clock.now() >= end { fail data.Refused { why: "Another Clawban's engine is still running. Quit that Clawban first." } }
+            nap(LOOK_MS)
+        }
+        Shared.with_mutex(own) { mut o => o.ended() }
+    }
+}
+
+priv fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (ms * MS).to_i64() }) }
+
+/// In place of an earlier one, which hangs or is over.
+priv fn Own.put(mut o: Own, move child: std.sys.IoChild) needs { std.sys.Process } {
+    if std.mem.replace(mut o.child, .Some(move child)) is .Some(old) { std.sys.IoChild.abort(move old) }
+}
+
+priv fn Own.started(mut o: Own, program: str) -> bool needs { std.sys.Process } {
+    if o.child.take() is .Some(old) { std.sys.IoChild.abort(move old) }
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+    if move (try std.sys.spawn_io(std.sys.command(program), options)) is .Ok(child) {
+        o.put(move child)
+        true
+    } else { false }
+}
+
+priv fn Own.doing(mut o: Own) -> Doing needs { std.sys.Process } {
+    let .Some(child) = o.child.take() else { return .Ended { said: "" } }
+    let line = std.bytes.Bytes.new()
+    if (try child.try_wait()) is .Ok(.None) {
+        o.put(move child)
+        return .Runs
+    }
+    let _ = (try child.read_stdout_within(mut line, MS)).is_ok()
+    std.sys.IoChild.abort(move child)
+    .Ended { said: std.text.from_utf8_lossy(line) }
+}
+
+/// It has finished its save by now, or hangs.
+priv fn Own.ended(mut o: Own) needs { std.sys.Process } {
+    if o.child.take() is .Some(child) {
+        let _ = (try child.wait_within(DOWN_MS * MS)).is_ok()
+        std.sys.IoChild.abort(move child)
+    }
+}
