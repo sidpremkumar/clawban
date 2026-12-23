@@ -348,7 +348,7 @@ int32_t work_part(const uint8_t *above, size_t above_length, const uint8_t *belo
 }
 
 // The plain files and folders right in a folder, each as "f12 1700000000000 name", a NUL, where it leads to, and a NUL: `d` or `f`, the
-// size, and when it was changed in milliseconds. With `links` also those to one, told as what they lead to, and the folder may be reached
+// size, and when it was changed in milliseconds. With `links` also those to one of this user's, told as what they lead to, and the folder may be reached
 // over links too; without, the second text is empty. Gives `errno`: EFBIG for more than `most`, ERANGE when `buffer` is too small.
 int32_t work_list(const uint8_t *above, size_t above_length, const uint8_t *below, size_t below_length, uint32_t user, uint32_t most,
                   uint32_t links, uint8_t *buffer, size_t size, uint64_t *length) {
@@ -374,9 +374,10 @@ int32_t work_list(const uint8_t *above, size_t above_length, const uint8_t *belo
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
         // One that has gone meanwhile isn't there.
         if (fstatat(dirfd(folder), entry->d_name, &seen, AT_SYMLINK_NOFOLLOW)) continue;
+        int is_link = S_ISLNK(seen.st_mode);
         if (links && (snprintf(path, sizeof path, "%s/%s", whole, entry->d_name) >= (int)sizeof path || !realpath(path, place) || lstat(place, &seen))) continue;
         int is_folder = S_ISDIR(seen.st_mode);
-        if (!is_folder && !S_ISREG(seen.st_mode)) continue;
+        if ((!is_folder && !S_ISREG(seen.st_mode)) || (is_link && seen.st_uid != user)) continue;
         if (count++ == most) { error = EFBIG; break; }
         int n = snprintf((char *)buffer + *length, size - *length, "%c%lld %lld %s%c%s", is_folder ? 'd' : 'f', is_folder ? 0LL : (long long)seen.st_size,
                          (long long)seen.st_mtimespec.tv_sec * 1000 + seen.st_mtimespec.tv_nsec / 1000000, entry->d_name, 0, place);

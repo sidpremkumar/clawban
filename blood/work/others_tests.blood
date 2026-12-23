@@ -138,7 +138,7 @@ test "a folder is listed by name with sizes and times, with links only when they
             assert outside.Others.list(under, under, 9, false)?.map({ move all => all.len() }) == .Some(1) && outside.Others.list("$under/none", under, 9, false)?.is_none()
             // Asked for, a link is told as what it leads to, wherever that is, over all links on the way.
             std.sys.write_text("${h.path}/far", "far off")?
-            for (to, name) in [("Sub/up", "to a file"), ("../../../far", "Sub/up"), ("nowhere", "gone"), ("round", "round"), ("/dev/null", "device")] { std.sys.Fs.symlink(to, "$under/a b/$name")? }
+            for (to, name) in [("Sub/up", "to a file"), ("../../../far", "Sub/up"), ("nowhere", "gone"), ("round", "round"), ("/dev/null", "device"), ("/etc", "system"), ("/etc/hosts", "hosts")] { std.sys.Fs.symlink(to, "$under/a b/$name")? }
             std.sys.Fs.set_times("${h.path}/far", at, at)?
             std.sys.Fs.set_times("$under/a b/Sub", at, at)?
             let far = outside.Found { name: "to a file", is_folder: false, bytes: 7, changed_at, leads_to: .Some("${h.path}/far") }
