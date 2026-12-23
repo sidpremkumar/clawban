@@ -177,11 +177,12 @@ priv layer Moving(moves: u64, seen: Shared<std.sync.Mutex<u64>>): outside.Others
         if !path.ends_with(".log") { fail outside.Failed { fault: .Refused, why: path.clone() } }
         .Some(outside.Part { bytes: log(1, [(THEME, .Some("iris"))]), file: "1", size: 1, modified_ns: 1 })
     }
-    fn list(folder: str, under: str, most: u32) -> Option<Vec<outside.Found>> fails { outside.Failed } {
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } {
         let n = Shared.with_mutex(seen) { mut s => s += 1; s }
         .Some([outside.Found { name: each.clone(), is_folder: false, bytes: 1, changed_at: base.Moment { ms: 0 } } for each in ["${if n <= moves * 2 { n } else { 9 }}.log", "CURRENT", "LOCK", "MANIFEST-1"]])
     }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: path.clone() } }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: folder.clone() } }
 }
 
 test "a database that moves is read again, and only its data files are ever read" {
