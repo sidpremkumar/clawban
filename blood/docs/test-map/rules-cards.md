@@ -71,12 +71,12 @@
 | `clawban-engine/src/command/tests/cards.rs` `pr_labels_of_a_card_replace_the_boards_and_drop_the_old_extras` | `rules/cards_tests.blood` "a card's own pull request labels replace the board's, and an edit keeps keys it doesn't know" |
 | `clawban-engine/src/command/tests/cards.rs` `deleting_a_synced_card_waits_for_linear_and_due_today_remembers_it` | later: step 6: `rules` |
 | `clawban-engine/src/command/tests/cards.rs` `an_issue_is_imported_once` | `rules/issues_tests.blood` "an issue becomes a card that syncs on its team's board and refers to it elsewhere", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
-| `clawban-engine/src/command/tests/cards.rs` `a_card_is_linked_to_an_issue_that_no_other_card_has` | `rules/issues_tests.blood` "a linked card says what its issue says on a Linear board, and keeps its own words elsewhere", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
+| `clawban-engine/src/command/tests/cards.rs` `a_card_is_linked_to_an_issue_that_no_other_card_has` | `rules/issues_tests.blood` "a card goes to a Linear board and is linked there in one step", `rules/issues_tests.blood` "a linked card says what its issue says on a Linear board, and keeps its own words elsewhere", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
 | `clawban-engine/src/command/tests/cards.rs` `taking_a_card_from_the_coordinators_drops_its_watches` | `rules/cards_tests.blood` "taking a card from the coordinators drops what they watch for it" |
 | `clawban-engine/src/command/tests/cards.rs` `replacing_the_agent_remembers_the_old_thread` | later: step 6: `rules`, written and in one of its next PRs |
 | `clawban-engine/src/command/tests/cards.rs` `a_labelled_pr_is_noted_once_and_a_turn_can_be_dismissed` | later: step 6: `rules` |
 | `clawban-engine/src/command/tests/cards.rs` `an_unread_finish_is_listed_until_it_is_read` | later: step 6: `rules` |
-| `clawban-engine/src/command/tests/cards.rs` `clear_all_reads_every_recent_finish` | `rules/cards_tests.blood` "all finishes the user hasn't seen are read at once" |
+| `clawban-engine/src/command/tests/cards.rs` `clear_all_reads_every_recent_finish` | later: step 6: `rules`, with the groups the list shows; until then the command is refused |
 | `clawban-engine/src/command/tests/cards.rs` `a_visit_in_t3_reads_the_finish` | later: step 6: `rules` |
 | `clawban-engine/src/command/tests/cards.rs` `visits_reach_every_card_are_told_and_are_saved` | later: step 6: `rules` |
 | `clawban-engine/src/command/tests/cards.rs` `a_local_cards_parent_is_a_card_on_its_board_or_an_issue` | `rules/cards_tests.blood` "a card's parent is a card on its board or an issue, never itself", `rules/cards_tests.blood` "a refused card command says why and changes nothing" |

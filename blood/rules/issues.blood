@@ -124,18 +124,30 @@ priv fn import_issue(
 }
 
 /// Ties a card without an issue to one. On a Linear board the card then says what the issue says, so nothing is pushed.
-/// On another board it keeps its own words.
-priv fn link_issue(mut boards: data.Workspace, id: base.Id<base.of.Card>, issue: data.Issue, take_title: bool, seen: data.Seen) fails { data.Refused } {
+/// On another board it keeps its own words. `onto` is a Linear board to move it to first, all or nothing.
+priv fn link_issue(mut boards: data.Workspace, id: base.Id<base.of.Card>, issue: data.Issue, onto: Option<base.Id<base.of.Board>>, take_title: bool, seen: data.Seen) fails { data.Refused } {
     let i: u64 = card_at(boards, id)?
     let card: data.Card = boards.cards[i].value.clone()
     if card.pending_archive { fail gone("card") }
-    let b: u64 = board_at(boards, card.board_id)?
+    let target: base.Id<base.of.Board> = onto ?? card.board_id
+    let b: u64 = board_at(boards, target)?
+    let is_linear: bool = boards.boards[b].value.linear.is_some()
+    if target != card.board_id && !is_linear { fail no_for("That isn't a Linear board, so the card can't sync there.", boards.boards[b].value.name) }
     check_not_going(boards, issue, .Some(id))?
     if issue_of(card) is .Some(link) { fail no_for("This card is linked to an issue already.", link.value.identifier) }
     check_scope(issue, boards.boards[b].value)?
-    let is_linear: bool = boards.boards[b].value.linear.is_some()
-    let other: Option<u64> = if is_linear { syncing(boards, issue.link.issue_id, id) } else { having(boards, card.board_id, issue.link.issue_id, .Some(id)) }
-    if other is .Some(o) { fail no_for("Another card has that issue already.", "${issue.link.identifier}, card \"${boards.cards[o].value.title}\"") }
+    let other: Option<u64> = if is_linear { syncing(boards, issue.link.issue_id, id) } else { having(boards, target, issue.link.issue_id, .Some(id)) }
+    if other is .Some(o) {
+        let there: view data.Card = boards.cards[o].value
+        let name: str = "${issue.link.identifier}, card \"${there.title}\""
+        if there.board_id == target { fail no_for("Another card has that issue already.", name) }
+        fail no_for("That issue already syncs on another board.", "$name on \"${boards.boards[board_at(boards, there.board_id)?].value.name}\"")
+    }
+    // The last that can refuse, and it does so before it writes.
+    if target != card.board_id {
+        move_to_board(mut boards, id, target, seen.at)?
+        card = boards.cards[i].value.clone()
+    }
 
     if take_title {
         card.title = issue.title.clone()

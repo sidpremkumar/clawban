@@ -177,31 +177,5 @@ test "a turn is dismissed and taken back, and a finish is read" {
     assert does(mut w, .MarkRead { card: .Some(c(1)) }) == ""
     let .Some(agent) = w.cards[i].value.agent.clone() else { assert false; return }
     assert agent.value.finish_acked_at == .Some(now().seen.at)
-}
-
-test "all finishes the user hasn't seen are read at once" {
-    let w: data.Workspace = world()
-    let half_a_day: base.Span = base.Span.hours(12)
-    // Finished how long ago, visited and read how long after that, the status, and whether it is news.
-    let cases: Vec<(base.Span, Option<i64>, Option<i64>, data.AgentStatus, bool)> = [
-        (base.Span.minutes(5), .None, .None, .Completed, true), (base.Span.minutes(5), .Some(5000), .None, .Failed, true)
-        (base.Span.minutes(5), .Some(5001), .None, .Completed, false), (base.Span.minutes(5), .None, .Some(0), .Completed, false)
-        (base.Span.minutes(5), .None, .None, .Running, false), (half_a_day, .None, .None, .Completed, false)
-    ]
-    let news: Vec<data.Place> = []
-    for n in 0..cases.len() {
-        let (ago, visited, acked, status, is_news): (base.Span, Option<i64>, Option<i64>, data.AgentStatus, bool) = cases[n]
-        let i: u64 = with_card(mut w, n + 1, GARDEN, 0, "Card")
-        let agent: data.Agent = an_agent("t-$n", status)
-        let finished: base.Moment = now().seen.at.minus(ago)
-        agent.last_finished_at = .Some(finished)
-        if visited is .Some(ms) { agent.last_visited_at = .Some(base.Moment { ms: finished.ms + ms }) }
-        if acked is .Some(ms) { agent.finish_acked_at = .Some(base.Moment { ms: finished.ms + ms }) }
-        w.cards[i].value.agent = .Some(json.keep(agent))
-        if is_news { news.push(.Card(w.cards[i].value.id)) }
-    }
-    for wanted in [news, []] {
-        let came: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, .Card(.MarkRead { card: .None }), .User, now())? }
-        assert came.answer.made == wanted
-    }
+    assert does(mut w, .MarkRead { card: .None }) == "Clawban can't clear that list yet."
 }

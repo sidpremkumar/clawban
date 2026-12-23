@@ -82,7 +82,9 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     Delete { card: base.Id<base.of.Card> }
     /// Makes its issue in Linear.
     CreateTicket { card: base.Id<base.of.Card> }
-    LinkIssue { card: base.Id<base.of.Card>, issue: str, take_title: bool }
+    /// Ties a card to an issue, and with `board` moves it to that Linear board in the same step: a sync in between would make
+    /// a second issue.
+    LinkIssue { card: base.Id<base.of.Card>, issue: str, take_title: bool, board: Option<base.Id<base.of.Board>> }
     ImportIssue { board: base.Id<base.of.Board>, issue: str, column: Option<base.Id<base.of.Column>> }
     /// Puts an issue in Linear into the state that is named like the column, else the first for its role. Only a rule asks for
     /// it, in `Outcome.next`, when a card moved that refers to an issue but doesn't sync with it. Nothing is sent when the
