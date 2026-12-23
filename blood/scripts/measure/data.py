@@ -3,8 +3,8 @@
 
 OUT/board.json  {"columns": [{"id", "title", "color", "cards": [{"id", "title", "issue", "priority", "label"}]}]}, 2,000 cards
 OUT/chat.json   {"messages": [{"id", "who": "you" | "captain" | "tool", "text", "output"}]}, 2,000 of them, text in markdown
-OUT/whole/      the same cards and messages as the whole Rust app 0.1.514 stores them: whole/board, whole/chat and whole/spinner
-                each hold `home` (for $HOME, with a T3 database) and `clawban` (for $CLAWBAN_HOME)
+OUT/whole/      the same cards and messages as the whole Rust app 0.1.514 stores them: whole/board, whole/chat, whole/spinner
+                and whole/both (the board beside the captain's chat) each hold `home` (for $HOME, with a T3 database) and `clawban` (for $CLAWBAN_HOME)
 Nothing is random: every run writes the same words.
 """
 import json
@@ -106,7 +106,7 @@ def whole(folder, scene, the_board, the_chat):
         {"id": own, "name": "Harbour", "createdAt": THEN, "sortOrder": 0, "columns": columns,
          "captain": {"threadID": THREAD, "startedAt": THEN}}]})
     save("settings.json", {"schema": 1, "minor": 0, "app": {"tourSeen": True}, "appearance": {"theme": "clawban-classic", "mode": "dark"}})
-    panel = {"open": scene != "board", "tab": "chat", "shippingYard": scene != "board"}
+    panel = {"open": scene != "board", "tab": "chat", "shippingYard": scene in ("chat", "spinner")}
     save("ui-state.json", {"schema": 1, "minor": 0, "boards": {"captainPanels": {own: panel}}})
     path = home / ".t3/userdata/statev2.sqlite"
     path.unlink(missing_ok=True)
@@ -134,5 +134,5 @@ if __name__ == "__main__":
     the_board, the_chat = board(), chat()
     (out / "board.json").write_text(json.dumps(the_board, ensure_ascii=False))
     (out / "chat.json").write_text(json.dumps(the_chat, ensure_ascii=False))
-    for name in ("board", "chat", "spinner"):
+    for name in ("board", "chat", "spinner", "both"):
         whole(out / "whole" / name, name, the_board, the_chat)

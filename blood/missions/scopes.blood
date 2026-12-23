@@ -1,0 +1,118 @@
+/// Write scopes: which files a stage may write, and whether two stages could write the same one.
+namespace missions
+
+const SCOPE_MOST: u64 = 1024
+
+/// One entry of a stage's write scopes, checked: a glob, or `new: ` and a file or folder that the stage makes.
+struct Scope {
+    is_new: bool
+    /// Relative to the repository.
+    path: str
+    parts: Vec<str>
+    /// The places of the tracked files that a glob matches, in order.
+    files: Vec<u64> = []
+}
+
+/// How it is saved and shown.
+fn Scope.text(scope: Scope) -> str { if scope.is_new { "new: ${scope.path}" } else { scope.path.clone() } }
+
+/// Checks an entry. What is wrong with it goes on from "Stage S1 ".
+fn Scope.parse(given: str) -> Result<Scope, str> {
+    let whole: str = trimmed(given)
+    if whole.is_empty() { return .Err("has an empty write_scope entry.") }
+    let size: u64 = std.text.char_count(whole)
+    if size > SCOPE_MOST { return .Err("has a write_scope exceeding $SCOPE_MOST characters ($size chars).") }
+    let is_new: bool = whole.len() >= 4 && whole.is_char_boundary(4) && std.text.eq_ignore_ascii_case(whole[0..4], "new:")
+    let path: str = if is_new { trimmed(whole[4..whole.len()]) } else { whole.clone() }
+    if path.is_empty() { return .Err("has an empty `new:` write_scope path.") }
+    if is_new && std.text.find_byte_from(path, 0, { b => b == '*' || b == '?' || b == '[' || b == ']' }).is_some() {
+        return .Err("`new: $path` must be a concrete path without glob wildcards.")
+    }
+    if path.starts_with("/") || path.starts_with("~") {
+        return .Err("write_scope \"$whole\" must be repo-relative (no leading `/` or `~`).")
+    }
+    if std.text.find_byte_from(path, 0, { b => b == 92 || b == 0 }).is_some() {
+        return .Err("write_scope \"$whole\" contains an invalid path character.")
+    }
+    let parts: Vec<str> = path.split("/")
+    for part in parts {
+        if part.is_empty() { return .Err("write_scope \"$whole\" has an empty path segment (no `//` or trailing `/`).") }
+        if part == "." || part == ".." { return .Err("write_scope \"$whole\" cannot contain `.` or `..` path segments.") }
+        if !is_new && marks(part).is_none() {
+            return .Err("write_scope \"$whole\" has an invalid glob character class in segment \"$part\".")
+        }
+    }
+    .Ok(Scope { is_new, path, parts })
+}
+
+/// Notes which of a repository's files a glob matches.
+fn Scope.look_up(mut scope: Scope, files: Vec<Vec<str>>) {
+    if scope.is_new { return }
+    let globs: Vec<Vec<Mark>> = patterns(scope.parts)
+    for i in 0..files.len() { if matches(globs, files[i]) { scope.files.push(i) } }
+}
+
+/// The same path, or one is a folder the other is in.
+fn holds(a: Vec<str>, b: Vec<str>) -> bool {
+    for i in 0..std.num.min(a.len(), b.len()) { if a[i] != b[i] { return false } }
+    true
+}
+
+/// A glob could write a new path, something under it, or a folder it is in.
+priv fn reaches(glob: Scope, made: Scope) -> bool {
+    let globs: Vec<Vec<Mark>> = patterns(glob.parts)
+    for n in 1..=made.parts.len() { if matches(globs, made.parts.slice(0, n)) { return true } }
+    let under: Vec<Vec<Mark>> = patterns(made.parts)
+    under.push([.Deep])
+    meet(globs, under)
+}
+
+priv fn on(path: str, a: Scope, a_tag: str, b: Scope, b_tag: str) -> str {
+    "Unordered stages $a_tag and $b_tag have overlapping write_scopes on \"$path\" ($a_tag: \"${a.text()}\", $b_tag: \"${b.text()}\"). Add a dependency or narrow write_scopes."
+}
+
+/// Why two stages can't run side by side, or `.None` when no file could be written by both: new paths against each other
+/// and against globs, then globs by the tracked files they match. A glob that matches none is compared as a pattern.
+fn overlap(a: Vec<Scope>, a_tag: str, b: Vec<Scope>, b_tag: str, files: Vec<str>) -> Option<str> {
+    for x in a {
+        for y in b {
+            if x.is_new && y.is_new && holds(x.parts, y.parts) {
+                return .Some("Unordered stages $a_tag and $b_tag declare conflicting new: paths (\"new: ${x.path}\" vs \"new: ${y.path}\"). Add a dependency or separate their paths.")
+            }
+            if x.is_new && !y.is_new && reaches(y, x) { return .Some(on(x.path, x, a_tag, y, b_tag)) }
+            if y.is_new && !x.is_new && reaches(x, y) { return .Some(on(y.path, x, a_tag, y, b_tag)) }
+        }
+    }
+    let both: Option<(u64, u64, u64)> = .None
+    for i in 0..a.len() {
+        for k in 0..b.len() {
+            for file in a[i].files {
+                if !b[k].files.contains(file) { continue }
+                if both.is_none() || (both is .Some((least, _, _)) && file < least) { both = .Some((file, i, k)) }
+                break
+            }
+        }
+    }
+    if both is .Some((file, i, k)) { return .Some(on(files[file], a[i], a_tag, b[k], b_tag)) }
+    for x in a {
+        for y in b {
+            if x.is_new || y.is_new || !x.files.is_empty() || !y.files.is_empty() || !meet(patterns(x.parts), patterns(y.parts)) { continue }
+            return .Some("Unordered stages $a_tag and $b_tag have overlapping write_scopes (\"${x.path}\" intersects \"${y.path}\"). Add a dependency or narrow write_scopes.")
+        }
+    }
+    .None
+}
+
+/// Whether two stages' scopes, as saved, could touch the same file, compared as patterns.
+fn conflict(a: Vec<str>, a_tag: str, b: Vec<str>, b_tag: str) -> Option<str> {
+    let sides: Vec<Vec<Scope>> = [[], []]
+    for (side, all, tag) in [(0u64, a.clone(), a_tag.clone()), (1u64, b.clone(), b_tag.clone())] {
+        for given in all {
+            match move Scope.parse(given) {
+                .Ok(scope) => sides[side].push(scope)
+                .Err(_) => return .Some("$tag has an invalid write_scope \"$given\".")
+            }
+        }
+    }
+    overlap(sides[0], a_tag, sides[1], b_tag, [])
+}

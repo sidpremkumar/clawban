@@ -1,0 +1,85 @@
+/// Small rules for text. Limits count characters, and white space is Unicode's, as in the Rust app: a plan's digest
+/// depends on it, and `std.text.trim` only knows ASCII's.
+namespace missions
+
+fn trimmed(text: str) -> str {
+    let from: Option<u64> = .None
+    let to: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next: std.text.Decoded = std.text.decode_char(text, at)
+        if !std.text.is_whitespace(next.c) {
+            if from.is_none() { from = .Some(at) }
+            to = at + next.len
+        }
+        at += next.len
+    }
+    if from is .Some(start) { text[start..to].clone() } else { "" }
+}
+
+/// The first `most` characters.
+fn first(text: str, most: u64) -> str {
+    let at: u64 = 0
+    let left: u64 = most
+    while at < text.len() && left > 0 {
+        at += std.text.decode_char(text, at).len
+        left -= 1
+    }
+    text[0..at].clone()
+}
+
+/// The trimmed text, unless nothing is left of it.
+fn filled(text: Option<str>) -> Option<str> {
+    let .Some(there) = text else { return .None }
+    let words: str = trimmed(there)
+    if words.is_empty() { .None } else { .Some(words) }
+}
+
+/// The entries with something in them, trimmed: the first `count`, each cut to `most` characters.
+fn entries(all: Vec<str>, count: u64, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in all {
+        let words: str = trimmed(entry)
+        if out.len() < count && !words.is_empty() { out.push(first(words, most)) }
+    }
+    out
+}
+
+/// Every line ending as `\n`.
+fn unix(text: str) -> str { text.replace("\r\n", "\n").replace("\r", "\n") }
+
+/// One kind of line ending, and no space around it: how texts are compared and what a digest is made of.
+fn normalized(text: str) -> str { trimmed(unix(text)) }
+
+/// Without the white space it begins with.
+fn from_word(text: str) -> str {
+    let at: u64 = 0
+    while at < text.len() {
+        let next: std.text.Decoded = std.text.decode_char(text, at)
+        if !std.text.is_whitespace(next.c) { break }
+        at += next.len
+    }
+    text[at..].clone()
+}
+
+/// On one line, in at most `most` characters: for lists and notifications.
+fn one_line(text: str, most: u64) -> str {
+    let words: str = std.text.join(entries(unix(text).replace("\n", " ").replace("\t", " ").split(" "), text.len(), text.len()), " ")
+    if std.text.char_count(words) > most { "${trimmed(first(words, most))}…" } else { words }
+}
+
+/// The same but for upper and lower case.
+fn same(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
+/// Only the letters and digits, in lower case: how goals and questions are compared.
+fn search_key(text: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(text).chars() { if std.text.is_alphanumeric(c) { std.text.push_scalar(mut out, c) } }
+    out
+}
+
+/// "s" unless there is one.
+fn plural(count: u64) -> str { if count == 1 { "" } else { "s" } }
+
+/// Our refusal. What a user or an agent wrote goes into `quoted`, never into `why`.
+fn no(why: str, quoted: str) -> data.Refused { data.Refused { why: why.clone(), quoted: quoted.clone() } }

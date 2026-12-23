@@ -130,6 +130,8 @@ pub struct CardDraft {
     Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver }
     /// Takes back a message that still waits.
     Unsend { thread: base.TextId<base.of.Thread>, message: str }
+    /// Has one that waits go into the running turn, or in its place.
+    Push { thread: base.TextId<base.of.Thread>, message: str, deliver: Deliver }
     Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str> }
     Stop { thread: base.TextId<base.of.Thread> }
     SetModel { thread: base.TextId<base.of.Thread>, model: T3Model }
@@ -158,6 +160,9 @@ pub struct CardDraft {
     ChecksAsked(RunBy)
 }
 
+/// A mission's note as a `Tell` carries it. The seat alone doesn't say which mission it is: many may talk to one captain.
+@derive(std.Json, Copy, Eq) pub struct Owed { pub mission: base.Id<base.of.Mission>, pub note: MissionNote }
+
 @derive(std.Json, Eq) pub enum CrewCommand {
     Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
     /// Gives the seat to a thread that is there, or empties it.
@@ -166,7 +171,9 @@ pub struct CardDraft {
     Replace { board: base.Id<base.of.Board>, seat: Seat }
     /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
     /// With a `note` the engine reports `Noticed.NoteTold` once the message got through, and only then.
-    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, note: Option<MissionNote> }
+    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, note: Option<Owed> }
+    /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
+    SendAgain { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
     NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str> }
@@ -218,8 +225,9 @@ pub struct CardDraft {
     Propose { board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<Autonomy>, milestone: Option<str> }
     Plan { mission: base.Id<base.of.Mission>, autonomy: Autonomy }
     ShowLive { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>> }
-    Approve { mission: base.Id<base.of.Mission>, skip_review: bool }
-    SendBack { mission: base.Id<base.of.Mission>, note: Option<str> }
+    /// This and `SendBack` name the `Mission.plan_revision` the user has on screen. For another one they are refused.
+    Approve { mission: base.Id<base.of.Mission>, plan_revision: Option<u32>, skip_review: bool }
+    SendBack { mission: base.Id<base.of.Mission>, plan_revision: Option<u32>, note: Option<str> }
     Answer { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, answer: str }
     Continue { mission: base.Id<base.of.Mission>, stage: Option<str> }
     ResolveAmendment { mission: base.Id<base.of.Mission>, seq: u32, approved: bool }
@@ -227,17 +235,19 @@ pub struct CardDraft {
     Cancel { mission: base.Id<base.of.Mission>, delete_unstarted: bool }
     SyncToLinear { mission: base.Id<base.of.Mission>, on: bool }
     Edit { mission: base.Id<base.of.Mission>, edits: Vec<MissionEdit> }
-    Ask { mission: base.Id<base.of.Mission>, question: Question }
+    Ask { mission: base.Id<base.of.Mission>, question: QuestionDraft }
     /// Stages name each other in `deps` by the ids the caller made for them.
     Submit { mission: base.Id<base.of.Mission>, plan: str, stages: Vec<StageDraft>, edits: Vec<MissionEdit> }
     RequestReview { mission: base.Id<base.of.Mission> }
-    Review { mission: base.Id<base.of.Mission>, review: Review }
+    Review { mission: base.Id<base.of.Mission>, review: ReviewDraft }
     /// For a stage by its tag or its card, and the criteria it meets.
-    Prove { mission: base.Id<base.of.Mission>, stage: Option<str>, card: Option<base.Id<base.of.Card>>, proof: str, head: Option<str>, meets: Vec<Acceptance> }
+    Prove { mission: base.Id<base.of.Mission>, stage: Option<str>, card: Option<base.Id<base.of.Card>>, proof: str, head: Option<str>, meets: Vec<PassingDraft> }
     Amend { mission: base.Id<base.of.Mission>, amendment: AmendmentDraft }
-    Escaped { mission: base.Id<base.of.Mission>, escapes: Vec<Escape> }
+    Escaped { mission: base.Id<base.of.Mission>, escapes: Vec<EscapeDraft> }
     RequestChecks { mission: base.Id<base.of.Mission>, by: RunBy }
-    Check { mission: base.Id<base.of.Mission>, check: Check }
+    Check { mission: base.Id<base.of.Mission>, check: CheckDraft }
+    /// Puts cards of its board into the mission, and takes others out.
+    Cards { mission: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>> }
     /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
     Together(Vec<MissionCommand>)
 }
@@ -253,14 +263,36 @@ pub struct CardDraft {
     pub reason: str, pub summary: str, pub affected_stages: Vec<str> = [], pub supersedes: Vec<Supersession> = [], pub updated_briefs: Vec<StageBrief> = []
 }
 
+/// A criterion as a plan may bring it. It starts out failing: its state and evidence come from a proof, by the rules.
+@derive(std.Json, Eq) pub struct AcceptanceDraft { pub id: str, pub text: str, pub stage_tag: str, pub proof_signal: str }
+
+/// A criterion that a proof shows met. Without evidence of its own, the proof's line about it says it.
+@derive(std.Json, Eq) pub struct PassingDraft { pub id: str, pub evidence: Option<str> = .None, pub head: Option<str> = .None }
+
+@derive(std.Json, Eq) pub struct QuestionDraft {
+    pub question: str, pub context: Option<str> = .None, pub blocks: Option<str> = .None, pub options: Vec<str> = []
+}
+
+/// Who reviewed, and when, the rules know themselves. So it is for a check.
+@derive(std.Json, Eq) pub struct ReviewDraft {
+    pub verdict: Verdict, pub summary: str, pub plan_revision: Option<u32> = .None, pub lenses: Vec<LensVerdict> = []
+    pub findings: Vec<str> = [], pub disagreements: Vec<str> = []
+}
+
+@derive(std.Json, Eq) pub struct CheckDraft { pub kind: CheckKind, pub passed: bool, pub summary: str, pub findings: Vec<str> = [] }
+
+/// Something the build turned up that planning had missed.
+@derive(std.Json, Eq) pub struct EscapeDraft { pub kind: EscapeKind, pub stage_tag: str, pub description: str }
+
 @derive(std.Json, Eq) pub enum MissionEdit {
-    Title(str), Goal(str), Notes(str), AgentDefaults(Vec<str>), BaseBranch(str), Scoping(Vec<Scoping>), Acceptance(Vec<Acceptance>)
+    Title(str), Goal(str), Notes(str), AgentDefaults(Vec<str>), BaseBranch(str), Scoping(Vec<Scoping>), Acceptance(Vec<AcceptanceDraft>)
 }
 
 /// `pull` is a pull request's address.
 @derive(std.Json, Eq) pub enum PullCommand {
-    Watch { board: base.Id<base.of.Board>, pull: str, thread: base.TextId<base.of.Thread>, why: Option<str> }
-    Unwatch { board: base.Id<base.of.Board>, pull: str }
+    /// `thread` is only for the user, and a coordinator of that board; `.None` is the captain. A coordinator that asks has its own.
+    Watch { board: base.Id<base.of.Board>, pull: str, thread: Option<base.TextId<base.of.Thread>>, why: Option<str> }
+    Unwatch { board: base.Id<base.of.Board>, pull: str, thread: Option<base.TextId<base.of.Thread>> }
     Act { pull: str, act: PullAct }
 }
 
