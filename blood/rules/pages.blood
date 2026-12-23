@@ -123,6 +123,8 @@ priv fn card_row(boards: data.Workspace, board: data.Board, i: u64, family: Fami
     if card.agent.clone() is .Some(kept) {
         let agent: data.Agent = kept.value
         row.agent = .Some(agent.status)
+        row.agent_since = .Some(agent.started_at)
+        row.thread = .Some(agent.thread_id.clone())
         row.runtime = .Some(agent.runs_in())
         row.background = agent.is_working() && !agent.status.is_active()
         row.to_review = agent.has_open_pull() && !agent.is_working() && !agent.needs_input()
@@ -250,10 +252,9 @@ priv fn bridge_rows(boards: data.Workspace, seen: data.Seen) -> Vec<data.BridgeR
                 let Some(needs) = row.needs else { continue }
                 // An ask about the card says it already, and leads to the agent.
                 if needs != .Answer && board.inbox.any({ item => asks_user(board, item.value) && card_of(item.value) == .Some(row.id) }) { continue }
-                let thread: Option<base.TextId<base.of.Thread>> = if boards.cards[i].value.agent is .Some(agent) { .Some(agent.value.thread_id.clone()) } else { .None }
                 let rank: u32 = match needs { .Answer => 0, .Failed => 3, _ => 4 }
                 let since: Option<base.Moment> = row.waiting_since
-                ranked.push((rank, waits(board, needs == .Answer, since, .Card { row, thread, requests: [] })))
+                ranked.push((rank, waits(board, needs == .Answer, since, .Card { row, requests: [] })))
             }
         }
     }

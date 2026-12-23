@@ -72,7 +72,7 @@ test "the Bridge lists a card only when no coordinator has it" {
     let cases: Vec<(Option<base.Moment>, i64, bool)> = [(.None, 0, true), (.Some(until), 999, false), (.Some(until), 1000, false), (.Some(until), 1001, true)]
     for (held_until, ms, waits) in cases {
         card.held_until = held_until
-        let row: BridgeRow = BridgeRow { blocking: false, board: board(), board_name: "Garden", what: .Card { row: card.clone(), thread: .None, requests: [] } }
+        let row: BridgeRow = BridgeRow { blocking: false, board: board(), board_name: "Garden", what: .Card { row: card.clone(), requests: [] } }
         assert row.waits(base.Moment { ms }) == waits
     }
     let mission: Waits = .Continue { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 3, lo: 4 } }, title: "Paths", wave: 2, stages: [] }
