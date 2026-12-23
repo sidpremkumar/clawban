@@ -69,7 +69,7 @@ priv fn is_blocked_alone(arg: str, has_next: bool, cli: data.RexCli) -> bool {
     match cli {
         .Claude => arg is "--dangerously-skip-permissions" | "--allow-dangerously-skip-permissions" | "--permission-mode=bypassPermissions"
             || arg.starts_with("--append-system-prompt-file=") || arg == "--append-system-prompt-file" && !has_next,
-        .Codex => arg is "--dangerously-bypass-approvals-and-sandbox" | "--approve-for-me" | "--dangerously-bypass-hook-trust" | "-sdanger-full-access"
+        .Codex => arg is "--dangerously-bypass-approvals-and-sandbox" | "--yolo" | "--approve-for-me" | "--not-so-yolo" | "--dangerously-bypass-hook-trust" | "-sdanger-full-access"
             | "-s=danger-full-access" | "--sandbox=danger-full-access" | "-anever" | "-a=never" | "--ask-for-approval=never"
             || arg.starts_with("--config=") && loosens(arg[9..]) || arg.starts_with("-c") && loosens(if arg.starts_with("-c=") { arg[3..] } else { arg[2..] }),
         .Agy => arg == "--dangerously-skip-permissions" || std.text.lower(arg) == "--mode=auto",
