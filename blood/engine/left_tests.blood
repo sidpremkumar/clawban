@@ -1,0 +1,64 @@
+namespace engine
+
+fn said_left(o: Owner) -> Vec<str> { [i.value.detail.clone() for i in o.boards.value.boards[0].value.inbox if i.value.detail.starts_with("Clawban ended while the agent was starting.")] }
+
+test "a card whose agent was starting when the engine ended says so once, and not when the start was over" {
+    for (is_over, came) in [(false, false), (false, true), (true, false)] {
+        provide { Real } {
+            let o: Owner = opened("one")?
+            in_t3(mut o)
+            assert o.act_all([data.Ask { change: "a", by: .User, command: .Agent(.Start { card: FIRST, how: how() }) }], AT).after.len() == 1 && underway(opened("two")?.boards).len() == 1
+            if is_over { o.end_card(FIRST) }
+            let next: Owner = opened("two")?
+            if came { next.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("t") })) }
+            let _ = next.say_left(AT)
+            assert said_left(next).len() == (if is_over || came { 0 } else { 1 }) && underway(opened("three")?.boards).is_empty()
+        }
+    }
+}
+
+test "no rule starts somebody beside a coordinator who was starting when an engine ended, until the user asks" {
+    provide { files.Fake, Boards(.PassesOn), Missions(.SeatsAMate), Syncs, Plain, OnThisMac } {
+        let seats: Vec<data.Seat> = [.MissionMate(MISSION), .Captain, .Minion]
+        let o: Owner = opened("one")?
+        o.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, title: "Grow" })])
+        assert o.act_all([plan("a"), press("b", .Captain)], AT).after.len() == 2
+        let named: str = o.boards.value.boards[0].value.name.clone()
+        // Also the engine after the next one knows and says nothing twice, and no other rule's wish ends it, nor the same command from anybody but the user.
+        for (name, left) in [("two", 2u64), ("three", 3)] {
+            o = opened(name)?
+            assert o.say_left(AT).is_empty()
+            assert underway(o.boards).len() == left && underway(o.boards).all({ u => u.is_left }) && o.boards.value.boards[0].value.name == "$named, failed"
+            for ask in [plan("$name plan"), data.Ask { change: "$name agent", by: .Agent, ..open_tab("") }, data.Ask { change: "", by: .Clawban, ..open_tab("") }] { assert o.act_all([ask.clone()], later(100_000)).after.is_empty() }
+            // What `clawban_start_mate` sends, also beside a rule that wants the same.
+            for seat in [data.Seat.Captain, .MissionMate(MISSION)] {
+                let heard = o.act_all([data.Ask { by: .Agent, ..press("$name $left ${seat.name()}", seat) }, data.Ask { change: "", by: .Clawban, ..open_tab("") }], later(100_000))
+                assert heard.after.is_empty() && heard.answers[0] is .Err(no) && no.why == LEFT && underway(o.boards).len() == left
+            }
+            if left == 2 { assert o.act_all([press("m", .Minion)], AT).after.len() == 1 }
+        }
+        // By opening the mission's tab, though not within five minutes, or with the button.
+        assert o.act_all([open_tab("c")], later(299)).after.is_empty() && o.act_all([press("d", .Captain)], later(299)).after.len() == 1
+        assert o.act_all([press("g", .Minion)], later(299)).after.len() == 1
+        assert o.act_all([open_tab("e")], later(300)).after.len() == 1 && underway(o.boards).all({ u => !u.is_left })
+        for seat in seats { o.start_ended(HOME, seat, .None, later(301)) }
+        assert underway(opened("four")?.boards).is_empty()
+        // Of a mission that is gone by the next start nothing stays.
+        let last: Owner = opened("four")?
+        assert last.act_all([plan("f")], later(302)).after.len() == 1
+        last.boards.value.missions = Map.new()
+        assert last.say_left(later(303)).is_empty() && underway(last.boards).is_empty() && last.starts.view_of().all({ one => one.ended.is_none() })
+    }
+}
+
+test "what an engine left in a seat ends when somebody sits down or the user empties it, and not by an agent or a refusal" {
+    for (by, thread, ends) in [(data.Caller.Agent, Option<base.TextId<base.of.Thread>>.None, false), (.User, .Some(text_id("nobody knows it")), false), (.User, .None, true)] {
+        provide { Real } {
+            let o: Owner = opened("one")?
+            in_t3(mut o)
+            set_underway(mut o.boards, [Underway { what: .Seat { board: HOME, seat: .Captain }, since: AT, is_left: true }])
+            let done = o.act_all([data.Ask { change: "seat", by, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: thread.clone() }) }], AT)
+            assert done.answers[0].is_ok() == thread.is_none() && is_left(o.boards, HOME, .Captain) != ends
+        }
+    }
+}

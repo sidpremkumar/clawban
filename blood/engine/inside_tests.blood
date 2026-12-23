@@ -16,12 +16,13 @@ fn quit(path: str) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError }
 /// What runs beside the engine in a test, on another thread, until it quits it.
 @derive(Copy) enum Visitor { Watcher, Crowd, App }
 
-/// The engine serves in `dir` with `who` beside it. What went wrong there, which is "" when nothing did, and the engine's cards afterwards.
+/// The engine serves in `dir` with `who` beside it, after one that ended while a card's agent was starting. What went wrong there, which is "" when nothing did, and the engine's cards afterwards.
 fn served(dir: str, who: Visitor) -> (str, Vec<str>) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.json.Bad, data.Refused } {
     provide { Titles, From(.Some(.App)), Quiet, NoBearers } {
         let listener: std.os.Fd = std.sys.Unix.listen(std.path.join(dir, SOCKET), 8)?
         defer std.sys.Net.close_quiet(move listener)
         let b: Bench = bench(dir, listener)?
+        set_underway(mut b.server.owner.boards, [Underway { what: .Card(FIRST), since: AT }])
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
         provide { Inside(desk.door, desk.bell), InApp(desk.door, desk.bell) } {
@@ -31,7 +32,7 @@ fn served(dir: str, who: Visitor) -> (str, Vec<str>) needs { std.sys.Fs, std.sys
                 let is_good: bool = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
                 desk.close()
                 let wrong: str = std.tasks.Task.join_ok(move beside)
-                if !is_good || wished_for(.Badge(1)) != "Clawban's engine is gone." { wrong = "$wrong and it didn't end well" }
+                if !is_good || !underway(b.server.owner.boards).is_empty() || wished_for(.Badge(1)) != "Clawban's engine is gone." { wrong = "$wrong and it didn't end well" }
                 (wrong, titles(b.server.owner))
             }
         }

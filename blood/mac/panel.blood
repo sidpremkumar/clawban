@@ -62,7 +62,7 @@ fn Window.heed_panel(mut w: Window) -> str {
             }
             .Keep => w.keep_panel()
             .Threads { project, .. } => w.picking = .Some(.Sources(.Threads { project: .Some(project.clone()) }))
-            .Menu { which, x, y } => w.chats.asks.push(.Menu { win: .Main, x, y, menu: w.panel.menu(which, { what => Msg.Panel { what } }) })
+            .Menu { which, x, y } => w.chats.asks.push(.Menu { win: .Main, x, y, menu: w.panel.menu(which, { move what => Msg.Panel { what: move what } }) })
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .CopyLink(board) => w.chats.asks.push(.Copy { text: "clawban://board/${board.text()}" })
             .Settings(_) => later = "Board settings"

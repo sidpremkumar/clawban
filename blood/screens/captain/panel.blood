@@ -46,7 +46,6 @@ pub enum Out {
 }
 
 /// The window sends `Close` too, for Escape in the chat's box.
-@derive(Copy)
 pub enum In {
     Tab { tab: Tab, focus: Option<ui.Id> }, Edge { what: kit.EdgeIn }, Close, Back, ShowCard, Start, PickThread, Settings, OpenApp
     /// `turn` is that of the panel when the button was drawn.
@@ -319,9 +318,9 @@ pub fn Panel.measured<Msg>(mut s: Panel, w: ui.Scene<Msg>) -> bool {
         s.under = if w.rect_of(layer.from) is .Some(at) { .Some((what, kit.Layer { from: layer.from, at })) } else { .None }
         again = !(s.under is .Some((_, now)) && now.at == layer.at)
     }
-    let list = s.sheet_id().child("body").child("threads")
+    let sheet = s.sheet_id()
     if std.mem.replace(mut s.picker, .None) is .Some(p) {
-        if p.rows.measured(w, list) { again = true }
+        if p.rows.measured(w, sheet.child("body")) { again = true }
         s.picker = .Some(move p)
     }
     again
