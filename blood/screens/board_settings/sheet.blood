@@ -133,7 +133,7 @@ priv fn Screen.order(mut s: Screen) {
 }
 
 priv fn Screen.save(mut s: Screen) {
-    if s.saving || s.draft.wrong() != "" { return }
+    if s.saving || s.draft.wrong(s.draft.is_linear()) != "" { return }
     let parts = s.draft.changes(s.text.text)
     if parts.len() == 0 { return s.close() }
     s.saving = true

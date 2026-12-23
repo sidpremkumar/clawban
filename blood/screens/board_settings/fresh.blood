@@ -1,0 +1,98 @@
+/// A board that isn't there yet: what kind it is, what that asks for, and the one command that makes it.
+namespace screens.board_settings
+
+@derive(Copy, Eq) pub enum Kind { Chores, Linear, Day }
+
+/// What a new board has beside a [[Draft]]. `states` are the chosen team's, once Linear has said them.
+struct Fresh {
+    kind: Kind = .Chores
+    team: Option<data.Named> = .None
+    /// None is all of the team's issues.
+    project: Option<data.Named> = .None
+    states: Vec<data.Named> = []
+    day: ui.TextField
+    overdue: bool
+    /// The name that was filled in here. It follows the team or the day until the user writes another.
+    named: str = ""
+}
+
+fn Fresh.new(settings: data.Settings, today: str) -> Fresh { Fresh { day: field_of(today), overdue: settings.due_today.value.include_overdue } }
+
+/// With the columns a board starts with.
+fn Draft.fresh() -> Draft {
+    let nowhere = base.Id<base.of.Board> { hi: 0, lo: 0 }
+    let d = Draft.of(data.Board { created_at: base.Moment { ms: 0 }, id: nowhere, name: "", symbol: "checklist", sort_order: json.Order { value: 0.0 } })
+    for (name, role) in [("To Do", data.ColumnRole.Todo), ("Doing", .InProgress), ("Done", .Done)] {
+        d.add(.None)
+        d.columns[d.columns.len() - 1].name.set(name)
+        d.columns[d.columns.len() - 1].role = role
+    }
+    d
+}
+
+/// Fills in the name that goes with the kind, unless the user wrote one, and a day's icon.
+fn Fresh.suggest(mut f: Fresh, mut d: Draft) {
+    let is_own = d.name.value.trim() != "" && d.name.value != f.named
+    if f.kind is .Day && d.icon is .Symbol && d.symbol == d.was.symbol { d.icon = .Emoji; d.emoji.set(DAY_ICON) }
+    if !(f.kind is .Day) && d.icon is .Emoji && d.emoji.value == DAY_ICON { d.icon = .Symbol }
+    if is_own { return }
+    let name = match f.kind {
+        .Chores => ""
+        .Linear => if f.team is .Some(team) { team.name.clone() } else { "" }
+        .Day => if base.Moment.of_day(f.day.value.trim()) is .Some(day) { "Due ${day.short_day()}" } else { f.named.clone() }
+    }
+    f.named = name.clone()
+    d.name.set(name)
+}
+
+priv const DAY_ICON: str = "📅"
+
+/// Another team, whose projects and states aren't known yet.
+fn Fresh.pick_team(mut f: Fresh, mut d: Draft, team: Option<data.Named>) {
+    if team == f.team { return }
+    f.team = team.clone()
+    f.project = .None
+    f.states = []
+    f.suggest(mut d)
+}
+
+/// Why it can't be made as it is, or nothing. `linear` is whether Linear is connected.
+fn Fresh.wrong(f: Fresh, d: Draft, linear: bool) -> str {
+    if !(f.kind is .Chores) && !linear { return "Connect Linear in Settings first." }
+    if f.kind is .Linear && f.team is .None { return "Choose a team." }
+    if f.kind is .Linear && f.states.is_empty() { return "Asking Linear for the team's columns…" }
+    if f.kind is .Day && base.Moment.of_day(f.day.value.trim()) is .None { return "Write the day as year-month-day, like 2026-12-31." }
+    // Such a board is made at once with its tickets, and a picture from the web would come too late.
+    if f.kind is .Day && d.icon is .Image && d.address.value.trim() != "" { return "Give it an icon from the web once it is there, or choose a file." }
+    d.wrong(!(f.kind is .Chores))
+}
+
+/// The one command that makes it. `instructions` are a day's for its captain; when they are empty, those of the settings hold.
+fn Fresh.command(f: Fresh, d: Draft, instructions: str) -> data.Command {
+    let name = d.name.value.trim().clone()
+    let edits: Vec<data.BoardEdit> = [.Symbol(d.symbol.clone())]
+    if d.icon_edit() is .Some(edit) { edits.push(edit) }
+    if d.is_review { edits.push(.Review(true)) }
+    match f.kind {
+        .Chores => {
+            let columns = [data.ColumnDraft { id: .None, name: c.name.value.trim().clone(), role: c.role, color: c.colour.clone(), hidden: if c.hidden { .Some(true) } else { .None } } for c in d.columns]
+            .Board(.Create { name, columns, edits })
+        }
+        .Linear => {
+            if f.team is .Some(team) {
+                let link = data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: team.id.clone() }, team_key: team.more.clone(), team_name: team.name.clone() }
+                if f.project is .Some(project) {
+                    link.project_id = .Some(base.TextId<base.of.LinearProject> { text: project.id.clone() })
+                    link.project_name = .Some(project.name.clone())
+                }
+                edits.push(.Linear(.Some(link)))
+            }
+            .Board(.Create { name, columns: [data.ColumnDraft { id: .None, name: state.name.clone(), role: state.column_role() } for state in f.states], edits })
+        }
+        .Day => {
+            edits.push(.Name(name))
+            if instructions.trim() != "" { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
+            .Board(.DueToday { day: .Some(f.day.value.trim().clone()), include_overdue: .Some(f.overdue), issues: [], start_captain: true, edits })
+        }
+    }
+}

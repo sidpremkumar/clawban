@@ -124,13 +124,13 @@ fn last_emoji(text: str) -> Option<str> {
     .None
 }
 
-/// Why it can't be saved as it is, or nothing.
-fn Draft.wrong(d: Draft) -> str {
+/// Why it can't be saved as it is, or nothing. `given`: its columns come from Linear.
+fn Draft.wrong(d: Draft, given: bool) -> str {
     let address = d.address.value.trim()
     if d.name.value.trim() == "" { return "The board needs a name." }
     if d.icon is .Emoji && d.emoji.value.trim() != "" && last_emoji(d.emoji.value) is .None { return "The icon isn't an emoji." }
     if d.icon is .Image && address != "" && !data.is_web(address) { return "The image's address has to start with https://." }
-    if !d.is_linear() && d.columns.view_of().any({ c => c.name.value.trim() == "" }) { return "Each column needs a name." }
+    if !given && d.columns.view_of().any({ c => c.name.value.trim() == "" }) { return "Each column needs a name." }
     ""
 }
 
