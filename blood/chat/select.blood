@@ -174,7 +174,7 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
             }
             .Release { .. } => {
                 if c.sel.is_empty() {
-                    if n.link_at(spot.x, spot.y) is .Some(url) { outs.push(.Open { url: url.clone() }) }
+                    if n.link_at(spot.x, spot.y) is .Some(url) && leaving(url) is .Some(out) { outs.push(move out) }
                 } else {
                     let text = c.selected(index)
                     let letters = text.char_count()

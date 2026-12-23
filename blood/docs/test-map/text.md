@@ -95,23 +95,23 @@ early replay in a window once selected nothing) and `kit/text/sizes_tests.blood`
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-kit/src/chat/tests.rs` `a_run_of_work_unfolds_with_the_keyboard` | `chat/chat_tests.blood` "a run of work folds into one line, which a screen reader can open and close" |
-| `clawban-kit/src/chat/tests.rs` `one_step_is_its_own_line` | `chat/chat_tests.blood` "a run of work folds into one line, which a screen reader can open and close" |
+| `clawban-kit/src/chat/tests.rs` `a_run_of_work_unfolds_with_the_keyboard` | `chat/chat_tests.blood` "what folds does so from the keyboard" |
+| `clawban-kit/src/chat/tests.rs` `one_step_is_its_own_line` | `chat/chat_tests.blood` "a step that changes keeps its row", "long output shows its start until it is asked for" |
 | `clawban-kit/src/chat/tests.rs` `a_link_opens_with_the_keyboard_and_a_pull_request_says_its_state` | `kit/text/lay_tests.blood` "a screen reader finds whole paragraphs, links and buttons, not the pieces they are drawn in"; opened with a key in `scripts/drive/cases/mac/text.txt`. The state of a pull request is step 8's |
 | `clawban-kit/src/chat/tests.rs` `the_pointer_on_a_link_is_told_with_the_links_place` | `kit/text/select_tests.blood` "links are found under the pointer" |
 | `clawban-kit/src/chat/tests.rs` `a_pull_request_the_app_does_not_know_has_no_state` | later: step 8: what is known of a pull request comes from the engine |
 | `clawban-kit/src/chat/tests.rs` `code_is_copied_and_says_so_for_a_moment` | `chat/chat_tests.blood` "code is copied, and says so for a moment" and `scripts/drive/cases/mac/text.txt` |
 | `clawban-kit/src/chat/tests.rs` `a_long_message_of_the_users_is_cut_until_asked` | `chat/chat_tests.blood` "a long message of the user's is cut short, and code in it is closed" |
 | `clawban-kit/src/chat/tests.rs` `a_transcript_names_its_parts_to_a_screen_reader` | `chat/chat_tests.blood` "a transcript says who spoke, what was said with its links, and what a call did" |
-| `clawban-kit/src/chat/tests.rs` `questions_are_answered_with_the_keyboard` | `chat/chat_tests.blood` "a question is answered with a choice, with words of one's own, or set aside" |
-| `clawban-kit/src/chat/tests.rs` `a_typed_answer_takes_the_place_of_a_single_choice` | `chat/chat_tests.blood` "a question is answered with a choice, with words of one's own, or set aside" |
+| `clawban-kit/src/chat/tests.rs` `questions_are_answered_with_the_keyboard` | `chat/chat_tests.blood` "a question is answered, or set aside, from the keyboard". Several questions at once, and several choices, are step 8's |
+| `clawban-kit/src/chat/tests.rs` `a_typed_answer_takes_the_place_of_a_single_choice` | `chat/chat_tests.blood` "a question is answered with a choice, with words of one's own, or set aside", "a question is answered, or set aside, from the keyboard" |
 | `clawban-kit/src/chat/tests.rs` `a_note_goes_with_a_decline_and_not_with_an_approval` | later: step 8: approvals |
 | `clawban-kit/src/chat/tests.rs` `the_main_approval_is_the_last_button` | later: step 8: approvals |
 | `clawban-kit/src/chat/tests.rs` `a_secret_is_never_shown_and_is_gone_once_sent` | later: step 8: secrets |
 | `clawban-kit/src/chat/tests.rs` `a_secret_can_be_declined_and_its_page_opened` | later: step 8: secrets |
 | `clawban-kit/src/chat/tests.rs` `what_only_t3_can_answer_leads_there` | later: step 8: requests only T3 can answer |
-| `clawban-kit/src/chat/tests.rs` `a_form_can_be_set_aside_for_a_message` | `chat/chat_tests.blood` "a question is answered with a choice, with words of one's own, or set aside" |
-| `clawban-kit/src/chat/tests.rs` `a_rows_version_changes_with_what_of_the_state_it_shows` | `chat/chat_tests.blood` "a step that changes keeps its row" |
+| `clawban-kit/src/chat/tests.rs` `a_form_can_be_set_aside_for_a_message` | `chat/chat_tests.blood` "a question is answered, or set aside, from the keyboard" |
+| `clawban-kit/src/chat/tests.rs` `a_rows_version_changes_with_what_of_the_state_it_shows` | `chat/chat_tests.blood` "a step that changes keeps its row" for what is in it. What is folded or was copied isn't in a row's version here: "what folds does so from the keyboard" and "code is copied, and says so for a moment" look at what is shown |
 
 ## The message box
 

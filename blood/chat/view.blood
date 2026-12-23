@@ -15,7 +15,7 @@ pub fn Screen.draw(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
         s.draw_header(t, mut v)
         v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if c.is_empty() { kit.empty_state(mut v, "nothing", .Empty, "bubble.left", "No messages yet", "", t) { _ => } } else {
-                kit.scroll(mut v, "messages", "Chat with ${c.who}", c.scroll, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v) })
+                kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v) })
             }
             if !c.scroll.at_end() {
                 v.row("jump", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: 14.0, bottom: 10.0 } }) { mut v =>
@@ -23,7 +23,7 @@ pub fn Screen.draw(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                 }
             }
         }
-        let form = c.waiting() is .Some(_) && !c.aside
+        let form = !c.has_box()
         if c.running || !c.note.is_empty() {
             v.row("line", ui.Box { w: .Fill, h: kit.pt(LINE), gap: kit.SPACE_SM, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
                 if c.running { kit.spinner(mut v, "works", .Blue, 10.5) }
@@ -86,7 +86,8 @@ priv fn Screen.draw_grip(_s: Screen, bit: u64, t: kit.Theme, mut v: ui.View<In>)
 priv fn held(e: ui.InputEvent) -> ui.Reply<In> {
     match e.kind {
         .Move => .Send(.Hand { it: .Move { x: e.rect.x + e.x, y: e.rect.y + e.y } })
-        .Up { .. } | .Cancel => .Send(.Hand { it: .Up })
+        .Up { .. } => .Send(.Hand { it: .Up })
+        .Cancel => .Send(.Hand { it: .Lost })
         _ => .Pass
     }
 }
@@ -206,7 +207,7 @@ priv fn Screen.draw_shot(s: Screen, p: Shot, i: u64, left: f32, t: kit.Theme, mu
     v.col_at("shot", i, ui.Box { pad: at(left + p.at.x, p.at.y) }) { mut v =>
         let look = ui.Style { bg: .Some(t.color(.CodeBackground)), border: .Some(t.color(.Hairline)), border_w: 1.0, radius: kit.RADIUS_MD, clip_children: true }
         v.stack("frame", ui.Box { w: kit.pt(p.at.w), h: kit.pt(p.at.h), style: v.style(look) }) { mut v =>
-            v.on_click(.Open { url: p.path.clone() })
+            v.on_click(.OpenShot { path: p.path.clone() })
             v.describe(0, "${if p.video { "Video" } else { "Picture" }}: ${p.title}")
             if image is .Some(id) {
                 v.image("pixels", ui.Size { w: p.at.w, h: p.at.h }, id)

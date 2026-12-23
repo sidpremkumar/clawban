@@ -9,7 +9,10 @@ pub enum Out {
     Answer { chat: str, item: str, text: str }
     /// The view is near the top: `Talk.older` takes what comes.
     Older { chat: str }
+    /// A web address, or a link of Clawban's own.
     Open { url: str }
+    /// A picture or a video on this Mac. `path` may start with `~/`.
+    File { path: str }
     Copy { text: str }
     Say { text: str, urgent: bool }
     Menu { x: f32, y: f32, selected: bool, link: Option<str>, seq: u64 }
@@ -27,6 +30,8 @@ pub enum Hand {
     Right { x: f32, y: f32 }
     Move { x: f32, y: f32 }
     Up
+    /// The window lost the pointer, so it isn't a click.
+    Lost
     Copy
     All { seq: u64 }
     /// Code or a table goes sideways: how far, and where the pointer is.
@@ -45,6 +50,7 @@ pub enum In {
     Latest
     Show { pick: kit.Pick }
     Open { url: str }
+    OpenShot { path: str }
     CopyLink { url: str }
     CopySelected
     CopyMessage { seq: u64 }
@@ -67,7 +73,7 @@ pub struct Screen {
     pub talks: Vec<Talk>
     pub now: u64 = 0
     pub names: Vec<Name> = []
-    pub index: kit.text.LinkIndex = kit.text.LinkIndex {}
+    index: kit.text.LinkIndex = kit.text.LinkIndex {}
     /// The widest a line gets; 0 is as wide as the window.
     pub readable: f32 = 860.0
     /// Where `draw` puts it.
@@ -94,8 +100,8 @@ pub struct Screen {
 @derive(Copy)
 struct Copied { row: u64 = 0, bit: u32 = 0, pane: u32 = 0 }
 
-/// A picture near the view, and its pixels once the app has them.
-struct Pixels { path: str, image: Option<ui.ImageId> = .None }
+/// A picture near the view, and its pixels and size once the app has them.
+struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0 }
 
 const EDGE: f32 = 16.0
 
@@ -121,11 +127,22 @@ pub fn Screen.slots(s: Screen) -> Vec<u32> { [slot_of(ix) for ix in 0..s.talks.l
 fn slot_of(ix: u64) -> u32 { ix.to_u32() + 1 }
 
 pub fn Screen.take(mut s: Screen) -> Vec<Out> {
-    for ix in 0..s.talks.len() { for order in move s.talks[ix].draft.take_orders() { s.outs.push(.Box { slot: slot_of(ix), order: move order }) } }
+    for ix in 0..s.talks.len() {
+        // A box that is opened before it has a place on screen gets no size, and then never shows its hint.
+        if s.talks[ix].dressed is .None { continue }
+        for order in move s.talks[ix].draft.take_orders() { s.outs.push(.Box { slot: slot_of(ix), order: move order }) }
+    }
     std.mem.replace(mut s.outs, [])
 }
 
 pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) { s.bars = bars }
+
+/// What the names in messages link to. It changes what they say, so what is on screen is laid out again.
+pub fn Screen.set_index(mut s: Screen, move index: kit.text.LinkIndex) {
+    s.index = move index
+    s.talks[s.now].near = []
+    s.talks[s.now].sel = Selection {}
+}
 
 pub fn Screen.list_id(s: Screen) -> ui.Id { s.id.child("chat").child("body").child("messages") }
 
@@ -137,9 +154,9 @@ fn Screen.column(s: Screen, w: f32) -> f32 {
 /// Before a frame: lays out what is near the view, and finds what was pointed at.
 pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
     let now = s.now
-    if s.talks[now].dressed != .Some((t.look, t.zoom.factor())) {
+    if s.talks[now].has_box() && s.talks[now].dressed != .Some((t.look, t.zoom.factor())) {
         s.talks[now].dressed = .Some((t.look, t.zoom.factor()))
-        let hint = "Message ${s.talks[now].who}, @ for a card…"
+        let hint = "Message ${s.talks[now].called()}, @ for a card…"
         s.talks[now].draft.dress(hint, t)
     }
     if s.hidden { return }
@@ -185,11 +202,7 @@ fn Screen.spot(s: Screen, x: f32, y: f32) -> Option<Spot> {
     let c = s.talks[s.now]
     if c.rows.len() == 0 { return .None }
     let inside = std.num.clamp(y - s.view.y, 0.0, std.num.max(s.view.h - 1.0, 0.0)) + c.scroll.offset()
-    let (low, high) = (0u64, c.rows.len() - 1)
-    while low < high {
-        let middle = (low + high + 1) / 2
-        if c.scroll.top(middle) <= inside { low = middle } else { high = middle - 1 }
-    }
+    let low = c.row_at(inside)
     let left = s.view.x + ((s.view.w - c.laid_for.w) / 2.0).round()
     .Some(Spot { seq: c.rows[low].seq, part: c.rows[low].part, x: x - left, y: inside - c.scroll.top(low) })
 }
@@ -232,7 +245,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             let .Some(at) = s.talks[now].near_of(s.talks[now].rows[ix]) else { return }
             let l = s.talks[now].near[at].bits[bit.to_u64()].laid
             match act {
-                .Open { link } => s.outs.push(.Open { url: l.links[link.to_u64() - 1].clone() })
+                .Open { link } => if leaving(l.links[link.to_u64() - 1]) is .Some(out) { s.outs.push(move out) }
                 .CopyCode { pane } => {
                     let .Some(r) = l.panes[pane.to_u64() - 1].code else { return }
                     s.outs.push(.Copy { text: l.text[r.from..r.to].clone() })
@@ -248,7 +261,9 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             s.show(pick.ix)
             if pick.focus is .Some(id) { cmds.focus(id) }
         }
-        .Open { url } => s.outs.push(.Open { url: move url })
+        .Open { url } => if leaving(url) is .Some(out) { s.outs.push(move out) }
+        // The parser has read this path already, so it isn't read a second time.
+        .OpenShot { path } => if file_kind(path) is .Some(_) { s.outs.push(.File { path: move path }) } else if leaving(path) is .Some(.Open { url }) { s.outs.push(.Open { url: url.clone() }) }
         .CopyLink { url } => s.outs.push(.Copy { text: move url })
         .CopySelected => s.talks[now].sel.dos.push(.Copy)
         .CopyMessage { seq } => s.outs.push(.Copy { text: s.talks[now].item(seq).source() })
@@ -290,7 +305,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Aside { on } => s.talks[now].aside = on
         .Picture { path, image, w, h } => {
             let known = s.talks[now].size_of(path)
-            if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image }
+            if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image; s.pixels[at].w = w; s.pixels[at].h = h }
             if w > 0.0 && known != .Some((w, h)) {
                 let _ = s.talks[now].pictures.insert(path.clone(), (w, h))
                 for n in move std.mem.replace(mut s.talks[now].near, []) { if !n.shots.view_of().any({ shot => shot.path == path }) { s.talks[now].near.push(move n) } }
@@ -345,6 +360,10 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
             let .Some(at) = s.spot(x, y) else { return }
             s.talks[now].sel.dos.push(.Release { at })
         }
+        .Lost => {
+            s.talks[now].sel.dragging = false
+            s.talks[now].sel.grip = .None
+        }
         .Copy => s.talks[now].sel.dos.push(.Copy)
         .All { seq } => s.talks[now].sel.whole(seq)
         .Slide { x, y, by } => {
@@ -365,6 +384,8 @@ fn Screen.show(mut s: Screen, ix: u64) {
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
     s.now = ix
+    // A picture that both show isn't asked for again, so its size goes along.
+    for p in s.pixels { if p.w > 0.0 { let _ = s.talks[ix].pictures.insert(p.path.clone(), (p.w, p.h)) } }
     s.shut = ""
     s.look()
 }
@@ -425,7 +446,7 @@ fn Screen.answer(s: Screen) -> str {
     let own = c.own.value.trim()
     if !own.is_empty() { return own }
     let (.Some(ix), .Some(at)) = (c.picked, c.waiting()) else { return "" }
-    if c.items[at].body is .Question { choices, .. } { choices[ix].label.clone() } else { "" }
+    if c.items[at].body is .Question { choices, .. } && ix < choices.len() { choices[ix].label.clone() } else { "" }
 }
 
 priv fn Screen.reply(mut s: Screen) {
@@ -441,8 +462,7 @@ priv fn Screen.reply(mut s: Screen) {
     s.talks[now].items[at].state = .Done
     let row = s.talks[now].row_of(seq)
     s.talks[now].rows[row].rev += 1
-    s.talks[now].picked = .None
-    s.talks[now].own = ui.TextField {}
+    s.talks[now].seek_question()
     s.outs.push(.Answer { chat: s.talks[now].key.clone(), item: s.talks[now].items[at].id.clone(), text: said })
 }
 

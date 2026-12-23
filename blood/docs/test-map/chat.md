@@ -8,7 +8,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | --- | --- |
 | `clawban-kit/src/chat/media.rs` `a_clock` | later: step 8: a video's length is read with its still |
 | `clawban-kit/src/chat/media.rs` `sizes_of_files` | later: step 8: files that go with a message |
-| `clawban-kit/src/chat/media.rs` `without_a_lookup_nothing_is_on_its_way_forever` | `chat/chat_tests.blood` "a picture is asked for near the view only, and let go when it leaves or the window hides" |
+| `clawban-kit/src/chat/media.rs` `without_a_lookup_nothing_is_on_its_way_forever` | not covered: the screen has no pictures of its own to wait for. It asks the app and shows a picture's place with its name until the app answers |
 | `clawban-kit/src/chat/media.rs` `a_picture_is_never_made_larger` | `chat/chat_tests.blood` "a picture is only ever made smaller, in its own shape" |
 | `clawban-kit/src/chat/media.rs` `an_odd_video_keeps_a_sane_shape` | later: step 8: a video's shape is read with its still; until then it has a room of its own |
 | `clawban-kit/src/chat/message.rs` `a_long_message_of_the_users_is_cut_short` | `chat/chat_tests.blood` "a long message of the user's is cut short, and code in it is closed" |
@@ -26,34 +26,34 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/captain/thread.rs` `items_go_where_they_belong_and_the_same_one_changes_nothing` | `chat/chat_tests.blood` "text sent while an answer is written leaves the answer growing where it is", "a step that changes keeps its row" |
-| `mac/src/screens/captain/thread.rs` `what_is_added_leaves_the_rows_before_it_alone` | `chat/chat_tests.blood` "a word costs the same at the end of a long answer as at its start", "a step that changes keeps its row" |
+| `mac/src/screens/captain/thread.rs` `items_go_where_they_belong_and_the_same_one_changes_nothing` | `chat/chat_tests.blood` "a step that changes keeps its row" for the same one again. Putting them in order by time is step 8's: the engine gives them in order |
+| `mac/src/screens/captain/thread.rs` `what_is_added_leaves_the_rows_before_it_alone` | `chat/chat_tests.blood` "new text keeps the view at the end only if it was there" |
 | `mac/src/screens/captain/thread.rs` `work_between_messages_is_one_row_and_a_canvas_stands_alone` | `chat/chat_tests.blood` "a run of work folds into one line, which a screen reader can open and close". A canvas comes with its web view in step 8 |
 | `mac/src/screens/captain/thread.rs` `only_the_users_own_words_count_as_sent` | later: step 8: telling the user's words from the app's needs the engine |
-| `mac/src/screens/captain/window.rs` `a_short_thread_shows_everything` | `chat/chat_tests.blood` "rows follow each other without a gap or an overlap, in both looks and with larger text" |
+| `mac/src/screens/captain/window.rs` `a_short_thread_shows_everything` | `chat/chat_tests.blood` "a short chat is all there, and asks for older messages at once" |
 | `mac/src/screens/captain/window.rs` `a_long_thread_shows_its_tail_and_slides` | `chat/chat_tests.blood` "two thousand messages: opened at the end, up to the first and back, with only what is near laid out" |
 | `mac/src/screens/captain/window.rs` `a_new_window_builds_only_a_short_tail` | `chat/chat_tests.blood` "two thousand messages: opened at the end, up to the first and back, with only what is near laid out" |
 | `mac/src/screens/captain/window.rs` `showing_earlier_goes_on_until_nothing_is_hidden` | `chat/chat_tests.blood` "older messages load above without moving what is on screen, and once each time" |
-| `mac/src/screens/captain/window.rs` `a_held_window_keeps_its_first_item_while_the_thread_grows` | `chat/chat_tests.blood` "new text keeps the view at the end only if it was there" |
-| `mac/src/screens/captain/window.rs` `near_the_top_only_when_the_content_scrolls` | `chat/chat_tests.blood` "older messages load above without moving what is on screen, and once each time" |
+| `mac/src/screens/captain/window.rs` `a_held_window_keeps_its_first_item_while_the_thread_grows` | `chat/chat_tests.blood` "new text keeps the view at the end only if it was there", "whoever reads further up stays there while an answer above a sent message gets new parts" |
+| `mac/src/screens/captain/window.rs` `near_the_top_only_when_the_content_scrolls` | not covered: here it is the other way round. A chat that doesn't fill its view asks for older messages too, as nobody could scroll to them ("a short chat is all there, and asks for older messages at once") |
 | `mac/src/screens/captain/window.rs` `only_scrolling_unpins` | `chat/chat_tests.blood` "new text keeps the view at the end only if it was there" |
 | `mac/src/screens/captain/link_copy.rs` `a_link_is_listed_once_and_in_order` | not covered: the menu has the one link under the pointer and not a list of all in the message |
 | `mac/src/screens/captain/link_copy.rs` `a_tables_cells_are_searched` | not covered: the menu has the one link under the pointer and not a list of all in the message |
 | `mac/src/screens/captain/link_copy.rs` `the_menu_names_a_link_only_among_others` | not covered: the menu has the one link under the pointer and not a list of all in the message |
 | `mac/src/screens/captain/link_copy.rs` `a_link_keeps_its_name` | `chat/chat_tests.blood` "a click opens a link, and a right click finds it for the menu" |
 | `mac/src/screens/captain/link_copy.rs` `a_bare_address_is_found` | `kit/text/inline_tests.blood` "a bare address keeps the brackets it opens" |
-| `mac/src/screens/captain/link_copy.rs` `code_is_left_out_but_lists_and_quotes_are_not` | `kit/text/inline_tests.blood` "styles, code, escapes and links" |
+| `mac/src/screens/captain/link_copy.rs` `code_is_left_out_but_lists_and_quotes_are_not` | `chat/chat_tests.blood` "a click opens a link, and a right click finds it for the menu" |
 | `mac/src/screens/captain/link_copy.rs` `picking_copies_the_link_or_the_message` | `chat/chat_tests.blood` "a click opens a link, and a right click finds it for the menu" |
 | `mac/src/screens/captain/pictures.rs` `a_videos_still_shape_length_and_size_are_read` | later: step 8: stills of videos |
 | `mac/src/screens/captain/pictures.rs` `a_video_that_is_missing_or_cannot_be_played_says_so` | later: step 8: stills of videos |
 | `mac/src/screens/captain/pictures.rs` `a_picture_is_read_again_only_when_its_file_changed` | later: step 8: the shell reads the file anew each time it is asked; whether it changed matters with the engine |
 | `mac/src/screens/captain/pictures.rs` `a_picture_whose_decoding_panics_cant_be_shown_and_the_next_one_is_read` | later: step 8: reading pictures is the shell's, and comes with card 2c |
 | `mac/src/screens/captain/pictures.rs` `a_path_under_the_users_folder_is_made_whole` | later: step 8: the shell makes the path whole, with card 2c |
-| `mac/src/screens/captain/pictures.rs` `of_a_hundred_pictures_the_last_ones_seen_are_held` | `chat/chat_tests.blood` "a picture is asked for near the view only, and let go when it leaves or the window hides" |
+| `mac/src/screens/captain/pictures.rs` `of_a_hundred_pictures_the_last_ones_seen_are_held` | `chat/chat_tests.blood` "a chat full of pictures comes to rest, and holds only those near the view". Here a picture is let go as soon as it is far from the view, and not by when it was seen |
 | `mac/src/screens/captain/pictures.rs` `a_picture_that_was_let_go_keeps_its_room_and_is_read_again_once_seen` | `chat/chat_tests.blood` "a picture is asked for near the view only, and let go when it leaves or the window hides" |
-| `mac/src/screens/captain/pictures.rs` `a_chat_with_more_pictures_than_fit_comes_to_rest` | `chat/chat_tests.blood` "a picture is asked for near the view only, and let go when it leaves or the window hides" |
-| `mac/src/screens/captain/pictures.rs` `a_chats_pictures_go_with_it_but_not_those_another_one_names` | `chat/chat_tests.blood` "a picture is asked for near the view only, and let go when it leaves or the window hides" |
-| `mac/src/screens/captain/pictures.rs` `only_the_files_of_the_chat_that_opens_are_looked_at_again` | `chat/chat_tests.blood` "a picture is asked for near the view only, and let go when it leaves or the window hides" |
+| `mac/src/screens/captain/pictures.rs` `a_chat_with_more_pictures_than_fit_comes_to_rest` | `chat/chat_tests.blood` "a chat full of pictures comes to rest, and holds only those near the view" |
+| `mac/src/screens/captain/pictures.rs` `a_chats_pictures_go_with_it_but_not_those_another_one_names` | `chat/chat_tests.blood` "a picture that two conversations show has its size in both, and only the others go" |
+| `mac/src/screens/captain/pictures.rs` `only_the_files_of_the_chat_that_opens_are_looked_at_again` | later: step 8: whether a file changed is looked at with the engine; here a picture is asked for anew once it was let go |
 
 ## The chat's screen
 
@@ -77,16 +77,16 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/goldens.rs` `a_nearly_full_conversation_with_its_digest` | later: step 8: the panel round the chat isn't in this screen |
 | `mac/src/screens/captain/goldens.rs` `the_card_over_a_pull_requests_link` | later: step 8: what is known of a pull request comes from the engine |
 | `mac/src/screens/captain/tests.rs` `a_chat_opens_at_its_end_and_follows_it` | `chat/chat_tests.blood` "two thousand messages: opened at the end, up to the first and back, with only what is near laid out", "new text keeps the view at the end only if it was there" |
-| `mac/src/screens/captain/tests.rs` `a_reader_away_from_the_end_stays_where_they_are` | `chat/chat_tests.blood` "new text keeps the view at the end only if it was there" |
+| `mac/src/screens/captain/tests.rs` `a_reader_away_from_the_end_stays_where_they_are` | `chat/chat_tests.blood` "new text keeps the view at the end only if it was there", "whoever reads further up stays there while an answer above a sent message gets new parts" |
 | `mac/src/screens/captain/tests.rs` `scrolling_to_the_top_builds_earlier_messages_and_keeps_the_place` | `chat/chat_tests.blood` "older messages load above without moving what is on screen, and once each time" |
-| `mac/src/screens/captain/tests.rs` `two_chats_with_the_same_ids_share_no_row` | `chat/chat_tests.blood` "Return sends, a line break doesn't, and each conversation keeps its own draft" |
+| `mac/src/screens/captain/tests.rs` `two_chats_with_the_same_ids_share_no_row` | `chat/chat_tests.blood` "two chats with items of the same names share nothing" |
 | `mac/src/screens/captain/tests.rs` `a_tick_with_nothing_new_builds_nothing` | `chat/chat_tests.blood` "nothing is drawn while nothing happens, and a hidden window lays out nothing" |
 | `mac/src/screens/captain/tests.rs` `two_thousand_messages_open_without_a_hitch` | `chat/chat_tests.blood` "two thousand messages: opened at the end, up to the first and back, with only what is near laid out". Its times are measured by card 3c |
 | `mac/src/screens/captain/tests.rs` `long_chats_keep_up_with_what_is_written` | `chat/chat_tests.blood` "a word costs the same at the end of a long answer as at its start" |
 | `mac/src/screens/captain/tests.rs` `a_message_says_that_it_was_not_sent` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `stopping_and_the_queue_say_that_nothing_happened` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `a_model_that_was_not_changed_goes_back` | later: step 8: needs the engine and its threads |
-| `mac/src/screens/captain/tests.rs` `each_kind_of_request_is_answered_by_keyboard_and_not_sent` | `chat/chat_tests.blood` "a question is answered with a choice, with words of one's own, or set aside". Approvals and secrets are step 8's |
+| `mac/src/screens/captain/tests.rs` `each_kind_of_request_is_answered_by_keyboard_and_not_sent` | `chat/chat_tests.blood` "a question is answered, or set aside, from the keyboard". That a dry run sends nothing, approvals and secrets are step 8's |
 | `mac/src/screens/captain/tests.rs` `a_captain_starts_a_minion_starts_and_a_lost_chat_starts_again_only_when_live` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `a_captain_and_a_minion_are_removed_and_a_dry_run_says_the_pane_stays` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `a_draft_goes_to_the_new_thread_unless_something_is_there` | later: step 8: needs the engine and its threads |
@@ -101,13 +101,13 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests.rs` `a_ticket_no_card_has_is_linked_when_linear_lists_its_team` | later: step 8: Linear's teams |
 | `mac/src/screens/captain/tests.rs` `command_return_steers_only_while_a_turn_runs` | later: step 8: steering a turn needs the engine |
 | `mac/src/screens/captain/tests/mentions.rs` `an_at_and_a_slash_list_these_in_this_order` | `chat/chat_tests.blood` "an @ lists cards by title or number, and puts in a link". Skills after a slash are step 8's |
-| `mac/src/screens/captain/tests/mentions.rs` `a_redraw_looks_for_no_card_again` | `chat/chat_tests.blood` "an @ lists cards by title or number, and puts in a link" |
+| `mac/src/screens/captain/tests/mentions.rs` `a_redraw_looks_for_no_card_again` | not covered: there is nothing kept that could be stale. Cards are looked for when something is typed (`Screen.update`), and a frame has no way to do it |
 | `mac/src/screens/captain/tests/mentions.rs` `a_redraw_looks_for_no_skill_again` | later: step 8: skills after a slash |
 | `mac/src/screens/captain/tests/panels.rs` `an_agents_chat_takes_the_place_of_its_card` | later: step 8: the panel round the chat isn't in this screen |
 | `mac/src/screens/captain/tests/panels.rs` `the_captain_comes_back_whatever_ends_the_agents_chat` | later: step 8: the panel round the chat isn't in this screen |
 | `mac/src/screens/captain/tests/panels.rs` `a_card_without_a_thread_has_no_chat` | later: step 8: the panel round the chat isn't in this screen |
 | `mac/src/screens/captain/tests/panels.rs` `a_panel_is_open_for_each_board_by_itself` | later: step 8: the panel round the chat isn't in this screen |
-| `mac/src/screens/captain/tests/panels.rs` `an_at_sign_finds_a_card_by_whatever_it_is_known_by` | `chat/chat_tests.blood` "an @ lists cards by title or number, and puts in a link" |
+| `mac/src/screens/captain/tests/panels.rs` `an_at_sign_finds_a_card_by_whatever_it_is_known_by` | `chat/chat_tests.blood` "an @ lists cards by title or number, and puts in a link" for its number and its title in any order. By branch or pull request is step 8's |
 | `mac/src/screens/captain/tests/panels.rs` `an_at_sign_finds_a_card_by_its_pull_requests_title` | later: step 8: what is known of a pull request comes from the engine |
 | `mac/src/screens/captain/tests/panels.rs` `a_picture_and_files_are_attached_and_words_are_not` | later: step 8: files that go with a message; a picture does with card 2c |
 | `mac/src/screens/captain/tests/panels.rs` `a_message_that_failed_comes_back_each_time_and_says_why` | later: step 8: needs the engine and its threads |
@@ -117,7 +117,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests/panels.rs` `a_picture_is_read_when_it_comes_on_screen_and_goes_with_its_chat` | `chat/chat_tests.blood` "a picture is asked for near the view only, and let go when it leaves or the window hides" |
 | `mac/src/screens/captain/tests/panels.rs` `pressing_a_video_opens_its_file_or_its_page` | `chat/chat_tests.blood` "a picture or a video opens with a press" |
 | `mac/src/screens/captain/tests/panels.rs` `in_the_shipping_yard_the_chat_leaves_its_bar_to_the_yard` | later: step 8: the panel round the chat isn't in this screen |
-| `mac/src/screens/captain/tests/panels.rs` `whatever_unfolds_does_from_the_keyboard` | `chat/chat_tests.blood` "a run of work folds into one line, which a screen reader can open and close" |
+| `mac/src/screens/captain/tests/panels.rs` `whatever_unfolds_does_from_the_keyboard` | `chat/chat_tests.blood` "what folds does so from the keyboard" |
 | `mac/src/screens/captain/tests/panels.rs` `a_chat_offers_the_skills_and_the_threads_that_t3_has` | later: step 8: skills and threads |
 | `mac/src/screens/captain/header.rs` `the_status_line_shows_only_when_there_is_more_than_a_healthy_captain` | later: step 8: the panel round the chat isn't in this screen |
 | `mac/src/screens/captain/header.rs` `the_inbox_tab_counts_what_waits` | later: step 8: the panel round the chat isn't in this screen |

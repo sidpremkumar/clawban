@@ -20,7 +20,7 @@ fn made_up_chat(works: bool) -> chat.Screen {
     talks[0].running = works
     let s = chat.Screen.new(move talks, chat_id())
     s.names = chat.harbour_names()
-    s.index = chat.store_links()
+    s.set_index(chat.store_links())
     s
 }
 
@@ -46,6 +46,7 @@ fn Scenes.heed(mut s: Scenes) -> bool {
                 again = true
             }
             .Open { url } => s.chat[0].talks[0].note = "Opened $url"
+            .File { path } => s.chat[0].talks[0].note = "Opened $path"
             .Copy { text } => s.asks.push(.Copy { text: move text })
             .Say { text, urgent } => s.asks.push(.Say { text: move text, urgent })
             .Box { slot, order } => s.asks.push(.Box { win: .Main, slot, order: move order })

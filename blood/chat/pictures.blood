@@ -2,12 +2,29 @@
 /// name. The shell looks at the file itself: that it is one, how large it is, and that it decodes.
 namespace chat
 
-/// Whether `path` may be read for a picture: by the rule of the message parser, whoever the path came from. It has `~/` as it
+/// Whether `path` may be read for a picture, or handed to the system as a video: by the rule of the message parser, whoever the path came from. It has `~/` as it
 /// was written, as only the shell knows the user's folder.
-fn readable(path: str) -> bool {
-    if path.contains("\0") { return false }
+fn file_kind(path: str) -> Option<kit.text.MediaKind> {
+    if path.contains("\0") { return .None }
     // The parser reads an address, in which "%" starts a letter's number.
-    if kit.text.media_at(path.replace("%", "%25"), "") is .Some(m) { m.kind is .Image && !m.remote && m.at == path } else { false }
+    if kit.text.media_at(path.replace("%", "%25"), "") is .Some(m) && !m.remote && m.at == path { .Some(m.kind) } else { .None }
+}
+
+fn readable(path: str) -> bool { file_kind(path) is .Some(.Image) }
+
+/// Whether it is an `http` or `https` address with a host, and nothing in it that no address has.
+priv fn is_web(url: str) -> bool {
+    let start = std.text.find_byte_in(url, 0, url.len(), ':')
+    if !std.text.eq_ignore_ascii_case(url[..start], "http") && !std.text.eq_ignore_ascii_case(url[..start], "https") { return false }
+    if !url[start..].starts_with("://") || url.skip_bytes(0, { b => b > ' ' && b != 127 }) < url.len() { return false }
+    url.skip_bytes(start + 3, { b => b != '/' && b != '?' && b != '#' && b != ':' && b != '@' }) > start + 3
+}
+
+/// What pressing a link of a message does. Only the web and Clawban's own places leave as a link, and a path only for a file
+/// that a message may name. For everything else, such as `javascript:` or a program, nothing happens.
+fn leaving(url: str) -> Option<Out> {
+    if is_web(url) || kit.text.AppLink.parse(url) is .Some(_) { return .Some(.Open { url: url.clone() }) }
+    if kit.text.media_at(url, "") is .Some(m) && !m.remote { .Some(.File { path: m.at }) } else { .None }
 }
 
 priv fn is_plain(name: str) -> bool { !name.is_empty() && name.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) == name.len() }

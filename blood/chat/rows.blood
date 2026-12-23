@@ -76,6 +76,20 @@ fn cuts(text: str, from: u64) -> Vec<(u64, bool)> {
     out
 }
 
+/// Where the last line of `text` starts, if that is inside a code block that isn't closed yet.
+fn open_code(text: str) -> Option<u64> {
+    let at: u64 = 0
+    let fence: (u8, u64) = (0, 0)
+    loop {
+        let end = std.text.find_byte_in(text, at, text.len(), 10)
+        let line: view str = text[at..end].trim_view()
+        let now = fence_of(line)
+        if end >= text.len() { return if fence.1 > 0 && now.1 == 0 { .Some(at) } else { .None } }
+        if fence.1 == 0 { fence = now } else if now.0 == fence.0 && now.1 >= fence.1 && now.1 == line.len() { fence = (0, 0) }
+        at = end + 1
+    }
+}
+
 /// The rows of item `seq`, on its own.
 fn rows_of(item: Item, seq: u64) -> Vec<Row> {
     if item.body is .Words { who: .Agent, text, .. } {
