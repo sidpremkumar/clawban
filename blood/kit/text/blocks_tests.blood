@@ -96,6 +96,10 @@ test "pictures and videos" {
         ("![SVG](/tmp/diagram.svg)", "image|SVG|/tmp/diagram.svg"),
         ("[![Badge](${web})](https://github.com/org/repo)\n\n<img width=\"400\" alt=\"Before &amp; After\" src=\"${raw}\">\n\n<img src=\"/tmp/local.png\" alt=\"Local\">",
             "image|Badge|web ${web}\nimage|Before & After|web ${raw}\nimage|Local|/tmp/local.png"),
+        // A tag may go over more than one line, and an address may not.
+        ("<img\n  alt=\"Lines\"\n  src=\"\n    https://[::1]:4000/a.png\n  \">", "image|Lines|web https://[::1]:4000/a.png"),
+        ("<video\n  src=\"https://example.com/v.mp4\"></video>", "video||web https://example.com/v.mp4"),
+        ("Cut <img src=\"https://example.com/a\nb.png\"> off", "p|Cut <img src=\"https://example.com/a/b.png\"> off"),
         ("Before ![a](/tmp/a.png) middle ![b](/tmp/b.png) after", "p|Before\nimage|a|/tmp/a.png\np|middle\nimage|b|/tmp/b.png\np|after"),
         ("![Clip](/tmp/video.mp4)", "video|Clip|/tmp/video.mp4"),
         ("![Clip](file:///tmp/demo.MOV)", "video|Clip|/tmp/demo.MOV"),

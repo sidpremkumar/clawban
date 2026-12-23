@@ -187,7 +187,7 @@ test "bare addresses get short names without any card" {
     ])
     for (url, host, path) in [
         ("HTTPS://GitHub.com/Octo/web?a=/1#/b", "github.com", "Octo/web"), ("https://a:b@github.com:8080/x", "github.com", "x"), ("http://[::1]:4000/x", "[::1]", "x"), ("https://x.example", "x.example", "")
-        ("https://\\x", "none", ""), ("https://x.example/a\nb", "none", ""), ("https://x.example/a b", "none", ""), ("https://", "none", ""), ("ssh://x.example", "none", "")
+        ("https://\\x", "none", ""), ("https://x.example/a\nb", "none", ""), ("https://x.example/a b", "none", ""), ("https://x.example/\ta", "none", ""), ("https://x.example/\0", "none", ""), ("https://x.example/\u{7f}", "none", ""), ("https://x.\u{1b}example/", "none", ""), ("https://", "none", ""), ("ssh://x.example", "none", "")
     ] {
         let got = if Web.parse(url) is .Some(it) { "${it.host} ${it.path}" } else { "none " }
         std.test.assert_eq(url, got, "$host $path")
