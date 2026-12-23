@@ -470,9 +470,11 @@ test "Increase Contrast makes faint things stronger, and goes back" {
     for look in [Look.Dark, Look.Light] {
         let (plain, strong) = (Theme.new(look), Theme.new(look, .Mac, Zoom.actual(), true))
         // One step each, not all the way for what was faintest.
-        for (tone, now) in [(Tone.TextDim, Tone.Text), (.TextFaint, .TextDim), (.HairlineStrong, .TextDim), (.Text, .Text), (.Canvas, .Canvas)] {
+        for (tone, now) in [(Tone.TextDim, Tone.Text), (.TextFaint, .TextDim), (.Text, .Text), (.Canvas, .Canvas)] {
             assert strong.color(tone) == plain.color(now) && strong.shade(tone) == plain.shade(now)
         }
+        // An edge takes a text's colour, and is still drawn as an edge.
+        assert strong.shade(.HairlineStrong) == plain.shade(.TextDim) && strong.color(.HairlineStrong) == plain.laid(plain.shade(.TextDim))
     }
     let r = rig()
     let was = r.s.t.color(.TextDim)
