@@ -10,7 +10,7 @@ const MOST_LATE: u64 = 64
 struct Late { change: str, hash: u64, saved: data.Answer, guests: Vec<u64> = [], reply: Option<data.Reply> = .None, ask: Option<data.Ask> = .None }
 
 /// Lets the connection `id` wait for what comes of `ask`. True when it is to be begun now, and only then: later
-/// `Lates.over` has to say what came of it, also after a trap or a time limit.
+/// `Lates.over` has to say what came of it, also after a time limit. A trap ends the engine, and nobody waits any more.
 ///
 /// Nobody is judged here: whoever begins a command that the rules don't see has to look at who asks before this.
 fn Server.waits(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, saved: data.Answer = data.Answer { made: [], notes: [] }) -> bool needs { Serves } {

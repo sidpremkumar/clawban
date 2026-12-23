@@ -11,12 +11,14 @@ priv fn new_column(name: str, role: data.ColumnRole) -> data.ColumnDraft { data.
 priv fn board_command(mut boards: data.Workspace, settings: data.Settings, command: data.BoardCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
     let made: Vec<data.Place> = []
     let next: Vec<data.Command> = []
+    if command is .Together(parts) { return save_together(mut boards, settings, parts, by, now)? }
     if command.asks_first() {
         try_out(boards, command, by, now)?
         return outside(.Board(command.clone()))
     }
     match command {
         .CreateForProject { .. } => fail no("That needs its project in Linear first.")
+        .Together(_) => {}
         .Create { name, columns, edits } => {
             let picture: Option<str> = picture_in(edits, by)?
             let id: base.Id<base.of.Board> = create_board(mut boards, name, columns, edits, now)?
@@ -102,6 +104,38 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
     data.Outcome { answer: data.Answer { made, notes: [] }, next }
 }
 
+/// All of them or none. When an icon has to be fetched first, they are only tried.
+priv fn save_together(mut boards: data.Workspace, settings: data.Settings, parts: Vec<data.BoardCommand>, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    if parts.is_empty() { fail no("That changes nothing.") }
+    let whole: data.BoardCommand = .Together(parts.clone())
+    let waits: bool = whole.asks_first()
+    if waits && by == .Clawban { fail no("Clawban asks for that only with what it has from outside.") }
+    let (on, edits, lists): (Vec<base.Id<base.of.Board>>, u64, u64) = ([], 0, 0)
+    let new: data.Workspace = boards.clone()
+    let next: Vec<data.Command> = []
+    for part in parts {
+        let now_part: data.BoardCommand = part.clone()
+        match part {
+            .Edit { board, edits: list } => {
+                on.push(board)
+                edits += 1
+                if waits {
+                    let _ = picture_in(list, by)?
+                    now_part = .Edit { board, edits: [edit.clone() for edit in list if !(edit is .IconFrom { .. })] }
+                }
+            }
+            .SetColumns { board, .. } => { on.push(board); lists += 1 }
+            .EditColumn { board, .. } | .MoveColumn { board, .. } => on.push(board)
+            _ => fail no("That can't be saved together with a board's settings.")
+        }
+        if on[0] != on[on.len() - 1] || edits > 1 || lists > 1 { fail no("Only one board's settings are saved at a time, each of them once.") }
+        for follows in board_command(mut new, settings, now_part, by, now)?.next { next.push(follows.clone()) }
+    }
+    if waits { return outside(.Board(whole)) }
+    boards = new
+    data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+}
+
 /// Whether the boards would take it once the engine has from outside what it needs: nothing can be taken back there. The engine then
 /// asks for the same with what it has.
 priv fn try_out(boards: data.Workspace, command: data.BoardCommand, by: data.Caller, now: data.Now) fails { data.Refused } {
@@ -145,11 +179,18 @@ priv fn named(name: str) -> str fails { data.Refused } {
     good
 }
 
+priv fn look_as(mut column: data.Column, draft: data.ColumnDraft) {
+    if draft.color is .Some(color) { column.custom_color_hex = base.hex_color(color) }
+    if draft.hidden is .Some(hidden) { column.hidden = hidden }
+}
+
 /// The ids of a new board and its columns are the first of `now`, so that many are taken.
 priv fn plain_board(boards: data.Workspace, name: str, columns: Vec<data.ColumnDraft>, now: data.Now) -> data.Board fails { data.Refused } {
     let made: Vec<json.Kept<data.Column>> = []
     for i in 0..columns.len() {
-        made.push(json.keep(data.Column { id: fresh<base.of.Column>(now, i + 1)?, name: named(columns[i].name)?, role: columns[i].role }))
+        let column: data.Column = data.Column { id: fresh<base.of.Column>(now, i + 1)?, name: named(columns[i].name)?, role: columns[i].role }
+        look_as(mut column, columns[i])
+        made.push(json.keep(column))
     }
     let order: f64 = 0.0
     for board in boards.boards { order = std.num.max(order, board.value.sort_order.value + 1.0) }
@@ -234,6 +275,8 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
             if tidy != board.pr_labels { board.pr_label_error = .None }
             board.pr_labels = tidy
         }
+        // One that is a review board already keeps what it has.
+        .Review(on) => { if !on { board.review = .None } else if board.review.is_none() { board.review = .Some(json.keep(data.ReviewConfig {})) } }
     }
 }
 
@@ -265,6 +308,7 @@ priv fn set_columns(mut boards: data.Workspace, id: base.Id<base.of.Board>, list
             kept.value.role = list[n].role
             new.push(kept)
         } else { new.push(json.keep(data.Column { id: fresh<base.of.Column>(now, n)?, name, role: list[n].role })) }
+        look_as(mut new[n].value, list[n])
     }
     let first: base.Id<base.of.Column> = new[0].value.id
     let stays: Vec<base.Id<base.of.Column>> = [column.value.id for column in new]
