@@ -10,7 +10,8 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
         }
     }
     fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
-        if command is .Agent(.Start { card, how }) { may_start(boards, settings, seen, card, how.worktree)? }
+        if command is .Agent(.Start { card, how }) { may_start(boards, settings, seen, card, .None, how.worktree)? }
+        if command is .Noticed(.Started { card, agent, worktree, .. }) { may_start(boards, settings, seen, card, .Some(agent.thread_id.clone()), .Some(worktree))? }
         // What follows from a command comes from Clawban, and the command itself was judged.
         if by is .User | .Clawban { return }
         if command is .Card(.MoveToBoard { card, .. }) { may_leave(boards, card, .None)? }
@@ -126,9 +127,11 @@ fn site_of(boards: data.Workspace, board: u64, settings: data.Settings, seen: da
     Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, most: side_by_side(settings) }
 }
 
-/// Whether an agent may start on a card, for its mission's sake.
-priv fn may_start(boards: data.Workspace, settings: data.Settings, seen: data.Seen, card: base.Id<base.of.Card>, worktree: Option<bool>) fails { data.Refused } {
+/// Whether an agent may start on a card, for its mission's sake: asked before, and again when it has its thread, `new`, as others may
+/// have started meanwhile. One that is on the card already was let in.
+priv fn may_start(boards: data.Workspace, settings: data.Settings, seen: data.Seen, card: base.Id<base.of.Card>, new: Option<base.TextId<base.of.Thread>>, worktree: Option<bool>) fails { data.Refused } {
     let .Some(at) = boards.cards.find_index({ c => c.value.id == card }) else { return }
+    if new is .Some(thread) && boards.cards[at].value.agent is .Some(on) && data.same_thread(on.value.thread_id, thread) { return }
     let .Some(id) = boards.cards[at].value.mission_id else { return }
     // A card may outlive its mission; then nothing holds it.
     let .Ok(found) = try find(boards, id) else { return }

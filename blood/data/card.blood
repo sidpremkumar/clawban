@@ -269,3 +269,19 @@ pub fn is_repo_part(text: str) -> bool {
     }
     !only_dots
 }
+
+/// How the titles begin that Clawban gives the threads of cards.
+pub const CARD_MARK: str = "[🦞"
+
+/// A thread's title without the marks Clawban put before it, or the `#` of a heading.
+pub fn without_mark(title: str) -> str {
+    let rest: str = title.trim()
+    while rest.starts_with(CARD_MARK) {
+        let at: Option<u64> = try rest.find("]")
+        let .Some(end) = at else { break }
+        rest = rest[end + 1..].trim()
+    }
+    let bare: str = rest.clone()
+    while bare.starts_with("#") { bare = bare[1..].clone() }
+    if bare.len() < rest.len() && bare.trim_start().len() < bare.len() { bare.trim() } else { rest }
+}
