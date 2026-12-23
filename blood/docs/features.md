@@ -13,11 +13,16 @@ line here is open**, that is until every line says "merged".
 | --- | --- | --- | --- | --- |
 | The pull requests of agents that work in Rex | 6 | 6d | being built | 220 / 130, with the next four |
 | The board's mark on a T3 thread | 6 | 6d | being built | |
-| Rex's events | 6 | 6d | not begun | |
+| Rex's events | 6 | 6d | being built | |
 | A board that comes to the front is looked at right away | 6 | 6d | being built | |
-| Labels on pull requests that are open already | 6 | 6d | not begun | |
+| Labels on pull requests that are open already | 6 | 6d | being built | |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | being built | 60 / 45 |
 | A notification is taken back once it no longer holds | 6 | 6c | not begun | – |
+| A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
+| Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
+| Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
+| The card's page says which card its own is part of | 6 | 3c | not begun | – |
+| The settings say which model a project starts with | 6 | 6e | not begun | – |
 | The chat | 8 | 3b | being built | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | being built | – |
 | The captain's chat: the model, messages that wait, and pasted pictures | 8 | 3c | not begun | 400 / 150 |
@@ -25,15 +30,26 @@ line here is open**, that is until every line says "merged".
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | in PR #546 | – |
 | Settings: the models, and the last part | 8 | 6e | being built | – |
 | Missions, with their questions | 8 | 6b | being built | – |
-| A mission's workbench: its blueprint, and the rail with what it asks | 8 | open | not begun | – |
+| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | open | not begun | 250 / 60 |
 | The Shipping Yard | 8 | open | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | in PR #554 | – |
 | The Inbox | 8 | 6a | being built | – |
 | Canvases | 8 | 6h | being built | – |
 | The canvas beside a mission's decisions | 8 | open | not begun | 150 / 50 |
-| The card's page | 8 | 3c | not begun | 1,700 / 480 |
-| Board settings | 8 | open | not begun | 800 / 244 |
+| The card's page, and the calendar for its due date | 8 | 3c | not begun | 1,965 / 550, and 170 / 40 in step 2 |
+| The rows to pick a model, a repository or labels from, for every screen that asks for one | 8 | 3c, 6g | not begun | – |
+| Board settings | 8 | 6g | not begun | 1,900 / 600 |
+| The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | open | not begun | – |
+| Why a card stays in its column, and where it goes next | 8 | open | not begun | 90 / – |
+| Days in words, such as "tomorrow" and "3 days ago" | 8 | open | not begun | 50 / – |
+| On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | open | not begun | 15 / – |
+| What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | open | not begun | 50 / – |
+| Why GitHub is silent, in the list of pull requests | 8 | open | not begun | 20 / – |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | open | not begun | 40 / – |
+| Times on screen are renewed every minute, but not in a hidden window | 8 | open | not begun | 15 / – |
+| The captain's panel comes back as it was left, and what closes or covers it | 8 | open | not begun | 150 / – |
+| `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | open | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission | 8 | open | not begun | 250 / 80 |
 | The question before a board is completed, and linking a canvas to a board | 8 | open | not begun | 80 / 30 |
 | Pull requests: their pages and lists | 8 | open | not begun | 3,000 / 889 |
