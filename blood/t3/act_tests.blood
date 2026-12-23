@@ -140,6 +140,7 @@ test "while an agent waits for the user, nobody else's words get past the queue"
         }
         // What would end the question is the user's alone meanwhile.
         for what in [outside.AgentAct.Stop, .Restart] { assert failure_of(went(World { by_user: false }, open[0], "t", what)?).fault == .NotReady }
+        assert kinds(went(World { by_user: true }, open[0], "t", .Stop)?) == ["run.interrupt"] && kinds(went(World { by_user: false }, answered[0], "t", .Stop)?) == ["run.interrupt"]
     }
 }
 
