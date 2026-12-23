@@ -50,19 +50,25 @@ priv fn desk() -> Loop<Desk, Side, Wrote> {
 }
 
 test "what is done in a box goes to the window it is in, and to none once that has ended" {
-    let l = desk()
-    l.hear_box(.Right, 1, .Focus)
-    for i in 0..2 { l.outline(i) }
-    assert l.panes[0].scene.focused() == ui.Id.none() && l.panes[1].scene.focused() == write_id()
-    l.hear_box(.Right, 1, .Escape)
-    // The window is only marked at the next `refresh`, but the app doesn't list it any more.
-    l.hear_box(.Right, 1, .Return)
-    l.hear_box(.Left, 1, .Return)
-    assert l.seat.app.heard == [.Right, .Right, .Left]
+    provide { Composers, files.Fake } {
+        let l = desk()
+        l.hear_box(.Right, 1, .Focus)
+        for i in 0..2 { l.outline(i) }
+        assert l.panes[0].scene.focused() == ui.Id.none() && l.panes[1].scene.focused() == write_id()
+        l.hear_box(.Right, 1, .Escape)
+        // The window is only marked at the next `refresh`, but the app doesn't list it any more. A picture for it is no use.
+        l.hear_box(.Right, 1, .Return)
+        let pasted = keep_picture(read_text({ mut b => Composers.folder(mut b) }), "png") ?? ""
+        assert std.sys.Fs.exists(pasted)?
+        l.hear_box(.Right, 1, .PastePicture { path: pasted.clone() })
+        assert !std.sys.Fs.exists(pasted)?
+        l.hear_box(.Left, 1, .Return)
+        assert l.seat.app.heard == [.Right, .Right, .Left]
+    }
 }
 
 test "a click on Send in the same turn as a letter comes after the letter" {
-    provide { ui.WindowHost, Native } {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
         let l = desk()
         l.panes[0].seen = false
         // The pointer moves over the button, at its top left, and presses and releases.
@@ -74,7 +80,7 @@ test "a click on Send in the same turn as a letter comes after the letter" {
 }
 
 test "Tab in the same turn as Focus goes on from the box" {
-    provide { ui.WindowHost, Native } {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
         let l = desk()
         l.panes[0].seen = false
         // "write" stands for the box here. Heard after the key, Focus would bring the keyboard back to it.
