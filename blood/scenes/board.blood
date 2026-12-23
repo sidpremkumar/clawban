@@ -1,0 +1,64 @@
+/// Stands in for the board until card 3a brings it: columns and cards of the right words, sizes and places, and nothing to do
+/// but scroll. The places are those of the Rust app, which scripts/measure sends its events to.
+namespace scenes
+
+priv const COLUMN: f32 = 292.0
+priv const COLUMN_GAP: f32 = 10.0
+priv const SIDE: f32 = 14.0
+/// Between a column's side and its cards.
+priv const INSET: f32 = 8.0
+priv const HEADER: f32 = 43.0
+
+/// A card of one line is 60 points high with the gap.
+pub fn board_rows(data: BoardData) -> Vec<Rows> { [Rows.new(c.cards.len(), 60.0, HEIGHT) for c in data.columns] }
+
+/// Where the layout has the cards of a column.
+pub fn cards_id(column: u64) -> ui.Id { ui.key("window").child("board").child("column-$column").child("cards") }
+
+priv const PRIORITIES: [str; 5] = ["", "Urgent", "High", "Medium", "Low"]
+
+priv fn draw_card(t: kit.Theme, card: Card, mut v: ui.View<Msg>) {
+    let face = v.style(ui.Style {
+        bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, border: .Some(t.color(.CardBorder)), border_w: 1.0
+        pad: ui.Insets { left: 11.0, right: 11.0, top: 9.0, bottom: 9.0 }
+    })
+    let faint = v.style(ui.Style { font: t.font(.Mono), color: .Some(t.color(.TextDim)) })
+    v.col("card", ui.Box { w: .Fill, gap: 5.0, style: face }) { mut v =>
+        v.row("meta", ui.Box { w: .Fill, h: .Fixed { pt: t.scaled(16.0) }, gap: kit.SPACE_MD, align: .Center }) { mut v =>
+            v.text("issue", card.issue, faint)
+            v.text("priority", PRIORITIES[std.num.min(card.priority, 4)], faint)
+            if card.label is .Some(label) { v.text("label", label, faint) }
+        }
+        let title = v.style(ui.Style { font: t.font_in(.Body, ui.FACE_SEMIBOLD), color: .Some(t.color(.Text)) })
+        v.text_box("title", card.title, .Fill, .Hug, title)
+    }
+}
+
+priv fn draw_column(t: kit.Theme, column: Column, at: u64, rows: Rows, mut v: ui.View<Msg>) {
+    let look = v.style(ui.Style {
+        bg: .Some(t.color(.Column)), radius: kit.RADIUS_LG, border: .Some(t.color(.Hairline)), border_w: 1.0, clip_children: true
+    })
+    v.col("column-$at", ui.Box { w: .Fixed { pt: t.scaled(COLUMN) }, h: .Fill, style: look }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: HEADER }, gap: 7.0, align: .Center, pad: ui.Insets { left: 12.0, top: 7.0 } }) { mut v =>
+            let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(hex(column.color), 1.0)), radius: 3.5 })
+            v.col("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot }) { mut _v => }
+            v.text("title", column.title, v.style(ui.Style { font: t.font_in(.Body, ui.FACE_SEMIBOLD), color: .Some(t.color(.Text)) }))
+            v.text("count", "${column.cards.len()}", v.style(ui.Style { font: t.font(.Mono), color: .Some(t.color(.TextFaint)) }))
+        }
+        let shown = rows.list.shown()
+        v.list("cards", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }, shown) { mut v =>
+            for i in shown.first..shown.end {
+                v.col_ix(i, ui.Box { w: .Fill, pad: ui.Insets { left: INSET, right: INSET, top: 4.0, bottom: 4.0 } }) { mut v =>
+                    draw_card(t, column.cards[i], mut v)
+                }
+            }
+        }
+        v.on_input { move e => wheel(e, at) }
+    }
+}
+
+pub fn draw_board(t: kit.Theme, data: BoardData, rows: [Rows], mut v: ui.View<Msg>) {
+    v.row("board", ui.Box { w: .Fill, h: .Fill, gap: COLUMN_GAP, pad: ui.Insets.xy(SIDE, 12.0) }) { mut v =>
+        for i in 0..data.columns.len() { draw_column(t, data.columns[i], i, rows[i], mut v) }
+    }
+}

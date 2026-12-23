@@ -1,0 +1,47 @@
+/// Stands in for the chat until card 3b brings it: every message as plain words, and a box where the text box will be. The
+/// spinner is the app's own already.
+namespace scenes
+
+priv const EDGE: f32 = 16.0
+/// The line over the message box, the spinner in it, and the box with the room under it, as high as in the Rust app.
+priv const LINE: f32 = 26.0
+priv const SPINNER: f32 = 10.5
+priv const BELOW: f32 = 110.0
+
+/// A message of one line is 26 points high with the gap.
+pub fn chat_rows(data: ChatData) -> Vec<Rows> { [Rows.new(data.messages.len(), 26.0, HEIGHT - LINE - BELOW, true)] }
+
+/// Where the layout has the messages.
+pub fn messages_id() -> ui.Id { ui.key("window").child("chat").child("messages") }
+
+priv fn draw_message(t: kit.Theme, m: Message, mut v: ui.View<Msg>) {
+    let (role, tone, says): (kit.TextRole, kit.Tone, str) = match m.who {
+        "tool" => (.Mono, .TextDim, "Ran ${m.text}")
+        "you" => (.Body, .Blue, m.text.clone())
+        _ => (.Body, .Text, m.text.clone())
+    }
+    v.text_box("says", says, .Fill, .Hug, v.style(ui.Style { font: t.font(role), color: .Some(t.color(tone)) }))
+}
+
+pub fn draw_chat(t: kit.Theme, data: ChatData, rows: Rows, works: bool, mut v: ui.View<Msg>) {
+    v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let shown = rows.list.shown()
+        v.list("messages", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }, shown) { mut v =>
+            for i in shown.first..shown.end {
+                v.col_ix(i, ui.Box { w: .Fill, pad: ui.Insets.xy(EDGE, 6.0) }) { mut v => draw_message(t, data.messages[i], mut v) }
+            }
+        }
+        v.on_input { move e => wheel(e, 0) }
+        v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: LINE }, gap: kit.SPACE_SM, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+            if works { kit.spinner(mut v, "works", .Blue, SPINNER) }
+            let note = if works { "The captain is working…" } else { "${data.messages.len()} messages" }
+            v.text("note", note, v.style(ui.Style { font: t.font(.Micro), color: .Some(t.color(.TextFaint)) }))
+        }
+        v.col("below", ui.Box { w: .Fill, h: .Fixed { pt: BELOW }, pad: ui.Insets { left: EDGE, right: EDGE, bottom: EDGE } }) { mut v =>
+            let look = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, border: .Some(t.color(.CardBorder)), border_w: 1.0, pad: ui.Insets.all(kit.SPACE_LG) })
+            v.col("box", ui.Box { w: .Fill, h: .Fill, style: look }) { mut v =>
+                v.text("hint", "Message the captain", v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.TextFaint)) }))
+            }
+        }
+    }
+}

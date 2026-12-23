@@ -2,6 +2,7 @@
 
 ```sh
 blood/scripts/measure/prepare-rust.sh OUT                      # the two Rust apps, in OUT
+blood/scripts/measure/prepare-blood.sh OUT                     # the Blood app of the two screens, in OUT
 blood/scripts/measure/measure.sh --app "OUT/Rust whole.app"    # every scene, five rounds, then the table; --help has the rest
 ```
 
