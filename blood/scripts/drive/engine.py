@@ -50,6 +50,7 @@ def page(read):
             items = items[:[i["id"] for i in items].index(what["before"])]
         thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain"}
         return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread})
+    if "Inbox" in read: return of("Inbox", [])
     return of("Bridge", []) if read == "Bridge" else None
 
 
@@ -83,6 +84,12 @@ def answer(call, gone):
     return DID
 
 
+def is_ours():
+    """The next play of a case begins with a new folder and an engine of its own."""
+    try: return os.stat(PATH).st_ino == mine
+    except FileNotFoundError: return False
+
+
 class Caller(socketserver.StreamRequestHandler):
     def say(self, reply): self.wfile.write(json.dumps({"v": 1, "reply": reply}).encode() + b"\n")
 
@@ -96,7 +103,7 @@ class Caller(socketserver.StreamRequestHandler):
         for line in self.rfile:
             call = plain(json.loads(line)["call"])
             if call == "Quit":
-                os.unlink(PATH)
+                if is_ours(): os.unlink(PATH)
                 self.say(DID)
                 os._exit(0)
             self.say({"Hello": {"build": BUILD, "engine": NAME}} if "Hello" in call else answer(call, self.gone))
@@ -108,6 +115,7 @@ class Engine(socketserver.ThreadingUnixStreamServer):
     def handle_error(self, request, address): pass  # An app that died hangs up in the middle of a line.
 
     def service_actions(self):
+        if not is_ours(): os._exit(0)
         if time.monotonic() - alone[0] > 10:
             os.unlink(PATH)
             os._exit(0)
@@ -117,4 +125,6 @@ if "/Library/" in HOME:
     raise SystemExit("not in an app's own folder")
 if os.path.exists(PATH):
     os.unlink(PATH)
-Engine(PATH, Caller).serve_forever()
+server = Engine(PATH, Caller)
+mine = os.stat(PATH).st_ino
+server.serve_forever()

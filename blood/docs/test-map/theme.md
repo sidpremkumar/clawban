@@ -11,7 +11,7 @@
 | `clawban-kit/src/tokens.rs` `repeated_steps_dont_drift` | `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" |
 | `clawban-kit/src/tokens.rs` `every_role_grows_with_the_zoom` | `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" |
 | `clawban-kit/src/tokens.rs` `a_weight_still_applies_when_zoomed` | not covered: it measures drawn text, which Blood does with its own fonts; `font_in` passes the face on unchanged |
-| `clawban-kit/src/theme/color.rs` `css_is_hex_when_opaque_and_rgba_when_not` | later: step 8: only web pages use it, and canvases are the first of them |
+| `clawban-kit/src/theme/color.rs` `css_is_hex_when_opaque_and_rgba_when_not` | `kit/webview/themed_tests.blood` "CSS has a colour in hex when it is opaque, and with its opacity when it isn't" |
 | `clawban-kit/src/theme/color.rs` `a_drawn_colour_is_the_one_written` | `kit/theme/theme_tests.blood` "every tone has one row, and the drawn colour is the one written" |
 | `clawban-kit/src/theme/tests.rs` `appearance_mode_follows_the_system_or_overrides_it` | `kit/theme/theme_tests.blood` "the look follows the system or overrides it" |
 | `clawban-kit/src/theme/tests.rs` `the_classic_palette_is_intact` | `kit/theme/theme_tests.blood` "surfaces differ and text is readable in both looks", "contrast is WCAG's, and a colour moves until it reads" |

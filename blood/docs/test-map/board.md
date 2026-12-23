@@ -202,12 +202,12 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tool_tests.rs` `the_captain_needs_the_user_while_its_request_waits_whatever_its_run_says` | `screens/board/page_tests.blood` "the captain needs the user while its request waits, whatever its run says" |
 | `mac/src/screens/board/tool_tests.rs` `a_linked_canvas_opens_in_the_browser_from_the_bar` | `screens/board/screen_tests.blood` "the board's menu and the menu for new things do what they say" |
 | `mac/src/screens/board/tool_tests.rs` `a_popover_is_closed_with_its_board_and_with_what_it_is_about` | `screens/board/screen_tests.blood` "another board starts without the filter and with its lists closed, and no list stays once another app is in front" |
-| `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | `screens/board/page_tests.blood` "a due date is named after the user's day, and is late from the day after" |
-| `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | `screens/board/page_tests.blood` "a due date is named after the user's day, and is late from the day after" |
+| `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
+| `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
 | `mac/src/screens/board/words.rs` `how_long_ago_in_words` | `screens/board/page_tests.blood` "how long ago, in words" |
-| `mac/src/screens/board/link/tests.rs` `a_canvas_is_linked_with_return_and_unlinked_again` | later: step 8: linking a canvas to a board |
-| `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_looks_like_its_pictures` | later: step 8: linking a canvas to a board |
-| `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_is_used_from_the_keyboard` | later: step 8: linking a canvas to a board |
+| `mac/src/screens/board/link/tests.rs` `a_canvas_is_linked_with_return_and_unlinked_again` | `screens/canvases/canvases_tests.blood` "a page elsewhere is linked, renamed and unlinked" |
+| `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_looks_like_its_pictures` | later: step 8: `screens.canvases`: its pictures |
+| `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_is_used_from_the_keyboard` | `screens/canvases/canvases_tests.blood` "without a canvas it says who draws one, and every control is reached with Tab", `screens/canvases/canvases_tests.blood` "a page elsewhere is linked, renamed and unlinked" |
 
 ## What looks different, or is still to come
 

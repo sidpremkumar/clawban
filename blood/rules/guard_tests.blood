@@ -37,7 +37,7 @@ priv fn about(card: u64) -> Vec<data.Command> {
         .Agent(.Detach { card: id }), .Agent(.ResetLoop { card: id }), .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn, reset_loop: true }), .Agent(.Import { board, thread: thread.clone(), card: .Some(id), column: .None, ticket: .None, hands_off: false })
         .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn }), .Agent(.Unsend { thread: thread.clone(), message: "m-1" }), .Agent(.Push { thread: thread.clone(), message: "m-1", deliver: .Interrupt })
         .Agent(.Answer { thread: thread.clone(), request: "r-1", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() })
-        .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" } })
+        .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" } }), .Agent(.Rename { thread: thread.clone(), title: .None })
         .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/$card/files", thread: .None, why: .None })
         // The same thread and the same pull request by their other names.
         .Agent(.Send { thread: base.TextId<base.of.Thread> { text: "mcp:T-$card" }, text: "Go on", deliver: .Steer }), .Agent(.Stop { thread: base.TextId<base.of.Thread> { text: "T-$card" } })
@@ -204,6 +204,42 @@ test "an agent starts without a worktree only where the user chose the project's
             assert run(mut own, start, .User) != ONLY_FOLDER && run(mut own, quick, .User) != ONLY_FOLDER && run(mut own, instead, .User) != ONLY_THE_USER
         }
     }
+}
+
+test "while Rex is turned off nobody is asked to start there, so no card is made and nothing follows" {
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let off: str = "Rex is turned off in Settings, so nobody can be started there. Nothing was started."
+    // Whether the board has a project, the board a repo and the card one; which runtime is asked for; and whether the card's agent
+    // and a new card's would run in Rex.
+    let cases: Vec<(bool, bool, bool, Option<data.Runtime>, bool, bool)> = [
+        (true, false, false, .None, false, false), (true, false, false, .Some(.Rex), false, false), (false, true, false, .None, true, true), (true, true, false, .None, true, true)
+        (true, true, false, .Some(.T3), false, false), (true, false, true, .None, true, false), (true, false, true, .Some(.T3), false, false)
+    ]
+    for (t3, rex, own, runtime, card_there, new_there) in cases {
+        let w: data.Workspace = shared_garden()
+        w.cards[1].value.agent = .None
+        if t3 { w.boards[0].value.t3 = .Some(json.keep(a_folder("trail", false))) }
+        if rex { w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", false))) }
+        if own { w.cards[1].value.rex = .Some(json.keep(a_rex_folder("trail", false))) }
+        let how: data.Start = data.Start { prompt: .Some("Water"), runtime }
+        let asked: Vec<(data.Command, bool)> = [
+            (.Agent(.Start { card: c(2), how: how.clone() }), card_there), (.Agent(.QuickTask { board: garden, column: .None, ticket: .None, hands_off: false, how: how.clone() }), new_there)
+            (.Crew(.Start { board: garden, seat: .Minion, how: how.clone() }), rex), (.Crew(.Replace { board: garden, seat: .Captain }), rex)
+        ]
+        for (command, in_rex) in asked {
+            let (one, on): (data.Workspace, data.Settings) = (w.clone(), data.Settings {})
+            on.rex.value.enabled = true
+            assert (run(mut one, command, .User) == off) == in_rex && (!in_rex || one == w) && why_with(on, w, command) != off
+            // What follows from a rule goes on, and the start itself is refused.
+            let by_itself: data.Workspace = w.clone()
+            assert run(mut by_itself, command, .Clawban) != off
+        }
+    }
+}
+
+priv fn why_with(settings: data.Settings, w: data.Workspace, command: data.Command) -> str {
+    let one: data.Workspace = w.clone()
+    provide { Rules } { try { let _ = data.BoardRules.apply(mut one, settings, command, .User, now())?; "" } catch { data.Refused { why, .. } => why.clone() } }
 }
 
 test "an agent deletes no board with a card on it that the user handles" {

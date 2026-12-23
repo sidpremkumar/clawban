@@ -18,21 +18,9 @@ namespace mac
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct BridgeLeft { pub group_by_board: bool = false }
 
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Tab { Chat, Minion, Inbox, Canvas }
-
-/// The captain's panel of one board. `mission` is the one its chat shows, `filter_mission` the one whose cards the board shows, and
-/// `agent_card` the card whose agent's chat is there in place of the captain's.
-@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct PanelLeft {
-    @std.Json(omit_empty: true) pub agent_card: Option<base.Id<base.of.Card>> = .None
-    @std.Json(omit_empty: true) pub canvas: Option<base.TextId<base.of.Canvas>> = .None
-    @std.Json(omit_empty: true) pub filter_mission: Option<base.Id<base.of.Mission>> = .None
-    @std.Json(omit_empty: true) pub mission: Option<base.Id<base.of.Mission>> = .None
-    pub mission_collapsed: bool = false, pub open: bool = false, pub shipping_yard: bool = false, pub tab: Tab = .Chat
-}
-
 /// By the board's id.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct BoardsLeft {
-    pub captain_panels: Map<str, json.Kept<PanelLeft>> = Map.new(), pub scroll_x: Map<str, f64> = Map.new()
+    pub captain_panels: Map<str, json.Kept<screens.captain.Left>> = Map.new(), pub scroll_x: Map<str, f64> = Map.new()
 }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Left {

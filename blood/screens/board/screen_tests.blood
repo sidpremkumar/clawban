@@ -202,6 +202,8 @@ test "the board's menu and the menu for new things do what they say" {
     assert r.does(.Option(.CopyCanvas { id: "c1" })) == [Out.Copy { text: page }]
     assert r.does(.Option(.UnlinkCanvas { id: "c1" })) == [Out.Do { n: 2, command: .Canvas(.Unlink { board: id(1), canvas: base.TextId { text: "c1" } }) }]
     assert r.does(.New(.Import { from: "Rex" })) == [Out.Go(.Import(.Rex))] && r.does(.New(.Session)) == [Out.Go(.NewSession)]
+    assert r.does(.Option(.Review { is: false })) == [Out.Go(.EndReviews)]
+    assert r.does(.Option(.Review { is: true })) == [Out.Do { n: 3, command: .Board(.Edit { board: id(1), edits: [.Review(true)] }) }]
     let _ = r.does(.New(.Card))
     assert r.s.board.written().is_none() && r.does(.Tools(.Press { what: .Captain })) == [Out.Go(.Captain)]
 }

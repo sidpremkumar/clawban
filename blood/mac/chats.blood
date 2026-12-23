@@ -24,7 +24,8 @@ pub struct Chats {
 /// `id` is the scope it is drawn in. Until a chat is opened the screen has one that nobody sees.
 fn Chats.new(id: ui.Id) -> Chats {
     let screen = chat.Screen.new([chat.Talk.new("", "", "", [])], id)
-    screen.leftmost = false
+    // The window's own bar has the board's name.
+    screen.has_bar = false
     Chats { screen }
 }
 
@@ -33,8 +34,14 @@ fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str
     if c.thread == thread { return }
     c.thread = thread.clone()
     c.before = .None
-    c.screen.open(if thread is .Some(id) { id.text } else { "" }, name, who)
+    let key = if thread is .Some(id) { id.text } else { "" }
+    let is_new = c.screen.talk_of(key) is .None
+    c.screen.open(key, name, who)
+    if is_new { c.screen.talks[c.screen.now].opening = true }
 }
+
+/// Whether this is Escape in the box, which closes the panel. With a list open, the list closes.
+fn Chats.is_left_by(c: Chats, it: chat.In) -> bool { it is .Typed { heard: .Escape, .. } && !c.screen.talks[c.screen.now].draft.list_open }
 
 /// For `recover`. Empty when there is nothing.
 fn Chats.unsent(c: Chats) -> str {
@@ -189,7 +196,7 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) -> str {
                 let .Some(at) = w.chats.screen.talk_of(key) else { continue }
                 if w.chats.thread == .Some(thread_of(key)) { w.chats.before = w.chats.screen.talks[at].oldest() }
             }
-            .Open { .. } => later = "Opening a link"
+            .Open { url } => if !w.follow(url) { later = "Opening a link" }
             .File { path } => w.chats.asks.push(.OpenMedia { path })
             .Copy { text } => w.chats.asks.push(.Copy { text })
             .Say { text, urgent } => w.chats.asks.push(.Say { text, urgent })

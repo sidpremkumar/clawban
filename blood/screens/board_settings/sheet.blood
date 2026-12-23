@@ -1,0 +1,232 @@
+/// The state of the sheet, and the one place that changes it. It never draws or calls the system: what the user did waits in `outs`.
+/// Nothing changes before Save, which is one command; `answered` says how the engine took it.
+namespace screens.board_settings
+
+const SYMBOLS: [str; 22] = [
+    "house", "cart", "checklist", "hammer", "wrench.and.screwdriver", "briefcase", "book", "dumbbell", "leaf", "car", "gift"
+    "airplane", "dollarsign.circle", "heart", "sparkles", "shippingbox", "chevron.left.forwardslash.chevron.right", "terminal", "server.rack", "flag", "lightbulb", "star"
+]
+
+@derive(Eq) pub enum Out {
+    /// For the engine. Its answer goes to `answered`, or to the user when the sheet is gone by then.
+    Do(data.Command)
+    /// One picture on this Mac, for `chose`.
+    ChooseImage
+    /// The app asks the user first, as for a board in the sidebar. The sheet is closed.
+    Delete { board: base.Id<base.of.Board> }
+    Settings
+    Box { slot: u32, order: kit.composer.Order }
+    Close
+}
+
+/// The menu that is open is a column's, by its key.
+@derive(Copy, Eq) pub enum Menu { Role { column: u64 }, Colour { column: u64 } }
+
+pub enum In {
+    Name { what: kit.FieldIn }
+    Icon { pick: kit.Pick }
+    Symbol { ix: u64 }
+    Emoji { what: kit.FieldIn }
+    Address { what: kit.FieldIn }
+    ChooseImage
+    Review
+    TellsCaptain
+    /// What was done in the native box of the captain's instructions, and that Tab came to it.
+    Typed { heard: kit.composer.Heard }
+    Focus
+    AddColumn
+    ColumnName { column: u64, what: kit.FieldIn }
+    MoveColumn { column: u64, left: bool }
+    RemoveColumn { column: u64 }
+    HideColumn { column: u64 }
+    Menu { menu: Menu, what: kit.LayerIn }
+    Role { what: kit.MenuIn }
+    Colour { what: kit.ColourIn }
+    Shut
+    Scroll { what: kit.ScrollIn }
+    Settings
+    Delete
+    Save
+    Close
+}
+
+/// The groups of the page, from the top.
+@derive(Copy, Eq) enum Part { General, Linear, Review, Captain, Columns, Shared, Delete }
+
+pub struct Screen {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    /// Of the native box with the captain's instructions.
+    pub slot: u32
+    pub bars: kit.Bars = .WhenScrolling
+    /// The board's saved picture by its file's name, and one that was just chosen by its path, once the app has loaded them.
+    pub pictures: Map<str, ui.ImageId> = Map.new()
+    pub outs: Vec<Out> = []
+    settings: data.Settings
+    revision: u64
+    draft: Draft
+    text: kit.composer.Draft
+    saving: bool = false
+    /// Why it wasn't saved.
+    refused: str = ""
+    list: kit.Scroll
+    layers: kit.Layers = kit.Layers.new()
+    menu: Option<Menu> = .None
+    picker: kit.ColourPicker = kit.ColourPicker.new(kit.white(1.0))
+}
+
+/// Of the board as it is on the page now.
+pub fn Screen.new(at: ui.Id, slot: u32, page: data.BoardPage, revision: u64, settings: data.Settings, t: kit.Theme) -> Screen {
+    let board = page.board.clone()
+    let words = board.captain_instructions.clone() ?? ""
+    let s = Screen { at, slot, revision, settings: settings.clone(), draft: Draft.of(board), text: kit.composer.Draft.plain("Instructions for this board's captain", words), list: kit.Scroll.new([]) }
+    let sizes: Vec<f32> = [120.0 for _ in s.parts()]
+    s.list = kit.Scroll.new(sizes)
+    s.dress(t)
+    s
+}
+
+/// The box again in the theme's colours and size.
+pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
+    s.text.dress("", t)
+    s.order()
+}
+
+fn Screen.parts(s: Screen) -> Vec<Part> {
+    if s.draft.is_linear() { [.General, .Linear, .Review, .Captain, .Columns, .Shared, .Delete] } else { [.General, .Review, .Captain, .Columns, .Shared, .Delete] }
+}
+
+/// Takes the page. What the user typed stays, and what they didn't touch isn't sent. While it is saved nothing is taken, as the board
+/// may have it already.
+pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64) {
+    if s.saving || s.revision == revision { return }
+    s.revision = revision
+    s.draft.follow(page.board)
+    s.draft.was.captain = page.board.captain.clone()
+    if s.draft.is_linear() && page.board.linear is .Some(_) { s.draft.was.linear = page.board.linear.clone() }
+    if s.open_column() is .None { s.shut(mut ui.Cmds.new<In>()) }
+}
+
+/// How the engine took it: `why` is empty when it is saved.
+pub fn Screen.answered(mut s: Screen, why: str) {
+    s.saving = false
+    s.refused = why.clone()
+    if why == "" { s.close() }
+}
+
+/// The picture the user chose, by its whole path.
+pub fn Screen.chose(mut s: Screen, path: str) {
+    s.draft.icon = .Image
+    s.draft.file = path.clone()
+    s.draft.address = ui.TextField {}
+}
+
+/// Ends it: the box goes, and what wasn't saved with it.
+pub fn Screen.close(mut s: Screen) {
+    s.text.close()
+    s.order()
+    s.outs.push(.Close)
+}
+
+priv fn Screen.order(mut s: Screen) {
+    for order in s.text.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
+}
+
+priv fn Screen.save(mut s: Screen) {
+    if s.saving || s.draft.wrong() != "" { return }
+    let parts = s.draft.changes(s.text.text)
+    if parts.len() == 0 { return s.close() }
+    s.saving = true
+    s.refused = ""
+    s.outs.push(.Do(.Board(.Together(parts))))
+}
+
+/// The column whose menu is open.
+fn Screen.open_column(s: Screen) -> Option<u64> {
+    match s.menu { .Some(.Role { column } | .Colour { column }) => s.draft.at(column), .None => .None }
+}
+
+fn Screen.choice(s: Screen, at: u64, t: kit.Theme) -> kit.ColourChoice {
+    let c = s.draft.columns[at]
+    colour_choice(s.draft.called(at), c.role, c.colour, c.was, s.settings.appearance.value, t)
+}
+
+/// What a column is called while its name is empty.
+fn Draft.called(d: Draft, at: u64) -> str {
+    let name = d.columns[at].name.value.trim().clone()
+    if name == "" { role_name(d.columns[at].role) } else { name }
+}
+
+priv fn Screen.shut(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    s.menu = .None
+    s.layers.on(.Close, mut cmds)
+}
+
+/// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let again = s.list.measured(w, s.body_id().child("page"))
+    s.layers.measured(w, now_ns) || again
+}
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
+
+fn Screen.body_id(s: Screen) -> ui.Id { s.at.child("place").child("raised").child("panel").child("body") }
+
+/// `t` is what it is drawn in, for the colours a column has by itself.
+pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<In>) {
+    match move input {
+        .Name { what: .Change { change } } => { let _ = s.draft.name.apply_change(change) }
+        .Emoji { what: .Change { change } } => { let _ = s.draft.emoji.apply_change(change) }
+        .Address { what: .Change { change } } => {
+            let _ = s.draft.address.apply_change(change)
+            s.draft.file = ""
+        }
+        .ColumnName { column, what: .Change { change } } => if s.draft.at(column) is .Some(at) { let _ = s.draft.columns[at].name.apply_change(change) }
+        .Name { what: .Submit } | .Emoji { what: .Submit } | .Address { what: .Submit } | .Save => s.save()
+        .Name { .. } | .Emoji { .. } | .Address { .. } | .ColumnName { .. } => ()
+        .Icon { pick } => {
+            s.draft.icon = [IconKind.Symbol, .Emoji, .Image][pick.ix]
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Symbol { ix } => s.draft.symbol = SYMBOLS[ix].clone()
+        .ChooseImage => s.outs.push(.ChooseImage)
+        .Review => s.draft.is_review = !s.draft.is_review
+        .TellsCaptain => s.draft.tells_captain = !s.draft.tells_captain
+        .Typed { heard } => { let _ = s.text.hear(move heard, false) }
+        .Focus => s.text.focus()
+        .AddColumn => s.draft.add(.None)
+        .MoveColumn { column, left } => s.draft.move_column(column, left)
+        .RemoveColumn { column } => s.draft.remove(column)
+        .HideColumn { column } => if s.draft.at(column) is .Some(at) { s.draft.columns[at].hidden = !s.draft.columns[at].hidden }
+        .Menu { menu, what } => {
+            s.menu = .Some(menu)
+            if menu is .Colour { .. } && s.open_column() is .Some(at) {
+                let choice = s.choice(at, t)
+                s.picker = kit.ColourPicker.new(choice.custom ?? choice.own)
+            }
+            s.layers.on(what, mut cmds)
+        }
+        .Role { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
+        .Role { what: .Pick { ix } } => {
+            if s.open_column() is .Some(at) { s.draft.columns[at].role = ROLES[ix] }
+            s.shut(mut cmds)
+        }
+        .Colour { what } => if s.open_column() is .Some(at) {
+            match s.picker.on(move what, s.choice(at, t)) {
+                .Some(.Pick { colour }) => s.draft.columns[at].colour = .Some(colour.hex())
+                .Some(.Reset) => s.draft.columns[at].colour = .None
+                .None => ()
+            }
+        }
+        .Shut => s.shut(mut cmds)
+        .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+        .Settings => s.outs.push(.Settings)
+        .Delete => {
+            s.close()
+            s.outs.push(.Delete { board: s.draft.was.id })
+        }
+        .Close => s.close()
+    }
+    s.order()
+}

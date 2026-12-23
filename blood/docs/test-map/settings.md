@@ -11,8 +11,8 @@ The window is `screens.settings`, a page at a time; what it asks for is done by 
 | `mac/src/screens/settings/followed.rs` `a_theme_that_is_gone_is_t3s_own` | later: step 8: `screens.theme`: following and choosing a theme |
 | `mac/src/screens/settings/mcp.rs` `the_snippets_are_what_the_clients_read` | later: step 8: `screens.settings`: the page MCP |
 | `mac/src/screens/settings/notifications.rs` `each_permission_has_its_words` | `screens/settings/settings_tests.blood` "notifications say what macOS allows, and ask it only at the button" |
-| `mac/src/screens/settings/readiness.rs` `all_five_things_are_looked_at_and_codex_hooks_want_trust` | later: step 8: `screens.settings`: what Rex needs |
-| `mac/src/screens/settings/readiness.rs` `without_rex_nothing_is_started` | later: step 8: `screens.settings`: what Rex needs |
+| `mac/src/screens/settings/readiness.rs` `all_five_things_are_looked_at_and_codex_hooks_want_trust` | `rex/lacks_tests.blood` "the first thing that keeps Clawban from Rex is said, with what mends it"; Clove, the command lines and their hooks later: step 8: `screens.settings`: what Rex needs |
+| `mac/src/screens/settings/readiness.rs` `without_rex_nothing_is_started` | `rex/lacks_tests.blood` "the first thing that keeps Clawban from Rex is said, with what mends it"; Clove later: step 8: `screens.settings`: what Rex needs |
 | `mac/src/screens/settings/rex.rs` `a_dialog_that_fails_says_so_only_in_the_window_that_asked` | later: step 8: `screens.settings`: adding a repository |
 | `mac/src/screens/settings/tests.rs` `every_preference_is_changed_here_or_known_to_be_changed_elsewhere` | `screens/settings/settings_tests.blood` "a page has its sections, and each setting a row or a reason" |
 | `mac/src/screens/settings/tests.rs` `search_goes_to_the_section_and_a_theme_recolours_the_app` | `screens/settings/pages_tests.blood` "a theme is picked by its tile or in the menu, and light or dark only where the theme has both" |
@@ -37,7 +37,7 @@ The window is `screens.settings`, a page at a time; what it asks for is done by 
 | `mac/src/screens/settings/tests.rs` `the_demos_mcp_button_says_what_it_would_do` | later: step 8: `screens.settings`: the page MCP |
 | `mac/src/screens/settings/tests.rs` `a_key_is_saved_when_it_works_and_forgotten_when_asked` | later: step 8: the engine's side of the settings |
 | `mac/src/screens/settings/tests.rs` `a_file_of_keys_that_cant_be_read_can_only_be_tried_again` | `screens/settings/pages_tests.blood` "how a service stands is said, and a file of keys that can't be read can only be tried again" |
-| `mac/src/screens/settings/tests.rs` `t3_is_folded_and_its_models_arent_missed_only_with_rex_alone` | later: step 8: `screens.settings`: the page T3 Code & Models |
+| `mac/src/screens/settings/tests.rs` `t3_is_folded_and_its_models_arent_missed_only_with_rex_alone` | `screens/settings/models_tests.blood` "a missing list of models is said, but not to who has Rex alone" |
 | `mac/src/screens/settings/tests.rs` `rex_is_looked_at_only_while_it_is_on` | later: step 8: `screens.settings`: the page Rex Runtime |
 | `mac/src/screens/settings/tests.rs` `a_repo_is_added_once_and_a_folder_without_one_says_so` | later: step 8: `screens.settings`: adding a repository |
 | `mac/src/screens/settings/tests.rs` `an_argument_is_one_token_and_none_that_a_launch_leaves_out` | later: step 8: `screens.settings`: arguments for the command lines |

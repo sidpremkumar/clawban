@@ -25,8 +25,8 @@ namespace screens.board
     Import(data.Runtime), ImportIssue(Option<base.Id<base.of.Column>>)
     /// The board shows all missions again.
     AllMissions
-    /// It becomes a board for reviews, or no longer is one.
-    ReviewBoard { is: bool }
+    /// The board is no review board any more. It loses its queries by that, so the window asks the user first.
+    EndReviews
     Inbox, Sidebar, Review, NewSession, Captain, CaptainsCanvas, Yard, FindAgent, MissingTickets, LinkCanvas, Settings
 }
 
@@ -405,7 +405,7 @@ priv fn Screen.option(mut s: Screen, pick: board.OptionPick, mut cmds: ui.Cmds<I
         .MissingTickets => s.outs.push(.Go(.MissingTickets))
         .CaptainsCanvas => s.outs.push(.Go(.CaptainsCanvas))
         .LinkCanvas => s.outs.push(.Go(.LinkCanvas))
-        .Review { is } => s.outs.push(.Go(.ReviewBoard { is }))
+        .Review { is } => if is { s.saves(.Board(.Edit { board: on, edits: [.Review(true)] })) } else { s.outs.push(.Go(.EndReviews)) }
         .Settings => s.outs.push(.Go(.Settings))
         .OpenCanvas { id } | .CopyCanvas { id } | .UnlinkCanvas { id } => for c in page.board.linked_canvases {
             if c.value.id.text != id { continue }

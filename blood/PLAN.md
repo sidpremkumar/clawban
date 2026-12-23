@@ -5,6 +5,7 @@
 
 Rewrite Clawban in [Blood](https://github.com/anomalyco/blood) 0.0.19, as released, with small Apple-native code beside it, until it
 can replace the Rust app. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
+What is still to be built, by whom, is in [docs/features.md](docs/features.md).
 What the seven trials found is in [docs/go-no-go.md](docs/go-no-go.md); fixes to the Rust app that must be carried over are in
 [docs/carry-over.md](docs/carry-over.md).
 
@@ -58,13 +59,13 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 12,450 | 7,600 | | |
+| [2 Window](#2-window) | 12,450 | 7,960 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,450 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,330 | 3,960 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 26,330 | 24,850 | | |
-| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,400 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 15,722 | 5,540 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 26,330 | 24,650 | | |
+| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,600 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 15,722 | 5,180 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 800 | 0 | | |
@@ -143,7 +144,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 12,450 lines, 7,600 of tests.*
+*Budget: 12,450 lines, 7,960 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -200,7 +201,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 26,330 lines, 24,850 of tests.*
+*Budget: 26,330 lines, 24,650 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -211,7 +212,7 @@ measured again, against the whole Rust app.
 
 ### 7 MCP, bridge and hook
 
-*Budget: 6,150 lines, 4,400 of tests.*
+*Budget: 6,150 lines, 4,600 of tests.*
 
 The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust call by call.
 
@@ -221,7 +222,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 15,722 lines, 5,540 of tests.*
+*Budget: 15,722 lines, 5,180 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
@@ -267,8 +268,8 @@ QA rounds: use both apps side by side, list what differs, fix, and repeat until 
 pass. This step also removes `blood/spikes/`, and `blood/proofs/` once what is worth keeping has
 moved into the real packages.
 
-- **Done when:** the last round found nothing serious, both closing sweeps pass, `carry-over.md` has no open row, and everything under
-  [Done when](#done-when) is ticked.
+- **Done when:** the last round found nothing serious, both closing sweeps pass, `carry-over.md` has no open row, every line of
+  [features.md](docs/features.md) says "merged", and everything under [Done when](#done-when) is ticked.
 - **Proof:** `blood/docs/sign-off.md`, with the last round's findings and what was not proven.
 
 ## The checkpoint, and what counts as better
@@ -429,7 +430,7 @@ been out for a while.
 - [ ] The 55 tools answer as Rust's do
 - [ ] Data goes from Rust to Blood and back with nothing lost
 - [ ] The whole app passes the rule above against Rust 0.1.514, or the user has seen the misses and decided
-- [ ] A QA round finds nothing serious, and `carry-over.md` has no open row
+- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged"
 - [ ] `blood/docs/sign-off.md` says all this, with what was not proven
 
 **Verify:** `blood/scripts/check.sh`, the measuring script against Rust 0.1.514, and the lab update run. The captain reruns them.
