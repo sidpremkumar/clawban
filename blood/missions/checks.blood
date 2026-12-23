@@ -1,0 +1,27 @@
+/// The two closing checks, once every stage has merged.
+namespace missions
+
+/// Both checks, not asked for yet.
+fn restart_checks(mut m: data.Mission, now: base.Moment) {
+    m.checks = [json.keep(data.Check { kind: .Performance }), json.keep(data.Check { kind: .Bugs })]
+    m.check_requested_at = .None
+    m.updated_at = now
+}
+
+/// Adds the check that is missing: a mission that came here in an older build may have none.
+priv fn ensure_checks(mut m: data.Mission) {
+    let all: Vec<json.Kept<data.Check>> = []
+    for kind in [data.CheckKind.Performance, data.CheckKind.Bugs] {
+        if m.checks.find_index({ c => c.value.kind == kind }) is .Some(i) { all.push(m.checks[i].clone()) } else { all.push(json.keep(data.Check { kind })) }
+    }
+    m.checks = all
+}
+
+/// The request got through: they run, but for one that reported meanwhile.
+fn checks_asked(mut m: data.Mission, by: data.RunBy, now: base.Moment) {
+    if m.phase != .Checks { return }
+    ensure_checks(mut m)
+    for check in mut m.checks { if check.value.state == .Pending { check.value.state = .Running; check.value.by = .Some(by) } }
+    m.check_requested_at = .Some(now)
+    m.updated_at = now
+}

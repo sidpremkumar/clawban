@@ -22,6 +22,49 @@ test "a mission is proposed once, and only so many at a time" {
     assert w.does(.Agent, .Propose { board: nil<base.of.Board>(), goal: "Elsewhere", title: .None, autonomy: .None, milestone: .None }).contains("board no longer exists")
 }
 
+test "what the user alone decides, and whose word may pass on their Answer or Continue" {
+    let id: base.Id<base.of.Mission> = mission_id()
+    for by in [data.Caller.Agent, .Captain { board: board_id() }, mate(), .Minion { board: board_id() }, .CardAgent { board: board_id(), card: nil<base.of.Card>() }, .Clawban] {
+        for what in [
+            data.MissionCommand.Plan { mission: id, autonomy: .RunToEnd }, .Approve { mission: id, plan_revision: .Some(1), skip_review: true }, .SendBack { mission: id, plan_revision: .Some(1), note: .None }
+            .ResolveAmendment { mission: id, seq: 1, approved: true }, .Rerun { mission: id }, .FinishAnyway { mission: id }
+            .Cancel { mission: id, delete_unstarted: false }, .SyncToLinear { mission: id, on: true }
+        ] {
+            let w: World = World.new()?
+            assert w.does(by, what).starts_with("Only the user decides that")
+        }
+    }
+
+    // These two may be passed on, by the board's captain and the mission's own mate.
+    let refused: Vec<data.Caller> = [
+        .Minion { board: board_id() }, .CardAgent { board: board_id(), card: nil<base.of.Card>() }, .Agent, .MissionMate { board: board_id(), mission: nil<base.of.Mission>() }
+        .Captain { board: nil<base.of.Board>() }, .Clawban
+    ]
+    let passing: Vec<data.Caller> = [.User, .Captain { board: board_id() }, mate()]
+    for goes_on in [false, true] {
+        // One mission waits for an answer, the other for a Continue.
+        let w: World = World.building(numbered(2), .PauseEachStage, [])?
+        w.pr(0, .Open)
+        let _ = w.looks()
+        let question: base.Id<base.of.Question> = nil<base.of.Question>()
+        let what: data.MissionCommand = if goes_on { .Continue { mission: mission_id(), stage: .None } } else { .Answer { mission: mission_id(), question, answer: "Merge" } }
+        if !goes_on {
+            let m: data.Mission = w.m()
+            m.questions.push(json.keep(data.Question { id: question, question: "Which edit wins?" }))
+            w.set(m)
+        }
+        for by in refused { assert w.does(by, what).starts_with("Only the") }
+        for by in passing {
+            let again: World = w.clone()
+            assert again.does(by, what) == "" && again.m() != w.m()
+            // The record says whose word it was, by who asked.
+            let whose: data.AnswerVoice = match by { .User => .User, .Captain { .. } => .Captain, _ => .Mate }
+            if goes_on { assert again.m().stages[1].value.continued_by == .Some(whose) && again.m().stages[0].value.continued_by.is_none() }
+            else { assert again.m().decisions[1].value.answered_by == .Some(whose) && again.m().decisions[0].value.answered_by.is_none() }
+        }
+    }
+}
+
 test "no agent takes a card out of an open mission, or puts it into one, by editing or adding the card" {
     let w: World = World.new()?
     let board: base.Id<base.of.Board> = board_id()

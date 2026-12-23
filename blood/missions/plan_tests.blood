@@ -163,6 +163,21 @@ test "a refusal after the first change leaves the boards as they were" {
     assert w.does(mate(), good) == "" && w.boards != before
 }
 
+test "the user's word is only about the plan they read" {
+    let w: World = World.new()?
+    let id: base.Id<base.of.Mission> = mission_id()
+    assert w.does(mate(), submitting(numbered(2), [])) == "" && w.does(mate(), submitting(numbered(3), [])) == ""
+    let others: Vec<Option<u32>> = [.Some(1), .None, .Some(3)]
+    for seen in others {
+        for what in [data.MissionCommand.Approve { mission: id, plan_revision: seen, skip_review: true }, .SendBack { mission: id, plan_revision: seen, note: .None }] {
+            assert w.does(.User, what).starts_with("The plan changed since you opened it. Read it again.") && w.m().phase == .Approve
+        }
+    }
+    let other: World = w.clone()
+    assert w.does(.User, .Approve { mission: id, plan_revision: .Some(2), skip_review: true }) == "" && w.m().phase == .Build
+    assert other.does(.User, .SendBack { mission: id, plan_revision: .Some(2), note: .None }) == "" && other.m().phase == .Planning
+}
+
 test "an agent leaves alone what the user reads beside a plan that waits" {
     let w: World = World.new()?
     let id: base.Id<base.of.Mission> = mission_id()
