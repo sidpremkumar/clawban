@@ -1,42 +1,6 @@
 /// How the agents in Rex are doing.
 namespace rex
 
-/// A window of a session, with its panes.
-struct Window { id: str, label: str, blocks: Vec<str> }
-
-/// The windows in what `rex session inspect` prints.
-priv fn windows(answer: str) -> Vec<Window> fails { outside.Failed } {
-    let session = object(answer) ?? fail unreadable("a session")
-    if id_in(session, "session_id", { id => is_session(id) }).is_none() { fail unreadable("a session") }
-    let out: Vec<Window> = []
-    for window in objects_in(session, "windows") ?? [] {
-        let .Some(id) = id_in(window, "window_id", { id => is_window(id) }) else { continue }
-        let blocks: Vec<str> = []
-        for block in blocks_in(window) { if id_in(block, "block_id", { id => is_block(id) }) is .Some(b) { blocks.push(b) } }
-        out.push(Window { label: text_in(window, "label") ?? id.clone(), id, blocks })
-    }
-    out
-}
-
-/// A window's panes, which are in layers.
-priv fn blocks_in(window: std.json.Value) -> Vec<std.json.Value> {
-    let .Some(layers) = objects_in(window, "layers") else { return objects_in(window, "blocks") ?? [] }
-    let out: Vec<std.json.Value> = []
-    for layer in layers { out.append_move(objects_in(layer, "blocks") ?? []) }
-    out
-}
-
-/// How the program ended, in what `rex block call process` prints; `.None` while it runs. It is a number, or an object with a
-/// `code`; of a signal nobody knows more than that it ended.
-priv fn exit_in(answer: str) -> Option<i32> fails { outside.Failed } {
-    let program = object(answer) ?? fail unreadable("a pane's program")
-    let .Some(exit) = program.get_view("last_exit") else { return .None }
-    if exit.is_null() { return .None }
-    if status_in(exit) is .Some(code) { return .Some(code) }
-    let .Some(code) = exit.get_view("code") else { return .Some(-1) }
-    .Some(status_in(code) ?? -1)
-}
-
 /// How each thread's agent is doing, `.None` for a pane that is gone without a word on how its program ended. Fails when Rex
 /// doesn't answer, since that says nothing about the agents. A program that ended is never `Running`: how it ended counts
 /// before what its hook said last, and when Rex can't tell whether it still runs, neither does this.
@@ -73,13 +37,13 @@ priv fn agent_in(
     // Asked after the look at the session too: Rex may have told of the end meanwhile, and closed the pane.
     if end_of(state, block) is .Some(end) { return .Some(ended(pane, end)) }
     let there: Option<u64> = .None
-    for window in session ?? [] { if window.blocks.contains(block) { there = .Some(window.blocks.len()) } }
+    for window in session ?? [] { if window.has(block) { there = .Some(window.blocks.len()) } }
     let .Some(count) = there else { return .None }
     let now_pane = pane.clone()
     now_pane.pane_count = .Some(count.to_u32())
     let sure = true
     try {
-        if exit_in(read_rex(secrets, ["block", "call", "process", "-s", pane.session_id.text.clone(), "-b", block.clone()], until)?)? is .Some(code) {
+        if program_of(secrets, pane.session_id.text, block, until)?.exit is .Some(code) {
             return .Some(ended(now_pane, note_end(state, block, End { code, at: base.Moment.at(std.sys.Clock.wall()) })))
         }
     } catch { e => match e.fault {
@@ -89,6 +53,13 @@ priv fn agent_in(
         _ => { sure = false }
     } }
     .Some(going(now_pane, said(states, secrets, pane.agent_id.text, block), sure, base.Moment.at(std.sys.Clock.wall())))
+}
+
+/// What runs in a pane now.
+fn program_of(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, block: str, until: u64) -> Program
+    needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    if !is_session(session) || !is_block(block) { fail outside.Failed { fault: .NotFound, why: "That isn't a pane in Rex." } }
+    program_in(read_rex(secrets, ["block", "call", "process", "-s", session.clone(), "-b", block.clone()], until)?)?
 }
 
 priv fn plain(pane: data.RexPane, status: data.AgentStatus, at: base.Moment) -> data.Agent {
