@@ -139,6 +139,13 @@ test "an agent's picture goes only where the rules say" {
             // Nothing was drawn or written after a refusal.
             assert came.why == why && came.wishes.is_empty() == !why.is_empty() && came.file == (if why.is_empty() { .Some(DRAWN[..].to_vec()) } else { .None })
         }
+        // What is there it hears only of its own places. No link leads out of them, and no way back.
+        let out: str = "The picture can't go there: something on the way is a link"
+        for (to, was, link, why) in [("/other/a.png", true, "", "A picture of yours can't go there."), ("/w/tree/a.png", true, "", IS_THERE), ("/w/tree/b/a.png", false, "/w/tree/b", out), ("/w/tree/../b/a.png", false, "", "A picture of yours can't go there.")] {
+            let old: Option<Vec<u8>> = if was { .Some([1]) } else { .None }
+            let came: Came = drawing(Play { to: .Some(to.clone()), at: to.clone(), bytes: DRAWN[..].to_vec(), was: old.clone(), links: if link.is_empty() { [] } else { [link.clone()] }, into: .Some(all.clone()) })?
+            assert came.why.starts_with(why) && came.wishes.is_empty() && came.file == old
+        }
         // `/private/etc` is the home folder here, and `/etc` a link to it. It and what is above it are no place, whatever says so.
         let none: Vec<str> = []
         for places in [none, ["/etc", "/private", "/"]] {

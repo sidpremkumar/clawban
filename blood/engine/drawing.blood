@@ -15,8 +15,7 @@ pub fn draw(home: str, user_home: str, canvas: data.Canvas, html: str, what: dat
     let .Draw { path, width, scale, pull, part, theme, caption, alt, in_text, into, .. } = what else { fail undrawn("That draws nothing.") }
     // Drawing takes a while, so a path that won't do is refused first.
     if path is .Some(to) {
-        is_free(home, to)?
-        allow(to, into, user_home, by_user)?
+        may_go(home, to, into, user_home, by_user)?
         let _ = ground(real(to))?
     }
     let id: std.Uuid = std.Uuid.v4() catch { _ => fail undrawn("macOS gave no random numbers for a new file.") }
@@ -32,14 +31,13 @@ pub fn draw(home: str, user_home: str, canvas: data.Canvas, html: str, what: dat
         // What was there before may be something else by now.
         if path is .Some(to) {
             let file: str = real(to)
-            is_free(home, to)?
+            may_go(home, to, into, user_home, by_user)?
             let (folder, near): (str, str) = (std.path.parent(file) ?? "/", ground(file)?)
             if near != folder {
                 outside.Others.make_folder(folder, near)?
                 // What is on the way may be another by now.
-                is_free(home, to)?
+                may_go(home, to, into, user_home, by_user)?
             }
-            allow(to, into, user_home, by_user)?
             // It makes a new file or none, whatever came since the look.
             outside.Others.save_unlinked(file, .None, png) catch {
                 why => {
@@ -84,6 +82,12 @@ priv fn number(bytes: Vec<u8>, at: u64) -> u32 {
 /// These two are links on every Mac, and agents like to ask for `/tmp`. No other link is taken for what it leads to.
 priv fn real(path: str) -> str { if path == "/tmp" || path.starts_with("/tmp/") || path.starts_with("/var/") { "/private$path" } else { path.clone() } }
 
+/// The place comes first: nobody hears what is where no picture of theirs may go.
+priv fn may_go(home: str, asked: str, into: Vec<str>, user_home: str, by_user: bool) needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
+    if !by_user { allow(asked, into, user_home)? }
+    is_free(home, asked)?
+}
+
 /// Refused unless a picture may be made there: at a whole path that ends in `.png`, outside of our own folder, through no link, and never
 /// in the place of what is there.
 priv fn is_free(home: str, asked: str) needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
@@ -98,10 +102,9 @@ priv fn is_free(home: str, asked: str) needs { outside.Others, std.sys.Fs } fail
     if found.is_some() { fail undrawn("There is a file with that name already. Pick another name.") }
 }
 
-/// Refused unless the user picked the place, or one of `into` is above it. The user's home folder and what is above it are none,
-/// whatever says so. [[is_free]] comes first, and lets no link through.
-priv fn allow(asked: str, into: Vec<str>, user_home: str, by_user: bool) needs { std.sys.Fs } fails { outside.Failed } {
-    if by_user { return }
+/// Refused unless one of `into` is above it. The user's home folder and what is above it are none, whatever says so. That no link leads
+/// out of there [[is_free]] sees to.
+priv fn allow(asked: str, into: Vec<str>, user_home: str) needs { std.sys.Fs } fails { outside.Failed } {
     let places: Vec<str> = [place.clone() for place in into if place.len() > 1 && !user_home.is_empty() && !is_in("$user_home/x", real(place))]
     if places.is_empty() { fail undrawn("A picture of yours can go nowhere. Leave `path` out.") }
     if !places.any({ place => is_in(real(asked), real(place)) }) { fail undrawn("A picture of yours can't go there. It can go into ${std.text.join(places, ", ")}.") }
