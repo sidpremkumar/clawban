@@ -447,3 +447,49 @@ test "what a failure is about is read from its words, and another time or commit
     let .Some(guard) = agent.loop_guard.clone() else { assert false; return }
     assert guard.value.kind == .MissingExe && guard.value.summary == .Some("ci failed") && guard.value.bounce_count == 2
 }
+
+test "a sync that went well clears the trouble of the last one, and one that didn't keeps its time" {
+    let w: data.Workspace = world()
+    let board: base.Id<base.of.Board> = n<base.of.Board>(ENG)
+    // The minute, the trouble, and when the last good one was.
+    let rounds: Vec<(i64, Option<str>, i64)> = [(1, .None, 1), (2, .Some("Linear is down"), 1), (3, .None, 3)]
+    for (minute, trouble, good) in rounds {
+        let _ = says_at(mut w, minute, .Synced { board, trouble: trouble.clone() })?
+        let Some(link) = w.boards[2].value.linear.clone() else { assert false; return }
+        assert link.value.last_sync_error == trouble && link.value.last_synced_at == .Some(at_minute(good))
+    }
+    // The user took Linear off the board meanwhile.
+    let before: data.Workspace = w.clone()
+    let _ = says_at(mut w, 4, .Synced { board: n<base.of.Board>(GARDEN), trouble: .None })?
+    assert w == before
+}
+
+test "a deleted card goes once its issue is archived, and one that is still wanted stays" {
+    for is_deleted in [true, false] {
+        let w: data.Workspace = world()
+        let _ = with_synced(mut w, 1, ENG, 1, "Login")
+        if is_deleted { assert does(mut w, .Delete { card: c(1) }) == "" }
+        let _ = says_at(mut w, 1, .IssueArchived { card: c(1) })?
+        assert w.cards.is_empty() == is_deleted
+    }
+}
+
+test "what the user was told of is noted once, and a reminder is counted from when the wait began" {
+    let done: data.Agent = in_t3(.Completed, [])
+    done.last_finished_at = .Some(NOW)
+    let w: data.Workspace = followed(done, 1)
+    w.boards[0].value.inbox = [json.keep(an_item("ib-1", .Decision)), json.keep(an_item("ib-2", .Decision))]
+    let told: data.Noticed = .Told { board: n<base.of.Board>(GARDEN), items: [item_id("ib-1")], card: .Some(c(1)) }
+    for minute in [1i64, 2] { let _ = says_at(mut w, minute, told)? }
+    assert w.boards[0].value.inbox[0].value.notified_at == .Some(at_minute(1)) && w.boards[0].value.inbox[1].value.notified_at.is_none()
+    let Some(twice) = agent_in(w).reminder else { assert false; return }
+    assert twice.value == data.Reminder { count: 2, last_at: at_minute(2), since: NOW }
+    // It ran again and ended anew.
+    done.last_finished_at = .Some(at_minute(5))
+    let _ = sees(mut w, done)?
+    let _ = says_at(mut w, 6, told)?
+    let Some(anew) = agent_in(w).reminder else { assert false; return }
+    assert anew.value == data.Reminder { count: 1, last_at: at_minute(6), since: at_minute(5) }
+    w.cards = []
+    let _ = says_at(mut w, 7, told)?
+}

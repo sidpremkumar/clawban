@@ -7,9 +7,40 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
     match what {
         .Agent { card, agent } => agent_seen(mut boards, card_at(boards, card)?, agent, now.seen.at, mut out)?
         .Pulls(pulls) => pulls_read(mut boards, pulls, now, mut out)?
+        .Synced { board, trouble } => {
+            let b: u64 = board_at(boards, board)?
+            let Some(link) = boards.boards[b].value.linear.clone() else { return out }
+            if trouble.is_none() { link.value.last_synced_at = .Some(now.seen.at) }
+            link.value.last_sync_error = trouble.clone()
+            boards.boards[b].value.linear = .Some(link)
+        }
+        .IssueArchived { card } => {
+            let i: u64 = card_at(boards, card)?
+            // Only a card on its way out waited for that.
+            if boards.cards[i].value.pending_archive { let _ = boards.cards.try_remove(i) }
+        }
+        .Told { board, items, card } => {
+            let b: u64 = board_at(boards, board)?
+            for n in 0..boards.boards[b].value.inbox.len() {
+                let item: view data.InboxItem = boards.boards[b].value.inbox[n].value
+                if items.contains(item.id) && item.notified_at.is_none() { boards.boards[b].value.inbox[n].value.notified_at = .Some(now.seen.at) }
+            }
+            // A card can be gone by the time that its reminder was shown.
+            if card is .Some(id) { reminded(mut boards, card_at(boards, id) ?? { return out }, now.seen.at) }
+        }
         _ => fail no("The boards don't know that command.")
     }
     out
+}
+
+/// Counts a reminder. When the card waits for something new, the count starts over.
+priv fn reminded(mut boards: data.Workspace, i: u64, at: base.Moment) {
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id) ?? { return }
+    let Some(since) = turn_of(boards, boards.boards[b].value, boards.cards[i].value).since else { return }
+    let Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    let count: u32 = if agent.value.reminder is .Some(last) && last.value.since == since { last.value.count + 1 } else { 1 }
+    put(mut agent.value.reminder, .Some(data.Reminder { count, last_at: at, since }))
+    boards.cards[i].value.agent = .Some(agent)
 }
 
 priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>, at: base.Moment, mut out: data.Outcome) fails { data.Refused } {
