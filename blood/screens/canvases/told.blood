@@ -12,6 +12,7 @@ struct ToldBoard { id: str, name: str, link: str, columns: Vec<ToldColumn>, coun
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct ToldCard {
     id: str, title: str, link: str, priority: str
     @std.Json(omit_empty: true) identifier: Option<str>
+    @std.Json(omit_empty: true) url: Option<str>
     /// The user's day, as `2026-12-24`.
     @std.Json(omit_empty: true) due: Option<str>
     @std.Json(omit_empty: true) labels: Vec<str>
@@ -47,22 +48,20 @@ priv fn told_pull(p: data.Pull) -> ToldPull {
     ToldPull { title: .Some(p.title.clone()), checks: .Some(p.checks), review: .Some(p.review), draft: .Some(p.draft), ..told }
 }
 
-priv fn needs_input(c: data.CardRow) -> bool { c.agent.is_some() && c.needs == .Some(.Answer) }
-priv fn is_working(c: data.CardRow) -> bool { c.background || if c.agent is .Some(status) { status.is_active() } else { false } }
+priv fn needs_input(c: data.CardRow) -> bool { !c.hands_off && c.agent.is_some() && c.needs == .Some(.Answer) }
+priv fn is_working(c: data.CardRow) -> bool { !c.hands_off && (c.background || if c.agent is .Some(status) { status.is_active() } else { false }) }
 
 priv fn told_card(c: data.CardRow, zone: base.Span) -> ToldCard {
     let agent: Option<ToldAgent> = .None
     if !c.hands_off && c.agent is .Some(status) {
-        let branch: Option<str> = .None
-        for p in c.pulls { if p.branch.is_some() { branch = p.branch.clone() } }
         agent = .Some(ToldAgent {
-            status, state: c.says.clone() ?? "", needs_input: needs_input(c), working: is_working(c), branch
-            failure: if c.needs == .Some(.Failed) { c.says.clone() } else { .None }, prs: c.pulls.map { p => told_pull(p) }
+            status, state: c.says.clone() ?? "", needs_input: needs_input(c), working: is_working(c)
+            branch: c.branch.clone(), failure: c.failure.clone(), prs: c.pulls.map { p => told_pull(p) }
         })
     }
     ToldCard {
         id: c.id.text(), title: c.title.clone(), link: "clawban://card/${c.id.text()}", priority: PRIORITIES[std.num.min(c.priority.to_u64(), 4)].clone()
-        identifier: c.issue.clone(), due: if c.due is .Some(at) { .Some(at.plus(zone).day()) } else { .None }, labels: c.labels.clone()
+        identifier: c.issue.clone(), url: c.issue_url.clone(), due: if c.due is .Some(at) { .Some(at.plus(zone).day()) } else { .None }, labels: c.labels.clone()
         hands_off: if c.hands_off { .Some(true) } else { .None }, agent
     }
 }

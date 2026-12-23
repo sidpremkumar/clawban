@@ -179,6 +179,7 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
     }
     if data.issue_of(card) is .Some(link) {
         row.issue = .Some(link.value.identifier.clone())
+        if !link.value.url.is_empty() { row.issue_url = .Some(link.value.url.clone()) }
         if link.value.assignee.clone() is .Some(who) { row.assignee = .Some(who.value.clone()) }
     }
     if family.parents.lookup(i) is .Some(parent) { row.parent = .Some(boards.cards[parent].value.id) }
@@ -187,6 +188,8 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         let agent: data.Agent = kept.value
         row.agent = .Some(agent.status)
         row.agent_since = .Some(agent.started_at)
+        row.branch = agent.branch.clone()
+        row.failure = agent.failure.clone()
         row.thread = .Some(agent.thread_id.clone())
         row.can_chat = agent.can_chat()
         row.runtime = .Some(agent.runs_in())
