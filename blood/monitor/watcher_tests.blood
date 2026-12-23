@@ -10,7 +10,7 @@ priv fn noticed(m: Morning) -> Vec<data.Noticed> {
     out
 }
 
-priv fn pulls_said(m: Morning) -> u64 { noticed(m).count { w => w is .Pulls(_) } }
+priv fn pulls_said(m: Morning) -> u64 { noticed(m).count { w => w is .Pulls { .. } } }
 
 test "an hour with nothing to watch has no wake-up at all" {
     let filed: data.Agent = data.Agent { settled: .Some(true), ..in_rex(an_agent("t-2", .Completed)) }
@@ -356,7 +356,7 @@ test "a pull request is said again once it changed, and not before" {
             let _ = w.round(boards(agents), at(when))?
             let titles: Vec<str> = []
             let asks: Vec<data.Ask> = Shared.with_mutex(night) { mut n => n.asks.clone() }
-            for ask in asks { if ask.command is .Noticed(.Pulls(pulls)) { titles.push(pulls[0].title.clone()) } }
+            for ask in asks { if ask.command is .Noticed(.Pulls { pulls, .. }) { titles.push(pulls[0].title.clone()) } }
             assert titles.len() == said && titles[said - 1] == title
         }
     } }

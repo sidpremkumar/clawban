@@ -5,8 +5,8 @@ namespace rules
 priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
     let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     match what {
-        .Agent { card, agent } => agent_seen(mut boards, card_at(boards, card)?, agent, now.seen.at, mut out)?
-        .Pulls(pulls) => pulls_read(mut boards, pulls, now, mut out)?
+        .Agent { card, agent, .. } => agent_seen(mut boards, card_at(boards, card)?, agent, now.seen.at, mut out)?
+        .Pulls { pulls, .. } => pulls_read(mut boards, pulls, now, mut out)?
         .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
         .StartFailed { card, why } => start_failed(mut boards, card_at(boards, card)?, why, now.seen.at)?
         .Synced { board, trouble } => {

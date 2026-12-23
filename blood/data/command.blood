@@ -356,6 +356,8 @@ pub struct CardDraft {
     UserWrote { text: str, via: Via }
 }
 
+@derive(std.Json, Eq) pub struct Happened { pub card: base.Id<base.of.Card>, pub what: Happening }
+
 /// Where the user wrote.
 @derive(std.Json, Copy, Eq) pub enum Via { T3, Clawban }
 
@@ -364,13 +366,16 @@ pub struct CardDraft {
 
 /// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
 @derive(std.Json, Eq) pub enum Noticed {
-    /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was.
-    Agent { card: base.Id<base.of.Card>, agent: Option<Agent> }
+    /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was. `happened` is what follows
+    /// from this look. Both are one change: when the look isn't taken, because the card has another agent by now, nobody is told.
+    Agent { card: base.Id<base.of.Card>, agent: Option<Agent>, happened: Vec<Happening> = [] }
     StartFailed { card: base.Id<base.of.Card>, why: str }
     /// Somebody took a seat. `was` is the thread that had it when that began, `.None` for an empty one: when another has it by now,
     /// it is refused.
     Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
-    Pulls(Vec<Pull>)
+    /// Those that were read and are new or changed, with what follows for their cards. `pulls` can be empty: that one is ready for a
+    /// review is said two minutes after it was read.
+    Pulls { pulls: Vec<Pull>, happened: Vec<Happened> = [] }
     /// All of a board's issues and its team's states, never a part: a card whose issue is missing goes. `milestones` are those of
     /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for, and
     /// `team` and `project` are what the board was linked to then: with another link now, or none, it changes nothing.
