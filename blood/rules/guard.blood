@@ -59,6 +59,7 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
             .Edit { card: id, .. } | .Move { card: id, .. } | .MoveToBoard { card: id, .. } | .Delete { card: id } | .CreateTicket { card: id } => id == card.id
             .LinkIssue { card: id, .. } | .SetParent { card: id, .. } | .SetAutoMove { card: id, .. } | .SetHandsOff { card: id, .. } => id == card.id
             .DismissTurn { card: id, .. } | .MarkRead { card: .Some(id) } => id == card.id
+            .PushIssue(push) => push.card == card.id
             .MarkRead { card: .None } | .Add { .. } | .ImportIssue { .. } | .MoveIssue { .. } => false
         }
         .Agent(what) => match what {
@@ -77,7 +78,7 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
 /// T3's threads go by more than one name. Rex's ids are its own.
 priv fn has_thread(card: data.Card, thread: base.TextId<base.of.Thread>) -> bool {
     let .Some(agent) = card.agent.clone() else { return false }
-    if agent.value.runs_in() == .T3 { same_thread(agent.value.thread_id, thread) } else { agent.value.thread_id == thread }
+    if agent.value.runs_in() == .T3 { data.same_thread(agent.value.thread_id, thread) } else { agent.value.thread_id == thread }
 }
 
 priv fn has_pull(card: data.Card, pull: str) -> bool {

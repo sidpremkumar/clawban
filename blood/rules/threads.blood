@@ -83,23 +83,12 @@ priv fn new_card(boards: data.Workspace, b: u64, column: base.Id<base.of.Column>
     card
 }
 
-/// A thread's id without what is before the last colon in some, and in lowercase, to compare two.
-priv fn thread_key(id: base.TextId<base.of.Thread>) -> str {
-    let parts: Vec<str> = [part.clone() for part in id.text.trim().split(":") if !part.is_empty()]
-    std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
-}
-
-/// Whether both name one thread. T3's go by more than one name; Rex's ids are its own.
-fn same_thread(one: base.TextId<base.of.Thread>, other: base.TextId<base.of.Thread>) -> bool {
-    one == other || (!one.text.starts_with("rex:") && !other.text.starts_with("rex:") && thread_key(one) == thread_key(other))
-}
-
 /// A thread is on one card, or a coordinator's. A card on its way out holds none; Rex's ids are its own.
 priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, but: Option<base.Id<base.of.Card>>) fails { data.Refused } {
     for board in boards.boards {
         for seat in [board.value.captain.clone(), board.value.minion.clone()] {
             let .Some(one) = seat else { continue }
-            if one.value.runs_in() == .T3 && same_thread(one.value.thread_id, thread) {
+            if one.value.runs_in() == .T3 && data.same_thread(one.value.thread_id, thread) {
                 fail no_for("That thread coordinates a board, so it can't be on a card.", board.value.name)
             }
         }
@@ -107,7 +96,7 @@ priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, 
     for card in boards.cards {
         if card.value.pending_archive || but == .Some(card.value.id) { continue }
         let .Some(agent) = card.value.agent.clone() else { continue }
-        if agent.value.runs_in() == .T3 && same_thread(agent.value.thread_id, thread) { fail no_for("That thread is on a card already.", card.value.title) }
+        if agent.value.runs_in() == .T3 && data.same_thread(agent.value.thread_id, thread) { fail no_for("That thread is on a card already.", card.value.title) }
     }
 }
 
@@ -195,11 +184,10 @@ priv fn switch_thread(mut boards: data.Workspace, board: base.Id<base.of.Board>,
     check_free(boards, thread.id, .Some(id))?
     let old: Option<data.Agent> = if boards.cards[i].value.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }
     if old is .Some(last) {
-        let key: str = thread_key(last.thread_id)
         let past: Vec<base.TextId<base.of.Thread>> = boards.cards[i].value.past_thread_ids.clone()
-        past.retain({ one => thread_key(one) != key })
+        past.retain({ one => !data.same_thread(one, last.thread_id) })
         past.push(last.thread_id.clone())
-        past.retain({ one => thread_key(one) != thread_key(thread.id) })
+        past.retain({ one => !data.same_thread(one, thread.id) })
         while past.len() > PAST_THREADS { let _ = past.try_remove(0) }
         boards.cards[i].value.past_thread_ids = past
     }

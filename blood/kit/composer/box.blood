@@ -95,8 +95,9 @@ pub fn Draft.take_orders(mut d: Draft) -> Vec<Order> { std.mem.replace(mut d.ord
 
 pub fn Draft.is_empty(d: Draft) -> bool { d.text.trim_view().is_empty() && d.pictures.is_empty() && d.coming == 0 }
 
-/// Send or steer: now, or once the pictures are here.
-priv fn Draft.go(mut d: Draft, want: Want, sendable: bool) -> Option<Want> {
+/// Send or steer: now, or once the pictures are here, and then `hear` answers with it. For a press of the button too, which may
+/// come right behind a paste, before a frame has turned it off.
+pub fn Draft.go(mut d: Draft, want: Want, sendable: bool) -> Option<Want> {
     if !sendable { return .None }
     if d.coming == 0 { return .Some(want) }
     d.waiting = .Some(want)

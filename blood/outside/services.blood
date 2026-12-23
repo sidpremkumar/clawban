@@ -13,6 +13,8 @@ namespace outside
     Rename(Option<str>)
     /// So that a new version of Clawban's tools reaches it.
     Restart
+    /// Brings it to the front in its own app.
+    Show
 }
 
 /// All is decided here: nothing is left to a default but `model`.
@@ -26,7 +28,24 @@ pub struct Launch {
     pub worktree: data.WorktreeKind
 }
 
-pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str> } }
+pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str>, owner: PaneOwner } }
+
+/// Who runs in a pane, which decides what it may do in Clawban. A mission's mate may do more than a card's agent and less than a
+/// captain. The Rust app gives its token the captain's role and finds the mission by the pane at each call; here it is said.
+/// `CLAWBAN_ROLE` in the pane is `mate` for both, as in Rust.
+@derive(Copy, Eq) pub enum PaneRole { Card(base.Id<base.of.Card>), Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
+
+/// Whom a new pane is for. The engine makes the id and the token first. The token does nothing until `start` has given the pane.
+@derive(Eq) pub struct PaneOwner {
+    pub agent: base.TextId<base.of.Agent>
+    /// The file with its token. The token itself is in no command, log or failure.
+    pub token_file: str
+    pub board: base.Id<base.of.Board>
+    pub board_name: str
+    /// The board's session in Rex, if it has one already. A new window goes there.
+    pub session: Option<str> = .None
+    pub seat: PaneRole
+}
 
 /// What T3 has written since a mark it gave.
 @derive(Eq) pub struct AgentNews {
@@ -51,15 +70,23 @@ pub shareable service Agents {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
 }
 
-@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { overdue: bool } }
+/// Clawban's hook in the settings of the agents' command lines.
+pub shareable service RexHooks {
+    fn hook(cli: data.RexCli) -> data.HookState fails { Failed };
+    /// Changes nothing else in the file. Taking it out leaves each byte as it was before.
+    fn set_hook(cli: data.RexCli, on: bool) fails { Failed };
+}
+
+/// `One` goes by an identifier or an id. `Due` is of the user's own open issues, `day` such as `2026-03-14` as the Mac has it.
+@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { day: str, overdue: bool } }
 
 pub shareable service Linear {
     /// Teams, projects, states and milestones.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     /// All of them or a failure, never a part: a missing issue would take its card away.
     fn issues(what: IssueQuery) -> Vec<data.Issue> fails { Failed };
-    /// `.None` makes a new one.
-    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.IssueLink fails { Failed };
+    /// `.None` makes a new one. After `Fault.TimedOut` nobody knows whether it was saved.
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { Failed };
     fn archive(issue: base.TextId<base.of.LinearIssue>) fails { Failed };
     fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { Failed };
     fn new_project(name: str, teams: Vec<str>) -> data.Named fails { Failed };

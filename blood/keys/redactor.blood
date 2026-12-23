@@ -8,6 +8,8 @@ const SHORTEST: u64 = 8
 /// Knows the secrets in use, and what the well-known kinds of token look like. It can't be printed.
 pub struct Redactor { priv known: Vec<str> = [] }
 
+pub fn Redactor.new() -> Redactor { Redactor {} }
+
 /// Takes `secret` out of everything from now on, and of a sign-in kept as JSON also the tokens in it.
 pub fn Redactor.register(mut r: Redactor, secret: str) {
     for part in parts(secret) { if part.len() >= SHORTEST && !r.known.contains(part) { r.known.push(part.clone()) } }
