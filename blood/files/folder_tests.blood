@@ -16,6 +16,7 @@ test "in memory: saved, read, replaced, removed, and every failure has its reaso
         let f = Folder.open("/home/data")?
         assert f.load("a.json", 10)?.is_none()
         f.save("a.json", "one")?
+        assert f.path_of("a.json")? == "/home/data/a.json"
         f.save("a.json", "", .Ordered)?
         assert f.load("a.json", 0)? == Option.Some([])
         f.save("a.json", "three")?
@@ -28,7 +29,7 @@ test "in memory: saved, read, replaced, removed, and every failure has its reaso
         for name in ["", ".", "..", ".hidden", "a/b", "../a", "a\0b"] {
             let refused = Failed { doing: .Save, name: name.clone(), why: .BadName }
             assert why(try f.save(name, "x")) == .Some(refused)
-            assert (try f.load(name, 1)).is_err() && (try f.remove(name)).is_err()
+            assert (try f.path_of(name)).is_err() && (try f.load(name, 1)).is_err() && (try f.remove(name)).is_err()
         }
         for path in ["", "data", "/data/../other"] { assert why(try Folder.open(path)) == .Some(Failed { doing: .Open, name: "", why: .BadName }) }
 
@@ -96,5 +97,78 @@ test "on a real disk, a link is replaced and never followed, and a save that fai
 
         std.sys.Fs.create_dir_mode(dir.join("locked")?, 320)? // 0500
         assert why(try Folder.open(dir.join("locked")?)?.save("a.json", "x")) == .Some(Failed { doing: .Save, name: "a.json", why: .NotAllowed })
+    }
+}
+
+test "on a real disk, only old ordinary files with the ending go" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("files")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("pasted")?
+        let f = Folder.open(path)?
+        let (old, limit, future) = (1_000_000_000i64, 2_000_000_000i64, 4_000_000_000i64)
+        Folder.open("$path/inside.png")?.save("old.png", "x")?
+        // Written at, or right on the limit, or later than any clock says.
+        for (name, at) in [("old.png", old), ("old.txt", old), ("old.png.txt", old), ("limit.png", limit), ("future.png", future), ("inside.png/old.png", old), ("inside.png", old)] {
+            if !name.starts_with("inside") { f.save(name, "x")? }
+            let when = std.sys.FileTime.At { value: std.time.Timestamp { ns: at * 1_000_000_000 } }
+            std.sys.Fs.set_times("$path/$name", when, when)?
+        }
+        std.sys.write_text("$path/.hidden.png", "x")?
+        std.sys.Fs.symlink("$path/old.txt", "$path/link.png")?
+        let left = [".hidden.png", "future.png", "inside.png", "limit.png", "link.png", "old.png.txt", "old.txt"]
+        for bad in ["", ".", "png", "./png"] { assert why(try f.remove_older(bad, std.time.Timestamp { ns: limit * 1_000_000_000 })) == .Some(Failed { doing: .Clear, name: bad.clone(), why: .BadName }) }
+        assert f.remove_older(".png", std.time.Timestamp { ns: limit * 1_000_000_000 })? == 1
+        assert names(path)? == left && names("$path/inside.png")? == ["old.png"]
+        // Even with everything too old, a link and what it leads to stay.
+        assert f.remove_older(".png", std.time.Timestamp { ns: std.i64.MAX })? == 2
+        assert names(path)? == [".hidden.png", "inside.png", "link.png", "old.png.txt", "old.txt"]
+    }
+}
+
+test "a folder known by a file in it fails once it was moved, and one in its place stays as it is" {
+    provide { std.sys.Host } {
+        for is_replaced in [false, true] {
+            let dir = std.r#test.TempDir.with_prefix("files")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = dir.join("data")?
+            let plain = Folder.open(path)?
+            plain.save("mark", "")?
+            let fd = std.sys.Fs.open("$path/mark", .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let id = std.sys.Fs.stat_fd(fd)?.file_id() ?? std.sys.FileId { dev: 0, low: 0 }
+            let f = plain.known_by("$path/mark", id)
+            let pages = Folder.open("$path/pages")?.known_by("$path/mark", id)
+            pages.save("a.json", "ours")?
+            f.save("a.json", "ours")?
+            assert text_of(f, "a.json") == "ours" && text_of(pages, "a.json") == "ours" && f.is_same()
+
+            std.sys.Fs.rename(path, dir.join("moved")?)?
+            if is_replaced {
+                for made in [Folder.open(path)?, Folder.open("$path/pages")?] { for name in ["mark", "a.json"] { made.save(name, "theirs")? } }
+            }
+            for at in [f.clone(), pages.clone()] {
+                assert !at.is_same()
+                for name in ["a.json", "b.json"] {
+                    assert why(try at.save(name, "x")) == .Some(Failed { doing: .Save, name: name.clone(), why: .Gone })
+                    assert why(try at.load(name, 100)) == .Some(Failed { doing: .Load, name: name.clone(), why: .Gone })
+                    assert why(try at.remove(name)) == .Some(Failed { doing: .Remove, name: name.clone(), why: .Gone })
+                }
+                assert why(try at.path_of("a.json")) == .Some(Failed { doing: .Load, name: "a.json", why: .Gone })
+                for r in [try { at.clear_leftovers()? }, try { let _ = at.remove_older(".json", std.time.Timestamp { ns: std.i64.MAX })? }] {
+                    assert why(r) == .Some(Failed { doing: .Clear, name: "", why: .Gone })
+                }
+            }
+            if is_replaced {
+                assert names(path)? == ["a.json", "mark", "pages"] && names("$path/pages")? == ["a.json", "mark"]
+                assert text_of(plain, "a.json") == "theirs" && std.sys.Fs.read_text("$path/pages/a.json")? == "theirs"
+            } else { assert !std.sys.Fs.exists(path)? }
+            // Moved in the middle of a save: nothing gets its name in the other folder.
+            if is_replaced { assert (try stage(path, "c.json", "x", .Ordered)?.commit(f, .Ordered)).is_err() && names(path)?.len() == 3 }
+            // Put back, it is ours again.
+            if is_replaced { std.sys.Fs.remove_tree(path)? }
+            std.sys.Fs.rename(dir.join("moved")?, path)?
+            assert text_of(f, "a.json") == "ours" && text_of(pages, "a.json") == "ours"
+        }
     }
 }

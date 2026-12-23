@@ -71,7 +71,7 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5's product: 5,122 lines, 122
+budget in `scripts/budget.txt`, but for step 5's product: 5,187 lines, 187
 over, if every package there fills its share. The captain accepted up to 5,282. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
@@ -81,9 +81,9 @@ over, if every package there fills its share. The captain accepted up to 5,282. 
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
-| `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 650 |
+| `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 634 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
-| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 200 | 200 |
+| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 216 |
 | `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 5,000 | 2,400 |
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside`, `prompts` | 6 | 4,900 | 2,380 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they name | | 6 | 100 | 20 |
@@ -285,7 +285,10 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 - **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
-  `T3` edit by an agent that changes the board's `project_folder`.
+  `T3` or `Rex` edit by an agent that changes the board's `project_folder`.
+- **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
+  `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
+  user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
@@ -376,6 +379,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
   update is ready. The app then ends the engine, which answers what it has saved and refuses the rest, and starts both anew.
 - Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state.json` and stay in the app.
+- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own. **Pictures pasted into
+  that text don't come back yet**: the chat screen saves them too in step 8.
 
 ## The iPhone
 

@@ -250,15 +250,21 @@ priv fn set_hands_off(mut boards: data.Workspace, id: base.Id<base.of.Card>, on:
     let pulls: Vec<str> = []
     if boards.cards[i].value.agent.clone() is .Some(agent) {
         agent.value.nudge = .None
-        for pull in agent.value.pull_requests { pulls.push(pull_name(pull.value.url)) }
+        for pull in agent.value.pull_requests { pulls.push(pull_key(pull.value.url)) }
         boards.cards[i].value.agent = .Some(agent)
     }
     let watched: Vec<json.Kept<data.PrWatch>> = boards.boards[b].value.watched_prs.clone()
-    watched.retain({ w => if w.value.card_id is .Some(card) { card != id } else { !pulls.contains(pull_name(w.value.url)) } })
+    watched.retain({ w => if w.value.card_id is .Some(card) { card != id } else { !pulls.contains(pull_key(w.value.url)) } })
     boards.boards[b].value.watched_prs = watched
 }
 
-/// A pull request's address without what may follow its number, to compare two: `github.com/acme/garden/pull/7`.
+/// To compare two addresses of pull requests. GitHub takes them in any case, and people leave out `https://`.
+priv fn pull_key(url: str) -> str {
+    let lower: str = std.text.lower(url.trim())
+    pull_name(if lower.starts_with("http") { lower } else { "https://$lower" })
+}
+
+/// A pull request's address without what may follow its number: `github.com/acme/garden/pull/7`.
 priv fn pull_name(url: str) -> str {
     let parts: Vec<str> = [part.clone() for part in url.trim().split("/") if !part.is_empty()]
     if parts.len() < 6 || !parts[1].ends_with("github.com") || parts[4] != "pull" { return url.trim() }

@@ -26,6 +26,11 @@ pub enum Event<Win> {
     Seen { win: Win, seen: bool }
     /// First thing, and whenever it changes.
     System { is: System }
+    /// The picture that was asked for as `id`, for `v.image` in that window: `w` by `h` pixels. After `DropPicture`, or once a new one
+    /// came for the same `id`, `image` may be another picture, so don't draw it any more.
+    Picture { win: Win, id: u64, image: ui.ImageId, w: u32, h: u32 }
+    /// It can't be shown: no such file, not a picture, too large, or the window has 256 already. An older one with this `id` is gone too.
+    NoPicture { win: Win, id: u64 }
 }
 
 /// What the user set for the whole Mac.
@@ -47,6 +52,17 @@ pub enum Ask<Win, Msg> {
     Box { win: Win, slot: u32, order: kit.composer.Order }
     /// Has VoiceOver say something: when it is done with what it says now, or at once if it is urgent.
     Say { text: str, urgent: bool = false }
+    /// Reads and decodes a picture beside the main thread, to at most this many pixels and 4,096 a side, and never larger than it is.
+    /// One `Picture` or `NoPicture` answers it, unless it is dropped first. The app picks `id`.
+    /// `path` is a plain one, or starts with `~/`. The shell opens whatever it names, and only checks that the file is a regular one, not
+    /// too large, and a picture. So whoever takes a path from a message first checks that such a message may name it.
+    Picture { win: Win, id: u64, path: str, most_w: u32, most_h: u32 }
+    /// Opens a picture or a video from a chat in the user's app for that kind of file. `path` is a whole one, or starts with `~/`. Links are
+    /// followed, and the file has to be one by its name and by what is in it. Anything else is only shown in the Finder: an SVG too, as a
+    /// browser would run a script in it. Nothing else may open what a message names.
+    OpenMedia { path: str }
+    /// Gives a picture's memory back. A window that closes drops its own.
+    DropPicture { win: Win, id: u64 }
 }
 
 pub trait App<Win, Msg> {

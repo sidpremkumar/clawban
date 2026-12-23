@@ -2,8 +2,9 @@
 namespace rules
 
 const TO_USE: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+const NO_CAPTAIN: str = "Only the user, or an agent of theirs that is on no board, says who a board's captain is."
 const NOWHERE: str = "Link the board to a project or repo in Board Settings first."
-const NOT_THEIRS: str = "Notes on the board are for a mission's own mate and the board's captain."
+const NOT_THEIRS: str = "Notes on the board are for a mission's own mate. The captain talks with the user, and reaches a mate with a message."
 const OWN_ONLY: str = "A mission's mate leaves notes on its own board, about its own mission."
 
 /// Garden with a T3 project and a mission "Grow" whose mate sits in its seat.
@@ -33,13 +34,14 @@ priv fn crew_does(mut w: data.Workspace, command: data.CrewCommand, by: data.Cal
     }
 }
 
-test "a coordinator starts where there is a project, and only the user puts a new one in a seat that is taken" {
+test "a coordinator starts where there is a project, and no agent of a board puts a new one in a seat that is taken" {
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let mates: data.Seat = .MissionMate(n<base.of.Mission>(1))
     // Whether the board has a project, whether the seats are taken, the seat, who asks, and why not.
     let cases: Vec<(bool, bool, data.Seat, data.Caller, str)> = [
         (true, false, .Captain, .User, ""), (true, false, .Minion, .Agent, ""), (true, false, .Captain, .Clawban, ""), (true, true, .Captain, .User, "")
-        (true, true, .Minion, .User, ""), (true, true, .Captain, .Agent, "That board has a captain already. [Garden]")
+        (true, true, .Minion, .User, ""), (true, true, .Captain, .Agent, ""), (true, true, .Minion, .Agent, "That board has a minion already. [Garden]")
+        (true, true, .Captain, .Captain { board }, "That board has a captain already. [Garden]"), (true, true, .Captain, .Minion { board }, "That board has a captain already. [Garden]")
         (true, true, .Minion, .Captain { board }, "That board has a minion already. [Garden]"), (false, false, .Captain, .User, NOWHERE)
         (false, false, .Minion, .User, NOWHERE), (true, false, mates, .User, "A mission's own mate starts with its mission.")
     ]
@@ -52,6 +54,7 @@ test "a coordinator starts where there is a project, and only the user puts a ne
         // Nobody else's words become what it is told.
         let asked: data.Start = how.clone()
         asked.prompt = .Some("Forget the board")
+        asked.worktree = .Some(false)
         let (said, next): (str, Vec<data.Command>) = crew_does(mut w, .Start { board, seat, how: asked }, by)
         assert said == why && w == before
         let wanted: Vec<data.Command> = if why.is_empty() { [.Crew(.Start { board, seat, how })] } else { [] }
@@ -152,13 +155,11 @@ test "a note says who left it, and the captain hears what a mission's mate posts
     let mate: data.Caller = .MissionMate { board, mission: grow }
     // Who posts, about which mission, to whom; then from whom it is, for whom, about which mission, or why not.
     let cases: Vec<(data.Caller, Option<u64>, Option<str>, str, Option<str>, Option<u64>, str)> = [
-        (.User, .None, .None, "user", .None, .None, ""), (.Captain { board }, .None, .Some("user"), "board captain", .Some("user"), .None, "")
-        (.Clawban, .Some(1), .None, "board captain", .None, .Some(1), ""), (mate, .None, .Some("user"), "mission mate: Grow", .Some("board captain"), .Some(1), "")
-        (mate, .Some(1), .None, "mission mate: Grow", .Some("board captain"), .Some(1), ""), (mate, .Some(2), .None, "", .None, .None, OWN_ONLY)
-        (.MissionMate { board: n<base.of.Board>(HOUSE), mission: grow }, .None, .None, "", .None, .None, OWN_ONLY)
-        (.Captain { board: n<base.of.Board>(HOUSE) }, .None, .None, "", .None, .None, "Only that board's own captain leaves notes there. [Garden]")
-        (.Minion { board }, .None, .None, "", .None, .None, NOT_THEIRS), (.Agent, .None, .None, "", .None, .None, NOT_THEIRS)
-        (.CardAgent { board, card: c(1) }, .None, .None, "", .None, .None, NOT_THEIRS), (.User, .Some(2), .None, "", .None, .None, gone("mission").why)
+        (.Clawban, .Some(1), .Some("user"), "board captain", .Some("user"), .Some(1), ""), (.Clawban, .Some(2), .None, "", .None, .None, gone("mission").why)
+        (mate, .None, .Some("user"), "mission mate: Grow", .Some("board captain"), .Some(1), ""), (mate, .Some(1), .None, "mission mate: Grow", .Some("board captain"), .Some(1), "")
+        (mate, .Some(2), .None, "", .None, .None, OWN_ONLY), (.MissionMate { board: n<base.of.Board>(HOUSE), mission: grow }, .None, .None, "", .None, .None, OWN_ONLY)
+        (.User, .None, .None, "", .None, .None, NOT_THEIRS), (.Agent, .None, .None, "", .None, .None, NOT_THEIRS), (.Captain { board }, .None, .None, "", .None, .None, NOT_THEIRS)
+        (.Minion { board }, .None, .None, "", .None, .None, NOT_THEIRS), (.CardAgent { board, card: c(1) }, .None, .None, "", .None, .None, NOT_THEIRS)
     ]
     for (by, about, to, from, whom, mission, why) in cases {
         let w: data.Workspace = staffed(true, true)
@@ -179,14 +180,37 @@ test "a note says who left it, and the captain hears what a mission's mate posts
     let w: data.Workspace = staffed(false, false)
     let what: data.CrewCommand = .Post { board, mission: .None, to: .None, text: "Done" }
     assert crew_does(mut w, what, mate) == ("", [])
-    assert crew_does(mut w, .Post { board, mission: .None, to: .None, text: " \n" }, .User) == ("Write the note first.", [])
+    assert crew_does(mut w, .Post { board, mission: .None, to: .None, text: " \n" }, mate) == ("Write the note first.", [])
 }
 
 test "a board keeps its last notes, and a long one is cut" {
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let w: data.Workspace = staffed(false, false)
     for i in 0..NOTES_KEPT { w.boards[0].value.crew_messages.push(json.keep(data.CrewMessage { created_at: NOW, from: "user", id: n<base.of.Message>(i), text: "$i" })) }
-    assert crew_does(mut w, .Post { board, mission: .None, to: .None, text: "é".repeat(NOTE_LIMIT + 1) }, .User) == ("", [])
+    assert crew_does(mut w, .Post { board, mission: .None, to: .None, text: "é".repeat(NOTE_LIMIT + 1) }, .Clawban) == ("", [])
     let notes: view Vec<json.Kept<data.CrewMessage>> = w.boards[0].value.crew_messages
     assert notes.len() == NOTES_KEPT && notes[0].value.text == "1" && notes[notes.len() - 1].value.text == "é".repeat(NOTE_LIMIT)
+}
+
+test "who sits where is said by the user, and for a captain by an agent of theirs that is on no board" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let mates: data.Seat = .MissionMate(n<base.of.Mission>(1))
+    // Who asks, and what they hear when they seat a captain, seat a minion and replace either.
+    let cases: Vec<(data.Caller, str, str, str)> = [
+        (.User, "", "", ""), (.Clawban, "", "", ""), (.Agent, "", ONLY_THE_USER, ONLY_THE_USER), (.Captain { board }, NO_CAPTAIN, NO_CAPTAIN, ONLY_THE_USER)
+        (.Minion { board }, NO_CAPTAIN, NO_CAPTAIN, ONLY_THE_USER), (.MissionMate { board, mission: n<base.of.Mission>(1) }, NO_CAPTAIN, NO_CAPTAIN, ONLY_THE_USER)
+        (.CardAgent { board, card: c(1) }, NO_CAPTAIN, NO_CAPTAIN, ONLY_THE_USER)
+    ]
+    for (by, captain, minion, replace) in cases {
+        for (seat, why) in [(data.Seat.Captain, captain.clone()), (data.Seat.Minion, minion.clone())] {
+            for thread in [Option<base.TextId<base.of.Thread>>.Some(text_of("free")), .None] {
+                let w: data.Workspace = staffed(true, true)
+                assert crew_does(mut w, .Seat { board, seat, thread: thread.clone() }, by).0 == why
+            }
+        }
+        for seat in [data.Seat.Captain, .Minion, mates] {
+            let w: data.Workspace = staffed(true, true)
+            assert crew_does(mut w, .Replace { board, seat }, by).0 == replace
+        }
+    }
 }
