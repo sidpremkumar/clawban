@@ -49,3 +49,6 @@ Rune selects and lays out text itself, so Rust has no tests of that. Blood has t
 
 New, because the text is AppKit's and the draft Blood's: "what the box said before an edit reached it is old", and "a new
 line in place of what is selected, and undo has nothing after a send".
+
+Not from Rust: `text/drag_tests.blood` drags through Blood's own scene twelve times, also after the message moved and with no
+frame between the press and the release, because an early replay in a window once selected nothing.
