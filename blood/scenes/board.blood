@@ -1,65 +1,83 @@
-/// Stands in for the board until card 3a brings it: columns and cards of the right words, sizes and places, and nothing to do
-/// but scroll. The places are those of the Rust app, which scripts/measure sends its events to.
-/// The card that does so takes "board" out of `stand_ins` in scripts/measure/prepare-blood.sh.
+/// The board, on the 2,000 cards scripts/measure/data.py writes or on the few below, which show everything a card can say.
 namespace scenes
 
-priv const COLUMN: f32 = 292.0
-priv const COLUMN_GAP: f32 = 10.0
-priv const SIDE: f32 = 14.0
-/// Between a column's side and its cards.
-priv const INSET: f32 = 8.0
-priv const HEADER: f32 = 43.0
+/// Clear of the window's three buttons, which Blood draws over the top left corner.
+priv const LIGHTS: f32 = 16.0
 
-/// A card of one line is 60 points high with the gap.
-pub fn board_rows(data: BoardData) -> Vec<Rows> { [Rows.new(c.cards.len(), 60.0, HEIGHT) for c in data.columns] }
+pub fn read_board(folder: str) -> Vec<board.Column> needs { std.sys.Fs } fails { NoData } {
+    let text = read(folder, "board.json")?
+    try { board.parse(text)? } catch { _ => fail NoData { why: "board.json isn't as data.py writes it" } }
+}
 
-/// Where the layout has the cards of a column.
-pub fn cards_id(column: u64) -> ui.Id { ui.key("window").child("board").child("column-$column").child("cards") }
+pub fn board_of(move cols: Vec<board.Column>) -> board.Board { board.Board.new(ui.key("window").child("place").child("scene").child("board"), move cols) }
 
-priv const PRIORITIES: [str; 5] = ["", "Urgent", "High", "Medium", "Low"]
-
-priv fn draw_card(t: kit.Theme, card: Card, mut v: ui.View<Msg>) {
-    let face = v.style(ui.Style {
-        bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, border: .Some(t.color(.CardBorder)), border_w: 1.0
-        pad: ui.Insets { left: 11.0, right: 11.0, top: 9.0, bottom: 9.0 }
-    })
-    let faint = v.style(ui.Style { font: t.font(.Mono), color: .Some(t.color(.TextDim)) })
-    v.col("card", ui.Box { w: .Fill, gap: 5.0, style: face }) { mut v =>
-        v.row("meta", ui.Box { w: .Fill, h: .Fixed { pt: t.scaled(16.0) }, gap: kit.SPACE_MD, align: .Center }) { mut v =>
-            v.text("issue", card.issue, faint)
-            if card.priority > 0 { v.text("priority", PRIORITIES[std.num.min(card.priority, 4)], faint) }
-            if card.label is .Some(label) { v.text("label", label, faint) }
-        }
-        let title = v.style(ui.Style { font: t.font_in(.Body, ui.FACE_SEMIBOLD), color: .Some(t.color(.Text)) })
-        v.text_box("title", card.title, .Fill, .Hug, title)
+pub fn draw_board(t: kit.Theme, b: board.Board, mut v: ui.View<Msg>) {
+    v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: LIGHTS } }) { mut v =>
+        v.scope("scene", { move what: board.In => Msg.Board { what: move what } }) { mut v => board.draw(mut v, "board", b, t) }
     }
 }
 
-priv fn draw_column(t: kit.Theme, column: Column, at: u64, rows: Rows, mut v: ui.View<Msg>) {
-    let look = v.style(ui.Style {
-        bg: .Some(t.color(.Column)), radius: kit.RADIUS_LG, border: .Some(t.color(.Hairline)), border_w: 1.0, clip_children: true
-    })
-    v.col("column-$at", ui.Box { w: .Fixed { pt: t.scaled(COLUMN) }, h: .Fill, style: look }) { mut v =>
-        v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: HEADER }, gap: 7.0, align: .Center, pad: ui.Insets { left: 12.0, top: 7.0 } }) { mut v =>
-            let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(hex(column.color), 1.0)), radius: 3.5 })
-            v.col("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot }) { mut _v => }
-            v.text("title", column.title, v.style(ui.Style { font: t.font_in(.Body, ui.FACE_SEMIBOLD), color: .Some(t.color(.Text)) }))
-            v.text("count", "${column.cards.len()}", v.style(ui.Style { font: t.font(.Mono), color: .Some(t.color(.TextFaint)) }))
-        }
-        let shown = rows.list.shown()
-        v.list("cards", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }, shown) { mut v =>
-            for i in shown.first..shown.end {
-                v.col_ix(i, ui.Box { w: .Fill, pad: ui.Insets { left: INSET, right: INSET, top: 4.0, bottom: 4.0 } }) { mut v =>
-                    draw_card(t, column.cards[i], mut v)
-                }
+/// What the board wants done, for the main loop.
+pub fn board_asks(mut b: board.Board) -> Vec<shell.Ask<Win, Msg>> {
+    let out: Vec<shell.Ask<Win, Msg>> = []
+    for ask in std.mem.replace(mut b.asks, []) {
+        out.push(match ask {
+            .CardMenu { at, x, y } => .Menu { win: .Main, x, y, menu: b.card_menu(at, { what => Msg.Board { what: what.clone() } }) }
+            .ColumnMenu { col, x, y } => .Menu { win: .Main, x, y, menu: b.column_menu(col, { what => Msg.Board { what: what.clone() } }) }
+            .Say { text } => .Say { text: text.clone() }
+        })
+    }
+    out
+}
+
+/// Does what an engine would for what the board leaves to one: new cards and deleted ones.
+pub fn board_outs(mut b: board.Board) {
+    for did in std.mem.replace(mut b.outs, []) {
+        match move did {
+            .Added { column, title } => {
+                let cols = b.cols.clone()
+                for c in mut cols { if c.id == column { c.cards.push(board.Card { id: "new-${c.cards.len()}-$title", title: title.clone(), agent: .None { can_start: true } }) } }
+                b.show(move cols)
             }
+            .Deleted { card } => {
+                let cols = b.cols.clone()
+                for c in mut cols { if c.cards.view_of().find_index({ one => one.id == card }) is .Some(ix) { let _ = c.cards.try_remove(ix) } }
+                b.show(move cols)
+            }
+            _ => {}
         }
-        v.on_input { move e => wheel(e, at) }
     }
 }
 
-pub fn draw_board(t: kit.Theme, data: BoardData, rows: [Rows], mut v: ui.View<Msg>) {
-    v.row("board", ui.Box { w: .Fill, h: .Fill, gap: COLUMN_GAP, pad: ui.Insets.xy(SIDE, 12.0) }) { mut v =>
-        for i in 0..data.columns.len() { draw_column(t, data.columns[i], i, rows[i], mut v) }
-    }
+priv fn card(n: u64, title: str) -> board.Card { board.Card { id: "HRB-$n", title: title.clone(), issue: "HRB-$n" } }
+
+pub fn few_columns() -> Vec<board.Column> {
+    let start: board.Agent = .None { can_start: true }
+    [
+        board.Column { id: "backlog", title: "Backlog", color: kit.parse_hex("#5E5E63") ?? kit.white(0.4), cards: [
+            board.Card { priority: .Low, labels: ["pier"], agent: start, ..card(11, "Share a crossing by read-only link") }
+            board.Card { priority: .Medium, labels: ["pier", "large"], subtasks: .Some(board.Subtasks { all: 3, done: 1 }), agent: .None { can_start: true }, ..card(12, "Keep the charts when the harbour is out of reach") }
+            board.Card { parent: "HRB-12", hands_off: true, ..card(13, "Write the harbour guide") }
+        ] }
+        board.Column { id: "todo", title: "To do", color: kit.parse_hex("#919196") ?? kit.white(0.6), cards: [
+            board.Card { priority: .High, labels: ["lamps"], due: .Some(board.Due { text: "Fri, Dec 25" }), agent: .None { can_start: true }, ..card(9, "Plan a crossing: dates, crew and route") }
+            board.Card { priority: .Urgent, due: .Some(board.Due { text: "yesterday", late: true }), ..card(10, "Import a fleet and match its berths to columns, keeping the order people gave them, and say which boats could not be placed because their berth is gone") }
+        ] }
+        board.Column { id: "doing", title: "In progress", color: kit.parse_hex("#B27AFA") ?? kit.white(0.6), cards: [
+            board.Card { priority: .Medium, labels: ["lamps"], agent: .Working { since: "4m" }, ..card(7, "Tide forecast for the crossing dates") }
+            board.Card { labels: ["pier", "small"], agent: .Waiting { asks: "Needs an answer from you", detail: "Should the rope ladder be longer?" }
+                pulls: [board.Pull { number: 21 }, board.Pull { number: 22 }], ..card(14, "Ask before a berth is deleted") }
+            board.Card { agent: .Starting, ..card(16, "Rename a berth in place") }
+        ] }
+        board.Column { id: "review", title: "In review", color: kit.parse_hex("#5C85FF") ?? kit.white(0.6), cards: [
+            board.Card { priority: .Low, labels: ["bridge"], agent: .Quiet { says: "" }, pulls: [board.Pull { number: 31, signal: .Approved }], ..card(4, "Pier page with a depth chart") }
+            board.Card { agent: .Failed { why: "Agent failed", detail: "" }, ..card(8, "Save crossings to a wish list") }
+            board.Card { priority: .High, stuck: "Loop paused · 3x CI", stuck_by: "PR #34 failed CI on three commits in a row", agent: .Failed { why: "Loop paused · 3x CI", detail: "" }
+                pulls: [board.Pull { number: 34, failing: true }, board.Pull { number: 35 }, board.Pull { number: 36 }], ..card(15, "Harbour search with filters") }
+        ] }
+        board.Column { id: "done", title: "Done", color: kit.parse_hex("#4DCC85") ?? kit.white(0.6), done: true, cards: [
+            board.Card { agent: .Quiet { says: "Agent finished 2 hours ago" }, pulls: [board.Pull { number: 18, state: .Merged }], ..card(2, "Close the chart on Escape") }
+        ] }
+        board.Column { id: "later", title: "Later", color: kit.parse_hex("#26B5CE") ?? kit.white(0.6) }
+    ]
 }
