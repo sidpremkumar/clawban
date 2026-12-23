@@ -207,13 +207,13 @@ impl shell.App<Win, Msg> for Scenes {
                 s.theme = kit.Theme.new(is, .Mac, s.theme.zoom)
                 if s.settings.len() > 0 { dress_settings(mut s.settings[0], s.theme) }
                 if s.sheet.len() > 0 { s.sheet[0].dress(s.theme) }
-                s.canvases.s.dress(kit.Palette.plain(s.theme.look), s.theme.scaled(1.0))
+                s.canvases.s.page.dress(kit.Palette.plain(s.theme.look), s.theme.scaled(1.0))
             }
             .Zoom { to } => {
                 s.theme = kit.Theme.new(s.theme.look, .Mac, to)
                 if s.settings.len() > 0 { dress_settings(mut s.settings[0], s.theme) }
                 if s.sheet.len() > 0 { s.sheet[0].dress(s.theme) }
-                s.canvases.s.dress(kit.Palette.plain(s.theme.look), s.theme.scaled(1.0))
+                s.canvases.s.page.dress(kit.Palette.plain(s.theme.look), s.theme.scaled(1.0))
             }
             .Board { what } => {
                 let asked = ui.Cmds.new<board.In>()
@@ -291,7 +291,7 @@ impl shell.App<Win, Msg> for Scenes {
                 s.canvases.read()
                 mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Canvases { what: move what } })) })
             }
-            .Page { slot, it } => { let _ = s.canvases.s.heard(slot, it.clone()) }
+            .Page { slot, it } => { let _ = s.canvases.s.page.heard(slot, it.clone()) }
             .Quit => cmds.quit()
         }
         s.put_panel()
@@ -356,9 +356,9 @@ impl shell.App<Win, Msg> for Scenes {
         s.bridge.s.width = size.w
         if s.chat.len() > 0 { s.chat[0].prepare(s.chat_room(size.w), s.theme, measure, stops) }
     }
-    fn pages(s: Self, _win: Win) -> Vec<kit.WebPage> { if s.scene is .Some(.Canvases) { s.canvases.s.web() } else { [] } }
+    fn pages(s: Self, _win: Win) -> Vec<kit.WebPage> { if s.scene is .Some(.Canvases) { s.canvases.s.page.web() } else { [] } }
 
-    fn page_html(s: Self, _win: Win, slot: u32) -> str { s.canvases.s.web_html(slot) }
+    fn page_html(s: Self, _win: Win, slot: u32) -> str { s.canvases.s.page.web_html(slot) }
 
     fn typed(s: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> {
         if slot == SETTINGS_SLOT && s.scene is .Some(.BoardSettings) { return .Some(.BoardSettings { what: .Typed { heard: move heard } }) }
