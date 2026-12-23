@@ -52,6 +52,7 @@ struct Seen { stamp: str, ids: str, at: base.Moment, agents: Vec<Option<data.Age
 /// `mask` takes secrets out of what is quoted from a thread. While T3 writes nothing, a look costs one query.
 pub fn Db.look(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>, now: base.Moment, mask: |str| -> str) -> Vec<Option<data.Agent>> needs { Sqlite } fails { outside.Failed } {
     if threads.is_empty() { return [] }
+    db.begin()
     let ids: str = std.json.encode<Vec<str>>([t.text.clone() for t in threads])
     let stamp = db.stamp()?
     if db.seen is .Some(seen) {
@@ -159,6 +160,7 @@ priv fn pulls_of(thread: std.json.Value) -> Vec<data.PullRequest> {
 
 /// The threads of one project, or of all: those T3's own list shows, last active first.
 pub fn Db.threads(mut db: Db, project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> needs { Sqlite } fails { outside.Failed } {
+    db.begin()
     let rows = db.rows(LISTED, [if project is .Some(one) { one.text.clone() } else { "" }])?
     let runs = db.runs(std.json.encode<Vec<str>>([row.text(0) ?? "" for row in rows]))?
     let out: Vec<data.Thread> = []
