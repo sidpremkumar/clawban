@@ -118,8 +118,12 @@ test "what a service said stands until another setting of it, and is told once" 
         for _ in 0..2 { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, services: rows.clone(), ready: .Some(ready.clone()) }) }
         let .Settings(page) = o.read(.Settings)? else { assert false; return }
         assert page.services == rows && page.ready == ready && o.last() == before + 1
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, only_rex: .Some(true) })
+        assert !o.connections().offers_rex && o.last() == before + 1
         let _ = o.act_all([setting("rex.enabled", "false"), setting("grafana.url", "\"https://other.example\"")], AT)
         assert o.services().map({ row => row.state }) == [.Works, .Off, .Works, .Unchecked]
+        // Rex is here, off and alone.
+        assert o.connections().offers_rex
     }
 }
 

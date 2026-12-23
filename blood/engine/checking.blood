@@ -5,8 +5,9 @@ namespace engine
 /// The sign-ins so far, by number. Only the last one keeps what it brings, and `accounts.blood` stops waiting for any other.
 @derive(Copy) pub struct SignIns { pub last: u64 = 0 }
 
-/// What came of it. `ready` is `.None` when nothing about the secrets can have changed.
-pub struct SetUp { pub answer: data.Answer, pub services: Vec<data.ServiceRow> = [], pub ready: Option<Map<str, bool>> = .None }
+/// What came of it. `ready` is `.None` when nothing about the secrets can have changed. `only_rex`: Rex is
+/// on this Mac and T3 Code isn't, `.None` when nobody looked.
+pub struct SetUp { pub answer: data.Answer, pub services: Vec<data.ServiceRow> = [], pub ready: Option<Map<str, bool>> = .None, pub only_rex: Option<bool> = .None }
 
 pub bundle SetsUp = { outside.Accounts, outside.Secrets }
 
@@ -34,7 +35,7 @@ pub fn set_up(what: data.AppCommand, signing_in: Shared<std.sync.Mutex<SignIns>>
             outside.Accounts.connect_t3()?
             SetUp { answer: told_of(["Connected to T3 Code."]), services: [outside.Accounts.stands(.T3)], ready: ready() }
         }
-        .Recheck => SetUp { answer: told_of([]), services: [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]], ready: ready() }
+        .Recheck => SetUp { answer: told_of([]), services: [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]], ready: ready(), only_rex: .Some(outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3)) }
         _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }

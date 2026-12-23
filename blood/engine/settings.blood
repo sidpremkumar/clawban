@@ -79,15 +79,19 @@ fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
     [if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
 }
 
+/// What the foot of the sidebar shows.
+fn Owner.connections(o: Owner) -> data.Connections { data.Connections { rows: o.services(), offers_rex: o.only_rex && !o.settings.value.rex.value.enabled } }
+
 /// Takes what `set_up` found out. Whoever ran it says so here, before the answer goes out.
 pub fn Owner.has_set_up(mut o: Owner, came: SetUp) {
-    let (rows, ready): (Vec<data.ServiceRow>, Map<str, bool>) = (o.services(), o.ready.clone())
+    let (rows, ready): (data.Connections, Map<str, bool>) = (o.connections(), o.ready.clone())
     for row in came.services {
         o.stood.retain({ old => old.service != row.service })
         o.stood.push(row.clone())
     }
     if came.ready is .Some(now) { o.ready = now.clone() }
-    if o.services() != rows || o.ready != ready { o.tell([.Settings]) }
+    if came.only_rex is .Some(is) { o.only_rex = is }
+    if o.connections() != rows || o.ready != ready { o.tell([.Settings]) }
 }
 
 /// Which of these `app_done` can do. By name, so that a new one is refused until somebody builds it.

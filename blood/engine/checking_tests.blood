@@ -7,7 +7,7 @@ struct KeyRing {
     secrets: Map<str, str> = Map.new(), asked: Vec<str> = []
     fails: Option<outside.Failed> = .None, cant_keep: Option<outside.Failed> = .None
     /// Commands that come while the browser is open.
-    meanwhile: Vec<data.AppCommand> = []
+    meanwhile: Vec<data.AppCommand> = [], here: Vec<data.Runtime> = [.T3, .Rex]
 }
 
 layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Secrets {
@@ -26,6 +26,7 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
         Shared.with_mutex(ring) { mut d => d.asked.push("look ${std.json.encode(service)}") }
         data.ServiceRow { service, state: .NeedsSetup }
     }
+    fn is_here(app: data.Runtime) -> bool { Shared.with_mutex(ring) { mut d => d.here.contains(app) } }
     fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } { Shared.with_mutex(ring) { mut d => d.secrets.lookup(name).map({ move text => outside.Secret.new(text) }) } }
     fn may_set() fails { outside.Failed } { Shared.with_mutex(ring) { mut d => if d.cant_keep is .Some(why) { fail why.clone() } } }
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
@@ -144,6 +145,11 @@ test "looking again asks every service, and T3 Code is asked once it is connecte
     let (came, ring) = at_ring([.Recheck, .ConnectT3], KeyRing {})
     assert ring.asked == ["look \"t3\"", "look \"rex\"", "look \"linear\"", "look \"grafana\"", "connect", "look \"t3\""]
     assert if came[0] is .Ok(done) { done.services.len() == 4 && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len()) } else { false }
+    let cases: Vec<(Vec<data.Runtime>, bool)> = [([data.Runtime.T3, .Rex], false), ([.Rex], true), ([.T3], false), ([], false)]
+    for (here, only) in cases {
+        let (came, _) = at_ring([.Recheck], KeyRing { here: here.clone() })
+        assert if came[0] is .Ok(done) { done.only_rex == .Some(only) } else { false }
+    }
     let (refused, ring) = at_ring([.ConnectT3], KeyRing { fails: unwell(.NotReady) })
     assert fault_of(refused[0]) == .Some(.NotReady) && ring.asked == ["connect"]
 }
