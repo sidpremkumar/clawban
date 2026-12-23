@@ -21,7 +21,7 @@ line here is open**, that is until every line says "merged".
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
-| What an agent waits with reaches the Bridge and its card | 6 | 6f | being built | – |
+| What an agent waits with reaches the Bridge and its card | 6 | 6f | in PR #620 | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | in PR #621 | – |
