@@ -247,8 +247,10 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         }
         let is_theirs: bool = is_the_ask(ask.command, answer, command)
         let asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = if is_theirs { seat_as(ask.by) } else { .None }
-        let change: str = if is_kept && answers_late(ask.command) && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
-        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { move command }, by_user: ask.by == .User && is_theirs, asked_by, change })
+        // The board of a day is saved before its icon is fetched, and whoever asked for both hears of both.
+        let is_extra: bool = ask.command is .Board(.DueToday { .. }) && command is .Board(.Edit { .. })
+        let change: str = if is_kept && (is_extra || (answers_late(ask.command) && (is_theirs || is_their_message(ask.command, command)))) { ask.change.clone() } else { "" }
+        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { move command }, by_user: ask.by == .User && is_theirs, asked_by, change, is_extra })
     }
     drop_completed(mut kept.value, at)
     // Before it is kept: the same change again hears what was so the first time.

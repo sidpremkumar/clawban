@@ -122,5 +122,12 @@ test "a command that needs an issue changes nothing until it is read, goes on wi
         // Whoever may not hand in a plan is refused in the same words with the files as without.
         let plan: data.Ask = asked_by(.CardAgent { board: HOME, card: FIRST }, .Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] })
         assert b.server.owner.act_with(plan, data.Seen { files: .Some(["a.txt"]), ..seen.clone() }, AT).answers == b.server.owner.act_with(plan, seen, AT).answers && b.server.owner.act_with(plan, seen, AT).answers[0].is_err()
+
+        // A day's board is saved before its icon is fetched, and the answer waits for that. Without the icon it says so, and the board stays.
+        let day: data.Command = .Board(.DueToday { day: .Some("2026-03-14"), include_overdue: .None, issues: [], start_captain: false, edits: [.IconFrom { path: SITE }] })
+        let made: Done = b.server.owner.act_with(data.Ask { change: "d", by: .User, command: day }, data.Seen { due: .Some(["ENG-9"]), issues: [data.Issue { due: .Some("2026-03-14"), ..issue("9") }], ..seen }, AT)
+        assert made.answers[0].is_ok() && b.server.goes_on(made.after, "d") && b.server.owner.boards.value.boards.len() == 2
+        let icon: Seen = does(made.after, false, outside.Known {})?
+        assert icon.asked.len() == 1 && icon.asked[0].starts_with("lates.over d ") && icon.asked[0].contains("Did") && icon.asked[0].contains("The board is there, but not its icon. No web here.")
     }
 }
