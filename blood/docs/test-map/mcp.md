@@ -50,13 +50,13 @@
 | `clawban-mcp/src/server/tests.rs` `every_launch_has_a_token_of_its_own` | `mcp/token_tests.blood` "the server's own token is known whole, and any other goes on as its hash" |
 | `clawban-mcp/src/server/tests.rs` `a_dev_server_whose_port_is_taken_goes_elsewhere_and_never_to_the_shipped_apps` | not covered: macOS picks the port each time, and the file says which |
 | `clawban-mcp/src/server/tests.rs` `it_counts_the_tool_calls` | not covered: nothing shows the number |
-| `clawban-mcp/src/server/config.rs` `the_shipped_app_always_takes_the_file` | later: step 7: that there is one server for a folder comes with its program |
-| `clawban-mcp/src/server/config.rs` `another_build_leaves_the_file_to_a_running_shipped_app` | later: step 7: that there is one server for a folder comes with its program |
-| `clawban-mcp/src/server/config.rs` `another_build_takes_the_file_when_nothing_running_holds_it` | later: step 7: that there is one server for a folder comes with its program |
+| `clawban-mcp/src/server/config.rs` `the_shipped_app_always_takes_the_file` | `store/place_tests.blood` "a development build has its own folder unless told otherwise, and only the installed app gets the installed one". Nobody else writes a file there, so there is nobody to take it from |
+| `clawban-mcp/src/server/config.rs` `another_build_leaves_the_file_to_a_running_shipped_app` | `store/place_tests.blood` "the installed app's folder is refused however it is written" |
+| `clawban-mcp/src/server/config.rs` `another_build_takes_the_file_when_nothing_running_holds_it` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there". A folder has one engine, and `scripts/mcp/check.sh` shows that it has one server at a time |
 | `clawban-mcp/src/server/config.rs` `the_file_and_a_new_folder_are_private` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there", `files/folder_tests.blood` "on a real disk, files are private from their first moment, and a killed save leaves the old one" |
 | `clawban-mcp/src/server/config.rs` `a_link_is_neither_read_nor_written_through` | `files/folder_tests.blood` "on a real disk, a link is replaced and never followed, and a save that fails leaves nothing" |
 | `clawban-mcp/src/server/config.rs` `a_dev_build_removes_the_file_and_the_shipped_app_leaves_its_mark` | not covered: the file stays when the server ends. The bridge asks the port, not the file, whether anybody is there |
-| `clawban-mcp/src/server/config.rs` `somebody_elses_file_is_left_alone` | later: step 7: that there is one server for a folder comes with its program |
+| `clawban-mcp/src/server/config.rs` `somebody_elses_file_is_left_alone` | not covered: no server takes a file away, and only the one of the folder's engine writes it |
 
 ## The bridge
 
