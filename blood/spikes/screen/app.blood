@@ -1,0 +1,149 @@
+namespace screen
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Wheel { dy: f32 }
+    /// Down or up by most of a page.
+    Page { down: bool }
+    Top
+    Latest
+    Theme
+    Size { up: bool }
+    /// Between the last five messages and all of them, so the content gets shorter and longer.
+    Short
+    Send
+    Link { id: u64 }
+    Copy { id: u64, block: u64 }
+}
+
+/// Work outside the drawing, which the update asks for and the main loop does.
+@derive(Eq, Show)
+pub enum Ask {
+    /// Take the words out of the native text view and send them.
+    TakeDraft
+    Clipboard { text: str }
+    /// For a screen reader.
+    Announce { text: str }
+}
+
+/// Who turns the spinner that says an agent is working.
+@derive(Copy, Eq, Show)
+pub enum Busy {
+    No
+    /// Blood, at the display's own rate, as its kit's spinner does.
+    Blood
+    /// Blood, at 30 frames a second, as Clawban's does in Rune.
+    Calm
+    /// A layer of Core Animation's over a slot in the drawing (native/spinner.m).
+    Layer
+}
+
+pub struct App {
+    talk: Talk
+    w: f32
+    h: f32
+    dark: bool = false
+    contrast: bool = false
+    scale: f32 = 1.0
+    /// How high the native text view wants to be.
+    draft_h: f32 = 24.0
+    draft_empty: bool = true
+    note: str = "Made-up talk. No agent is on the other end."
+    /// Whether a reply came while the talk was scrolled up.
+    unread: bool = false
+    busy: Busy = .No
+    asks: Vec<Ask> = []
+    now_ns: u64 = 0
+    reply_at: Option<u64> = .None
+    replies: u64 = 0
+}
+
+pub const HEADER: f32 = 44.0
+pub const NOTE: f32 = 24.0
+/// The composer card without the text in it: its padding and the row with the button.
+pub const CARD: f32 = 68.0
+pub const EDGE: f32 = 20.0
+priv const WIDEST: f32 = 760.0
+priv const DRAFT_MOST: f32 = 160.0
+priv const REPLY_NS: u64 = 800_000_000
+/// How many messages Short leaves.
+pub const FEW: u64 = 5
+
+pub fn App.new(count: u64, w: f32, h: f32) -> App {
+    let a = App { talk: Talk.new(made_up_talk(count), 100.0, 100.0), w, h }
+    let _ = a.fit()
+    a
+}
+
+pub fn App.draft_box(a: App) -> f32 { if a.draft_h > DRAFT_MOST { DRAFT_MOST } else { a.draft_h } }
+
+pub fn App.view_h(a: App) -> f32 {
+    let h = a.h - HEADER - NOTE - CARD - a.draft_box() - 12.0
+    if h > 40.0 { h } else { 40.0 }
+}
+
+/// Gives the conversation the room the window leaves it.
+pub fn App.fit(mut a: App) -> bool {
+    let room = a.w - EDGE * 2.0
+    let width = if room > WIDEST { WIDEST } else { if room < 80.0 { 80.0 } else { room } }
+    let h = a.view_h()
+    a.talk.fit(width, h, a.scale)
+}
+
+pub fn App.note_now(a: App) -> str { if a.unread && !a.talk.at_end { "New reply below." } else { a.note.clone() } }
+
+/// Sends what was typed. Blank words send nothing, and then the draft is left as it was.
+pub fn App.send(mut a: App, text: str) -> bool {
+    let clean = text.trim()
+    if clean.len() == 0 { return false }
+    a.talk.add(.You, [words(clean)])
+    a.talk.to_end()
+    a.draft_empty = true
+    a.reply_at = .Some(a.now_ns + REPLY_NS)
+    a.note = "Sent."
+    true
+}
+
+/// The made-up answer, once it is due. True when one arrived.
+pub fn App.tick(mut a: App) -> bool {
+    let .Some(due) = a.reply_at else { return false }
+    if a.now_ns < due { return false }
+    a.reply_at = .None
+    a.replies += 1
+    a.talk.add(.Captain, reply(a.replies))
+    a.note = "The captain replied."
+    a.unread = !a.talk.at_end
+    a.asks.push(.Announce { text: "The captain replied" })
+    true
+}
+
+pub fn update(mut a: App, msg: Msg) {
+    match msg {
+        .Wheel { dy } => a.talk.scroll(dy)
+        .Page { down } => {
+            let by = a.view_h() * 0.9
+            a.talk.scroll(if down { by } else { -by })
+        }
+        .Top => {
+            a.talk.at_end = false
+            let _ = a.talk.list.scroll_to(0)
+        }
+        .Latest => a.talk.to_end()
+        .Theme => { a.dark = !a.dark }
+        .Size { up } => {
+            let to = a.scale + (if up { 0.25 } else { -0.25 })
+            a.scale = if to > 2.0 { 2.0 } else { if to < 0.75 { 0.75 } else { to } }
+            let _ = a.fit()
+        }
+        .Short => a.talk.keep(if a.talk.first == 0 { .Some(FEW) } else { .None })
+        .Send => a.asks.push(.TakeDraft)
+        .Link { id } => { a.note = "Pressed the link in message $id." }
+        .Copy { id, block } => {
+            if a.talk.msgs[id - 1].blocks[block] is .Code { text, .. } {
+                a.asks.push(.Clipboard { text: text.clone() })
+                a.note = "Copied the code in message $id."
+            }
+        }
+    }
+    if a.talk.at_end { a.unread = false }
+}
