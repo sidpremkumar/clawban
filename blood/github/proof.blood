@@ -1,0 +1,185 @@
+/// What is read out of a description: the proof it gives, and the addresses its pictures can be loaded from.
+namespace github
+
+/// Most characters kept of a proof.
+const PROOF: u64 = 1_500
+const TITLES: [str; 5] = ["proof", "proof of work", "verification", "verified", "screenshots"]
+
+/// The text below the first heading that names proof, up to the next one of the same or a higher level. It is the agent's own claim.
+fn proof_in(body: str) -> Option<str> {
+    let fence: Option<str> = .None
+    let level: Option<u64> = .None
+    let found: Vec<str> = []
+    for line in without_comments(body.replace("\r\n", "\n").replace("\r", "\n")).split("\n") {
+        if fence_of(line.trim()) is .Some(mark) {
+            if fence is .Some(open) { if line.trim().starts_with(open) { fence = .None } } else { fence = .Some(mark) }
+        } else if fence.is_none() { if heading(line) is .Some((depth, title)) {
+            let is_proof = TITLES[..].any({ t => t == title })
+            if level is .Some(open) {
+                if depth <= open {
+                    if kept(found) is .Some(text) { return .Some(text) }
+                    found.clear()
+                    level = if is_proof { .Some(depth) } else { .None }
+                    continue
+                }
+            } else if is_proof {
+                level = .Some(depth)
+                continue
+            }
+        } }
+        if level.is_some() { found.push(line.clone()) }
+    }
+    kept(found)
+}
+
+priv fn kept(lines: Vec<str>) -> Option<str> {
+    let all = std.text.join(lines, "\n").trim()
+    if all.is_empty() { return .None }
+    let count: u64 = 0
+    for (at, _) in all.char_indices() {
+        if count == PROOF { return .Some("${all[..at].trim()}…") }
+        count += 1
+    }
+    .Some(all.clone())
+}
+
+/// The level of a Markdown heading, and its title in small letters without decoration.
+priv fn heading(line: str) -> Option<(u64, str)> {
+    let bytes = std.bytes.of_str(line)
+    let at: u64 = 0
+    while at < bytes.len() && bytes[at] == ' ' { at += 1 }
+    let from = at
+    while at < bytes.len() && bytes[at] == '#' { at += 1 }
+    if from > 3 || at == from || at - from > 6 || (at < bytes.len() && bytes[at] != ' ' && bytes[at] != '\t') { return .None }
+    let title = line[at..].trim()
+    while title.ends_with("#") { title = title[..title.len() - 1].clone() }
+    loop {
+        let was = title.len()
+        for mark in ["*", "_", ":", "`"] { title = (title.strip_prefix(mark) ?? title).clone(); title = (title.strip_suffix(mark) ?? title).trim().clone() }
+        if title.len() == was { break }
+    }
+    .Some((at - from, std.text.ascii_lower_str(title)))
+}
+
+/// The backticks or tildes that begin or end a block of code.
+priv fn fence_of(line: str) -> Option<str> {
+    let bytes = std.bytes.of_str(line)
+    if bytes.len() == 0 || (bytes[0] != '`' && bytes[0] != '~') { return .None }
+    let at: u64 = 0
+    while at < bytes.len() && bytes[at] == bytes[0] { at += 1 }
+    if at >= 3 { .Some(line[..at].clone()) } else { .None }
+}
+
+fn index(text: str, what: str) -> Option<u64> {
+    let at: Option<u64> = try text.find(what)
+    at
+}
+
+/// Drops `<!-- … -->`, which templates are full of: a hint isn't proof. One that never ends stays.
+fn without_comments(body: str) -> str {
+    let out = ""
+    let rest = body.clone()
+    while index(rest, "<!--") is .Some(at) {
+        let .Some(length) = index(rest[at..], "-->") else { break }
+        out.push(rest[..at])
+        rest = rest[at + length + 3..].clone()
+    }
+    out.push(rest)
+    out
+}
+
+/// `markdown` with each picture's address as `html` has it, which is how GitHub shows the same text. Those are signed, which is what
+/// lets the pictures of a private repository load without signing in. Unchanged when the two don't have the same pictures.
+fn with_signed(markdown: str, html: str) -> str {
+    let text = without_comments(markdown)
+    let (places, signed) = (pictures(text), signed_in(html))
+    if places.len() != signed.len() { return text }
+    let out = ""
+    let from: u64 = 0
+    for i in 0..places.len() {
+        out.push(text[from..places[i].0])
+        out.push(signed[i])
+        from = places[i].1
+    }
+    out.push(text[from..])
+    out
+}
+
+/// From where to where the addresses of the pictures are, both `![…](…)` and `<img src="…">`.
+priv fn pictures(text: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let bytes = std.bytes.of_str(text)
+    let at: u64 = 0
+    while at < bytes.len() {
+        let found: Option<(u64, u64)> = if bytes[at] == '!' { in_markdown(text, at) } else if bytes[at] == '<' { in_tag(text, at) } else { .None }
+        if found is .Some(place) { out.push(place) }
+        at = if found is .Some(place) { place.1 } else { at + 1 }
+    }
+    out
+}
+
+priv fn in_markdown(text: str, at: u64) -> Option<(u64, u64)> {
+    if !text[at..].starts_with("![") { return .None }
+    let close = at + index(text[at..], "]")?
+    if !text[close..].starts_with("](") { return .None }
+    let bytes = std.bytes.of_str(text)
+    let from = close + 2
+    while from < bytes.len() && std.text.is_ascii_space(bytes[from]) { from += 1 }
+    if from < bytes.len() && bytes[from] == '<' { from += 1 }
+    let to = from
+    while to < bytes.len() && bytes[to] != ')' && bytes[to] != '>' && !std.text.is_ascii_space(bytes[to]) { to += 1 }
+    if to > from && text[to..].contains(")") { .Some((from, to)) } else { .None }
+}
+
+priv fn in_tag(text: str, at: u64) -> Option<(u64, u64)> {
+    let tag = image_tag(text, at)?
+    let (from, to) = attribute(tag, "src")?
+    .Some((at + from, at + to))
+}
+
+/// The whole `<img …>` that begins here.
+priv fn image_tag(text: str, at: u64) -> Option<str> {
+    let tag = text[at..at + index(text[at..], ">")? + 1]
+    if tag.len() < 6 || !tag.is_char_boundary(4) || !std.text.eq_ignore_ascii_case(tag[..4], "<img") || !std.text.is_ascii_space(std.bytes.of_str(tag)[4]) { return .None }
+    .Some(tag.clone())
+}
+
+/// From where to where the value of an attribute is. Without quotes it ends at a space.
+priv fn attribute(tag: str, name: str) -> Option<(u64, u64)> {
+    let bytes = std.bytes.of_str(tag)
+    let at: u64 = 4
+    while at < bytes.len() {
+        while at < bytes.len() && (std.text.is_ascii_space(bytes[at]) || bytes[at] == '/') { at += 1 }
+        let start = at
+        while at < bytes.len() && bytes[at] != '=' && bytes[at] != '>' && !std.text.is_ascii_space(bytes[at]) { at += 1 }
+        let is_it = std.text.eq_ignore_ascii_case(tag[start..at], name)
+        while at < bytes.len() && std.text.is_ascii_space(bytes[at]) { at += 1 }
+        if at >= bytes.len() || bytes[at] == '>' { return .None }
+        if bytes[at] != '=' { continue }
+        at += 1
+        while at < bytes.len() && std.text.is_ascii_space(bytes[at]) { at += 1 }
+        if at >= bytes.len() { return .None }
+        let quote = bytes[at]
+        let is_quoted = quote == '"' || quote == '\''
+        if is_quoted { at += 1 }
+        let from = at
+        while at < bytes.len() && (if is_quoted { bytes[at] != quote } else { bytes[at] != '>' && !std.text.is_ascii_space(bytes[at]) }) { at += 1 }
+        if is_it { return .Some((from, at)) }
+        if is_quoted { at += 1 }
+    }
+    .None
+}
+
+/// The addresses in GitHub's HTML, in order. Its emoji are pictures too, and don't count.
+priv fn signed_in(html: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while index(html[at..], "<") is .Some(next) {
+        at += next + 1
+        let .Some(tag) = image_tag(html, at - 1) else { continue }
+        if attribute(tag, "class") is .Some((from, to)) { if tag[from..to].starts_with("emoji") { continue } }
+        // "&amp;" last, so that "&amp;lt;" stays the "&lt;" it stands for.
+        if attribute(tag, "src") is .Some((from, to)) { out.push(tag[from..to].clone().replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")) }
+    }
+    out
+}

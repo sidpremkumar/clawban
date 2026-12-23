@@ -17,17 +17,17 @@
 | `clawban-kit/src/theme/tests.rs` `the_classic_palette_is_intact` | `kit/theme/theme_tests.blood` "surfaces differ and text is readable in both looks", "contrast is WCAG's, and a colour moves until it reads" |
 | `clawban-kit/src/theme/tests.rs` `selection_and_focus_are_neutral_never_amber` | `kit/theme/theme_tests.blood` "surfaces differ and text is readable in both looks" |
 | `clawban-kit/src/theme/tests.rs` `charts_have_their_own_colours_in_each_theme` | later: step 8: only web pages use it, and canvases are the first of them |
-| `clawban-kit/src/theme/tests.rs` `built_in_themes_have_distinct_surfaces_and_readable_text` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `a_minimal_custom_theme_gets_the_whole_hierarchy` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `old_theme_ids_still_work` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `iris_resolves_to_t3s_own_accents` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `a_theme_with_one_appearance_uses_it_for_both` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `amber_and_red_text_is_readable_in_every_theme` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `a_theme_that_names_no_border_has_faint_lines` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `a_border_keeps_its_own_strength_in_every_line` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `light_is_the_theme_without_colours_of_its_own` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `a_theme_can_put_nothing_but_numbers_into_css` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/css.rs` `parses_hex_and_functions` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/css.rs` `oklch_matches_t3s_iris_exactly` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/css.rs` `angles_come_in_every_css_unit` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/css.rs` `what_only_looks_like_a_colour_is_refused` | later: step 6: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `built_in_themes_have_distinct_surfaces_and_readable_text` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `a_minimal_custom_theme_gets_the_whole_hierarchy` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `old_theme_ids_still_work` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `iris_resolves_to_t3s_own_accents` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `a_theme_with_one_appearance_uses_it_for_both` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `amber_and_red_text_is_readable_in_every_theme` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `a_theme_that_names_no_border_has_faint_lines` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `a_border_keeps_its_own_strength_in_every_line` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `light_is_the_theme_without_colours_of_its_own` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `a_theme_can_put_nothing_but_numbers_into_css` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/css.rs` `parses_hex_and_functions` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/css.rs` `oklch_matches_t3s_iris_exactly` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/css.rs` `angles_come_in_every_css_unit` | later: step 2: theme files and T3's themes |
+| `clawban-kit/src/theme/css.rs` `what_only_looks_like_a_colour_is_refused` | later: step 2: theme files and T3's themes |
