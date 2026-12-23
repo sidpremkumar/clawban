@@ -16,7 +16,7 @@ priv fn tell(
     if seat is .MissionMate(mission) {
         let there: data.Mission = mission_of(boards, id, mission) ?? { fail gone("mission") }
         title = there.title.clone()
-        if !is_open(there) { fail no_for("That mission is over.", title) }
+        if !there.phase.is_open() { fail no_for("That mission is over.", title) }
     }
     if sits(boards, id, seat).is_none() { fail no_for("There is no ${seat.name()} to tell.", if title.is_empty() { boards.boards[b].value.name } else { title }) }
     let said: str = words.clone()
@@ -80,7 +80,7 @@ priv fn settle_named(mut board: data.Board, message: str, by: data.Caller, at: b
 
 /// A notification, in the name of the captain or of a mission's own mate. A title that is blank says what kind it is.
 priv fn notify_user(boards: data.Workspace, asked: data.CrewCommand, by: data.Caller) -> Vec<data.Command> fails { data.Refused } {
-    let .NotifyUser { board, card, mission, title, text, action, kind } = asked else { return [] }
+    let .NotifyUser { board, card, mission, title, text, action, kind, item } = asked else { return [] }
     if board is .Some(on) { let _ = board_at(boards, on)? }
     if by is .Minion { .. } { fail no("The minion doesn't notify the user itself. It puts that in their Inbox, and decisions and actions notify them.") }
     let words: str = text.trim().clone()
@@ -98,5 +98,5 @@ priv fn notify_user(boards: data.Workspace, asked: data.CrewCommand, by: data.Ca
         let what: str = match kind { .Question => "has a question", .ReplyToAgent => "wants your call on an agent", .Update | .Notice => "update" }
         named = "${if own.is_some() { "Mission mate" } else { "Captain" }} $what"
     }
-    [.Crew(.NotifyUser { board, card, mission: own, title: named, text: words, action: action.clone(), kind })]
+    [.Crew(.NotifyUser { board, card, mission: own, title: named, text: words, action: action.clone(), kind, item: item.clone() })]
 }

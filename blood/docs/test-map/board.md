@@ -154,8 +154,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/hold.rs` `nothing_holds_a_card_that_is_done_or_wants_the_user` | later: step 6: it is the engine's rule or its data, and the board only shows the result |
 | `mac/src/screens/board/hold.rs` `the_next_column_follows_the_pull_requests_and_auto_move` | later: step 6: it is the engine's rule or its data, and the board only shows the result |
 | `mac/src/screens/board/hold.rs` `t3s_own_wording` | later: step 6: it is the engine's rule or its data, and the board only shows the result |
-| `mac/src/screens/board/menu_tests.rs` `the_board_options_open` | later: step 8: the menus of the window, the sidebar and the popovers |
-| `mac/src/screens/board/menu_tests.rs` `the_other_ways_to_add_a_card_open` | later: step 8: the menus of the window, the sidebar and the popovers |
+| `mac/src/screens/board/menu_tests.rs` `the_board_options_open` | `screens/board/screen_tests.blood` "the board's menu and the menu for new things do what they say" |
+| `mac/src/screens/board/menu_tests.rs` `the_other_ways_to_add_a_card_open` | `screens/board/screen_tests.blood` "the board's menu and the menu for new things do what they say" |
 | `mac/src/screens/board/menu_tests.rs` `the_new_menu_over_the_sidebar_opens` | later: step 8: the menus of the window, the sidebar and the popovers |
 | `mac/src/screens/board/menu_tests.rs` `a_columns_plus_opens` | later: step 8: the plus's menu, with a new session and the imports. For now it opens the field for a new card. The import button after "Add card" is in `board/board_tests.blood` "Linear is asked for by the button after Add card" |
 | `mac/src/screens/board/menu_tests.rs` `a_columns_menu_opens_on_its_header` | `board/board_tests.blood` "a right click, or a click with Control, asks for the menu of what is under it" |
@@ -173,11 +173,11 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `a_card_moves_with_the_keyboard_alone` | `board/board_tests.blood` "a card moves with the keyboard alone, and says where it is" |
 | `mac/src/screens/board/tests.rs` `a_header_dragged_past_the_next_column_changes_their_order` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands"; played in `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/tests.rs` `a_click_opens_a_card_and_a_click_beside_the_columns_closes_it` | later: step 8: the click beside the columns, with the card's screen. The other is in `board/board_tests.blood` "a click opens a card and moves nothing, and a pointer that barely moves is a click" |
-| `mac/src/screens/board/tests.rs` `a_new_card_is_typed_into_the_to_do_column` | later: step 8: the New Card command. Typing one is in `board/board_tests.blood` "new cards are typed one after another" |
+| `mac/src/screens/board/tests.rs` `a_new_card_is_typed_into_the_to_do_column` | `screens/board/screen_tests.blood` "New Card is typed into To Do, or into the first column on show" |
 | `mac/src/screens/board/tests.rs` `a_pasted_pull_request_names_the_card_after_itself` | `screens/board/page_tests.blood` "a new card takes what was typed, and a pasted pull request names it" |
 | `mac/src/screens/board/tests.rs` `the_search_narrows_the_board_and_showing_a_card_clears_it` | `scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it", and `board/bars_tests.blood` "the filter finds cards by title, issue and label, and Escape clears it" |
 | `mac/src/screens/board/tests.rs` `every_entry_of_a_cards_menu_does_something` | later: step 8: the entries for other boards, hands-off, moving by itself and settling. Those there are, are in `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
-| `mac/src/screens/board/tests.rs` `a_cards_menu_changes_the_card_through_the_engine` | later: step 6: the engine. What the board asks for is in `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
+| `mac/src/screens/board/tests.rs` `a_cards_menu_changes_the_card_through_the_engine` | `screens/board/screen_tests.blood` "names, priorities, colours and places are commands" |
 | `mac/src/screens/board/tests.rs` `a_right_click_opens_the_menu_of_what_is_under_it` | `board/board_tests.blood` "a right click, or a click with Control, asks for the menu of what is under it", `board/board_tests.blood` "a menu's entry is about the card or column it was opened on, wherever that is by then"; played in `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/tests.rs` `starting_and_settling_an_agent_in_the_demo_say_nothing_was_sent` | later: step 8: the search, the new-card sheet, the counts and the demo |
 | `mac/src/screens/board/tests.rs` `a_columns_menu_moves_colours_and_folds_it` | `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
@@ -185,23 +185,23 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `the_pull_requests_open_from_their_button` | `board/lists_tests.blood` "the keys go through the rows, copy and open one, and Escape gives the keyboard back" |
 | `mac/src/screens/board/tests.rs` `everything_on_the_board_is_reached_with_tab_and_has_a_name` | `board/board_tests.blood` "Tab reaches every card in sight, the headers and their buttons", `board/board_tests.blood` "what a screen reader hears of columns, cards and their buttons" |
 | `mac/src/screens/board/tests.rs` `a_card_that_moves_on_its_own_is_carried_and_the_flight_ends` | `board/board_tests.blood` "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" |
-| `mac/src/screens/board/tests.rs` `nothing_is_on_show_once_another_app_is_in_front` | later: step 8: popovers and the bar's lists |
+| `mac/src/screens/board/tests.rs` `nothing_is_on_show_once_another_app_is_in_front` | `screens/board/screen_tests.blood` "another board starts without the filter and with its lists closed, and no list stays once another app is in front" |
 | `mac/src/screens/board/tests.rs` `the_minutes_rest_in_a_hidden_window_and_are_made_up_for_once` | later: step 6: times are words the engine makes. That a hidden window draws nothing is played in `scripts/drive/cases/board/many.txt` |
 | `mac/src/screens/board/tests.rs` `a_screen_that_times_nothing_costs_nothing` | later: step 8: the other screens. The board at rest is in `board/board_tests.blood` "a card at work has a claw and a light on its edge, and a board without one draws no frame by itself" |
 | `mac/src/screens/board/tests.rs` `showing_a_card_deep_in_a_long_column_scrolls_to_it` | `board/board_tests.blood` "a card that a strip names is opened, shown and focused, also from a column out of the way" |
 | `mac/src/screens/board/tests.rs` `a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short` | not covered: card 3c times both apps. The drag is played in `scripts/drive/cases/board/many.txt` |
 | `mac/src/screens/board/tests.rs` `a_card_that_is_jumped_to_has_a_ring` | later: step 8: the search, which jumps to a card |
 | `mac/src/screens/board/tests.rs` `a_card_the_bar_shows_has_a_ring` | `scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it" |
-| `mac/src/screens/board/tests.rs` `a_card_a_notification_is_about_has_a_ring` | later: step 8: notifications |
-| `mac/src/screens/board/tests.rs` `another_board_starts_without_the_search` | later: step 8: the search, the new-card sheet, the counts and the demo |
-| `mac/src/screens/board/tests.rs` `no_kind_of_column_is_amber_or_red_by_itself` | later: step 6: the kinds of columns and their first colours are stored data |
+| `mac/src/screens/board/tests.rs` `a_card_a_notification_is_about_has_a_ring` | later: step 8: a card that a link or a notification opens |
+| `mac/src/screens/board/tests.rs` `another_board_starts_without_the_search` | `screens/board/screen_tests.blood` "another board starts without the filter and with its lists closed, and no list stays once another app is in front" |
+| `mac/src/screens/board/tests.rs` `no_kind_of_column_is_amber_or_red_by_itself` | `screens/theme/theme_tests.blood` "no kind of column is amber or red by itself" |
 | `mac/src/screens/board/tool_tests.rs` `the_boards_tools_are_in_the_windows_toolbar_while_the_board_is_on_show` | `board/bars_tests.blood` "the tools fit the smallest window, in their order, and a menu opens under its button" |
 | `mac/src/screens/board/tool_tests.rs` `the_tools_fit_the_smallest_window` | `board/bars_tests.blood` "the tools fit the smallest window, in their order, and a menu opens under its button" |
 | `mac/src/screens/board/tool_tests.rs` `what_a_columns_plus_makes_goes_into_that_column` | later: step 8: what is picked from the plus's menu |
 | `mac/src/screens/board/tool_tests.rs` `a_synced_board_is_synced_by_hand_and_a_dry_run_sends_nothing` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `the_captain_needs_the_user_while_its_request_waits_whatever_its_run_says` | `screens/board/page_tests.blood` "the captain needs the user while its request waits, whatever its run says" |
-| `mac/src/screens/board/tool_tests.rs` `a_linked_canvas_opens_in_the_browser_from_the_bar` | later: step 8: the board's tools in the title bar |
-| `mac/src/screens/board/tool_tests.rs` `a_popover_is_closed_with_its_board_and_with_what_it_is_about` | later: step 8: the board's tools in the title bar |
+| `mac/src/screens/board/tool_tests.rs` `a_linked_canvas_opens_in_the_browser_from_the_bar` | `screens/board/screen_tests.blood` "the board's menu and the menu for new things do what they say" |
+| `mac/src/screens/board/tool_tests.rs` `a_popover_is_closed_with_its_board_and_with_what_it_is_about` | `screens/board/screen_tests.blood` "another board starts without the filter and with its lists closed, and no list stays once another app is in front" |
 | `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
 | `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
 | `mac/src/screens/board/words.rs` `how_long_ago_in_words` | `screens/board/page_tests.blood` "how long ago, in words" |

@@ -429,6 +429,13 @@ test "a build shows its stages, what was proven, and all that a Continue starts"
     r.press("Continue to Wave 2 (S2, S3)")
     assert r.outs() == "show 2, https://example.com/harbour/pull/12, continue Wave 2 (S2, S3)"
     r.a.s.answered(made_up_id(2), "")
+    // Nothing but the web is opened, whatever the address in it says.
+    for bad in ["file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", ""] {
+        r.board.cards[0].pulls[0].url = bad.clone()
+        r.news()
+        r.press("#12")
+        assert r.outs() == ""
+    }
     // The page of the board has the card. Without it there is no pull request to open.
     r.board.cards[0].pulls = []
     r.news()
@@ -626,7 +633,7 @@ test "it takes no more of the panel than it needs, and half of it at most" {
 
 test "the sentences count what they speak of" {
     let m = data.Mission { id: made_up_id(1), title: "", goal: "" }
-    assert details_words(m) == "Details" && how_it_runs(m) == "Pause after each stage · merging stays your call" && phase_name(m) == "Proposed"
+    assert details_words(m) == "Details" && how_it_runs(m) == "Pause after each stage · merging stays your call" && m.phase_label() == "Proposed"
     for (scope, short) in [("Sources/A.swift", "Sources/A.swift"), ("Sources/Share/Links/ShareLinkStoreAndMore.swift", "Sources/Share/Li…reAndMore.swift")] { assert short_scope(scope) == short }
     let on = "on its cards. Cancelling leaves"
     for (agents, open_prs, want) in [(0u64, 0u32, ""), (1, 0, "1 agent is running $on it alone; stop it yourself."), (0, 2, "2 PRs are open $on them alone; close them yourself."), (2, 1, "2 agents are running and 1 PR is open $on them alone; stop or close them yourself.")] {

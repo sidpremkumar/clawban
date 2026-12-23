@@ -138,15 +138,19 @@ namespace data
     /// Whose its issue is in Linear.
     pub assignee: Option<Assignee> = .None
     /// Its agent's run is over, but work it started goes on.
-    pub background: bool = false, pub board: base.Id<base.of.Board>
+    pub background: bool = false, pub board: base.Id<base.of.Board>, pub branch: Option<str> = .None
     /// Its agent's chat can be opened: `Agent.can_chat`. `thread` is there without that too.
     pub can_chat: bool = false
     pub column: base.Id<base.of.Column>, pub due: Option<base.Moment> = .None
+    /// Why its agent failed last, as its host said it. `says` has it in a few words.
+    pub failure: Option<str> = .None
     /// When its agent finished, as long as the user hasn't looked. It counts as news for `UNREAD_FINISH_MS`.
     pub finished_at: Option<base.Moment> = .None, pub hands_off: bool = false
     /// A coordinator has the card, up to and with this moment. The user is asked only after it: see `CardRow.asks`.
     pub held_until: Option<base.Moment> = .None
-    pub id: base.Id<base.of.Card>, pub issue: Option<str> = .None, pub labels: Vec<str> = []
+    pub id: base.Id<base.of.Card>, pub issue: Option<str> = .None
+    /// The address Linear gave for it. Nobody has looked at it: it is opened like any other link.
+    pub issue_url: Option<str> = .None, pub labels: Vec<str> = []
     pub mission: Option<base.Id<base.of.Mission>> = .None, pub needs: Option<Needs> = .None, pub order: json.Order
     pub parent: Option<base.Id<base.of.Card>> = .None, pub priority: u8 = 0, pub pulls: Vec<Pull> = [], pub runtime: Option<Runtime> = .None
     /// What the card's face says of its agent, or what the captain asks.
@@ -288,6 +292,9 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
 
 /// Whether it waits on the user at that moment. Screens list only these: a card that a coordinator has is a row, too.
 pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is .Card { row: card, .. } { card.asks(at).is_some() } else { true } }
+
+/// How many do. The Dock, the sidebar and the Bridge itself say the same number.
+pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row in rows if row.waits(at)].len() }
 
 @derive(std.Json, Eq) pub enum Waits {
     /// `requests` are those of its agent that can be answered in place.
@@ -461,6 +468,9 @@ pub const GRAFANA_ADDRESS: str = "grafana-address"
 
 /// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync.
 @derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None }
+
+/// One that nobody asked yet counts as connected.
+pub fn ServiceRow.is_connected(row: ServiceRow) -> bool { !(row.state is .Off | .NeedsSetup) }
 
 /// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
 @derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }

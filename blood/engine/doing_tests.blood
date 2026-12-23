@@ -17,6 +17,11 @@ fn with_agent(in_rex: bool, kind: data.WorktreeKind = .Git, steps: Option<bool> 
     .Everything(boards)
 }
 
+/// An app that shows whatever it is told to.
+layer Shows(state: Shared<std.sync.Mutex<outside.Known>>): outside.Desktop {
+    fn grant(wish: data.Wish) -> bool fails { outside.Failed } { let _ = outside.told(state, "app.grant ${std.json.encode<data.Wish>(wish)}")?; true }
+}
+
 /// Gives the token of `cb_new`.
 layer Passed(state: Shared<std.sync.Mutex<outside.Known>>): Passes {
     fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } {
@@ -85,7 +90,7 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known, off
     defer Shared.release_mutex<outside.Known>(move state)
     let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, page.clone())] })
     defer Shared.release_mutex<data.Pretend>(move engine)
-    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer), Offline, NoPocket, Ends(state), Notes(state) } {
+    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer), Shows(state), Offline, NoPocket, Ends(state), Notes(state) } {
         let failed: Vec<(u64, outside.Failed)> = carry_out(errands)?
         let told: Vec<data.Noticed> = []
         let asks: Vec<data.Ask> = Shared.with_mutex(engine) { mut s => s.asks.clone() }

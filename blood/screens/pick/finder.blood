@@ -2,7 +2,7 @@
 /// or a double click takes the one that is picked. What there is to find, and what taking it means, is the screen's.
 namespace screens.pick
 
-/// What someone does in it, for `Finder.on`.
+/// What someone does in it, for `Finder.on`, or for `Rows.on` where there is no field.
 pub enum FindIn {
     Field { what: kit.FieldIn }
     List { what: kit.ScrollIn }
@@ -28,12 +28,11 @@ pub enum FindIn {
 }
 
 /// What stands under the field.
-pub enum Found { Here, Looking { title: str }, Nothing { icon: str, title: str }, Failed { title: str, why: str } }
+pub enum Found { Here, Looking { title: str }, Nothing { icon: str, title: str, why: str }, Failed { title: str, why: str } }
 
 pub struct Finder {
-    /// The box that `keys`, `ask` and `found` are drawn in.
+    /// The box that `keys`, `ask` and `results` are drawn in.
     pub at: ui.Id
-    pub bars: kit.Bars = .WhenScrolling
     pub field: ui.TextField = ui.TextField {}
     /// A button beside the field empties it.
     pub clears: bool = false
@@ -53,16 +52,6 @@ pub fn Finder.on<Msg>(mut f: Finder, what: FindIn, mut cmds: ui.Cmds<Msg>, wrap:
         }
         .Field { what: .Submit } => .Take
         .Field { .. } => .Nothing
-        .List { what } => {
-            f.rows.list.on(what, mut cmds, { what => wrap(.List { what }) })
-            .Nothing
-        }
-        .Step { by } => if f.rows.step(by) { .Picked } else { .Nothing }
-        .Line { key, takes } => {
-            let went = f.rows.pick(key)
-            f.to_field(mut cmds)
-            if takes && f.rows.on == key { .Take } else if went { .Picked } else { .Nothing }
-        }
         .Tick { key } => {
             if !f.ticked.remove(key) { let _ = f.ticked.insert(key.clone()) }
             .Ticked
@@ -72,7 +61,10 @@ pub fn Finder.on<Msg>(mut f: Finder, what: FindIn, mut cmds: ui.Cmds<Msg>, wrap:
             f.to_field(mut cmds)
             .Typed
         }
-        .Again => .Again
+        other => {
+            if other is .Line { .. } { f.to_field(mut cmds) }
+            f.rows.on(other, mut cmds, wrap)
+        }
     }
 }
 
@@ -80,4 +72,4 @@ pub fn Finder.field_id(f: Finder) -> ui.Id { f.at.child("ask").child("field").ch
 pub fn Finder.to_field<Msg>(f: Finder, mut cmds: ui.Cmds<Msg>) { cmds.focus(f.field_id()) }
 
 /// After a layout. True when it has to be laid out again.
-pub fn Finder.measured<Msg>(mut f: Finder, w: ui.Scene<Msg>) -> bool { f.rows.list.measured(w, f.at.child("found").child("list")) }
+pub fn Finder.measured<Msg>(mut f: Finder, w: ui.Scene<Msg>) -> bool { f.rows.measured(w, f.at) }

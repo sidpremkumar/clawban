@@ -538,6 +538,12 @@ pub fn Board.show_card(mut b: Board, id: str, mut cmds: ui.Cmds<In>) -> bool {
     true
 }
 
+/// Gives the keyboard to the card that was opened last, or else to the first.
+pub fn Board.take_keys(mut b: Board, mut cmds: ui.Cmds<In>) {
+    let first = b.cols.view_of().find_index({ c => !c.collapsed && c.cards.len() > 0 })
+    if find_card(b.cols, b.selected) is .Some(at) { b.focus(at, mut cmds) } else if first is .Some(col) { b.focus(Slot { col, ix: 0 }, mut cmds) }
+}
+
 priv fn Board.open(mut b: Board, at: Slot) {
     b.selected = b.cols[at.col].cards[at.ix].id.clone()
     b.outs.push(.Opened { card: b.selected.clone() })
@@ -594,6 +600,24 @@ priv fn Board.add(mut b: Board, col: u64, mut cmds: ui.Cmds<In>) {
     b.editing = .Some(.NewCard { col })
     b.lanes[col].list.to_end()
     cmds.focus(b.field_id(.NewCard { col }))
+}
+
+/// The column and the words of a new card that is being typed.
+pub fn Board.written(b: Board) -> Option<(str, str)> {
+    let .Some(.NewCard { col }) = b.editing else { return .None }
+    if b.name.text.value.trim_view().is_empty() { .None } else { .Some((b.cols[col].id.clone(), b.name.text.value.clone())) }
+}
+
+/// Puts words that were typed before back into the field for new cards. False while the field is in use, or without that column.
+pub fn Board.write(mut b: Board, column: str, words: str) -> bool {
+    let .Some(col) = column_at(b.cols, column) else { return false }
+    if !(b.drag is .Idle) || b.editing is .Some(open) && (open != .NewCard { col } || b.written().is_some()) { return false }
+    b.collapse(col, false)
+    b.name.begin("")
+    b.name.text.set(words)
+    b.editing = .Some(.NewCard { col })
+    b.lanes[col].list.to_end()
+    true
 }
 
 priv fn Board.typed(mut b: Board, what: kit.FieldIn, mut cmds: ui.Cmds<In>) {

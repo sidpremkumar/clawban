@@ -3,22 +3,26 @@
 namespace screens.settings
 
 /// What takes a while. Its answer goes to `told`.
-@derive(Eq, Show) pub enum Job { Key(str), SignIn, Look }
+@derive(Eq) pub enum Job { Key(str), SignIn, Look, T3, Tools(data.RexCli), Hook(data.RexCli), Repo, Find }
 
 /// What a command makes the window wait for, if anything.
 pub fn Job.of(command: data.Command) -> Option<Job> {
     match command {
-        .App(.SetSecret { name, .. }) => .Some(.Key(name.clone())), .App(.SignIn) => .Some(.SignIn), .App(.Recheck) => .Some(.Look)
+        .App(.SetSecret { name, .. }) => .Some(.Key(name.clone())), .App(.SignIn) => .Some(.SignIn), .App(.Recheck) => .Some(.Look), .App(.ConnectT3) => .Some(.T3)
+        .App(.Tools { cli, .. }) => .Some(.Tools(cli)), .App(.RexHook { cli, .. }) => .Some(.Hook(cli)), .App(.AddRepo { .. }) => .Some(.Repo), .App(.FindSetting { .. }) => .Some(.Find)
         _ => .None
     }
 }
 
 /// The fields here, none of which is saved while it is typed.
-@derive(Copy, Eq, Show) pub enum Entry { LinearKey, Address, Token }
+@derive(Copy, Eq, Show) pub enum Entry { LinearKey, Address, Token, Arg }
 
-@derive(Copy, Eq, Show) pub enum Press { SignIn, SignOut, GiveUp, KeepKey, RemoveKey, KeepGrafana, RemoveToken, Look }
+@derive(Copy, Eq) pub enum Press {
+    SignIn, SignOut, GiveUp, KeepKey, RemoveKey, KeepGrafana, RemoveToken, Look
+    ConnectT3, LeaveT3, Tools { cli: data.RexCli, on: bool }, Hook { cli: data.RexCli, on: bool }, AddRepo, RemoveRepo(u64), AddArg, RemoveArg(u64)
+}
 
-priv struct Said { words: str, bad: bool }
+@derive(Eq) struct Said { words: str, bad: bool }
 
 struct Services {
     key: ui.TextField = ui.TextField {}
@@ -41,7 +45,7 @@ priv const ADDRESS: str = "grafana.url"
 /// The fold of the key, among `Screen.folds`.
 priv const BY_KEY: str = "linear-key"
 
-priv fn Screen.has_secret(s: Screen, name: str) -> bool { s.services.ready.get_cloned_str(name) ?? false }
+fn Screen.has_secret(s: Screen, name: str) -> bool { s.services.ready.get_cloned_str(name) ?? false }
 fn Screen.is_busy(s: Screen, job: Job) -> bool { s.services.busy.view_of().any({ one => one == job }) }
 
 fn Screen.is_unreadable(s: Screen, service: data.Service) -> bool { s.services.rows.view_of().any({ row => row.service == service && row.state is .Unreadable }) }
@@ -61,15 +65,15 @@ fn Screen.fill_address(mut s: Screen) {
 fn Screen.type_in(mut s: Screen, which: Entry, move what: kit.FieldIn) {
     match move what {
         .Change { change } => {
-            let _ = match which { .LinearKey => s.services.key.apply_change(change), .Address => s.services.address.apply_change(change), .Token => s.services.token.apply_change(change) }
+            let _ = match which { .LinearKey => s.services.key.apply_change(change), .Address => s.services.address.apply_change(change), .Token => s.services.token.apply_change(change), .Arg => s.agents.arg.apply_change(change) }
             if which is .Address { s.services.typed = true }
         }
-        .Submit => s.press(if which is .LinearKey { .KeepKey } else { .KeepGrafana })
+        .Submit => s.press(match which { .LinearKey => .KeepKey, .Arg => .AddArg, _ => .KeepGrafana })
         _ => ()
     }
 }
 
-priv fn Screen.start(mut s: Screen, command: data.AppCommand) {
+fn Screen.start(mut s: Screen, command: data.AppCommand) {
     let what = data.Command.App(command.clone())
     if Job.of(what) is .Some(job) { s.services.busy.push(move job) }
     s.outs.push(.Do(move what))
@@ -98,6 +102,7 @@ fn Screen.press(mut s: Screen, what: Press) {
             s.start(.SetSecret { name: data.GRAFANA_TOKEN.clone(), value: .None })
         }
         .Look => if !s.is_busy(.Look) { s.start(.Recheck) }
+        _ => s.press_agents(what)
     }
 }
 
@@ -149,12 +154,14 @@ pub fn Screen.told(mut s: Screen, job: Job, words: str, failed: bool) {
         .Key(name) => if name == data.GRAFANA_TOKEN {
             if !failed { s.services.token = ui.TextField {} }
             s.services.grafana = move said
-        } else {
+        } else if name == data.T3_TOKEN { s.told_agents(job, move said) } else {
             if !failed && name == data.LINEAR_KEY { s.services.key = ui.TextField {} }
             s.services.linear = move said
         }
         .SignIn => s.services.linear = move said
         .Look => if failed { s.services.grafana = move said }
+        .Find => s.claude_told(words, failed)
+        _ => s.told_agents(job, move said)
     }
 }
 
@@ -174,7 +181,7 @@ priv fn is_open(typed: str) -> bool {
 }
 
 /// One line: how a service stands, as the engine says it.
-priv fn draw_stands(mut v: ui.View<In>, s: Screen, service: data.Service, t: kit.Theme) {
+fn draw_stands(mut v: ui.View<In>, s: Screen, service: data.Service, t: kit.Theme) {
     for row in s.services.rows {
         if row.service != service { continue }
         let (icon, tone, words): (str, kit.Tone, str) = match row.state {
