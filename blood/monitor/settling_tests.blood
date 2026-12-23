@@ -64,8 +64,12 @@ test "a mission mate's thread is settled for a card only once its mission is ove
     ] {
         let w: data.Workspace = boards([an_agent("t-1", .Completed)])
         let mission: data.Mission = data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: a_seat(thread), phase, title: "Grow" }
-        let _ = w.missions.put(w.boards[0].value.id.text(), [json.keep(mission)])
+        let _ = w.missions.put(w.boards[0].value.id.text(), [json.keep(mission.clone())])
         assert judged(w, .Done) == want
+        // A mate that was settled has left, and the thread is its card's.
+        mission.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), started_at: at(0), thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }))
+        let _ = w.missions.put(w.boards[0].value.id.text(), [json.keep(mission)])
+        assert judged(w, .Done) == .Settle
     }
 }
 

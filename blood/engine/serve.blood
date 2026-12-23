@@ -30,6 +30,8 @@ pub shareable service Who {
 /// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. How a message went it says
 /// with `Owner.sent`.
 pub shareable service Outside {
+    /// `carry_out` says itself when an `Agent.Send` is over. After a trap or a time limit whoever runs it calls `Owner.send_ended`: until
+    /// then nothing else goes to its thread.
     fn after(errands: Vec<Errand>);
     /// Every one of these gets its `Owner.sent`, also when it ran into its time limit or the sending trapped (`.Failed`). One
     /// that doesn't is on its way for good: neither it nor what waits behind it goes out before the next engine.
@@ -82,9 +84,15 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
         }
     }
     s.act(mut hub, acts)
+    s.send_waiting()
     let messages: Vec<Message> = s.owner.due(today())
     if !messages.is_empty() { Outside.send(messages) }
     s.tell_all(mut hub)
+}
+
+fn Server.send_waiting(mut s: Server) needs { Serves } {
+    let next: Vec<Errand> = s.owner.next_sends(today())
+    if !next.is_empty() { Outside.after(next) }
 }
 
 fn Server.has_app(s: Server) -> bool {
@@ -98,7 +106,9 @@ fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } {
 
 priv fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
     let alone: u64 = if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS }
-    let .Some(at) = s.owner.next_due() else { return alone }
+    let first: Option<base.Moment> = s.owner.next_due()
+    if s.owner.next_free(today()) is .Some(free) && !(first is .Some(due) && due.ms <= free.ms) { first = .Some(free) }
+    let .Some(at) = first else { return alone }
     std.num.min<u64>(alone, std.sys.Clock.now() + std.num.max<i64>(at.since(today()).ms, 0).to_u64() * MS)
 }
 
@@ -175,10 +185,13 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
     }
 }
 
+fn version(line: str) -> u64 fails { std.json.Bad } { std.json.Cursor.new(line).field("v")?.as_u64()? }
+fn updated() -> data.Refused { data.Refused { why: "Clawban was updated. Restart it, and whatever talks to it." } }
+
 /// `v` is looked at first: from another version nothing else is read.
 priv fn heard(line: str) -> data.Call fails { data.Refused } {
-    let v: u64 = try { std.json.Cursor.new(line).field("v")?.as_u64()? } catch { _ => fail data.Refused { why: "That is no call." } }
-    if v != data.WIRE.to_u64() { fail data.Refused { why: "Clawban was updated. Restart it, and whatever talks to it." } }
+    let v: u64 = version(line) catch { _ => fail data.Refused { why: "That is no call." } }
+    if v != data.WIRE.to_u64() { fail updated() }
     let asks: Asks = std.json.decode<Asks>(line) catch { _ => fail data.Refused { why: "Clawban's engine doesn't know that call." } }
     asks.call
 }
