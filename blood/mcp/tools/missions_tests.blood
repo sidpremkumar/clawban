@@ -45,7 +45,7 @@ fn Plot.does(p: Plot, call: Call) -> Did {
     let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages, answers: [p.answer.clone()] })
     defer Shared.release_mutex<data.Pretend>(move state)
     let did: Did = Did {}
-    provide { Turning(state, on_garden(p.after)) } {
+    provide { Turning(state, on_garden(p.after)), std.sys.Clock.Test } {
         did.said = try { .Some(run(call)?) } catch { data.Refused { why, .. } => { did.why = why; .None }, data.Gone { .. } => .None }
     }
     did.asks = Shared.with_mutex(state) { mut s => s.asks.clone() }

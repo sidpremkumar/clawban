@@ -63,10 +63,14 @@ priv fn cell_of(cell: str, timed: bool) -> std.json.Value {
     number ?? .Null
 }
 
+priv const LONGEST_CHECK_NS: u64 = 60_000_000_000
+
 /// Runs each query once over the last 15 minutes, so that a typo shows now and not as an empty chart later. It never fails: by then
-/// the page is up. When one gets no answer the rest aren't tried, or whoever called would wait as long for each of them.
-fn Call.try_queries(call: Call, queries: Map<str, data.CanvasQuery>) -> Vec<str> needs { data.Engine } {
+/// the page is up. When one gets no answer, or all of them take a minute, the rest aren't tried: a caller that gave up waiting may publish
+/// the page a second time.
+fn Call.try_queries(call: Call, queries: Map<str, data.CanvasQuery>) -> Vec<str> needs { data.Engine, std.sys.Clock } {
     let warnings: Vec<str> = []
+    let until: u64 = std.sys.Clock.now() + LONGEST_CHECK_NS
     let (names, at): (Vec<str>, u64) = (["\"$name\"" for (name, _) in queries.entries()], 0)
     for (name, query) in queries.entries() {
         at += 1
@@ -77,10 +81,15 @@ fn Call.try_queries(call: Call, queries: Map<str, data.CanvasQuery>) -> Vec<str>
             data.Refused { why, quoted } => (.Some(call.in_words(data.Refused { why: why.clone(), quoted })), why.starts_with(data.GRAFANA_LATE))
             data.Gone { .. } => (.Some("Clawban's engine didn't answer."), true)
         }
-        let .Some(why) = failed else { continue }
+        is_late = is_late || std.sys.Clock.now() >= until
+        let rest: str = if is_late && at < names.len() { " Not checked after that: ${std.text.join(names[at..].to_vec(), ", ")}." } else { "" }
+        let .Some(why) = failed else {
+            if rest.is_empty() { continue }
+            warnings.push("The queries took a minute.$rest")
+            break
+        }
         // The same for all of them, and nothing more to learn.
         if why.starts_with(data.GRAFANA_UNSET) { return ["${data.GRAFANA_UNSET} These queries weren't checked and will fail in the page. The user can add the URL and a token in Clawban → Settings → Grafana."] }
-        let rest: str = if is_late && at < names.len() { " Not checked after that: ${std.text.join(names[at..].to_vec(), ", ")}." } else { "" }
         warnings.push("Query \"$name\" failed: $why$rest")
         if is_late { break }
     }

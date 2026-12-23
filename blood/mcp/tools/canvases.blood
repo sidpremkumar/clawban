@@ -62,13 +62,13 @@ priv fn Call.drawn_for(call: Call, board: data.Board) -> Option<data.Mission> ne
     .Some(call.mission(.Some(name), board) catch { data.Refused { .. } => return .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } })
 }
 
-fn canvas_publish(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+fn canvas_publish(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
     if call.words("html")?.is_none() { fail refused("Pass `html`: the page to show.") }
     call.publish(call.or_blank("html")?, call.text("title")?)?
 }
 
 /// Puts the page up, for every tool that draws one. What is wrong with its queries or its mission is a warning: the page is there.
-fn Call.publish(call: Call, html: str, title: Option<str>) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+fn Call.publish(call: Call, html: str, title: Option<str>) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
     let board: data.Board = call.canvas_board()?.board
     let queries: Map<str, data.CanvasQuery> = call.queries()?
     let mission: Option<data.Mission> = call.drawn_for(board)?
