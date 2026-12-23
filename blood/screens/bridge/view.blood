@@ -65,15 +65,17 @@ priv fn draw_line(mut v: ui.View<In>, s: Bridge, i: u64, t: kit.Theme) {
             v.text("count", "$count", t.words(mut v, .Micro, .TextFaint))
         }
         .Item { at } => {
-            let row = s.rows[at].clone()
-            screens.pick.held(mut v, key_of(row), s.list, i, ui.Insets { left: SIDE, right: SIDE, bottom: if s.is_wide() { 2.0 } else { 10.0 } }) { mut v =>
-                if s.is_wide() { return draw_row(mut v, s, row, t) }
-                // All of it lies over the part that is pressed.
-                v.stack("row", ui.Box { h: .Fill }) { mut v => draw_press(mut v, s, row, t) }
-                draw_whole(mut v, s, row, !s.by_board, t)
-            }
+            let pad = ui.Insets { left: SIDE, right: SIDE, bottom: if s.is_wide() { 2.0 } else { 10.0 } }
+            screens.pick.held(mut v, key_of(s.rows[at]), s.list, i, pad) { mut v => draw_item(mut v, s, s.rows[at], t) }
         }
     }
+}
+
+priv fn draw_item(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
+    if s.is_wide() { return draw_row(mut v, s, row, t) }
+    // All of it lies over the part that is pressed.
+    v.stack("row", ui.Box { h: .Fill }) { mut v => draw_press(mut v, s, row, t) }
+    draw_whole(mut v, s, row, !s.by_board, t)
 }
 
 /// The part of an item in the list that is pressed, and that the keyboard is on. What is seen lies over it.
