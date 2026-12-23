@@ -32,9 +32,18 @@ impl<K> std.Json for Id<K> {
     fn absent() -> Id<K> fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a UUID", found: .Missing } }
 }
 
-/// An id someone else gave out, kept as they wrote it.
+/// An id someone else gave out, kept as they wrote it. Any text is one: ask `names_a_canvas` before a canvas's id names a file.
 @derive(Eq, Ord, Hash)
 pub struct TextId<K> { pub text: str }
+
+impl<K> std.Json for TextId<K> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, x.text) }
+    fn from_json(bytes: [u8], mut at: u64) -> TextId<K> fails { std.json.Bad } {
+        TextId<K> { text: std.json.get_str(bytes, mut at)? }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> TextId<K> fails { std.json.Bad } { std.Json.from_json(bytes, mut at)? }
+    fn absent() -> TextId<K> fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "an id", found: .Missing } }
+}
 
 /// `ib-1a2b3c`, from three random bytes.
 pub fn inbox_item_id(random: [u8; 3]) -> TextId<of.InboxItem> { TextId<of.InboxItem> { text: "ib-${std.enc.hex_str(random)}" } }

@@ -1,0 +1,103 @@
+/// The engine's edge. The same words go over the socket, one JSON line each way, and between parts of one process.
+namespace data
+
+/// The first number of every line between the app, the engine and the MCP server. A program that is told another number
+/// says that Clawban has to be restarted, and nothing else.
+pub const WIRE: u32 = 1
+
+/// A command and who wants it. `change` is a name the caller makes up for this one change, such as a UUID: when the answer
+/// was lost, the same `Ask` again gets the first answer and changes nothing.
+@derive(std.Json, Eq) pub struct Ask { pub change: str, pub by: Caller, pub command: Command }
+
+/// What came of a command. It is sent once the change is on the disk.
+@derive(std.Json, Eq) pub struct Answer {
+    /// What was made, in the order it was asked for.
+    pub made: Vec<Place>
+    /// What the caller should hear besides, in Clawban's words.
+    pub notes: Vec<str>
+}
+
+/// What a page or a part of one shows. An event names those that changed, so nobody goes through all boards to find out.
+@derive(std.Json, Eq, Hash) pub enum Topic {
+    /// The sidebar: which boards there are, their order, names and counts.
+    Boards
+    Board(base.Id<base.of.Board>)
+    Card(base.Id<base.of.Card>)
+    Inbox(base.Id<base.of.Board>)
+    Missions(base.Id<base.of.Board>)
+    /// Which pull requests a board has, and their rows. One request's own page is `Pull`, by its address.
+    Pulls(base.Id<base.of.Board>)
+    Pull(str)
+    /// A canvas's page, title or queries. What it shows of the live board comes with `Board`, so a card that moves asks
+    /// Grafana nothing.
+    Canvas(base.TextId<base.of.Canvas>)
+    Chat(base.TextId<base.of.Thread>)
+    /// The settings, the theme, and what is signed in or installed.
+    Settings
+    /// What is wrong and lasts: a failed save, a dead connection, a full rate limit.
+    Health
+}
+
+@derive(std.Json, Eq) pub enum Event {
+    Changed(Topic)
+    /// The app's to do, once. It says how that went with `Call.Granted` and the same number.
+    Wished { number: u64, wish: Wish }
+}
+
+/// What only a Mac app can do for the engine, which has no window.
+@derive(std.Json, Eq) pub enum Wish {
+    /// Another one with the same `id` takes its place.
+    Notify { id: str, title: str, text: str, at: Option<Place>, sound: bool }
+    Clear { ids: Vec<str> }, Badge(u32), Play(Sound), ComeForward(Place), HasApp(str)
+    /// An address, or a file or folder by its path. `app` is a bundle id.
+    Show { what: str, app: Option<str> }
+    /// A canvas as a PNG in the file `path`.
+    Draw { html: str, path: str, width: u32, scale: u32, dark: bool }
+}
+
+@derive(std.Json, Copy, Eq) pub enum Sound { Finished, NeedsYou, Refused }
+
+/// Events after a number the caller has. The numbers start anew with every engine, so `engine` says whose they are.
+@derive(std.Json, Eq) pub struct News {
+    pub engine: str
+    pub last: u64
+    /// The caller missed some, or knew another engine: it reads again all it shows.
+    pub missed: bool = false
+    pub events: Vec<Event>
+}
+
+/// Clawban's own words for the user or the agent. Text from outside never stands in `why`; it comes as `quoted`.
+@derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "" }
+
+/// No engine answered. With `may_have_acted` the caller asks again with the same `change`.
+@derive(std.Json, Copy, Eq, Show) pub struct Gone { pub may_have_acted: bool }
+
+pub shareable service Engine {
+    fn act(ask: Ask) -> Answer fails { Refused, Gone };
+    fn read(what: Read) -> Page fails { Refused, Gone };
+    /// Waits up to `wait_ms` when there is nothing yet.
+    fn news(engine: str, after: u64, wait_ms: u64) -> News fails { Gone };
+}
+
+/// One line to the engine and one from it.
+@derive(std.Json, Eq) pub enum Call {
+    /// The first on every connection, with the caller's build.
+    Hello { build: str }
+    /// The app quits, or replaces this engine.
+    Quit
+    Act(Ask)
+    Read(Read)
+    /// `granted` is the answer to `HasApp`, and else whether it was done; `why` when it wasn't.
+    Granted { number: u64, granted: bool, why: str }
+    News { engine: str, after: u64, wait_ms: u64 }
+}
+
+/// `Hello` has the engine's build, and `engine` as in `News`.
+@derive(std.Json, Eq) pub enum Reply { Hello { build: str, engine: str }, Did(Answer), Page(Page), News(News), Refused(Refused) }
+
+/// Tells one command from another under the same `change`.
+pub fn Ask.hash(ask: Ask) -> u64 {
+    let (h, text): (u64, str) = (14_695_981_039_346_656_037, std.json.encode<Ask>(ask))
+    for b in std.bytes.of_str(text) { h = std.u64.wrapping_mul(h ^ b.to_u64(), 1_099_511_628_211) }
+    h
+}

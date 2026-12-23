@@ -14,6 +14,8 @@ test "ids are JSON text" {
     let text = std.json.encode(id)
     assert text == "\"00000000-0000-4000-8000-0000000000FF\""
     assert std.json.decode<Id<of.Card>>(text)? == id
+    let item = inbox_item_id([1, 0xAB, 9])
+    assert std.json.encode(item) == "\"ib-01ab09\"" && std.json.decode<TextId<of.InboxItem>>("\"ib-01ab09\"")? == item
 }
 
 test "new ids come from the random bytes passed in" {
