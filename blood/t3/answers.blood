@@ -13,8 +13,8 @@ fn choices(kind: data.RequestKind, request: std.json.Value) -> Vec<Choice> {
     let out: Vec<Choice> = []
     if kind == .Approval {
         for declining in [false, true] {
-            for option in objects_in(request, "options") {
-                let says = text_in(option, "decision") ?? ""
+            for option in json.objects_in(request, "options") ?? [] {
+                let says = json.text_in(option, "decision") ?? ""
                 if says == "" || declines(says) != declining { continue }
                 out.push(Choice { label: filled(option, "label") ?? says, detail: filled(option, "warning"), says })
             }
@@ -22,10 +22,10 @@ fn choices(kind: data.RequestKind, request: std.json.Value) -> Vec<Choice> {
         if out.is_empty() { out = [Choice { label: "Approve", says: "accept" }, Choice { label: "Decline", says: "decline" }] }
     }
     if kind == .Question {
-        let questions = objects_in(request, "questions")
+        let questions = json.objects_in(request, "questions") ?? []
         for i in 0..questions.len() {
-            for option in objects_in(questions[i], "options") {
-                let .Some(says) = text_in(option, "label") else { continue }
+            for option in json.objects_in(questions[i], "options") ?? [] {
+                let .Some(says) = json.text_in(option, "label") else { continue }
                 // T3 writes the label again where there is no description.
                 let detail = filled(option, "description")
                 if detail == .Some(says.clone()) { detail = .None }
@@ -66,12 +66,12 @@ fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str
         if declines(taken[0].says) && words != "" { fields.push(("feedback", quoted(words))) }
         return e.tell("runtime-request.respond", fields)?
     }
-    let questions = objects_in(asked, "questions")
+    let questions = json.objects_in(asked, "questions") ?? []
     if kind == .Link || questions.is_empty() { fail only_in_t3() }
     let answers: Vec<(str, str)> = []
     let lines: Vec<str> = []
     for i in 0..questions.len() {
-        let (.Some(key), .Some(question)) = (text_in(questions[i], "id"), text_in(questions[i], "question")) else { fail only_in_t3() }
+        let (.Some(key), .Some(question)) = (json.text_in(questions[i], "id"), json.text_in(questions[i], "question")) else { fail only_in_t3() }
         let all = [c.says.clone() for c in taken if c.question == i]
         let many = flag_in(questions[i], "multiSelect")
         // What is typed answers every question where nothing was picked, and adds to one that takes several.

@@ -17,10 +17,10 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/monitor/real_eyes.rs` `a_folders_repo_is_known_for_a_while_and_then_goes` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_branch_is_named_after_the_issue_and_the_title` | `crew/launch_tests.blood` "a branch is named after the issue and the title" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_title_without_a_letter_still_names_a_branch` | `crew/launch_tests.blood` "a branch is named after the issue and the title" |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_has_its_latest_comments` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `a_comment_by_nobody_known_has_no_line_above_it` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issue_for_rex_has_what_others_wrote_marked` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_is_marked_as_the_cards_is` | later: step 6: starting an agent |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_has_its_latest_comments` | `crew/words_tests.blood` "from its ticket an agent hears the issue as it is in Linear, with the latest comments" |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `a_comment_by_nobody_known_has_no_line_above_it` | `crew/words_tests.blood` "from its ticket an agent hears the issue as it is in Linear, with the latest comments" |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issue_for_rex_has_what_others_wrote_marked` | `crew/words_tests.blood` "a start from the ticket marks what others wrote, and without the ticket nothing starts" |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_is_marked_as_the_cards_is` | `crew/words_tests.blood` "a start from the ticket marks what others wrote, and without the ticket nothing starts" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `an_imported_issues_id_is_in_the_prompt_and_the_branch` | `crew/words_tests.blood` "an agent hears its card, what was added, its stage's proof, the board's canvases, and how to hand over", `crew/launch_tests.blood` "a branch is named after the issue and the title" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_slash_command_goes_as_typed_until_somebody_else_edits_it` | `crew/words_tests.blood` "a slash command goes as typed, as long as it is the user's" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_card_that_begins_with_a_slash_still_gets_its_heading` | `crew/words_tests.blood` "an agent hears its card, what was added, its stage's proof, the board's canvases, and how to hand over" |
@@ -36,9 +36,9 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/monitor/start/tests/starting.rs` `an_agent_gets_the_given_model_or_the_boards` | `crew/launch_tests.blood` "the model is the one asked for, else the board's, else the settings', else the project's" |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_worktree_starts_from_the_missions_branch_or_the_boards` | `crew/launch_tests.blood` "a worktree starts from the branch asked for, else the mission's, else the board's", `crew/launch_tests.blood` "an agent works in the project's own folder only where that was chosen" |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_folder_without_git_gets_no_worktree` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/starting.rs` `a_taken_branch_is_left_alone_and_the_next_name_is_used` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/starting.rs` `another_error_is_not_tried_again` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/starting.rs` `a_start_gives_up_when_every_name_is_taken` | later: step 6: starting an agent |
+| `clawban-engine/src/monitor/start/tests/starting.rs` `a_taken_branch_is_left_alone_and_the_next_name_is_used` | `t3/start_tests.blood` "a taken branch is left alone and the next name is used, and nothing else is tried again" for T3 Code |
+| `clawban-engine/src/monitor/start/tests/starting.rs` `another_error_is_not_tried_again` | `t3/start_tests.blood` "a taken branch is left alone and the next name is used, and nothing else is tried again" for T3 Code |
+| `clawban-engine/src/monitor/start/tests/starting.rs` `a_start_gives_up_when_every_name_is_taken` | `t3/start_tests.blood` "a taken branch is left alone and the next name is used, and nothing else is tried again" for T3 Code |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_new_agent_in_rex_keeps_the_pull_requests_and_lets_go_of_the_old_pane` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_start_in_rex_without_a_cli_takes_the_boards_then_the_users_default_for_cards` | `crew/launch_tests.blood` "in Rex the command line is the one asked for, else the board's, else the settings', each with its own arguments" |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `two_stages_that_share_a_folder_dont_start_side_by_side` | later: step 6: starting an agent |
@@ -289,17 +289,17 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/sync/suggest.rs` `a_failure_keeps_the_last_ones_and_no_key_clears_them` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/suggest.rs` `a_new_board_takes_the_workspace_of_the_newest_board_on_the_projects_team` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/suggest.rs` `a_repo_for_rex_is_taken_over_only_while_rex_is_turned_on` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `it_syncs_at_once_then_a_minute_later_and_soon_after_an_edit` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `a_pass_that_panics_is_over_and_the_next_one_runs` | later: step 6: the pace of Linear, due today and suggestions |
+| `clawban-engine/src/sync/tests.rs` `it_syncs_at_once_then_a_minute_later_and_soon_after_an_edit` | `monitor/linear_tests.blood` "a board syncs at once, then a minute after each pass, and soon after an edit" |
+| `clawban-engine/src/sync/tests.rs` `a_pass_that_panics_is_over_and_the_next_one_runs` | `monitor/linear_tests.blood` "a pass that fails is over, says why, and the next one runs when Linear lets it", `monitor/linear_tests.blood` "a pass is over with the last answer, or when none comes for ten minutes". Blood can't catch a trap, so what is tested is a failure, which ends the pass, and changes nobody answers, which end it after ten minutes |
 | `clawban-engine/src/sync/tests.rs` `whoever_shows_the_sync_hears_when_it_starts_and_ends` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/tests.rs` `a_dry_run_follows_linear_and_writes_down_once_what_it_would_send` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/tests.rs` `what_linear_refuses_is_shown_until_the_next_clean_pass` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `a_board_that_cant_be_read_says_why_and_keeps_its_cards` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `it_leaves_linear_alone_for_as_long_as_linear_asked` | later: step 6: the pace of Linear, due today and suggestions |
+| `clawban-engine/src/sync/tests.rs` `a_board_that_cant_be_read_says_why_and_keeps_its_cards` | `monitor/linear_tests.blood` "a pass that fails is over, says why, and the next one runs when Linear lets it", `monitor/linear_tests.blood` "a board is read whole or not at all": without a whole list nothing is said of the issues |
+| `clawban-engine/src/sync/tests.rs` `it_leaves_linear_alone_for_as_long_as_linear_asked` | `monitor/linear_tests.blood` "a pass that fails is over, says why, and the next one runs when Linear lets it" |
 | `clawban-engine/src/sync/tests.rs` `a_teams_key_is_remembered` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/tests.rs` `nothing_is_synced_while_linear_isnt_connected` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `a_mission_gets_a_milestone_once_and_both_follow_each_others_edits` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `a_milestone_deleted_in_linear_turns_its_missions_sync_off_and_says_so` | later: step 6: the pace of Linear, due today and suggestions |
+| `clawban-engine/src/sync/tests.rs` `a_mission_gets_a_milestone_once_and_both_follow_each_others_edits` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync", `monitor/milestones_tests.blood` "a goal or title goes to the side that didn't change it, and nothing is written over a goal changed in Linear" |
+| `clawban-engine/src/sync/tests.rs` `a_milestone_deleted_in_linear_turns_its_missions_sync_off_and_says_so` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" |
 | `clawban-engine/src/sync/tests.rs` `a_card_moved_in_linear_goes_to_the_top_and_keeps_moving_by_itself` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/tests.rs` `an_issue_follows_the_card_that_refers_to_it` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/tests.rs` `a_move_that_panics_takes_no_other_with_it` | later: step 6: the pace of Linear, due today and suggestions |
@@ -399,15 +399,15 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/recycle/gauge.rs` `coordinators_at_work_are_measured_and_news_is_told_once` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/gauge.rs` `nothing_is_measured_while_nobody_can_see_it_and_once_when_somebody_can` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/gauge.rs` `a_claude_pane_is_counted_from_the_transcript_its_hook_names` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `a_t3_thread_counts_from_its_last_compaction_that_worked` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `a_t3_message_that_grows_in_place_is_counted_again` | later: step 6: handing a full chat over |
+| `clawban-engine/src/recycle/tests.rs` `a_t3_thread_counts_from_its_last_compaction_that_worked` | `t3/watched_tests.blood` "a chat counts from its last compaction that worked, and an item that grows is counted again" |
+| `clawban-engine/src/recycle/tests.rs` `a_t3_message_that_grows_in_place_is_counted_again` | `t3/watched_tests.blood` "a chat counts from its last compaction that worked, and an item that grows is counted again" |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_is_read_again_after_20_kb_or_a_turn` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_of_another_project_is_not_read` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_behind_a_link_is_not_read` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_pane_without_a_transcript_is_estimated_from_its_lines` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `sections_go_by_many_names` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
-| `clawban-engine/src/recycle/tests.rs` `the_session_is_named_near_the_top` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
-| `clawban-engine/src/recycle/tests.rs` `a_canvas_is_read_as_lines` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
+| `clawban-engine/src/recycle/tests.rs` `sections_go_by_many_names` | `prompts/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
+| `clawban-engine/src/recycle/tests.rs` `the_session_is_named_near_the_top` | `crew/handoff_tests.blood` "the session that wrote a handoff is named near its top" |
+| `clawban-engine/src/recycle/tests.rs` `a_canvas_is_read_as_lines` | `prompts/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
 | `clawban-engine/src/recycle/tests.rs` `only_a_whole_new_digest_by_the_live_session_will_do` | `crew/handoff_tests.blood` "only a whole new handoff by the session that sits there will do, and else it is asked for one" |
 | `clawban-engine/src/recycle/tests.rs` `a_noted_path_outside_the_folder_is_not_read` | `crew/handoff_tests.blood` "a noted handoff counts by where it is: a canvas, the notes of a mission or the board's file, and nowhere else" |
 | `clawban-engine/src/recycle/tests.rs` `a_new_session_takes_over_everything_at_once` | later: step 6: handing a full chat over |

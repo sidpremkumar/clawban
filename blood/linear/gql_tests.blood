@@ -164,9 +164,12 @@ test "states come in Linear's order, and projects and milestones with what they 
         set(state, 200, r#"{"data":{"projects":{"nodes":[{"id":"p","name":"Beds","url":"https://example.com/p","teams":{"nodes":[{"id":"t"},{"id":"u"}]}}],"pageInfo":{"hasNextPage":false}}}}"#)
         assert told_names(try outside.Linear.names(.LinearProjects { team: .None })) == "Beds/t,u/-"
         assert last(state) == r#"{"filter":{"or":[{"members":{"some":{"isMe":{"eq":true}}}},{"lead":{"isMe":{"eq":true}}}],"completedAt":{"null":true},"canceledAt":{"null":true}},"after":null}"#
-        set(state, 200, r#"{"data":{"project":{"url":"https://example.com/p","projectMilestones":{"nodes":[{"id":"ms-1","name":"Alpha","description":"first"},{"id":"ms-2","name":"Beta","description":null}]}}}}"#)
+        set(state, 200, r#"{"data":{"project":{"url":"https://example.com/p","projectMilestones":{"nodes":[{"id":"ms-1","name":"Alpha","description":"first"},{"id":"ms-2","name":"Beta","description":null}],"pageInfo":{"hasNextPage":false}}}}}"#)
         let found: Vec<data.Named> = outside.Linear.names(.LinearMilestones { project: "p" })?
-        assert found[0] == data.Named { id: "ms-1", more: "first", name: "Alpha", url: .Some("https://example.com/p") } && found[1].more == ""
+        assert found[0] == data.Named { id: "ms-1", more: "first", name: "Alpha", url: .Some("https://example.com/p") } && found[1].more == "" && found.len() == 2
+        // It goes on where the page before ended, and a part of them is no list: the rest would count as deleted.
+        set(state, 200, r#"{"data":{"project":{"projectMilestones":{"nodes":[{"id":"ms-1","name":"Alpha"}],"pageInfo":{"hasNextPage":true,"endCursor":"c"}}}}}"#)
+        assert told_names(try outside.Linear.names(.LinearMilestones { project: "p" })).starts_with("Refused: The project has more milestones") && last(state) == r#"{"id":"p","after":"c"}"#
         assert (try outside.Linear.names(.Repos)).error()?.fault == .Refused
     } }
 }

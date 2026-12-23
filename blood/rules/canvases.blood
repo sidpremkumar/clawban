@@ -17,6 +17,7 @@ priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, 
             // The pile grows with a new one, so that is when to ask.
             let there: data.Board = boards.boards[b].value.clone()
             if there.canvases[canvas_at(there, id)?].value.version == 1 { if tidy_note(boards, there, id, by, now)? is .Some(note) { notes.push(note) } }
+            note_handoff(mut boards, board, by, "canvas:${id.text}", html, now.seen.at)
             made = [.Canvas(id)]
         }
         .Favorite { board, canvas, on } => {
@@ -55,6 +56,36 @@ priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, 
         }
     }
     data.Outcome { answer: data.Answer { made, notes }, next }
+}
+
+/// A page that a board's own coordinator publishes is noted as its handoff. A sketch doesn't take the place of a whole one that the
+/// same session left a moment ago. Who wrote it is who sits there, whatever the page says.
+priv fn note_handoff(mut boards: data.Workspace, board: base.Id<base.of.Board>, by: data.Caller, place: str, html: str, at: base.Moment) {
+    let (on, seat): (base.Id<base.of.Board>, data.Seat) = match by {
+        .Captain { board: own } => (own, .Captain), .Minion { board: own } => (own, .Minion), .MissionMate { board: own, mission } => (own, .MissionMate(mission))
+        _ => { return }
+    }
+    let .Some(writer) = sits(boards, board, seat) else { return }
+    if on != board { return }
+    let new: data.HandoffDigest = data.HandoffDigest { path_or_canvas: place.clone(), session_id: writer.thread_id.clone(), written_at: at }
+    if seat is .MissionMate(id) {
+        let list: Vec<json.Kept<data.Mission>> = boards.missions.lookup(board.text()) ?? { return }
+        for mission in mut list { if mission.value.id == id && replaces(new, mission.value.handoff_digest, html) { put(mut mission.value.handoff_digest, .Some(new.clone())) } }
+        boards.missions.insert(board.text(), list)
+        return
+    }
+    for kept in mut boards.boards {
+        if kept.value.id != board { continue }
+        if seat == .Minion {
+            if replaces(new, kept.value.minion_handoff_digest, html) { put(mut kept.value.minion_handoff_digest, .Some(new.clone())) }
+        } else if replaces(new, kept.value.handoff_digest, html) { put(mut kept.value.handoff_digest, .Some(new.clone())) }
+    }
+}
+
+priv fn replaces(new: data.HandoffDigest, last: Option<json.Kept<data.HandoffDigest>>, html: str) -> bool {
+    let .Some(old) = last else { return true }
+    if old.value.session_id != new.session_id || new.written_at.ms - old.value.written_at.ms > prompts.HANDOFF_AGE { return true }
+    prompts.missing_sections(prompts.page_text(html)).is_empty()
 }
 
 priv fn canvas_at(board: data.Board, id: base.TextId<base.of.Canvas>) -> u64 fails { data.Refused } {

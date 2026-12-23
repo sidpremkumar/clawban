@@ -169,9 +169,9 @@ fn Screen.column(s: Screen, w: f32) -> f32 {
 /// Before a frame: lays out what is near the view, and finds what was pointed at.
 pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
     let now = s.now
-    if s.talks[now].dressed != .Some((t.look, t.zoom.factor())) {
+    if s.talks[now].dressed != .Some(t.mark) {
         let new_box = s.talks[now].dressed is .None
-        s.talks[now].dressed = .Some((t.look, t.zoom.factor()))
+        s.talks[now].dressed = .Some(t.mark)
         let hint = "Message ${s.talks[now].called()}, @ for a card…"
         s.talks[now].draft.dress(hint, t)
         // After `leave` the words are only here.

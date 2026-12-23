@@ -44,6 +44,25 @@ pub enum Tone {
     Spark
 }
 
+/// The colours of one theme in one look, as they are written. `Theme.of` makes them ready for drawing.
+pub struct Palette {
+    pub id: str
+    pub name: str
+    pub look: Look
+    priv shades: [Srgb; 35]
+}
+
+/// The app's own: `shades`, below.
+pub fn Palette.plain(look: Look) -> Palette {
+    let p = Palette { id: "clawban-classic", name: "Clawban Classic", look, shades: [black(1.0); 35] }
+    for s in shades() { p.set(s.tone, if look is .Dark { s.dark } else { s.light }) }
+    p
+}
+
+pub fn Palette.shade(p: Palette, tone: Tone) -> Srgb { p.shades[std.arena.Ordinal.index(tone)] }
+
+fn Palette.set(mut p: Palette, tone: Tone, c: Srgb) { p.shades[std.arena.Ordinal.index(tone)] = c }
+
 priv struct Shade {
     tone: Tone
     dark: Srgb

@@ -45,6 +45,6 @@ test "the Rust app's session-restarts.json is read, and written so that it can r
     let .Some(mate) = file.threads.lookup("mate-1") else { assert false; return }
     let .Some(other) = file.threads.lookup("t-2") else { assert false; return }
     assert file.version == 1 && mate.value == data.Restarted { build: .Some("0.2.0"), last: .Some(at), recovered: [at] } && other.value == data.Restarted {}
-    // What isn't known isn't written: the Rust app takes no `null` for a list.
+    // What isn't known is left out, never written as `null`.
     assert std.json.encode<data.SessionRestarts>(file) == r#"{"threads":{"mate-1":{"build":"0.2.0","last":"2026-12-14T12:00:00Z","recovered":["2026-12-14T12:00:00Z"]},"t-2":{}},"version":1}"#
 }

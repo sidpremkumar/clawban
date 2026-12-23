@@ -149,7 +149,7 @@ test "only the user's own words reach an agent that waits" {
                 let pane = pane()
                 pane.cli = cli
                 know(w.known, pane, "")
-                if says.is_empty() { w.states.remove(state_file(AGENT, BLOCK))? } else { w.states.save(state_file(AGENT, BLOCK), state(says))? }
+                if says.is_empty() { w.states.remove(base.state_file(AGENT, BLOCK))? } else { w.states.save(base.state_file(AGENT, BLOCK), state(says))? }
                 for by_user in [false, true] {
                     w.answers([ok("{\"foreground\":{\"name\":\"${tool_of(cli)}\"}}"), ok("")])
                     let sent = try outside.Agents.act(thread(), told("Go on"), by_user)
@@ -174,12 +174,12 @@ test "a pane is closed only when it is alone, and is gone when that comes back" 
             w.answers([there.clone(), ok(""), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone()])
             assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .TimedOut } else { false }
             assert pane_of(w.known, thread()).is_some()
-            w.states.save(state_file(AGENT, BLOCK), "{}")?
+            w.states.save(base.state_file(AGENT, BLOCK), "{}")?
             w.places.prompts.save("$AGENT.md", "x")?
             w.answers([there.clone(), ok(""), there.clone(), session([])])
             outside.Agents.act(thread(), .Settle(true), true)?
             assert outside.asked(w.system)[1] == CLOSE && outside.asked(w.system).len() == 4
-            assert pane_of(w.known, thread()).is_none() && w.states.load(state_file(AGENT, BLOCK), 9)?.is_none() && w.places.prompts.load("$AGENT.md", 9)?.is_none()
+            assert pane_of(w.known, thread()).is_none() && w.states.load(base.state_file(AGENT, BLOCK), 9)?.is_none() && w.places.prompts.load("$AGENT.md", 9)?.is_none()
             // One that is gone, or a Rex that doesn't run, has nothing to close.
             let cases: Vec<Vec<outside.Ran>> = [[session([])], [no("Session not found")], [no("could not connect"), no("could not connect")]]
             for gone in cases {
@@ -259,7 +259,7 @@ test "all panes are listed in order, without starting Rex" {
             assert [one.id.text.clone() for one in all] == ["rex:block:1", "rex:block:2", "rex:block:3"]
             assert all[2].title == "w" && all[2].folder == .Some("/dev/web") && all[2].status == .Running && all[0].status == .Unknown
             let .Some(pane) = all[2].pane.clone() else { std.test.fail_msg("no pane"); return }
-            assert pane.cli == .Codex && is_agent(pane.agent_id.text) && pane_of(w.known, all[2].id) == .Some(pane)
+            assert pane.cli == .Codex && base.is_agent(pane.agent_id.text) && pane_of(w.known, all[2].id) == .Some(pane)
             // Where a program says it is, is only shown.
             assert Shared.with_mutex(w.known) { mut known => known.folders.is_empty() }
         } }

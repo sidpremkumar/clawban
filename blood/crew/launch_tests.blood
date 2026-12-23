@@ -28,7 +28,7 @@ priv fn world(rex: bool) -> data.Workspace {
 }
 
 priv fn start_of(w: data.Workspace, settings: data.Settings, how: data.Start) -> outside.Launch fails { data.Refused } {
-    card_launch(w, settings, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(1), how, fence(), true)?
+    card_launch(w, settings, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(1), how, .None, fence(), true)?
 }
 priv fn why_not(w: data.Workspace, how: data.Start) -> str {
     try { let _ = start_of(w, data.Settings {}, how)?; "" } catch { data.Refused { why, .. } => why.clone() }
@@ -65,10 +65,10 @@ test "a start is refused while the agent works or is starting, and where there i
     }
     let w: data.Workspace = world(true)
     let seen: data.Seen = data.Seen { at: NOW, zone_minutes: 0, starting: [id_of<base.of.Card>(1)] }
-    let twice = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), usual(), fence(), true)
+    let twice = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), usual(), .None, fence(), true)
     assert twice is .Err(why) && why.why == "This card's agent is already starting; open it once it's up."
     let anyway: data.Start = data.Start { replace: true, ..usual() }
-    let again = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), anyway, fence(), true)
+    let again = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), anyway, .None, fence(), true)
     assert again.is_err()
     w.cards[0].value.agent = .Some(json.keep(an_agent(.Running)))
     assert why_not(w, anyway) == "Neither this card nor its board has a T3 Code project. Link one in Board Settings first. Nothing was started."
@@ -196,7 +196,7 @@ test "a thread is titled after its board and its card, or waits for the title T3
         let w: data.Workspace = world(false)
         w.cards[0].value.title_follows_thread = .Some(follows)
         if has_issue { w.cards[0].value.imported_from = an_issue() }
-        assert card_launch(w, data.Settings {}, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(1), usual(), fence(), can_ask)?.title == wanted
+        assert card_launch(w, data.Settings {}, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(1), usual(), .None, fence(), can_ask)?.title == wanted
     }
     assert marked("[🦞 Old] [🦞 Older] Sow", " My\n [big]  board ") == "[🦞 My (big) board] Sow" && marked("[🦞 open", "[]") == "[🦞 ()] [🦞 open" && marked("Sow", " \n") == "[🦞 Clawban] Sow"
 }

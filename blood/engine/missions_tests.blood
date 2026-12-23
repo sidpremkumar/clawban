@@ -132,10 +132,10 @@ test "what Clawban notices about a mission goes to the missions, and the rest to
         let o: Owner = opened("one")?
         let now: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "t" } }
         for what in [
-            data.Noticed.MilestoneGone { mission: MISSION }, .MateFailed { mission: MISSION, why: "" }, .NoteTold { mission: MISSION, note: .ReviewAsked(1) }
+            data.Noticed.MilestoneGone { mission: MISSION, milestone: base.TextId<base.of.LinearMilestone> { text: "gone" }, project: base.TextId<base.of.LinearProject> { text: "p" } }, .MateFailed { mission: MISSION, why: "" }, .NoteTold { mission: MISSION, note: .ReviewAsked(1) }
             .Crew { board: HOME, seat: .MissionMate(MISSION), was: .None, now: now.clone(), handoff: .None }
         ] { assert why(try o.act(noticing(what), AT)) == "Not for missions." }
-        for what in [data.Noticed.Crew { board: HOME, seat: .Captain, was: .None, now: now.clone(), handoff: .None }, .Synced { board: HOME, trouble: .None }] {
+        for what in [data.Noticed.Crew { board: HOME, seat: .Captain, was: .None, now: now.clone(), handoff: .None }, .Synced { board: HOME, team: base.TextId<base.of.LinearTeam> { text: "t" }, project: .None, trouble: .None }] {
             assert why(try o.act(noticing(what), AT)) == "Only titles."
         }
         assert o.prompt(MISSION) == "Go on."
@@ -170,6 +170,8 @@ test "what a sync says of issues goes to its own rules, and what it has to send 
                 let done: Done = o.act_all([data.Ask { change: "p", by, command: command.clone() }], AT)
                 assert why(done.answers[0]) == "Only what a rule planned goes to Linear." && done.after.is_empty()
             }
+            let settle: Done = o.act_all([data.Ask { change: "p", by, command: .Crew(.Settle { board: HOME, seat: .Captain, settled: true }) }], AT)
+            assert why(settle.answers[0]).starts_with("Only what a rule planned settles") && settle.after.is_empty()
         }
     }
 }

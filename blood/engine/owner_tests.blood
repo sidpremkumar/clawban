@@ -333,3 +333,31 @@ test "a card that refers to an issue moves, and its issue follows outside" {
         assert !is_outside(.Card(.CreateTicket { card: FIRST }))
     }
 }
+
+fn digs(prompt: Option<str>) -> data.Start { data.Start { prompt: prompt.clone(), runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None } }
+
+/// Puts a start in another form, as `rules` does it, and has more follow from it: another card's agent and another seat.
+layer Rewrites: data.BoardRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let how: data.Start = digs(.None)
+        let next: Vec<data.Command> = [.Agent(.Start { card: SECOND, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Agent(.Start { card: FIRST, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Minion, how: how.clone() }), .App(.Open { at: .Card(SECOND) })]
+        data.Outcome { answer: data.Answer { made: if command is .Agent(_) { [.Card(SECOND)] } else { [] }, notes: [] }, next }
+    }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+}
+
+test "a start that the rules put in another form is still the user's, and nothing else that follows from it" {
+    let quick: data.Command = .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: digs(.Some("Dig")) })
+    let crew: data.Command = .Crew(.Start { board: HOME, seat: .Captain, how: digs(.Some("Dig")) })
+    for (command, theirs) in [(quick, 0u64), (crew, 1)] {
+        for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .Clawban] {
+            provide { files.Fake, Rewrites, NoMissions, Syncs, Plain, OnThisMac } {
+                let o: Owner = opened("one")?
+                let done: Done = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
+                assert done.after.len() == 5
+                for i in 0..5u64 { assert done.after[i].by_user == (by == .User && i == theirs) }
+            }
+        }
+    }
+}
