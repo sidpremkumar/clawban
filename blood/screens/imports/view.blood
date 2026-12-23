@@ -131,7 +131,9 @@ priv struct Words { key: str, title: str, under: str, spoken: str, help: str }
 
 @inline
 priv fn draw_row(mut v: ui.View<In>, w: Words, chosen: bool, press: In, open: Option<In>, t: kit.Theme, before: |mut ui.View<In>| -> (), after: |mut ui.View<In>| -> ()) {
-    v.stack(w.key, ui.Box { h: kit.pt(t.scaled(if w.under == "" { 20.0 } else { 34.0 }) + 12.0), pad: ui.Insets { bottom: 2.0 } }) { mut v =>
+    let key = w.key.clone()
+    let high = t.scaled(if w.under == "" { 20.0 } else { 34.0 }) + 12.0
+    v.stack(key, ui.Box { h: kit.pt(high), pad: ui.Insets { bottom: 2.0 } }) { mut v =>
         kit.pressable(mut v, w.spoken, kit.RowLook { chosen, help: w.help }, t, press.clone())
         if open is .Some(twice) { v.on_input { move e => if e.kind is .Down { button: .Left, clicks: 2 } { .Send(twice.clone()) } else { .Pass } } }
         kit.row_face(mut v, kit.SPACE_MD, kit.SPACE_MD) { mut v =>
