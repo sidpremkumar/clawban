@@ -2,6 +2,7 @@
 """The rules of facts.py for what may run beside what, and for the test map. Processes, locks and files are made up."""
 import contextlib
 import io
+import json
 import os
 import pathlib
 import signal
@@ -87,6 +88,19 @@ class Lines(unittest.TestCase):
                 self.assertIn(fails, found)
                 self.assertEqual("OVER" in said.getvalue(), bool(printed))
                 self.assertIn(printed, said.getvalue())
+
+
+class Colours(unittest.TestCase):
+    def test_no_package_thins_a_finished_colour(self):
+        table = "| `a` | none | no |\n"
+        for file, text, found in (("a/b.blood", "x.scale_alpha(0.3)", True), ("a/b.blood", "t.laid(x, 0.3)", False), ("proofs/c.blood", "x.scale_alpha(0.3)", False)):
+            with self.subTest(file=file, text=text), tempfile.TemporaryDirectory() as folder:
+                root = pathlib.Path(folder)
+                (root / file).parent.mkdir()
+                (root / file).write_text(text)
+                (root / "AGENTS.md").write_text(table)
+                with mock.patch.multiple(facts, ROOT=root, files=lambda file=file: [file]):
+                    self.assertEqual(facts.deps(), [f"{file}: draw see-through colours with Theme.laid, not scale_alpha"] if found else [])
 
 
 class Map(unittest.TestCase):
@@ -185,6 +199,33 @@ class Alone(unittest.TestCase):
     def test_it_runs_under_nice(self):
         nice = self.start("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
         self.assertEqual(int(nice), min(os.nice(0) + 10, 19))
+
+
+class Lint(unittest.TestCase):
+    def found(self, *names, severity="advice"):
+        """What it says when lint has a finding in each of these, with one package in the top folder and one under scripts/."""
+        findings = [{"def_name": name, "rule": "sleep_in_test", "message": "it sleeps", "severity": severity} for name in names]
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            (root / "AGENTS.md").write_text("| `web` | none | yes |\n| `webtest` | `web` | yes |\n")
+            for place, name in (("web", "web"), ("scripts/web", "webtest")):
+                (root / place).mkdir(parents=True)
+                (root / place / "package.blood").write_text(f'Package {{ name: "{name}" }}')
+            with mock.patch.object(facts, "ROOT", root), mock.patch("sys.stdin", io.StringIO(json.dumps({"findings": findings}))):
+                return facts.lint()
+
+    def test_our_packages_are_named_wherever_they_lie_and_blood_s_are_not(self):
+        for name in ("web.ask", "webtest.a test: with a. dot"):
+            with self.subTest(name=name):
+                self.assertEqual(self.found("ui.row", name), [f"{name}: sleep_in_test: it sleeps"])
+        self.assertEqual(self.found("ui.row", "website.page"), [])
+
+    def test_a_warning_is_named_even_when_it_is_none_of_ours(self):
+        self.assertEqual(self.found("ui.row", severity="warning"), ["ui.row: sleep_in_test: it sleeps"])
+
+    def test_no_findings_at_all_is_not_a_pass(self):
+        with mock.patch("sys.stdin", io.StringIO("{}")):
+            self.assertEqual(facts.lint(), ["blood lint gave no findings; see check"])
 
 
 if __name__ == "__main__":

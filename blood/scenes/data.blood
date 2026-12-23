@@ -1,11 +1,5 @@
-/// What the scenes show. A measurement reads the files scripts/measure/data.py writes; anyone else gets the few below.
+/// What the scenes show. A measurement reads the files scripts/measure/data.py writes; anyone else gets a few made-up ones.
 namespace scenes
-
-@derive(std.Json)
-pub struct Message { who: str, text: str, output: Option<str> }
-
-@derive(std.Json)
-pub struct ChatData { messages: Vec<Message> = [] }
 
 /// Why the scenes can't be shown.
 pub struct NoData { why: str }
@@ -15,15 +9,7 @@ fn read(folder: str, name: str) -> str needs { std.sys.Fs } fails { NoData } {
     try { std.sys.Fs.read_text(path)? } catch { _ => fail NoData { why: "can't read $path" } }
 }
 
-pub fn read_chat(folder: str) -> ChatData needs { std.sys.Fs } fails { NoData } {
+pub fn read_chat(folder: str) -> chat.Lines needs { std.sys.Fs } fails { NoData } {
     let text = read(folder, "chat.json")?
-    try { std.json.decode<ChatData>(text)? } catch { _ => fail NoData { why: "chat.json isn't as data.py writes it" } }
-}
-
-pub fn few_messages() -> ChatData {
-    ChatData { messages: [
-        Message { who: "you", text: "Is the harbour board ready?", output: .None },
-        Message { who: "tool", text: "harbour check", output: .Some("ok   pier\nok   lantern") },
-        Message { who: "captain", text: "It is ready for a look.\n\nNothing else is waiting on you.", output: .None },
-    ] }
+    try { std.json.decode<chat.Lines>(text)? } catch { _ => fail NoData { why: "chat.json isn't as data.py writes it" } }
 }

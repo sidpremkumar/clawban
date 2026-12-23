@@ -72,13 +72,13 @@ test "an agent gets only what a tool does" {
     ]
     for command in open { assert command.has_tool() }
 
-    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, text: "t", note: .None })
+    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .None })
     assert told.has_tool()
 
     let refused: Vec<Command> = [
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), skip_review: true }])),
         .Mission(.Together([.Together([])])),
-        .Crew(.Tell { board: board(), seat: .Captain, text: "t", note: .Some(.AllMerged) }),
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(.AllMerged) }),
         .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
         due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
         .Board(.Complete { board: board(), done: true }),
@@ -105,7 +105,7 @@ test "an agent gets only what a tool does" {
         .Card(.MoveToBoard { card: card(), board: board() }),
         .Card(.Delete { card: card() }),
         .Card(.CreateTicket { card: card() }),
-        .Card(.LinkIssue { card: card(), issue: "GAR-1", take_title: false }),
+        .Card(.LinkIssue { card: card(), issue: "GAR-1", take_title: false, board: .None }),
         .Card(.SetHandsOff { card: card(), on: false }),
         .Card(.DismissTurn { card: card(), dismissed: true }),
         .Card(.MarkRead { card: .None }),
