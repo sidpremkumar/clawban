@@ -79,8 +79,17 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
 /// rule would see the seat empty and ask again. `trouble` is why nobody new sits there.
 pub fn Owner.start_ended(mut o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>, at: base.Moment) {
     o.starts.retain({ s => s.board != board || s.seat != seat })
-    if trouble is .Some(text) { o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: text.clone() }) }) }
+    if trouble is .Some(text) && seated(o.boards.value, board, seat).1 { o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: text.clone() }) }) }
     o.tell([.Board(board), .Health])
+}
+
+/// After a save: how a start went, and what a dry run held back, goes with its board or mission. One under way still ends by itself.
+/// True when a trouble went.
+fn Owner.forget_gone(mut o: Owner) -> bool {
+    let had: u64 = o.starts.len()
+    o.starts = o.starts.filter({ s => s.ended.is_none() || seated(o.boards.value, s.board, s.seat).1 })
+    o.held = o.held.filter({ l => seated(o.boards.value, l.board, l.seat).1 })
+    o.starts.len() < had
 }
 
 /// Why captains and minions couldn't start. That of a mission's mate is in the inbox.
@@ -115,7 +124,7 @@ fn Owner.seats(o: Owner, board: base.Id<base.of.Board>) -> Vec<data.SeatRow> {
 pub enum Chair {
     /// Somebody sits there by now, or the mission is over. A rule wanted the start, and nobody waits for it.
     NotNeeded
-    /// The one that sits there was asked for a handoff first. That is why, for the user.
+    /// Not now: somebody came first, or the one that sits there was asked for a handoff. That is why, for the user.
     Asked(str)
     Free { launch: outside.Launch, was: Option<data.Coordinator>, handoff: Option<data.HandoffDigest>, has_minion: bool }
 }
@@ -161,8 +170,9 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
     let handoff: Option<data.HandoffDigest> = .None
     if command is .Crew(.Start { how: wanted, .. }) {
         // Somebody may have come since the rules looked.
-        if was.is_some() && !wanted.replace { return .NotNeeded }
-        if !o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked }) {
+        let is_asked: bool = o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked })
+        if was.is_some() && !wanted.replace { return if is_asked { .Asked("Somebody has that seat by now. Nothing was started.") } else { .NotNeeded } }
+        if !is_asked {
             if seat is .MissionMate(id) && !(the_mission(o.boards.value, id) is .Some(m) && !(m.phase is .Done | .Cancelled)) { return .NotNeeded }
         }
         how = wanted.clone()
