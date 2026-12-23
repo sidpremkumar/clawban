@@ -5,7 +5,7 @@ namespace web
 ///
 /// URLSession sends a GET again by itself when the server hangs up without an answer, so a GET must be harmless to repeat. A
 /// POST is sent once.
-pub layer Apple: outside.Web needs { Native, Names, std.sys.Poll } {
+pub layer Apple: outside.Web needs { Native, Names, std.sys.Poll, std.sys.Clock } {
     fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } {
         let post = request.method == "POST"
         if !post && (request.method != "GET" || !request.body.is_empty()) {
@@ -28,7 +28,7 @@ pub layer Apple: outside.Web needs { Native, Names, std.sys.Poll } {
     }
 }
 
-priv fn answer(id: u64) -> outside.Response needs { Native, std.sys.Poll } fails { Trouble } {
+priv fn answer(id: u64) -> outside.Response needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
     let watch = Watch.open(id)?
     let got = try gather(mut watch)
     Watch.close(move watch)
@@ -38,7 +38,7 @@ priv fn answer(id: u64) -> outside.Response needs { Native, std.sys.Poll } fails
     }
 }
 
-priv fn gather(mut watch: Watch) -> outside.Response needs { Native, std.sys.Poll } fails { Trouble } {
+priv fn gather(mut watch: Watch) -> outside.Response needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
     let answer = outside.Response { status: 0, headers: Map.new(), body: [] }
     loop {
         let .Some(taken) = watch.next(.None)? else { continue }
