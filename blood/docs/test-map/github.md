@@ -30,13 +30,13 @@ request's own repository, since whatever service is behind a check wrote that ad
 | `clawban-integrations/src/github/tests/bodies.rs` `body_img_tag_without_markdown` | `screens/review/page_tests.blood` "what only gives a text its look is taken out, and what looks like it stays", `kit/text/blocks_tests.blood` "pictures and videos" |
 | `clawban-integrations/src/github/tests/bodies.rs` `body_keeps_what_only_looks_like_html_or_a_picture` | `screens/review/page_tests.blood` "what only gives a text its look is taken out, and what looks like it stays" |
 | `clawban-integrations/src/github/tests/bodies.rs` `body_gives_missions_their_proof` | `github/reading_tests.blood` "the proof is the first section that says so, up to the next heading of its level" |
-| `clawban-integrations/src/github/tests/bodies.rs` `diff_numbers_and_anchors` | later: step 8: the page of a pull request shows its diffs |
-| `clawban-integrations/src/github/tests/bodies.rs` `diff_two_hunks_and_trailing_newline` | later: step 8: the page of a pull request shows its diffs |
-| `clawban-integrations/src/github/tests/bodies.rs` `excerpt` | later: step 8: the page of a pull request shows its diffs |
-| `clawban-integrations/src/github/tests/bodies.rs` `tree_collapses_single_folder_chains` | later: step 8: the page of a pull request shows its files as a tree |
-| `clawban-integrations/src/github/tests/bodies.rs` `lone_top_folder_merges_into_one_row` | later: step 8: the page of a pull request shows its files as a tree |
-| `clawban-integrations/src/github/tests/bodies.rs` `a_file_that_became_a_folder_shows_as_both` | later: step 8: the page of a pull request shows its files as a tree |
-| `clawban-integrations/src/github/tests/bodies.rs` `filter` | later: step 8: the page of a pull request shows its files as a tree |
+| `clawban-integrations/src/github/tests/bodies.rs` `diff_numbers_and_anchors` | `screens/review/files_tests.blood` "each line of a diff has its numbers before and after, and says where a word about it goes" |
+| `clawban-integrations/src/github/tests/bodies.rs` `diff_two_hunks_and_trailing_newline` | `screens/review/files_tests.blood` "each line of a diff has its numbers before and after, and says where a word about it goes" |
+| `clawban-integrations/src/github/tests/bodies.rs` `excerpt` | later: step 8: the chat beside a pull request, which quotes lines |
+| `clawban-integrations/src/github/tests/bodies.rs` `tree_collapses_single_folder_chains` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |
+| `clawban-integrations/src/github/tests/bodies.rs` `lone_top_folder_merges_into_one_row` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |
+| `clawban-integrations/src/github/tests/bodies.rs` `a_file_that_became_a_folder_shows_as_both` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |
+| `clawban-integrations/src/github/tests/bodies.rs` `filter` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" |
 | `clawban-integrations/src/github/tests/bodies.rs` `action_outcome_reports_status_and_tail` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
 | `clawban-integrations/src/github/tests/bodies.rs` `an_action_gets_the_values_as_variables` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
 | `clawban-integrations/src/github/tests/bodies.rs` `values_round_trip_through_zsh_as_one_word_each` | `github/acts_tests.blood` "zsh gives every value back as one word, whatever quotes stand around it" |
