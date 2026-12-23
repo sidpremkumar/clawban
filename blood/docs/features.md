@@ -40,7 +40,7 @@ line here is open**, that is until every line says "merged".
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox | 8 | 6a | being built | – |
-| Canvases | 8 | 6h | being built | – |
+| Canvases | 8 | 6h | in PR #594 | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, its pull requests, and starting an agent | 8 | 3c | not begun | |

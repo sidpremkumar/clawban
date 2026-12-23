@@ -29,7 +29,7 @@
 // The app ends after the last line. Exit codes: 0 all done, 1 a command failed, 3 the focus isn't to be had, 4 the app
 // became active though it shouldn't, 5 macOS doesn't let us take pictures, 6 eyes.swift hung, 142 the script took over two minutes, or 8 seconds with the focus.
 #import <AppKit/AppKit.h>
-#import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <dlfcn.h>
 #include <libproc.h>
@@ -347,6 +347,17 @@ static void find_window(NSString *title) {
     stop(1, g_focus ? "no window with the keyboard: " : "no window ", title.UTF8String);
 }
 
+// The window lies behind the user's, so the display takes none of its frames, and macOS may leave the last one the app sent out of a picture
+// until something else of the window changes. This changes nothing that shows, and a frame that the app never sent stays missing.
+static void take_last_frame(void) {
+    static bool less;
+    less = !less;
+    [CATransaction begin];
+    CATransaction.disableActions = YES;
+    g_win.contentView.layer.opacity = less ? 0.9999f : 1;
+    [CATransaction commit];
+}
+
 // Runs eyes.swift beside the app, so its window goes on drawing meanwhile.
 static void eyes(NSString *what, NSString *name) {
     NSString *out = @(getenv("DRIVE_OUT") ?: "."), *pid = @(getpid()).stringValue;
@@ -364,14 +375,17 @@ static void eyes(NSString *what, NSString *name) {
         posix_spawn_file_actions_addopen(&files, 1, [NSString stringWithFormat:@"%@/%@.ax", out, name].fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     }
     // eyes ends by itself after 8 seconds at most, unless it can't. play.sh finds its number here should this app end first.
-    enum { TRIES = 500, EACH = 20000, REFUSED = 5, HUNG = 6 };
+    enum { TRIES = 500, EACH = 20000, AGAIN = 10, REFUSED = 5, HUNG = 6 };
     NSString *number = [out stringByAppendingPathComponent:@"eyes.pid"];
     pid_t child;
     int status = -1;
     if (posix_spawn(&child, program.fileSystemRepresentation, &files, NULL, argv, environ) == 0) {
         [@(child).stringValue writeToFile:number atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         int tries = 0;
-        while (waitpid(child, &status, WNOHANG) == 0 && tries < TRIES) tries++, usleep(EACH);
+        while (waitpid(child, &status, WNOHANG) == 0 && tries < TRIES) {
+            if (tries++ % AGAIN == 0) dispatch_async(dispatch_get_main_queue(), ^{ take_last_frame(); });
+            usleep(EACH);
+        }
         if (tries == TRIES) kill(child, SIGKILL), waitpid(child, NULL, 0), status = HUNG << 8;
         [NSFileManager.defaultManager removeItemAtPath:number error:NULL];
     }

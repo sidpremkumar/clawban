@@ -205,9 +205,9 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
 | `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
 | `mac/src/screens/board/words.rs` `how_long_ago_in_words` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
-| `mac/src/screens/board/link/tests.rs` `a_canvas_is_linked_with_return_and_unlinked_again` | later: step 8: linking a canvas to a board |
-| `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_looks_like_its_pictures` | later: step 8: linking a canvas to a board |
-| `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_is_used_from_the_keyboard` | later: step 8: linking a canvas to a board |
+| `mac/src/screens/board/link/tests.rs` `a_canvas_is_linked_with_return_and_unlinked_again` | `screens/canvases/canvases_tests.blood` "a page elsewhere is linked, renamed and unlinked" |
+| `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_looks_like_its_pictures` | later: step 8: `screens.canvases`: its pictures |
+| `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_is_used_from_the_keyboard` | `screens/canvases/canvases_tests.blood` "without a canvas it says who draws one, and every control is reached with Tab", `screens/canvases/canvases_tests.blood` "a page elsewhere is linked, renamed and unlinked" |
 
 ## What looks different, or is still to come
 
