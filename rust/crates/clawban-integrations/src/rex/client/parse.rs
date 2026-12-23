@@ -41,62 +41,62 @@ pub(super) fn sessions(json: &[u8]) -> Result<Vec<Session>, RexError> {
     Ok(sessions.filter_map(session).collect())
 }
 
-/// What is in a session, for whoever takes a pane that isn't there for gone: an answer of which any part can't be read is an
-/// error.
-pub(super) fn whole_inspection(json: &[u8]) -> Result<Inspection, RexError> {
-    const UNREADABLE: &str = "unreadable windows in session inspect";
-    let answer = object(json, UNREADABLE)?;
-    match all_are(&answer, "windows", is_whole_window) {
-        true => inspection(json),
-        false => Err(RexError::BadAnswer(UNREADABLE)),
-    }
-}
-
-/// Whether there is a list under `key`, of nothing but objects that are `fine`.
-fn all_are(object: &Object, key: &str, fine: fn(&Object) -> bool) -> bool {
-    let list = object.get(key).and_then(Value::as_array);
-    list.is_some_and(|list| list.iter().all(|item| item.as_object().is_some_and(fine)))
-}
-
-fn is_whole_window(window: &Object) -> bool {
-    let has_blocks = |place: &Object| all_are(place, "blocks", |object| block(object).is_some());
-    valid(window, "window_id", id::is_window).is_some()
-        && match window.get("layers") {
-            None | Some(Value::Null) => has_blocks(window),
-            Some(_) => all_are(window, "layers", has_blocks),
-        }
-}
-
-/// The windows and panes in a session that can be read.
-pub(super) fn inspection(json: &[u8]) -> Result<Inspection, RexError> {
+/// The windows and panes in a session. Those that can't be read are left out, or with `strict` are an error, for whoever
+/// takes a pane that isn't there for gone.
+pub(super) fn inspection(json: &[u8], strict: bool) -> Result<Inspection, RexError> {
     const MISSING: &str = "missing session_id in session inspect";
+    const UNREADABLE: &str = "unreadable windows in session inspect";
     let answer = object(json, MISSING)?;
-    let windows = objects(&answer, "windows").into_iter().flatten();
+    let windows = read_list(&answer, "windows", strict, |object| window(object, strict));
     Ok(Inspection {
         session: session(&answer).ok_or(RexError::BadAnswer(MISSING))?,
         active_window: valid(&answer, "active_window_id", id::is_window).map(RexWindowId::new),
-        windows: windows.filter_map(window).collect(),
+        windows: windows.ok_or(RexError::BadAnswer(UNREADABLE))?,
     })
 }
 
-fn window(object: &Object) -> Option<Window> {
+/// What could be read. With `strict`, `None` unless that is everything.
+fn kept<T>(items: impl Iterator<Item = Option<T>>, strict: bool) -> Option<Vec<T>> {
+    if strict {
+        items.collect()
+    } else {
+        Some(items.flatten().collect())
+    }
+}
+
+/// The objects in the list under `key`, each as `read` has it. With `strict`, there has to be a list, and `read` has to
+/// know everything in it.
+fn read_list<'a, T>(
+    object: &'a Object,
+    key: &str,
+    strict: bool,
+    read: impl Fn(&'a Object) -> Option<T>,
+) -> Option<Vec<T>> {
+    match object.get(key).and_then(Value::as_array) {
+        Some(list) => kept(list.iter().map(|item| read(item.as_object()?)), strict),
+        None => (!strict).then(Vec::new),
+    }
+}
+
+fn window(object: &Object, strict: bool) -> Option<Window> {
     let id = valid(object, "window_id", id::is_window)?;
     Some(Window {
         label: text(object, "label").unwrap_or_else(|| id.clone()),
         id: RexWindowId::new(id),
         focused: valid(object, "focused_block_id", id::is_block).map(RexBlockId::new),
-        blocks: blocks(object).into_iter().filter_map(block).collect(),
+        blocks: kept(blocks(object, strict)?.into_iter().map(block), strict)?,
     })
 }
 
 /// A window's blocks, which are in layers.
-fn blocks(window: &Object) -> Vec<&Object> {
-    match objects(window, "layers") {
-        Some(layers) => layers
-            .filter_map(|layer| objects(layer, "blocks"))
-            .flatten()
-            .collect(),
-        None => objects(window, "blocks").into_iter().flatten().collect(),
+fn blocks(window: &Object, strict: bool) -> Option<Vec<&Object>> {
+    let in_place = |place| read_list(place, "blocks", strict, Some);
+    let has_layers = |layers: &Value| layers.is_array() || (strict && !layers.is_null());
+    if window.get("layers").is_some_and(has_layers) {
+        let layers = read_list(window, "layers", strict, in_place)?;
+        Some(layers.into_iter().flatten().collect())
+    } else {
+        in_place(window)
     }
 }
 
@@ -198,7 +198,7 @@ fn named_block(object: &Object) -> Option<String> {
 }
 
 fn first_block(window: &Object) -> Option<String> {
-    blocks(window)
+    blocks(window, false)?
         .into_iter()
         .find_map(|block| text(block, "block_id"))
 }

@@ -1,8 +1,8 @@
 //! The clients are made here and asked nothing: no test in this file starts a program or reads the user's files.
 
-use clawban_domain::agent_runtime::RexCli;
+use clawban_domain::agent_runtime::{RexAgentRef, RexCli, WorktreeKind};
 use clawban_domain::board::canvas::CanvasQuery;
-use clawban_domain::ids::{AgentId, BoardId, CardId};
+use clawban_domain::ids::{AgentId, BoardId, CardId, RexSessionId};
 use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_integrations::http::images::ImageError;
 use clawban_integrations::http::{HttpError, Request, Response};
@@ -19,7 +19,10 @@ use clawban_store::store::Store;
 use tempfile::TempDir;
 
 use super::*;
-use crate::command::{BoardCommand, BoardDraft, ColumnsDraft, SettingsCommand};
+use crate::command::{
+    BoardCommand, BoardDraft, ColumnsDraft, RexSession, SessionCommand, SessionOptions,
+    SettingsCommand,
+};
 use crate::outbound::fakes::FakeApp;
 use crate::ports::fakes::{FakeSecrets, Fakes};
 use crate::ports::{Lookups, PictureError, Ports};
@@ -343,6 +346,51 @@ fn what_is_on_a_panes_screen_comes_without_the_users_secrets() {
     let text = mac.rex_text(&session, &block).unwrap();
     assert!(text.starts_with("The key is "), "{text}");
     assert!(!text.contains("sample-linear-key"), "{text}");
+}
+
+#[test]
+fn a_rex_pane_can_be_imported_beside_ones_that_cant_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let Launch { engine, mac } = launch(&dir, 1);
+    let id = "01a2726e-b61e-7e66-9b31-597c4e9d9d77";
+    let layout = format!(
+        r#"{{"session_id":"session:{id}","windows":[
+            {{"window_id":7,"blocks":[]}},
+            {{"window_id":"window:{id}","blocks":[{{"block_id":7}},{{"block_id":"block:{id}"}}]}}
+        ]}}"#
+    );
+    let rex = Arc::new(FakeRunner::always(Ok(Output::ok(layout))));
+    let mut mac = Arc::into_inner(mac).unwrap();
+    mac.rex_client = RexClient::new(rex, dir.path(), || {});
+
+    let session = RexSessionId::new(format!("session:{id}"));
+    let found = mac.rex_session(&session).unwrap();
+    let [window] = &found.windows[..] else {
+        panic!("{found:?}")
+    };
+    let [block] = &window.blocks[..] else {
+        panic!("{window:?}")
+    };
+    let import = RexSession {
+        pane: RexAgentRef {
+            agent_id: AgentId::new(""),
+            session_id: session,
+            window_id: window.id.clone(),
+            block_id: block.id.clone(),
+            cli: RexCli::Claude,
+            model: None,
+            worktree_kind: WorktreeKind::None,
+            pane_count: None,
+        },
+        title: "Explore".to_owned(),
+        repo_path: None,
+        board: None,
+        options: SessionOptions::default(),
+    };
+    let made = engine.apply(SessionCommand::ImportRex(Box::new(import)));
+    let card = made.unwrap().made.card().unwrap();
+    let agent = engine.view().card(card).unwrap().agent.clone().unwrap();
+    assert_eq!(agent.rex.unwrap().block_id, block.id);
 }
 
 #[test]

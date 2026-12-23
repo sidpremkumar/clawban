@@ -217,12 +217,12 @@ impl RexClient {
 
     /// What is in a session. A pane that isn't in it is gone: an answer that can't be read in full is an error.
     pub fn inspect(&self, session: &RexSessionId) -> Result<Inspection, RexError> {
-        parse::whole_inspection(&self.look_inside(session)?)
+        parse::inspection(&self.look_inside(session)?, true)
     }
 
     /// What can be read of a session, without the windows and panes that can't.
     pub fn inspect_readable(&self, session: &RexSessionId) -> Result<Inspection, RexError> {
-        parse::inspection(&self.look_inside(session)?)
+        parse::inspection(&self.look_inside(session)?, false)
     }
 
     fn look_inside(&self, session: &RexSessionId) -> Result<Vec<u8>, RexError> {
