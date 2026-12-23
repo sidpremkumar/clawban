@@ -184,7 +184,7 @@ pub struct CardDraft {
 
 /// What a captain heard of an inbox item: that it is there or was taken back, the same again after its run failed, or that the
 /// user has the chat open and can be asked now.
-@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, Presented }
+@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented }
 
 /// The version of what coordinators are told when they start. It goes up when that says something else. A thread that knows an
 /// earlier one, or none, is sent the whole once.
@@ -204,6 +204,8 @@ pub const INSTRUCTIONS: u32 = 28
     Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
     SendAgain { board: base.Id<base.of.Board> }
+    /// Sends the captain what it hasn't finished reviewing in the Inbox, now, though its chat may be busy.
+    SendInbox { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
     NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str> }
@@ -394,6 +396,12 @@ pub const INSTRUCTIONS: u32 = 28
 /// `ReadyToMerge` covers the approval, and isn't said beside it.
 @derive(std.Json, Copy, Eq) pub enum PullChange { Approved, ChangesRequested, Queued, Closed, ReadyToMerge }
 
+/// What an Inbox's next step hangs on: how the captain's latest run stands (`.None` when nobody can say), since when the user has the
+/// captain's chat in view, and the card that is open beside it.
+@derive(std.Json, Eq) pub struct InboxLook {
+    pub board: base.Id<base.of.Board>, pub run: Option<Run> = .None, pub in_view: Option<base.Moment> = .None, pub open: Option<base.Id<base.of.Card>> = .None
+}
+
 /// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
 @derive(std.Json, Eq) pub enum Noticed {
     /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was. `happened` is what follows
@@ -447,6 +455,10 @@ pub const INSTRUCTIONS: u32 = 28
     /// A message of the user's own to the card's agent got through. Nothing is said after a dry run or a failure. Without any words, as
     /// when it is only a picture, `text` is empty: they wrote all the same, but nobody is told.
     UserWrote { card: base.Id<base.of.Card>, text: str, via: Via }
+    /// A message from whoever has that seat of the card's board got through to the card's agent. Nothing is said after a dry run or a failure.
+    Asked { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, seat: Seat }
     /// The same for a message of anybody else's that was sent with `reset_loop`.
     LoopReset { card: base.Id<base.of.Card> }
+    /// Time went by, for the reminders and for these boards' Inboxes.
+    Clock { looks: Vec<InboxLook> }
 }

@@ -2,13 +2,14 @@
 /// moves a hands-off card. What would have happened to it is a line in `Outcome.log`.
 namespace rules
 
-priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
+priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
     let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     match what {
         .Agent { card, agent, happened } => agent_seen(mut boards, card_at(boards, card)?, agent, happened, now, mut out)?
         .Pulls { pulls, happened } => {
             let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(boards, happened)
             pulls_read(mut boards, pulls, now, mut out)?
+            // `i` is still its place: a read changes a card's own fields, and neither adds, takes away nor reorders any.
             for (i, told) in news { tell_of(mut boards, i, told, now, mut out)? }
         }
         .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
@@ -29,6 +30,10 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
             if boards.cards[i].value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) { boards.cards[i].value.agent = .None }
         }
         .Labelled { card, pull, missing } => labelled(mut boards, card_at(boards, card)?, pull, missing)?
+        .Clock { looks } => {
+            remind_all(mut boards, settings, now, mut out)
+            for look in looks { triage(mut boards, board_at(boards, look.board) ?? { continue }, look, now, mut out)? }
+        }
         .Told { board, items, card } => {
             let b: u64 = board_at(boards, board)?
             for n in 0..boards.boards[b].value.inbox.len() {
@@ -38,7 +43,14 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
             // A card can be gone by the time that its reminder was shown.
             if card is .Some(id) { reminded(mut boards, card_at(boards, id) ?? { return out }, now.seen.at) }
         }
-        .UserWrote { card, via, .. } => user_wrote(mut boards, card_at(boards, card)?, via, now.seen.at)?
+        .Heard { board, seat, thread, notes } => heard(mut boards, board_at(boards, board)?, seat, thread, notes, now.seen.at)?
+        .UserWrote { card, text, via } => {
+            let i: u64 = card_at(boards, card)?
+            // First what it changes: whoever hears of it reads the card after that. A message without words, such as a picture, is told to nobody.
+            user_wrote(mut boards, i, via, now.seen.at)?
+            if !text.trim().is_empty() { tell_of(mut boards, i, [.UserWrote { text: text.clone(), via }], now, mut out)? }
+        }
+        .Asked { card, thread, seat } => asked(mut boards, card, thread, seat, now.seen.at)
         .LoopReset { card } => reset_loop(mut boards, card_at(boards, card)?, "Reset via clawban_send_to_agent (reset_loop: true)", now.seen.at)?
         _ => fail no("The boards don't know that command.")
     }
@@ -174,7 +186,7 @@ priv fn settled_in_done(mut boards: data.Workspace, i: u64, thread: base.TextId<
 priv fn labelled(mut boards: data.Workspace, i: u64, pull: str, missing: Vec<str>) fails { data.Refused } {
     let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
     if missing.is_empty() {
-        if !boards.cards[i].value.labelled_prs.contains(pull) { boards.cards[i].value.labelled_prs.push(pull.clone()) }
+        if !(boards.cards[i].value.labelled_prs.any({ old => data.pull_key(old) == data.pull_key(pull) })) { boards.cards[i].value.labelled_prs.push(pull.clone()) }
         boards.boards[b].value.pr_label_error = .None
         return
     }
@@ -219,7 +231,7 @@ priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>,
     if seen is .Some(there) { follow_title(mut boards.cards[i].value, boards.boards[b].value, old.thread_title, there.thread_title, at) }
     move_after(mut boards, i, old, new, at, mut out)?
     let news: Vec<data.Happening> = still_new(old, new, happened)
-    if !news.is_empty() { tell_of(mut boards, i, news, now, mut out)? }
+    tell_of(mut boards, i, news, now, mut out)?
 }
 
 priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now, mut out: data.Outcome) fails { data.Refused } {

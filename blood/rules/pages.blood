@@ -75,7 +75,7 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, seen)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
-    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), starting }
+    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), starting, stuck: stuck_on(boards, board) }
 }
 
 priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.Seen) -> Option<data.Page> {

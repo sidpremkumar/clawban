@@ -54,6 +54,7 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
         // What Clawban tells goes as it is, with its notes.
         .Tell { board, seat, card, text, .. } => { next = if by == .Clawban { [.Crew(command.clone())] } else { tell(mut boards, board, seat, card, text, by, now)? } }
         .NotifyUser { .. } => { next = notify_user(boards, command, by)? }
+        .SendInbox { board } => { next = send_inbox(boards, board, by, now)? }
         // The messages that wait are the engine's own, and it never asks the rules about them.
         .SendAgain { .. } => fail no("Only the engine sends messages again.")
     }
