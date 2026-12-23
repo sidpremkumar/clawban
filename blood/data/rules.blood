@@ -1,8 +1,61 @@
 /// What the engine needs of `rules` and `missions`, which it doesn't know: it owns the boards and lends them out.
 namespace data
 
-/// The moment, and new ids for what is made. The same ones give the same result.
-pub struct Now { pub at: base.Moment, pub ids: Vec<std.Uuid> }
+/// What was seen outside until now. The engine fills it in from what it has; a rule can't look anything up.
+///
+/// What isn't in here was not looked up, which doesn't mean that there is none. So a command takes it with the functions
+/// below, which refuse. A page leaves out what it can't know.
+pub struct Seen {
+    pub at: base.Moment
+    /// Local time less UTC, for what "today" is.
+    pub zone_minutes: i64
+    pub issues: Vec<Issue> = []
+    /// The identifiers of the user's open issues that are due today or overdue, when that was read on the day of `at`; for a
+    /// command that names another day, those due by then. Each is in `issues` too.
+    pub due: Option<Vec<str>> = .None
+    /// The states of the issues' teams, each team's in its order. `more` is the kind, such as `started`.
+    pub states: Vec<Named> = []
+    pub threads: Vec<Thread> = []
+    /// T3's projects: only `project_id`, `project_title` and `workspace_root` are from there.
+    pub projects: Vec<T3Workspace> = []
+    pub pulls: Vec<Pull> = []
+    /// Cards whose agent is being started.
+    pub starting: Vec<base.Id<base.of.Card>> = []
+    /// The names of the files in the repo a plan is for, never what is in them. Only when a plan is submitted.
+    pub files: Option<Vec<str>> = .None
+}
+
+pub fn Seen.issue(seen: Seen, identifier: str) -> Issue fails { Refused } {
+    for issue in seen.issues { if issue.link.identifier == identifier { return issue.clone() } }
+    fail Refused { why: "Clawban hasn't read that issue from Linear, so nothing was changed.", quoted: identifier.clone() }
+}
+
+/// The user's open issues that are due today or overdue: all of them, or it refuses.
+pub fn Seen.all_due(seen: Seen) -> Vec<Issue> fails { Refused } {
+    let .Some(names) = seen.due.clone() else {
+        fail Refused { why: "Clawban hasn't read from Linear what is due today, so nothing was changed." }
+    }
+    let out: Vec<Issue> = []
+    for name in names { out.push(seen.issue(name)?) }
+    out
+}
+
+pub fn Seen.thread(seen: Seen, id: base.TextId<base.of.Thread>) -> Thread fails { Refused } {
+    for thread in seen.threads { if thread.id == id { return thread.clone() } }
+    fail Refused { why: "Clawban hasn't read that thread, so nothing was changed.", quoted: id.text.clone() }
+}
+
+pub fn Seen.pull(seen: Seen, url: str) -> Pull fails { Refused } {
+    for pull in seen.pulls { if pull.url == url { return pull.clone() } }
+    fail Refused { why: "Clawban hasn't read that pull request from GitHub, so nothing was changed.", quoted: url.clone() }
+}
+
+pub fn Seen.repo_files(seen: Seen) -> Vec<str> fails { Refused } {
+    seen.files.clone() ?? { fail Refused { why: "Clawban doesn't know which files the repo has, so nothing was changed." } }
+}
+
+/// What was seen, and new ids for what is made. The same ones give the same result.
+pub struct Now { pub seen: Seen, pub ids: Vec<std.Uuid> }
 
 /// What came of a command, before anything is saved.
 @derive(Eq) pub struct Outcome {
@@ -12,13 +65,15 @@ pub struct Now { pub at: base.Moment, pub ids: Vec<std.Uuid> }
 }
 
 /// `apply` changes `boards` or refuses, and then has changed nothing. `page` is `.None` for a page of someone else's.
+///
+/// A page is the same for any `seen.at`: what the clock alone changes is in it as a moment (`CardRow.held_until`).
 pub shareable service BoardRules {
     fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
-    fn page(boards: Workspace, settings: Settings, what: Read) -> Option<Page>;
+    fn page(boards: Workspace, settings: Settings, what: Read, seen: Seen) -> Option<Page>;
 }
 
 /// The same, for `Command.Mission` and `Read.Missions`.
 pub shareable service MissionRules {
     fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
-    fn page(boards: Workspace, settings: Settings, what: Read) -> Option<Page>;
+    fn page(boards: Workspace, settings: Settings, what: Read, seen: Seen) -> Option<Page>;
 }
