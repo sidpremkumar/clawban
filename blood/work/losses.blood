@@ -73,6 +73,8 @@ priv fn look_at_ignored(mut out: outside.Worktree, repo: str, ignored: Vec<str>,
         let is_owned = is_whole && OWNED.any({ one => one.0 == name && (one.1 == "" || is_file("${out.path}/$bare/${one.1}")) })
         let is_made_again = is_owned || is_whole && MADE_AGAIN.any({ one => one == name })
         let is_there_too = look_into(mut out, repo, bare, if is_owned { 1 } else { DEEPEST }, !is_made_again, mut left)
+        // Python's packages that are worked on lie here, each a repository of its own.
+        if is_owned && is_folder("${out.path}/$bare/src") && name == ".venv" { let _ = look_into(mut out, repo, "$bare/src", 2, false, mut left) }
         // Of a precious file the reasons say it already.
         if !is_made_again && !is_there_too && (is_whole || !is_precious(name)) { out.ignored.push(path.clone()) }
     }
