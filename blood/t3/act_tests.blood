@@ -70,7 +70,9 @@ test "nothing gets past a dry run" {
                     let it = went(World { token: token.clone(), dry: true, by_user, ..sent() }, BUSY, id, what)?
                     assert it.said.is_empty() && it.token == token
                     // Without a token some fail before the gate.
-                    if it.failed is .Some(why) { assert why.fault == .DryRun || token.is_none() && why.fault == .NotReady } else { assert false }
+                    // What is the user's alone fails before it for an agent.
+                    let theirs = !by_user && what is .Answer { .. }
+                    if it.failed is .Some(why) { assert if theirs { why.fault == .Refused } else { why.fault == .DryRun || token.is_none() && why.fault == .NotReady } } else { assert false }
                 }
             }
         }

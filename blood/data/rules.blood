@@ -71,6 +71,10 @@ pub struct Now { pub seen: Seen, pub ids: Vec<std.Uuid> }
 
 /// `apply` changes `boards` or refuses, and then has changed nothing. `page` is `.None` for a page of someone else's.
 ///
+/// What goes along with the user's words, and what counts as heard once they got through, and not before: the engine says it as
+/// `Noticed.Heard`. After any failure, also when nobody knows whether they got through, it says nothing.
+@derive(Eq) pub struct Aside { pub text: str = "", pub notes: Vec<Owed> = [] }
+
 /// A page is the same for any `seen.at`: what the clock alone changes is in it as a moment (`CardRow.held_until`).
 pub shareable service BoardRules {
     fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
@@ -78,10 +82,10 @@ pub shareable service BoardRules {
     /// whose words are in `MissionRules`. It says whether the board has a minion, so start that one first.
     fn prompt(boards: Workspace, settings: Settings, seen: Seen, board: base.Id<base.of.Board>, seat: Seat) -> str;
     fn page(boards: Workspace, settings: Settings, what: Read, seen: Seen) -> Option<Page>;
-    /// What goes along with the user's words to that coordinator: the open questions of the Inbox, which those words may answer.
-    /// Empty when there are none. The engine puts it before `MissionRules.reminders`.
+    /// What goes along with the user's words to that coordinator: what is new in the Inbox, for a captain, and the open questions,
+    /// which those words may answer. Empty when there is none. The engine puts it before `MissionRules.reminders`.
     /// The items are an agent's words, so they come in `fence`, with its instruction.
-    fn reminders(boards: Workspace, board: base.Id<base.of.Board>, seat: Seat, fence: base.Fence) -> str;
+    fn reminders(boards: Workspace, board: base.Id<base.of.Board>, seat: Seat, fence: base.Fence) -> Aside;
 }
 
 /// The same, for what a sync with Linear says of issues: `Noticed.Issues` and `Noticed.IssuePushed`.

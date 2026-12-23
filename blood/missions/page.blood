@@ -2,27 +2,27 @@
 /// moment.
 namespace missions
 
-/// What the user can press now, in the words of the buttons, the next step first.
-fn presses(m: data.Mission, board: data.Board, next: Option<Next>) -> Vec<str> {
-    let out: Vec<str> = []
+/// What the user can press now, the next step first.
+priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Press> {
+    let out: Vec<data.Press> = []
     match m.phase {
-        .Proposed => { return ["Start planning", "Not now"] }
+        .Proposed => { return [.Plan, .Decline] }
         .Approve => {
-            let may: bool = (try check_approval(m, board, false)).is_ok()
-            if may { out.push("Approve and make ${m.stages.len()} card${plural(m.stages.len())}") }
-            out.push("Keep planning")
-            if !may && (try check_approval(m, board, true)).is_ok() { out.push("Approve anyway") }
+            let may: bool = (try check_approval(m, site.board, false)).is_ok()
+            if may { out.push(.Approve) }
+            out.push(.SendBack)
+            if !may && (try check_approval(m, site.board, true)).is_ok() { out.push(.ApproveAnyway) }
         }
-        .Build => if next is .Some(wave) { out.push("Continue ${if wave.size == 1 { tags(wave.stages) } else { "W${wave.number}" }}") }
+        .Build => if next is .Some(wave) { out.push(.Continue { wave: wave.number.to_u32(), stages: wave.stages.map({ i => tag(i) }), shared: wave.size > 1 }) }
         .Checks => {
-            if m.check_requested_at.is_some() { out.push("Run checks again") }
-            if can_finish(m) { out.push("Finish anyway") }
+            if m.check_requested_at.is_some() { out.push(.Rerun) }
+            if can_finish(m) { out.push(.FinishAnyway) }
         }
         _ => {}
     }
     if !is_open(m.phase) { return out }
-    if m.amendments.any({ a => a.value.status == .Pending }) { out.push("Approve Amendment"); out.push("Reject") }
-    out.push("Cancel mission…")
+    if m.amendments.any({ a => a.value.status == .Pending }) { out.push(.ResolveAmendment) }
+    out.push(.Cancel(touched_by_cancel(m, site).1))
     out
 }
 
@@ -37,15 +37,13 @@ fn row(m: data.Mission, site: Site) -> data.MissionRow {
         for (id, diff) in stale_criteria(m, i, head) { stale.insert(id.clone(), diff.clone()) }
         let unblocked: bool = prerequisites(m.stages, i).all { p => stands[p] == .Merged }
         stages.push(data.StageRow {
-            head, stage: m.stages[i].value.clone(), stale: site.stale(m, i), stale_proof: moved_past(m.stages[i].value, head).is_some()
+            after: direct(m.stages, i).filter({ p => stands[p] != .Merged }).map({ p => tag(p) }), head, stage: m.stages[i].value.clone(), stale: site.stale(m, i), stale_proof: moved_past(m.stages[i].value, head).is_some()
             stands: stands[i], tag: tag(i), unblocked, wave: waves[i].to_u32()
         })
     }
-    let done: u32 = 0
-    for kept in site.cards[..] {
-        if kept.value.mission_id == .Some(m.id) && !kept.value.pending_archive && site.is_done(kept.value) { done += 1 }
-    }
-    data.MissionRow { done, mission: m.clone(), next: presses(m, site.board, waiting_wave(m, stands)), stages, stale, verdict: if m.review is .Some(review) { .Some(effective(review.value)) } else { .None } }
+    let (done, cards): (u32, u32) = (0, 0)
+    for kept in site.cards[..] { if kept.value.mission_id == .Some(m.id) && !kept.value.pending_archive { cards += 1; if site.is_done(kept.value) { done += 1 } } }
+    data.MissionRow { done, cards, mission: m.clone(), next: presses(m, site, waiting_wave(m, stands)), stages, stale, verdict: if m.review is .Some(review) { .Some(effective(review.value)) } else { .None } }
 }
 
 fn page_of(missions: Vec<json.Kept<data.Mission>>, site: Site) -> data.MissionsPage {

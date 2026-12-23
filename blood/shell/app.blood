@@ -30,12 +30,14 @@ pub enum Event<Win> {
     Front { is: bool }
     /// First thing, and whenever it changes.
     System { is: System }
-    Page { win: Win, slot: u32, it: PageEvent }
+    Page { win: Win, slot: u32, it: kit.WebEvent }
     /// The picture that was asked for as `id`, for `v.image` in that window: `w` by `h` pixels. After `DropPicture`, or once a new one
     /// came for the same `id`, `image` may be another picture, so don't draw it any more.
     Picture { win: Win, id: u64, image: ui.ImageId, w: u32, h: u32 }
     /// It can't be shown: no such file, not a picture, too large, or the window has 256 already. An older one with this `id` is gone too.
     NoPicture { win: Win, id: u64 }
+    /// The user picked this folder after `PickFolder`. Of one who picked none nothing is said.
+    Folder { win: Win, path: str }
 }
 
 /// What the user set for the whole Mac.
@@ -68,6 +70,8 @@ pub enum Ask<Win, Msg> {
     /// followed, and the file has to be one by its name and by what is in it. Anything else is only shown in the Finder: an SVG too, as a
     /// browser would run a script in it. Nothing else may open what a message names.
     OpenMedia { path: str }
+    /// Has the user pick a folder in macOS's own panel, over that window. A second one while a panel is open does nothing.
+    PickFolder { win: Win }
     /// Gives a picture's memory back. A window that closes drops its own.
     DropPicture { win: Win, id: u64 }
 }
@@ -94,7 +98,7 @@ pub trait App<Win, Msg> {
     fn due(a: Self) -> Option<u64>
     /// The web pages a window has now, each in the slot the app draws for it. One that leaves the list is closed, so list only
     /// what is on screen: a page takes tens of megabytes.
-    fn pages(_a: Self, _win: Win) -> Vec<Page> { [] }
-    /// The HTML of a page, asked for once for each `Page.version`.
+    fn pages(_a: Self, _win: Win) -> Vec<kit.WebPage> { [] }
+    /// The HTML of a page, asked for once for each `WebPage.version`.
     fn page_html(_a: Self, _win: Win, _slot: u32) -> str { "" }
 }

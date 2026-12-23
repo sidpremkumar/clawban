@@ -37,9 +37,9 @@ fn Mac.do_canvas(mut a: Mac, it: CanvasMsg) {
     a.said = "$it"
 }
 
-fn Mac.canvas_pages(a: Mac) -> Vec<shell.Page> {
+fn Mac.canvas_pages(a: Mac) -> Vec<kit.WebPage> {
     if !a.canvas.on || !a.canvas.shown { return [] }
-    [shell.Page { slot: MAP, version: a.canvas.version, zoom: a.menu.zoom.factor(), clear: true }, shell.Page { slot: SIGN, version: 1 }]
+    [kit.WebPage { slot: MAP, version: a.canvas.version, zoom: a.menu.zoom.factor(), clear: true }, kit.WebPage { slot: SIGN, version: 1 }]
 }
 
 fn Mac.canvas_html(a: Mac, slot: u32) -> str {
@@ -47,7 +47,7 @@ fn Mac.canvas_html(a: Mac, slot: u32) -> str {
 }
 
 /// What a page did, as the line at the top of the window.
-priv fn page_says(slot: u32, it: shell.PageEvent) -> str {
+priv fn page_says(slot: u32, it: kit.WebEvent) -> str {
     let which = if slot == MAP { "The map" } else { "The sign" }
     match it {
         .Loaded { .. } => "$which is there"
