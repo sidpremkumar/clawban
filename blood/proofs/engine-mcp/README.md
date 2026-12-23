@@ -1,6 +1,10 @@
 # Proof: the engine and the MCP server as two processes
 
-RESULT
+**It works.** The engine alone owns the boards, a second process answers agents, slow calls hold up nobody, and either process can
+be killed at any moment without a change being lost or made twice. No native code, no patch.
+
+Tried on 2026-12-22 with Blood 0.0.19 on an Apple M3 Pro with macOS 26.5. **The figures below were taken on a busy Mac**,
+while other agents worked and our own sanitizer tests ran; the load average was 4.7 before and 5.0 after. They will be taken again.
 
 ## The design, written before the code and corrected after it
 
@@ -50,7 +54,24 @@ of a list at that place, once.
 
 ## What was seen
 
-EVIDENCE
+[proof/session.txt](proof/session.txt) has the whole run, [proof/session.png](proof/session.png) a part of it.
+
+| Question | Seen |
+| --- | --- |
+| Quick calls while three slow ones wait | Middle 0.31 ms, slowest 1.10 ms. Without slow ones 0.31 and 1.92 ms. 100 calls each, 20 and 20 in turns |
+| Cancelling | A caller that hangs up ends its wait in the engine too; the two others wait on |
+| Too many at once | With 64 calls waiting, the 65th is told to try later, and quick calls work again once one is gone |
+| The server traps with a change saved and unanswered | Both agents hear "Lost Clawban", another server answers 0.21 s later, and the same `change_id` gives "Added before, not again" |
+| The engine traps before the save, and after it | Started again, it gets the same call from the server: "Added", and "Added before, not again". The note is there once. A waiting call and the server live on |
+| No engine comes back | The caller hears so after 5.0 s, the server ends after 10.1 s |
+| 40 kills at random moments, three agents adding notes: 20 of the engine, 10 of the server, 10 of both | 568 notes, each there once; the rest of the file as it was after each kill. 9 kills left an unfinished file; 35 retries were of notes already saved |
+| Who may connect | No token or a wrong one 401, a web page's `Origin` or another `Host` 403, a second engine and a second server turned away, a folder that others can read refused, another account's number refused (unit test) |
+| Memory | Engine 1.5 MB, 1.8 after 1,000 calls. Server 1.2 and 1.4 MB. 200 cards |
+| Idle for 20 s, three calls waiting | Both 0.00 ms of CPU and no wake-ups. 1,000 calls took them 64 and 41 ms |
+| The extra step | 0.17 ms: 0.46 ms for the boards, 0.30 ms for what the server answers itself |
+| A change | 6.6 ms, slowest 20 ms: it waits for the disk |
+
+In all of these the script starts the engine again, as the app would.
 
 ## What the build should take from this
 
@@ -60,7 +81,8 @@ EVIDENCE
 - **One bridge does one thing at a time**, as the Rust one does: while it waits for a slow call it reads nothing, so the
   same agent's other calls wait, and MCP's `notifications/cancelled` isn't read. Here a call is cancelled when its HTTP
   connection closes, which the bridge does only by ending. Two agents have two bridges and don't notice each other.
-- **A save holds up the engine.** It is on the engine's one thread and waits for the disk, so quick calls wait behind it. The
+- **A save holds up the engine.** It is on the engine's one thread and waits for the disk, 7 to 20 ms here, so quick calls wait
+  behind it. The
   real engine should save on another thread, and still answer only after the save.
 - **A call that ends the engine is tried on one more engine, then given up**, so that one bad call can't end engine after engine.
 - **An engine that hangs isn't noticed**, only one that ends. The same goes for the server.
@@ -76,9 +98,9 @@ EVIDENCE
 - A second account on the Mac. The check is tested with a real socket and another owner's number; that the system reports a
   stranger's number is taken from its manual. A program of the same account gets in, as it can read the boards anyway.
 - Pulling the plug, a full disk, sleep, another Mac or macOS version, a day's running.
-- More than 64 calls that wait at once: the 65th should be refused. Nobody tried.
 - The other 52 tools, the rules on which agent may do what, and the marks around outside text.
 
 ## Size
 
-SIZE
+883 lines of Blood, manifests, comments and blank lines included; 700 or so without comments and blank lines. About ten of them
+are only there to trap on request. Tests: 102 lines of Blood and 387 of Python and shell. No native code.

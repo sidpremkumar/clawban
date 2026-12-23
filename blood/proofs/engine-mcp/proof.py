@@ -100,14 +100,22 @@ class Clawban:
         assert now == self.seed, "something else changed"
         return lines
 
+    def kill_server(self):
+        """The child first, while the engine can't start another. A number in an old file may be another program's by now."""
+        self.engine.send_signal(signal.SIGSTOP)
+        pid = (self.address() or {"pid": 0})["pid"]
+        runs = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if runs == f"{HERE}/clawban-mcp-server":
+            os.kill(pid, signal.SIGKILL)
+        self.engine.send_signal(signal.SIGCONT)
+
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
         """There is no other way to end than this: both are made to be killed."""
-        for pid in (self.engine.pid, (self.address() or {}).get("pid")):
-            with contextlib.suppress(ProcessLookupError, TypeError):
-                os.kill(pid, signal.SIGKILL)
+        self.kill_server()
+        self.engine.kill()
         self.engine.wait()
         shutil.rmtree(self.home)
 
@@ -266,15 +274,14 @@ def kills(app):
     for n in range(40):
         before = len(acked)
         until("progress", lambda: len(acked) > before + 2)
-        server = app.server()
+        app.server()
         time.sleep(random.random() / 4)
         victim = ("engine", "server", "engine", "both")[n % 4]
         victims[victim] += 1
+        if victim != "engine":
+            app.kill_server()
         if victim != "server":
             app.engine.kill()
-        if victim != "engine":
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(server, signal.SIGKILL)
         if victim != "server":
             app.engine.wait()
             halves += any(".blood-tmp-" in name for name in os.listdir(app.home))
