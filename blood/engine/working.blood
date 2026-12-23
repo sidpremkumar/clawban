@@ -7,7 +7,7 @@ namespace engine
 /// So many things are done at once.
 const WORKERS: u64 = 12
 
-pub enum Work { Errands(Vec<Errand>), Letter(Message), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str> } }
+pub enum Work { Errands(Vec<Errand>), Letter(Message), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str> }, Read { what: data.Read, wants: Needed } }
 /// Of one lane there is never more than one job at work. Only the threads that are settled together have more than one.
 pub struct Job { lanes: Vec<str>, work: Work }
 pub struct Todo { jobs: Vec<Job> = [], busy: Vec<str> = [] }
@@ -39,6 +39,7 @@ pub layer InWorks(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>)
         let lane: str = if what is .SignIn { "sign-in $change" } else { lane_of(.App(what.clone())) }
         hand_out(todo, bell, [Job { lanes: [lane], work: .SetUp { change: change.clone(), what: what.clone(), grafana: grafana.clone(), repos: repos.clone() } }])
     }
+    fn read(what: data.Read, wants: Needed) { hand_out(todo, bell, [Job { lanes: ["$READS${std.json.encode<data.Read>(what)}"], work: .Read { what: what.clone(), wants: wants.clone() } }]) }
 }
 
 priv fn hand_out(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>, jobs: Vec<Job>) {
@@ -98,11 +99,12 @@ priv fn lane_of(command: data.Command) -> str {
 
 /// The first that nothing before it holds up.
 fn Todo.begin(mut t: Todo) -> Option<Job> {
+    let is_full: bool = t.busy.filter({ lane => lane.starts_with(READS) }).len() >= MOST_READS
     let held: Vec<str> = t.busy.clone()
     for i in 0..t.jobs.len() {
         let is_free: bool = !t.jobs[i].lanes.any({ lane => held.contains(lane) })
         for lane in t.jobs[i].lanes { held.push(lane.clone()) }
-        if !is_free { continue }
+        if !is_free || (is_full && t.jobs[i].work is .Read { .. }) { continue }
         let job: Job = t.jobs.try_remove(i)?
         for lane in job.lanes { t.busy.push(lane.clone()) }
         return .Some(job)
@@ -134,24 +136,24 @@ pub layer InJobs(todo: Shared<std.sync.Mutex<Todo>>, rings: std.sync.Channel<boo
 }
 
 /// Does all of it until `Works.close`, on threads of its own.
-pub fn work_off(count: u64 = WORKERS) needs { Reach, Posts, SettingUp, Jobs, std.tasks.Tasks } {
-    if count == 1 { return work() }
+pub fn work_off(homes: Homes, count: u64 = WORKERS) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp, Jobs, std.tasks.Tasks } {
+    if count == 1 { return work(homes) }
     scope {
-        let one = fork { work() }
-        work_off(count - 1)
+        let one = fork { work(homes) }
+        work_off(homes, count - 1)
         std.tasks.Task.join_ok(move one)
     }
 }
 
-priv fn work() needs { Reach, Posts, SettingUp, Jobs } {
+priv fn work(homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp, Jobs } {
     loop {
         let .Some(job) = Jobs.next() else { return }
-        do_job(job.work)
+        do_job(job.work, homes)
         Jobs.over(job)
     }
 }
 
-priv fn do_job(work: Work) needs { Reach, Posts, SettingUp } {
+priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp } {
     match work {
         // An engine that is gone needs no word of it.
         .Errands(errands) => {
@@ -163,6 +165,7 @@ priv fn do_job(work: Work) needs { Reach, Posts, SettingUp } {
         }
         .Letter(m) => Posts.went(m.id, sent_to(m))
         .SetUp { change, what, grafana, repos } => SettingUp.set_up(change, what, grafana, repos)
+        .Read { what, wants } => Lates.read(what, wants, match (try read_far(what, wants, homes)) { .Ok(page) => .Ok(page), .Err(why) => .Err(refusal(why)) })
     }
 }
 
