@@ -29,14 +29,13 @@ pub shareable service Who {
     waits_late: bool = false
 }
 
-/// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. How a message went it says
-/// with `Owner.sent`.
+/// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. For real that is `InWorks`. How a
+/// message went it says with `Owner.sent`.
 pub shareable service Outside {
-    /// `carry_out` says itself when an `Agent.Send` is over. After a trap or a time limit whoever runs it calls `Owner.send_ended`: until
-    /// then nothing else goes to its thread.
+    /// `carry_out` says itself when an `Agent.Send` is over. Until then nothing else goes to its thread.
     fn after(errands: Vec<Errand>);
-    /// Every one of these gets its `Owner.sent`, also when it ran into its time limit or the sending trapped (`.Failed`). One
-    /// that doesn't is on its way for good: neither it nor what waits behind it goes out before the next engine.
+    /// Every one of these gets its `Owner.sent`, also when it ran into its time limit (`.Failed`). One that doesn't is on its way for
+    /// good: neither it nor what waits behind it goes out before the next engine.
     fn send(messages: Vec<Message>);
 }
 

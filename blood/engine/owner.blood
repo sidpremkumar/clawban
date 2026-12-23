@@ -50,6 +50,8 @@ pub struct Owner {
     waiting: Vec<Errand> = []
     /// What `crew` saw last of the coordinators' threads.
     found: Vec<crew.Found> = []
+    /// What couldn't be done outside, the newest last. In memory only.
+    undone: Vec<data.Trouble> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -428,6 +430,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
             if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing was changed, this is a dry run: messages to captains, minions and mission mates aren't sent." }) }
             for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
             for trouble in o.unseated() { troubles.push(trouble.clone()) }
+            for trouble in o.undone { if o.seen.at.since(trouble.since).ms <= SAID_FOR.ms { troubles.push(trouble.clone()) } }
             return .Health(troubles)
         }
         _ => ()
