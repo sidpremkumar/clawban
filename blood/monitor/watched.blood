@@ -13,26 +13,6 @@ const OFFER_AGAIN: base.Span = base.Span { ms: 120_000 }
 /// have it sent over and over. `again`: it was refused, and this is when it is offered once more.
 @derive(Copy) struct Offer { seen: data.PrSeen, again: Option<base.Moment> = .None }
 
-priv fn seen_as(pull: data.Pull) -> data.PrSeen {
-    data.PrSeen { checks: pull.checks, conflicting: pull.conflicts ?? false, in_merge_queue: pull.queued, is_draft: pull.draft, review: pull.review, state: pull.state }
-}
-
-/// Checks that run again, and nothing else that is new: nobody hears of that, but it is noted at once. Otherwise checks that fail again
-/// within the time would look as if they had failed all along.
-priv fn only_runs_again(last: data.PrSeen, now: data.PrSeen) -> bool { now.checks == .Pending && data.PrSeen { checks: .Pending, ..last } == now }
-
-/// Everybody with a seat on the board.
-priv fn seats_on(boards: data.Workspace, board: data.Board) -> Vec<(data.Seat, data.Coordinator)> {
-    let out: Vec<(data.Seat, data.Coordinator)> = []
-    if board.captain is .Some(one) { out.push((.Captain, one.value.clone())) }
-    if board.minion is .Some(one) { out.push((.Minion, one.value.clone())) }
-    for mission in boards.missions.lookup(board.id.text()) ?? [] {
-        if mission.value.phase is .Done | .Cancelled { continue }
-        if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) { out.push((.MissionMate(mission.value.id), mate.value.clone())) }
-    }
-    out
-}
-
 /// Offers each seat, in one go, those of its pull requests that stand otherwise than it was told, and says when there is more to do. A
 /// merge or a close goes at once, anything else once it lasted. Whoever talks with the user in T3 is left alone while they talk.
 fn Watcher.tell_watched(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { data.Engine, outside.Agents } fails { data.Gone } {
@@ -41,7 +21,7 @@ fn Watcher.tell_watched(mut w: Watcher, boards: data.Workspace, now: base.Moment
     for kept in boards.boards {
         let board: data.Board = kept.value.clone()
         if board.completed_at.is_some() || board.watched_prs.is_empty() { continue }
-        for (seat, who) in seats_on(boards, board) {
+        for (seat, who) in boards.seats_on(board.id) {
             let (pulls, offers): (Vec<data.Pull>, Vec<(str, data.PrSeen)>) = ([], [])
             // Nobody asks how the chat stands before there is something to tell. Not knowing is no lull.
             let quiet: Option<bool> = if seat == .Minion || who.runs_in() == .Rex { .Some(true) } else { .None }
@@ -52,7 +32,7 @@ fn Watcher.tell_watched(mut w: Watcher, boards: data.Workspace, now: base.Moment
                 let _ = there.insert(key.clone())
                 let Some(read) = w.reads.lookup(data.pull_key(watch.url)) else { continue }
                 let Some(pull) = read.pull else { continue }
-                let seen: data.PrSeen = seen_as(pull)
+                let seen: data.PrSeen = pull.stands()
                 let last: Option<data.PrSeen> = if watch.last_reported is .Some(told) { .Some(told.value) } else { .None }
                 // Nobody hears of it now: its card is the user's own, or a message about it is still on its way.
                 if last == .Some(seen) || boards.is_left_alone(watch) || boards.is_on_its_way(board.id, seat, watch.url) { continue }
@@ -63,7 +43,8 @@ fn Watcher.tell_watched(mut w: Watcher, boards: data.Workspace, now: base.Moment
                         continue
                     }
                 }
-                let is_silent: bool = if last is .Some(told) { only_runs_again(told, seen) } else { false }
+                // What is no news is noted at once. Otherwise checks that fail again within the time would look as if they had failed all along.
+                let is_silent: bool = seen.news_since(last).is_empty()
                 // One that never changed while it was watched has long been like that.
                 let since: base.Moment = read.changed_at ?? base.Moment { ms: 0 }
                 if pull.state == .Open && !is_silent && now.ms < since.plus(SETTLED).ms {

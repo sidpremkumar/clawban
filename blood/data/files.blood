@@ -145,6 +145,21 @@ pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Optio
 /// `session-restarts.json`, by the thread's id. Another `version` is refused, and nothing is written over it.
 @derive(std.Json, Eq) pub struct SessionRestarts { pub threads: Map<str, json.Kept<Restarted>> = Map.new(), pub version: u32 }
 
+/// Everybody with a seat on the board: its captain, its minion, and the mates of the missions that are open. One that is filed away has none.
+pub fn Workspace.seats_on(w: Workspace, id: base.Id<base.of.Board>) -> Vec<(Seat, Coordinator)> {
+    let out: Vec<(Seat, Coordinator)> = []
+    for board in w.boards {
+        if board.value.id != id { continue }
+        if board.value.captain is .Some(one) { out.push((.Captain, one.value.clone())) }
+        if board.value.minion is .Some(one) { out.push((.Minion, one.value.clone())) }
+    }
+    for mission in w.missions.lookup(id.text()) ?? [] {
+        if mission.value.phase is .Done | .Cancelled { continue }
+        if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) { out.push((.MissionMate(mission.value.id), mate.value.clone())) }
+    }
+    out
+}
+
 /// The pull request's card is the user's own: the one that the watch names, else any card that has it.
 pub fn Workspace.is_left_alone(w: Workspace, watch: PrWatch) -> bool {
     let key: str = pull_key(watch.url)

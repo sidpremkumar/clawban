@@ -14,12 +14,12 @@ priv fn watching(like: str, last: Option<data.Pull>) -> data.Workspace {
         .Minion => { w.boards[0].value.minion = .Some(json.keep(who)) }
         .MissionMate(id) => { let _ = w.missions.put(n<base.of.Board>(1).text(), [json.keep(data.Mission { goal: "Grow", id, mate: .Some(json.keep(who)), title: "Grow" })]) }
     }
-    let told: Option<json.Kept<data.PrSeen>> = if last is .Some(pull) { .Some(json.keep(seen_as(pull))) } else { .None }
+    let told: Option<json.Kept<data.PrSeen>> = if last is .Some(pull) { .Some(json.keep(pull.stands())) } else { .None }
     w.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: at(0), thread_id: base.TextId<base.of.Thread> { text: "c" }, url: "U/7", last_reported: told })]
     if like.contains("second card") { w.cards.push(json.keep(data.Card { id: n<base.of.Card>(2), ..w.cards[0].value.clone() })) }
     if like.contains("hands-off") { w.cards[w.cards.len() - 1].value.hands_off = .Some(true) }
     if like.contains("on its way") {
-        let line: data.LetterLine = data.LetterLine { text: "PR #7", notes: [.Pull { url: "u/7", seen: seen_as(how(.Failing)) }] }
+        let line: data.LetterLine = data.LetterLine { text: "PR #7", notes: [.Pull { url: "u/7", seen: how(.Failing).stands() }] }
         w.outbox = [json.keep(data.Letter { at: at(0), board: n<base.of.Board>(1), id: "l", lines: [json.keep(line)], seat, since: at(0) })]
     }
     w
