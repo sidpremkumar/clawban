@@ -19,12 +19,12 @@ layer MovesOnly: data.BoardRules {
         for c in mut boards.cards {
             if c.value.id != card { continue }
             c.value.column_id = column
-            c.value.updated_at = now.at
+            c.value.updated_at = now.seen.at
             return data.Outcome { answer: data.Answer { made: [], notes: ["Moved."] }, next: [.App(.Look { at: .Some(.Card(card)) })] }
         }
         fail data.Refused { why: "That card no longer exists." }
     }
-    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read) -> Option<data.Page> { .None }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
 struct Tiny {
@@ -42,7 +42,7 @@ layer TinyEngine(state: Shared<std.sync.Mutex<Tiny>>): data.Engine needs { data.
             if done.value.hash != ask.hash() { fail data.Refused { why: "That change id was used for something else." } }
             return std.json.decode<data.Answer>(done.value.answer) catch { _ => fail data.Refused { why: "The first answer can't be read." } }
         }
-        let now: data.Now = data.Now { at: base.Moment { ms: 1_772_400_000_000 }, ids: [] }
+        let now: data.Now = data.Now { seen: data.Seen { at: base.Moment { ms: 1_772_400_000_000 }, zone_minutes: 0 }, ids: [] }
         let came: data.Outcome = data.BoardRules.apply(mut tiny.file.value, data.Settings {}, ask.command, ask.by, now)?
         let answer: str = std.json.encode<data.Answer>(came.answer)
         tiny.file.value.changes.push(json.keep(data.Done { answer, hash: ask.hash(), id: ask.change.clone() }))

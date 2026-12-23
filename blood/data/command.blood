@@ -37,8 +37,10 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
 @derive(std.Json, Eq) pub enum BoardCommand {
     Create { name: str, columns: Vec<ColumnDraft>, edits: Vec<BoardEdit> }
     CreateReview(ReviewPreset)
-    /// Makes today's board, or fills it up again. `issues` are those the user chose, by their identifier; none means all.
-    DueToday { include_overdue: bool, issues: Vec<str>, start_captain: bool }
+    /// Makes the board of a day, or fills it up again. Without `day` (`2026-03-14`) it is today; without `include_overdue` it
+    /// is as on the board that is there, else as in the settings. `issues` are those the user chose, by their identifier;
+    /// none means all. `edits` are for a new board only, over what it takes from the settings and the last such board.
+    DueToday { day: Option<str>, include_overdue: Option<bool>, issues: Vec<str>, start_captain: bool, edits: Vec<BoardEdit> }
     Edit { board: base.Id<base.of.Board>, edits: Vec<BoardEdit> }
     Complete { board: base.Id<base.of.Board>, done: bool }
     Delete { board: base.Id<base.of.Board> }
@@ -82,6 +84,10 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     CreateTicket { card: base.Id<base.of.Card> }
     LinkIssue { card: base.Id<base.of.Card>, issue: str, take_title: bool }
     ImportIssue { board: base.Id<base.of.Board>, issue: str, column: Option<base.Id<base.of.Column>> }
+    /// Puts an issue in Linear into the state that is named like the column, else the first for its role. Only a rule asks for
+    /// it, in `Outcome.next`, when a card moved that refers to an issue but doesn't sync with it. Nothing is sent when the
+    /// issue is in that state already.
+    MoveIssue { issue: base.TextId<base.of.LinearIssue>, role: ColumnRole, column: str }
     SetParent { card: base.Id<base.of.Card>, parent: Option<str> }
     SetAutoMove { card: base.Id<base.of.Card>, on: bool }
     /// Clawban and its coordinators leave the card alone.
@@ -144,8 +150,10 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
 
 @derive(std.Json, Eq) pub enum InboxCommand {
     Add { board: base.Id<base.of.Board>, item: InboxItem }
-    Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str }
-    Dismiss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
+    /// `on_own` is what an agent says of itself: that it decided, and doesn't pass on what the user told it. From the user it
+    /// means nothing. Who sent it is `Ask.by` alone.
+    Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str, on_own: bool }
+    Dismiss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on_own: bool }
     Withdraw { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, why: str }
     /// The user talks it over with the captain first.
     Discuss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on: bool }

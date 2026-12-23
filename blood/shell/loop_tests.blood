@@ -21,6 +21,13 @@ test "the wait ends for a timer, for the display while something moves or a fram
     for (misses, moving, due, wait) in cases { assert wait_ms(misses, moving, due, 10 * ms) == wait }
 }
 
+test "a frame that was dropped, or that the one before it may cover, is shown again until it is surely on screen" {
+    assert misses_after(0, 90, true) == 0 && misses_after(3, 90, true) == 0
+    assert misses_after(0, 0, true) == 1 && misses_after(0, 90, false) == 1
+    // A GPU that hangs is asked less and less often.
+    assert misses_after(5, 90, false) == 6 && wait_ms(6, true, .None, 0) == 1_000
+}
+
 @derive(Copy, Eq)
 priv enum Two { First, Second }
 
