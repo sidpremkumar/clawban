@@ -40,6 +40,7 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         }
     }
     fn answer(number: u64, granted: bool, why: str) { Shared.with_mutex(state) { mut f => f.answered.push((number, granted)) } }
+    fn quit() {}
     fn hello(mine: str) -> Option<str> { Shared.with_mutex(state) { mut f => if f.held > 2 { .Some("older") } else if f.is_up { .Some(mine.clone()) } else { .None } } }
     fn start() fails { data.Refused } {
         Shared.with_mutex(state) { mut f =>

@@ -45,6 +45,8 @@ priv const HELD_NS: u64 = 1_000_000_000
 pub shareable service ForApp {
     /// How something went that only the app can do for it.
     fn answer(number: u64, granted: bool, why: str);
+    /// The app quits: from now on no engine is started, and nobody waits to start one.
+    fn quit();
     /// `data.Engine.news`, but it says at once that nobody is there: whoever listens starts the next engine.
     fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone };
 }
@@ -83,7 +85,7 @@ pub fn Link.take(l: Link) -> Vec<Came> {
     all
 }
 
-/// The app quits: every thread ends as soon as it stops waiting for the engine, and none starts another.
+/// The app quits: every thread ends as soon as it stops waiting for the engine. With `ForApp.quit` none starts another.
 pub fn Link.close(l: Link) {
     l.wants.close()
     l.orders.close()
