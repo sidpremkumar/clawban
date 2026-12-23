@@ -35,15 +35,15 @@ priv fn new_name(names: [(str, str)], name: str) -> str {
     name.clone()
 }
 
-/// The new name counts when both are there. `by` says of a captain that it is the mate.
+/// The new name counts when both are there. In `by` the table has a captain, whatever it was called.
 priv fn with_new_keys(args: std.json.Value) -> std.json.Value {
     let .Object { keys, values } = args else { return args.clone() }
     let out: std.json.ObjectBuilder = std.json.object()
     for i in 0..keys.len() {
         let key: str = new_name(OLD_KEYS, keys[i])
         if key != keys[i] && args.get_view(key).is_some() { continue }
-        let is_captain: bool = key == "by" && values[i].as_str() is .Some("master" | "captain")
-        out.push(key, if is_captain { std.json.Value.Str { value: "mate" } } else { values[i].clone() })
+        let is_captain: bool = key == "by" && values[i].as_str() is .Some("master" | "mate")
+        out.push(key, if is_captain { std.json.Value.Str { value: "captain" } } else { values[i].clone() })
     }
     out.finish()
 }

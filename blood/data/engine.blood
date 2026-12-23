@@ -5,6 +5,9 @@ namespace data
 /// says that Clawban has to be restarted, and nothing else.
 pub const WIRE: u32 = 1
 
+/// The name of this build, which all programs of one bundle say in `Hello`. Packing the app puts its own here.
+pub const BUILD: str = "dev"
+
 /// A command and who wants it. `change` is a name the caller makes up for this one change, such as a UUID: when the answer
 /// was lost, the same `Ask` again gets the first answer and changes nothing.
 @derive(std.Json, Eq) pub struct Ask { pub change: str, pub by: Caller, pub command: Command }
@@ -109,6 +112,10 @@ pub fn Event.is_inside(event: Event) -> bool { event is .SyncNow { .. } | .Label
 
 /// No engine answered. With `may_have_acted` the caller asks again with the same `change`.
 @derive(std.Json, Copy, Eq, Show) pub struct Gone { pub may_have_acted: bool }
+
+/// How a command of a screen ended. An engine that only shows what it would do did nothing: that is `Refused`, or a button would wait
+/// for what never comes.
+pub enum How { Done, Refused(Refused), Gone(Gone) }
 
 pub shareable service Engine {
     fn act(ask: Ask) -> Answer fails { Refused, Gone };

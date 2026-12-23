@@ -76,7 +76,7 @@ priv fn check_editable(m: data.Mission, what: str, instead: str) fails { data.Re
         fail no("This mission is frozen (`originalPlanDigest` locked); `$what` cannot be edited directly after approval. $instead", m.title)
     }
     if m.phase != .Planning {
-        fail no("This mission is in ${phase_name(m.phase)}; `$what` can only be edited via `clawban_update_mission` during Plan (resubmit with `clawban_submit_plan` to revise a plan in Approve).", m.title)
+        fail no("This mission is in ${m.phase.label()}; `$what` can only be edited via `clawban_update_mission` during Plan (resubmit with `clawban_submit_plan` to revise a plan in Approve).", m.title)
     }
 }
 
@@ -84,7 +84,7 @@ priv fn check_editable(m: data.Mission, what: str, instead: str) fails { data.Re
 fn ask(mut m: data.Mission, given: data.QuestionDraft, now: data.Now) -> Option<str> fails { data.Refused } {
     if m.phase == .Proposed { fail no("The user hasn't started planning this mission yet; wait for their [Clawban] message.", m.title) }
     if m.phase != .Planning && m.phase != .Build {
-        fail no("This mission is in the ${phase_name(m.phase)} phase; decisions are asked while it's in Plan (or in Build, when the build shows the plan is wrong).", m.title)
+        fail no("This mission is in the ${m.phase.label()} phase; decisions are asked while it's in Plan (or in Build, when the build shows the plan is wrong).", m.title)
     }
     let .Some(question) = filled(.Some(given.question.clone())) else { fail no("Missing `question`.", "") }
     let waiting: u64 = m.questions.len()
@@ -103,8 +103,7 @@ fn answer(mut m: data.Mission, question: base.Id<base.of.Question>, words: str, 
     let .Some(said) = filled(.Some(words.clone())) else { fail no("A decision needs the user's answer.", "") }
     let at: Option<u64> = if is_open(m.phase) { m.questions.find_index { q => q.value.id == question } } else { .None }
     let .Some(i) = at else { fail no("That question isn't waiting any more.", "") }
-    let number: u32 = 1
-    for d in m.decisions { number = std.num.max(number, d.value.number + 1) }
+    let number: u32 = m.next_decision_number()
     let asked: json.Kept<data.Question> = m.questions.remove(i) ?? json.keep(data.Question { id: question, question: "" })
     m.decisions.push(json.keep(data.Decision { answer: said, answered_at: now, answered_by: by, number, question: asked.value.question.clone() }))
     m.updated_at = now
@@ -226,7 +225,7 @@ priv fn check_briefs(stages: Vec<data.StageDraft>) fails { data.Refused } {
 fn submit(mut m: data.Mission, plan: str, stages: Vec<data.StageDraft>, edits: Vec<data.MissionEdit>, files: Vec<str>, now: base.Moment) fails { data.Refused } {
     if m.phase == .Proposed { fail no("The user hasn't started planning this mission yet.", m.title) }
     if m.phase != .Planning && m.phase != .Approve {
-        fail no("This mission is past approval (${phase_name(m.phase)}); its cards already exist.", m.title)
+        fail no("This mission is past approval (${m.phase.label()}); its cards already exist.", m.title)
     }
     if m.original_plan_digest.is_some() { fail no("This mission is already frozen; propose a `pending_amendment` instead of resubmitting the plan.", m.title) }
     if !m.questions.is_empty() { fail no("${m.questions.len()} decision(s) still wait on the user. Submit the plan once they've answered.", "") }
@@ -261,13 +260,5 @@ fn send_back(mut m: data.Mission, now: base.Moment) {
 }
 
 fn is_open(phase: data.Phase) -> bool { phase != .Done && phase != .Cancelled }
-
-/// What the user calls it.
-fn phase_name(phase: data.Phase) -> str {
-    match phase {
-        .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => "Build"
-        .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled"
-    }
-}
 
 fn autonomy_name(autonomy: data.Autonomy) -> str { if autonomy == .RunToEnd { "Run to the end" } else { "Pause after each stage" } }

@@ -80,10 +80,7 @@ test "a mistake leaves no board behind" {
         (r#"{"name":"N","models":{"agent":{"provider":"claude"}}}"#, "models.agent object requires `model`.")
         (r#"{"name":"N","kind":"linear"}"#, "Missing `linear_team`."), (r#"{"name":"N","kind":"linear","linear_team":"NOPE"}"#, "No Linear team \"NOPE\". Teams: GAR (Gardeners).")
         (r#"{"name":"N","kind":"linear","linear_team":"GAR","linear_project_id":"nope"}"#, "No project \"nope\" in team Gardeners."), (r#"{"name":"N","kind":"linear","linear_team":"GAR","create_linear_project":{"name":" "}}"#, "create_linear_project needs a `name`.")
-    ] {
-        let no: Did = makes(equipped(), args)
-        assert no.asks.is_empty() && no.why.starts_with(why)
-    }
+    ] { assert makes(equipped(), args).is_no(why) }
     let off: World = equipped()
     off.settings.rex.value.enabled = false
     assert makes(off, r#"{"name":"N","repo":"beds"}"#).why.starts_with("Rex runtime is not enabled.")
@@ -129,9 +126,7 @@ test "an icon is one emoji, a picture from the web or a file, or cleared" {
     let w: World = world()
     let set: fn(World, str) -> Did = { w, args => does(w, "set_board_icon", "{\"board_id\":\"garden\",$args}") }
     let edit: fn(Did) -> Option<data.BoardEdit> = { did => if did.commands().get_cloned(0) is .Some(.Board(.Edit { edits, .. })) { edits.get_cloned(0) } else { .None } }
-    for whole in ["🚀", "👩🏽‍🚀", "🇳🇱", "❤️"] {
-        assert edit(set(w, "\"emoji\":\" $whole🚀 rocket\"")) == .Some(.Icon(.Some(data.BoardIcon { emoji: .Some(whole.clone()) })))
-    }
+    for whole in ["🚀", "👩🏽‍🚀", "🇳🇱", "❤️"] { assert edit(set(w, "\"emoji\":\" $whole🚀 rocket\"")) == .Some(.Icon(.Some(data.BoardIcon { emoji: .Some(whole.clone()) }))) }
     assert set(w, r#""emoji":"🚀""#).words().starts_with("Set the icon of \"Garden\" to 🚀.") && set(w, r#""clear":true"#).words().starts_with("Cleared the icon of \"Garden\".") && edit(set(w, r#""clear":true"#)) == .Some(.Icon(.None))
     for wrong in [r#""emoji":":tada:""#, r#""emoji":"🚀","clear":true"#, r#""clear":false"#, r#""image_url":"http://example.com/a.png""#, r#""image_url":"/a.png""#, r#""image_path":"icon.png""#] { assert set(w, wrong).asks.is_empty() && !set(w, wrong).why.is_empty() }
     assert set(w, r#""image_url":"https://example.com/a.png""#).words().contains("to that image.") && edit(set(w, r#""image_url":"https://example.com/a.png""#)) == .Some(.IconFrom { path: "https://example.com/a.png" })
@@ -150,10 +145,7 @@ test "the board for today is asked for with what it is to be, and says what came
 
 test "nobody who is held to a board sets up another one, and the rules' word on a file is passed on" {
     for by in roles(GARDEN) {
-        for (tool, args) in [("update_board", r#"{"board":"House","name":"x"}"#), ("set_board_icon", "{\"board\":\"${board_id(HOUSE)}\",\"emoji\":\"🚀\"}"), ("set_board_icon", r#"{"board_id":"House","clear":true}"#)] {
-            let did: Did = held(equipped(), tool, args, by)
-            assert did.said.is_none() && did.asks.is_empty()
-        }
+        for (tool, args) in [("update_board", r#"{"board":"House","name":"x"}"#), ("set_board_icon", "{\"board\":\"${board_id(HOUSE)}\",\"emoji\":\"🚀\"}"), ("set_board_icon", r#"{"board_id":"House","clear":true}"#)] { assert held(equipped(), tool, args, by).is_no() }
         let own: Did = held(equipped(), "set_board_icon", r#"{"image_path":"/a.png"}"#, by)
         assert own.asks.len() == 1 && own.asks[0].by == by
     }
@@ -164,5 +156,5 @@ test "nobody who is held to a board sets up another one, and the rules' word on 
 test "what goes wrong with the crew of a new board is told, and is no failure" {
     let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: .Some(data.Refused { why: "No room." }) })
     defer Shared.release_mutex<data.Pretend>(move state)
-    provide { data.FakeEngine(state) } { assert a_call("create_board", "{}", .Agent, false).start_crew(n<base.of.Board>(GARDEN))? == "The captain didn't start: No room." }
+    provide { data.FakeEngine(state) } { assert a_call("create_board", "{}", .Agent, false).start_crew(world().boards[0])? == "The captain didn't start: No room." }
 }
