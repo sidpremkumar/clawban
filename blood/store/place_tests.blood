@@ -37,3 +37,37 @@ test "a development build has its own folder unless told otherwise, and only the
         assert (try Place.of_the_installed_app("")).is_err() && (try Place.of_the_installed_app("home")).is_err()
     }
 }
+
+test "only a program of the installed app's own bundle counts as that app" {
+    let info = "<dict>\n<key>CFBundleName</key>\n<string>x</string>\n<key>CFBundleIdentifier</key>\n\t<string>ID</string>\n</dict>"
+    let own = info.replace("ID", INSTALLED)
+    for (program, info, want) in [
+        ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", own.clone(), "/Applications/Clawban.app"), ("/a b/Other name.app/Contents/MacOS/Clawban", own.clone(), "/a b/Other name.app")
+        ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", info.replace("ID", "$INSTALLED.dev"), ""), ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", info.replace("ID", "com.example.other"), "")
+        ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", "", ""), ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", "$own$own", ""), ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", "<string>$INSTALLED</string>", "")
+        // Elsewhere, whatever the file says: beside the programs, deeper, in a bundle within, and in none.
+        ("/Applications/Clawban.app/Contents/Resources/clawban-mcp", own.clone(), ""), ("/Applications/Clawban.app/Contents/MacOS/in/clawban-mcp", own.clone(), "")
+        ("/A.app/Contents/MacOS/B.app/Contents/MacOS/clawban-mcp", own.clone(), ""), ("/usr/local/Contents/MacOS/clawban-mcp", own.clone(), ""), ("/usr/local/bin/clawban-mcp", own, "")
+    ] { std.test.assert_eq("$program $info", app_of(program, info) ?? "", want) }
+}
+
+test "a program counts where it really lies, and another's folder is never the installed one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let app = std.sys.Fs.resolve(dir.path())?
+        std.sys.Fs.make_dir_all("$app/A.app/Contents/MacOS")?
+        std.sys.write_text("$app/A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>com.example.made-up</string>")?
+        let program = "$app/A.app/Contents/MacOS/clawban-mcp"
+        std.sys.write_text(program, "x")?
+        std.sys.Fs.symlink(program, "$app/link")?
+        let there = bundle_of("$app/link")
+        assert there == bundle_of(program) && there == .Some((program.clone(), "<key>CFBundleIdentifier</key><string>com.example.made-up</string>"))
+        assert bundle_of("$app/no-such").is_none() && bundle_of("$app/A.app/Contents/Info.plist").is_none()
+        let own = "$app/Library/Application Support/Clawban"
+        for path in [program, "$app/link", "$app/no-such", ""] {
+            assert installed_app(path).is_none() && Place.for_program(path, .None, app)?.path() == "$own-BloodDev" && Place.for_program(path, .Some("$app/data"), app)?.path() == "$app/data"
+            assert (try Place.for_program(path, .Some(own.clone()), app)) is .Err(.InstalledApp)
+        }
+    }
+}
