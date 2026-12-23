@@ -4,6 +4,7 @@
 #import <Accelerate/Accelerate.h>
 #import <ImageIO/ImageIO.h>
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -21,7 +22,7 @@ enum { WAITING = 2 };
 @interface ShellPicture : NSObject
 @property uint64_t host, number;
 @property size_t w, h;
-@property NSMutableData *pixels;
+@property NSData *pixels;
 // Blood's number, once it is shown.
 @property uint64_t image;
 @property (atomic) bool dropped;
@@ -75,9 +76,13 @@ static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, doubl
     double by = drawn ? fit(drawn.size.width, drawn.size.height, most_w, most_h) : 0;
     p.w = drawn ? (size_t)fmax(1, floor(drawn.size.width * by)) : CGImageGetWidth(image);
     p.h = drawn ? (size_t)fmax(1, floor(drawn.size.height * by)) : CGImageGetHeight(image);
-    NSMutableData *pixels = [NSMutableData dataWithLength:p.w * p.h * 4];
+    size_t size = p.w * p.h * 4;
+    // Straight from the system: malloc keeps 16 blocks of this size after they are freed, about 90 MB, and never gives them back.
+    void *at = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (at == MAP_FAILED) { CGImageRelease(image); return; }
+    NSData *pixels = [[NSData alloc] initWithBytesNoCopy:at length:size deallocator:^(void *all, NSUInteger n) { munmap(all, n); }];
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef to = CGBitmapContextCreate(pixels.mutableBytes, p.w, p.h, 8, p.w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextRef to = CGBitmapContextCreate(at, p.w, p.h, 8, p.w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     if (to) {
         if (drawn) {
             NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:to flipped:NO];
@@ -87,7 +92,7 @@ static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, doubl
             CGContextDrawImage(to, CGRectMake(0, 0, p.w, p.h), image);
         }
         // Blood wants the colours as they are without their alpha.
-        vImage_Buffer all = { pixels.mutableBytes, p.h, p.w, p.w * 4 };
+        vImage_Buffer all = { at, p.h, p.w, p.w * 4 };
         vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
         p.pixels = pixels;
     }
