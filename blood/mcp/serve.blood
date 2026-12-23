@@ -158,7 +158,9 @@ priv fn ran(asked: Request, known: data.Known, has_pane_token: bool) -> str need
             return answer(.Fine, content(no.why, true, fence))
         }
     }
-    let ran: Ran = Runs.run(asked, caller, fence)
+    // A token says who it is. The thread that a caller names beside it is only its own word, and could be somebody else's.
+    let call: Request = if has_pane_token { Request { thread: .None, ..asked.clone() } } else { asked.clone() }
+    let ran: Ran = Runs.run(call, caller, fence)
     answer(.Fine, content(ran.text, ran.is_error, fence))
 }
 

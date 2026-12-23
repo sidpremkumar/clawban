@@ -77,7 +77,10 @@ lied_to() {
     (cd "$TMP/open" && export WITH_SERVER=1 CLAWBAN_HOME="$TMP/lies.home" PWD="$TMP/open" PATH="$TMP/open" _="$TMP/open/clawban-engine" ENGINE="$TMP/open/clawban-engine"
         exec -a "$TMP/open/clawban-engine" "$TMP/lies/clawban-engine" serve "$TMP/open/clawban-engine" "$TMP/open") </dev/null >/dev/null 2>&1 & local engine=$!
     if until_so has_file lies && is_there lies; then ok "an engine that is lied to about its folder starts the server beside it, and knows it"; else no "an engine that is lied to about its folder has no server"; fi
-    kill "$engine"; wait "$engine" 2>/dev/null
+    # Killed, an engine can tell nobody. Its server ends all the same, and nobody starts another.
+    kill -9 "$engine"; wait "$engine" 2>/dev/null
+    gone() { [ -z "$(servers lies)" ] && ! has_file lies; }
+    if until_so gone; then ok "the server of an engine that is killed ends, and its mcp.json goes"; else no "the server of a killed engine is still there"; for left in $(servers lies); do kill "$left"; done; fi
     exit $failed
 }
 stranger >"$TMP/stranger" & strange=$!

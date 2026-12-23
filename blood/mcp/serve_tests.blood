@@ -32,7 +32,9 @@ layer Tried(stage: Shared<std.sync.Mutex<Stage>>): Runs needs { std.sys.Clock } 
             Shared.with_mutex(stage) { mut s => s.under_way += 1 }
             while is_held(stage) { pause() }
         }
-        Ran { text: "${asked.tool} ${std.json.encode<std.json.Value>(asked.args)} ${fence.inline("from outside")}", is_error: false }
+        let role: str = match caller.by { .Minion { .. } => "minion", .Agent => "agent", _ => "?" }
+        let from: str = "$role${if asked.thread is .Some(id) { " in ${id.text}" } else { "" }}"
+        Ran { text: "$from: ${asked.tool} ${std.json.encode<std.json.Value>(asked.args)} ${fence.inline("from outside")}", is_error: false }
     }
 }
 layer Noted(stage: Shared<std.sync.Mutex<Stage>>): Notes {
@@ -58,6 +60,8 @@ priv fn get(a: Address, path: str, token: str) -> str needs { std.sys.Net } { se
 priv fn post(a: Address, token: str, body: str) -> str needs { std.sys.Net } {
     sent(a.port, ["POST /call HTTP/1.1\r\nHost: localhost:${a.port}\r\nAuthorization: Bearer $token\r\nContent-Length: ${body.len()}\r\n\r\n", body.clone()])
 }
+/// The same of `clawban_get_board`, by a caller that also names a thread.
+priv fn named(block: str, thread: str) -> str { "{\"name\":\"clawban_get_board\",\"arguments\":{\"by\":\"captain\",\"mate_thread_id\":\"$thread\"},\"context\":{\"rexBlockId\":\"$block\",\"t3ThreadId\":\"$thread\"}}" }
 priv fn call(tool: str, block: str) -> str { "{\"name\":\"$tool\",\"arguments\":{},\"context\":{\"rexBlockId\":\"$block\"}}" }
 
 /// What is written down once the server can be found.
@@ -159,6 +163,9 @@ priv fn from_a_pane(a: Address) -> Vec<(str, str, str)> needs { std.sys.Net } {
         ("health", get(a, "/health", "pane-token"), "HTTP/1.1 200 "), ("soon", get(a, "/health", "soon"), "HTTP/1.1 503 "), ("soon calls", post(a, "soon", call("clawban_get_board", "b-1")), "HTTP/1.1 503 ")
         ("stranger", post(a, "stranger", call("clawban_get_board", "b-1")), "HTTP/1.1 401 "), ("own", post(a, "pane-token", call("clawban_get_board", "b-1")), "\"isError\":false")
         ("the user's alone", post(a, "pane-token", call("clawban_delete_board", "b-1")), "restricted to interactive callers"), ("not its role's", post(a, "pane-token", call("clawban_list_boards", "b-1")), "not allowed for role")
+        // It stays who it is, whatever it names. For the user's own agents the thread goes along.
+        ("another's thread", post(a, "pane-token", named("b-1", "t-captain")), "\"text\":\"Content enclosed in"), ("still itself", post(a, "pane-token", named("b-1", "t-captain")), "minion: clawban_get_board"), ("the user's", post(a, a.token, named("", "t-captain")), "agent in t-captain: clawban_get_board")
+        ("another's pane and thread", post(a, "pane-token", named("b-2", "t-captain")), "REX_BLOCK (b-2)")
         ("no pane", post(a, "pane-token", call("clawban_get_board", "")), "REX_BLOCK (missing)"), ("another's", post(a, "pane-token", call("clawban_get_board", "b-2")), "REX_BLOCK (b-2)")
     ]
 }
@@ -214,8 +221,8 @@ test "it answers what it is asked, and ends when another engine is there" {
 test "a pane's token opens its pane's part, and each refusal is noted" {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
         let (count, denied): (u64, Vec<str>) = checked("pane", Limits { workers: 2 }, false)?
-        assert count == 10
-        std.test.assert_eq("denied", denied, ["clawban_delete_board interactive_only", "clawban_list_boards role_allowlist", "clawban_get_board rex_block_mismatch", "clawban_get_board rex_block_mismatch"])
+        assert count == 14
+        std.test.assert_eq("denied", denied, ["clawban_delete_board interactive_only", "clawban_list_boards role_allowlist", "clawban_get_board rex_block_mismatch", "clawban_get_board rex_block_mismatch", "clawban_get_board rex_block_mismatch"])
     }
 }
 
