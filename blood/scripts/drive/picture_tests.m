@@ -3,6 +3,7 @@
 #import <ImageIO/ImageIO.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -61,6 +62,13 @@ static NSData *picture(size_t w, size_t h, bool turned) {
     CGImageDestinationFinalize(to);
     CFRelease(to), CGImageRelease(image), CGContextRelease(c), CGColorSpaceRelease(srgb);
     return out;
+}
+
+// What the process has in memory, as Activity Monitor counts it.
+static double megabytes(void) {
+    task_vm_info_data_t is;
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&is, &n) ? NAN : is.phys_footprint / 1048576.0;
 }
 
 int main(void) {
@@ -150,6 +158,13 @@ int main(void) {
         check("500 at once don't hold up the main thread, and those dropped or asked again meanwhile aren't answered", [NSString stringWithFormat:@"%d %d %lu", quick, got, g_held.count], @"1 250 250");
         shell_pictures_drop(1);
         check("a window that closes drops its own", [NSString stringWithFormat:@"%lu", g_held.count], @"0");
+
+        // Each is 11 MB decoded. Through malloc, 16 of them stayed for good.
+        [picture(2000, 1400, false) writeToFile:at(@"large") atomically:NO];
+        double before = megabytes();
+        for (int i = 0; i < 20; i++) @autoreleasepool { ask(1, at(@"large"), 2000, 1400), answer(5), shell_picture_drop(1, 1); }
+        double more = megabytes() - before;
+        check("20 large pictures, each dropped, leave less than 60 MB", more < 60 ? @"less" : [NSString stringWithFormat:@"%.0f MB", more], @"less");
         [NSFileManager.defaultManager removeItemAtPath:g_dir error:NULL];
     }
     if (g_failed) printf("%d failed\n", g_failed);
