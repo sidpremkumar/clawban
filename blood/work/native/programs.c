@@ -278,6 +278,8 @@ static int is_kept(int folder) {
 // it: each link on the way belongs to one of them, and the file they lead to and that file's folder do too and can be written by no
 // one else, nor any folder above by everybody. 0 when there is no such program. All of it is asked of what was opened, a file only through its opened folder, so
 // nothing can take a place between two questions.
+// It is started by this path later, not by the file that was opened here. So whoever may still change something on the way can swap it
+// in between: this user, root, and the owner and group of each folder further up. Homebrew's folders need that the group may.
 int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t *out, size_t size) {
     char next[PATH_MAX], real[PATH_MAX], target[PATH_MAX];
     if (!length || path[0] != '/' || strlcpy(next, (const char *)path, sizeof next) >= sizeof next) return 0;

@@ -47,9 +47,9 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `monitor` | `base`, `data`, `json`, `outside` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers |
 | `crew` | `base`, `data`, `json`, `outside`, `prompts` | no | Starts, replaces and restarts captains, minions and mission mates, and says how an agent on a card starts |
 | `prompts` | nothing | no | The sections that the captain's and a mission mate's prompts share |
-| `missions` | `base`, `data`, `json`, `prompts` | no | The rules for missions, from the proposal to the closing checks: `data.MissionRules` |
+| `missions` | `base`, `data`, `json`, `outside`, `prompts` | no | The rules for missions, from the proposal to the closing checks: `data.MissionRules` |
 | `rules` | `base`, `data`, `json`, `prompts` | no | What a command does to boards, cards, the inbox and canvases, what their pages say, and what a captain and a minion are told when they start: `rules.Rules` |
-| `engine` | `base`, `data`, `files`, `json`, `keys`, `store` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
+| `engine` | `base`, `data`, `files`, `json`, `keys`, `outside`, `store` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
 | `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
 | `rex` | `base`, `data`, `files`, `json`, `keys`, `outside` | no | Rex: its panes, events and the state files its hook writes. Its words and JSON stay in here |
@@ -96,7 +96,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `held.prefs<T>("settings", now)`, `.save_prefs(p)` | A file that may start over: what doesn't read falls back alone, and a copy stays. Change `p.file.value` in place |
 | `held.inner(.Canvases)` | A `files.Folder` for the pages, or `.Icons` or `.Logs`. Like `held.folder`, it fails once the data folder was moved or replaced |
 | `store.NotHeld.refusal(place)`, `NotSaved.text()`, `NoPrefs.text()` | What to tell the user |
-| `keys.Stored(folder, state)` | `outside.Secrets` for real. `folder` is `held.folder`, never one opened by its path. `state` is `Shared.new_mutex<keys.Redactor>(keys.Redactor.new())`, which learns each key that is read or saved |
+| `keys.Stored(folder, state)` | `outside.Secrets` for real. `folder` is `held.folder`, never one opened by its path. `state` is `Shared.new_mutex<keys.Redactor>(keys.Redactor.new())`, which learns each key that is read or saved. The names are in `outside`: `outside.LINEAR_KEY` |
 | `redactor.clean(text)` | `text` without keys, tokens and terminal codes. Whatever is logged or came from a program goes through it |
 | `kit.Theme.new(look, device, zoom)` | Everything to draw with. Make it once per change, pass it by reference |
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
@@ -105,6 +105,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows. What floats over the window gets `kit.draw_shadow` |
 | `t.scaled(32.0)` | A height that has to grow with the text |
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
+| `base.hex_color(text)` | A colour someone wrote, `#RGB` or `#RRGGBB`, as `#RRGGBB`; `.None` for what is none |
 | `base.Fence` | Marks round text from outside for an agent: `Fence.new(uuid)` for each message, `.instruction()`, `.block(text)`, `.inline(text)`; `Fence.found_in(text)` |
 | `base.LookMode`, `kit.Look` | What Settings holds: System, Dark, Light; and what is drawn, by `Look.of(mode, system_dark)` |
 | `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's. Draw a see-through one with `t.laid(c, 0.3)`, or `t.written(c, 0.8)` for text, never by thinning a finished colour: Blood mixes in linear light, where it comes out far too strong. `check.sh` looks for `scale_alpha` |

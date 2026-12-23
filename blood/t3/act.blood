@@ -127,7 +127,7 @@ priv fn Errand.queue(mut e: Errand) -> Queue needs { Sqlite, std.sys.Clock } fai
 priv fn Errand.is_running(mut e: Errand) -> bool needs { Sqlite, std.sys.Clock } {
     e.begin()
     let runs = (try e.db.runs(std.json.encode<Vec<str>>([e.thread.clone()]))).ok() ?? Map.new()
-    run_status(runs.lookup(e.thread) ?? []) is .Preparing | .Queued | .Starting | .Running
+    run_status(runs.lookup(e.thread) ?? []).is_active()
 }
 
 /// The message waits for its turn when the thread is busy.

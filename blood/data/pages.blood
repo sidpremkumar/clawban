@@ -32,6 +32,9 @@ namespace data
     Health
     /// All the boards. Only within the engine's process, for the watchers.
     Everything
+    /// The cards of a board of which something is on its way to Linear and has no answer yet: a pass of the sync is over once there
+    /// is none. Only within the engine's process, too. The next engine begins with none.
+    Pushes { board: base.Id<base.of.Board> }
 }
 
 /// A list to choose from.
@@ -50,6 +53,7 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
+    Pushes(Vec<base.Id<base.of.Card>>)
 }
 
 /// Why a card is under "Your Turn".
@@ -103,7 +107,7 @@ pub fn CardRow.group(row: CardRow, at: base.Moment) -> Option<AgentGroup> {
     if row.asks(at) is .Some(needs) { return .Some(match needs { .Failed => .Failed, .Answer => .NeedsInput, .Look | .Review => .YourTurn }) }
     if row.to_review { return .Some(.ToReview) }
     if row.is_held(at) { return .Some(.WithCaptain) }
-    if status is .Preparing | .Queued | .Starting | .Running { return .Some(.Running) }
+    if status.is_active() { return .Some(.Running) }
     if row.background { return .Some(.Background) }
     if row.has_news(at) { .Some(.RecentlyFinished) } else { .None }
 }

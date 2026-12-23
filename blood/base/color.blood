@@ -1,0 +1,12 @@
+namespace base
+
+/// A colour of 3 or 6 digits, with or without its `#`, as `#RRGGBB`. `.None` for what is no colour.
+pub fn hex_color(text: str) -> Option<str> {
+    let upper: str = std.text.ascii_upper_str(text.trim())
+    let digits: str = if upper.starts_with("#") { upper[1..].clone() } else { upper }
+    let bytes: [u8] = digits
+    for b in bytes { if !std.text.is_ascii_hexdigit(b) { return .None } }
+    if bytes.len() == 6 { return .Some("#$digits") }
+    if bytes.len() != 3 { return .None }
+    .Some("#${digits[0..1]}${digits[0..1]}${digits[1..2]}${digits[1..2]}${digits[2..3]}${digits[2..3]}")
+}

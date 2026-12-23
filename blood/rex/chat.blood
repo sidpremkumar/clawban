@@ -39,16 +39,21 @@ fn chat(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<key
     }
 }
 
+/// The transcript that the hook named, and the folder of the agent's own project that it has to be in.
+fn transcript_of(home: str, pane: data.RexPane, folder: str, last: Option<Said>) -> Option<(str, str)> needs { std.sys.Fs } {
+    if pane.cli != .Claude { return .None }
+    let path = last?.transcript?
+    .Some((path.clone(), project_of(path, folder, "${bare(home)}/.claude/projects")?))
+}
+
 priv fn entries(secrets: Shared<std.sync.Mutex<keys.Redactor>>, home: str, pane: data.RexPane, folder: str, last: Option<Said>, mut chat: Chat)
     -> Vec<data.ChatItem> needs { outside.Programs, outside.Others, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
-    if pane.cli == .Claude && last is .Some(hook) && hook.transcript is .Some(path) {
-        if project_of(path, folder, "${bare(home)}/.claude/projects") is .Some(under) {
-            // One that can't be read leaves the pane's text.
-            let read = chat.tail.clone().read(secrets, path, under) catch { outside.Failed { .. } => .None }
-            if read is .Some(tail) {
-                chat.tail = tail
-                return chat.tail.items.clone()
-            }
+    if transcript_of(home, pane, folder, last) is .Some((path, under)) {
+        // One that can't be read leaves the pane's text.
+        let read = chat.tail.clone().read(secrets, path, under) catch { outside.Failed { .. } => .None }
+        if read is .Some(tail) {
+            chat.tail = tail
+            return chat.tail.items.clone()
         }
     }
     screen(secrets, pane, mut chat)?

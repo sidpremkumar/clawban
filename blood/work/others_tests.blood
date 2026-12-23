@@ -28,7 +28,7 @@ test "a file is made, replaced with its mode, and removed, and a link stays a li
         provide { OtherFiles } {
             assert outside.Others.load(file)?.is_none()
             outside.Others.save(file, .None, bytes("old"))?
-            assert outside.Others.load(file)? == bytes("old") && std.sys.Fs.lstat(file)?.mode & 511 == 420
+            assert outside.Others.load(file)? == bytes("old") && std.sys.Fs.lstat(file)?.mode & 511 == 384
             for mode in [416u32, 438, 384] {
                 allow(file, mode)?
                 outside.Others.save(file, bytes("old"), bytes("new"))?
@@ -68,6 +68,32 @@ test "what somebody else wrote meanwhile is never written over or removed" {
             assert failure(try outside.Others.save(file, bytes("theirs"), bytes("new"))).why == CHANGED && names(h.path)?.is_empty()
             // Neither a folder nor a pipe is a file, and a path has to be whole.
             for path in [h.path.clone(), "t3.json"] { assert failure(try outside.Others.load(path)).fault is .Refused }
+        }
+    }
+}
+
+test "what is missing of a folder is made for the user alone, below one that is there" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let at = h.path.clone()
+        for way in ["elsewhere", "open"] { std.sys.Fs.create_dir_mode("$at/$way", 493)? } // 0755
+        std.sys.Fs.symlink("$at/elsewhere", "$at/link")?
+        std.sys.Fs.symlink("$at/nowhere", "$at/dead")?
+        std.sys.write_text("$at/file", "x")?
+        std.sys.Fs.symlink("$at/file", "$at/filed")?
+        provide { OtherFiles } {
+            // Twice, and also a link and below one.
+            for folder in ["a/b", "a/b", "open", "open/c", "link", "link/config"] { outside.Others.make_folder("$at/$folder", at)? }
+            for (folder, mode) in [("a", 448u16), ("a/b", 448), ("open", 493), ("open/c", 448), ("elsewhere", 493), ("elsewhere/config", 448)] {
+                assert std.sys.Fs.lstat("$at/$folder")?.mode & 511 == mode
+            }
+            assert std.sys.Fs.lstat("$at/link")?.kind is .Symlink
+            let before = names(at)?
+            for (folder, under) in [("$at/dead", at.clone()), ("$at/filed", at.clone()), ("$at/file", at.clone()), ("$at/file/d", at.clone()), (at.clone(), at.clone()), ("$at/a/../d", at.clone()), ("$at/gone/d", "$at/gone")] {
+                assert failure(try outside.Others.make_folder(folder, under)).fault is .Refused
+            }
+            assert names(at)? == before
         }
     }
 }
@@ -132,9 +158,7 @@ test "a folder is listed by name with sizes and times, with links only when they
         provide { OtherFiles } {
             let changed_at = base.Moment { ms: 1_700_000_000_123 }
             let both = [outside.Found { name: "Sub", is_folder: true, bytes: 0, changed_at }, outside.Found { name: "one two\nthree", is_folder: false, bytes: 5, changed_at }]
-            let found = outside.Others.list("$under/a b", under, 2, false)? ?? fail refused("no folder")
-            assert found == both
-            assert failure(try outside.Others.list("$under/a b", under, 1, false)).fault is .Refused
+            assert outside.Others.list("$under/a b", under, 2, false)? == .Some(both.to_vec()) && failure(try outside.Others.list("$under/a b", under, 1, false)).fault is .Refused
             assert outside.Others.list(under, under, 9, false)?.map({ move all => all.len() }) == .Some(1) && outside.Others.list("$under/none", under, 9, false)?.is_none()
             // Asked for, a link is told as what it leads to, wherever that is, over all links on the way.
             std.sys.write_text("${h.path}/far", "far off")?
@@ -218,11 +242,9 @@ test "a link that takes a file's place while it is read is never followed" {
             let swapping = fork { swapped(logs, is_over) }
             for _ in 0..5_000 {
                 let got = try outside.Others.part("$logs/a", logs, 0, 99)
-                match got {
-                    .Ok(.Some(part)) => { if part.bytes == std.bytes.of_str("one") { read += 1 } else { other += 1 } }
-                    .Ok(.None) => { other += 1 }
-                    .Err(why) => { if !(why.fault is .Refused) { other += 1 } }
-                }
+                if got is .Ok(.Some(part)) { if part.bytes == std.bytes.of_str("one") { read += 1; continue } }
+                if got is .Err(why) { if why.fault is .Refused { continue } }
+                other += 1
             }
             Shared.with_mutex(is_over) { mut o => o = true }
             swaps = std.tasks.Task.join_ok(move swapping)
@@ -243,7 +265,7 @@ test "a dry run starts nothing that doesn't say it reads, and changes no file" {
             let run = rex([])
             run.reads = false
             assert failure(try outside.Programs.run(run)).fault is .DryRun && failure(try outside.Programs.follow(run)).fault is .DryRun
-            assert failure(try outside.Others.save("${h.path}/new", .None, bytes("x"))).fault is .DryRun
+            assert failure(try outside.Others.save("${h.path}/new", .None, bytes("x"))).fault is .DryRun && failure(try outside.Others.make_folder("${h.path}/new", h.path)).fault is .DryRun
             assert !std.sys.Fs.exists(ran)? && !std.sys.Fs.exists("${h.path}/new")?
             assert outside.Programs.run(rex([]))?.output == "hi\n" && std.sys.Fs.exists(ran)?
         } } }

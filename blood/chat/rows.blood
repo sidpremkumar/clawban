@@ -96,12 +96,7 @@ fn excerpt(text: str) -> Option<str> {
     let end: u64 = 0
     for i in 0..std.num.min(lines.len(), LINES) { end += lines[i].len() + 1 }
     end = std.num.min(end - 1, text.len())
-    let (at, letters) = (0u64, 0u64)
-    while at < end && letters < LETTERS {
-        at += std.text.decode_char(text, at).len
-        letters += 1
-    }
-    let out = text[..at].trim()
+    let out = base.first_chars(text[..end], LETTERS).trim()
     let fences: u64 = 0
     let seen: u64 = 0
     while std.text.find_sub_in(out, seen, out.len(), "```") is .Some(next) {

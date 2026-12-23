@@ -34,12 +34,12 @@ pub fn said(states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>
     if !is_agent(agent) || !is_block(block) { return .None }
     let name = state_file(agent, block)
     let bytes = ((states.unlinked() ?? return .None).load(name, MOST) ?? return .None)?
-    let file = object(std.text.from_utf8(bytes) ?? return .None)?
-    if text_in(file, "agent_id")? != agent || text_in(file, "block_id")? != block { return .None }
-    let state = std.json.decode<HookState>(std.json.encode<str>(std.text.lower(text_in(file, "state")?))) ?? return .None
+    let file = json.object_of(std.text.from_utf8(bytes) ?? return .None)?
+    if json.text_in(file, "agent_id")? != agent || json.text_in(file, "block_id")? != block { return .None }
+    let state = std.json.decode<HookState>(std.json.encode<str>(std.text.lower(json.text_in(file, "state")?))) ?? return .None
     .Some(Said {
-        state, at: time_in(file) ?? changed(states, name) ?? return .None, message: cleaned(secrets, text_in(file, "message"))
-        tool: text_in(file, "tool_name"), transcript: text_in(file, "transcript_path"),
+        state, at: time_in(file) ?? changed(states, name) ?? return .None, message: cleaned(secrets, json.text_in(file, "message"))
+        tool: json.text_in(file, "tool_name"), transcript: json.text_in(file, "transcript_path"),
     })
 }
 
@@ -47,7 +47,7 @@ priv fn time_in(file: std.json.Value) -> Option<base.Moment> {
     if file.get_view("updated_at_epoch") is .Some(value) {
         if value.as_f64() is .Some(seconds) { if seconds >= 0.0 && seconds < 1e11 { return .Some(base.Moment { ms: (seconds * 1000.0).to_i64() }) } }
     }
-    base.Moment.parse(text_in(file, "updated_at")?)
+    base.Moment.parse(json.text_in(file, "updated_at")?)
 }
 
 priv fn changed(states: files.Folder, name: str) -> Option<base.Moment> needs { std.sys.Fs } {
@@ -82,6 +82,8 @@ pub struct Known {
     /// The folders the agents work in, and what was read for their chats, by the thread.
     priv folders: Map<str, str> = Map.new()
     priv chats: Map<str, Chat> = Map.new()
+    /// How far each transcript was read for its tokens, by the thread.
+    priv counts: Map<str, Tail> = Map.new()
     /// Whether an agent is just being started.
     opening: bool = false
     /// Threads in the order in which they were last looked at.
@@ -127,6 +129,7 @@ pub fn forget(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, pane: 
         let _ = known.panes.remove(thread_of(pane.block_id).text)
         let _ = known.folders.remove(thread_of(pane.block_id).text)
         let _ = known.chats.remove(thread_of(pane.block_id).text)
+        let _ = known.counts.remove(thread_of(pane.block_id).text)
         known.looked.retain({ thread => thread != thread_of(pane.block_id).text })
     }
     if is_agent(pane.agent_id.text) && is_block(pane.block_id.text) { states.unlinked()?.remove(state_file(pane.agent_id.text, pane.block_id.text))? }

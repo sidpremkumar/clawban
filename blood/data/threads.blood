@@ -159,6 +159,8 @@ namespace data
     pub archived: bool = false, pub assignee: Option<Assignee> = .None
     /// Only of an issue asked for by itself: at most 50, each at most 20,000 bytes. Never saved with a board, nor logged.
     pub comments: Vec<IssueComment> = []
+    /// Linear has more comments than these. Whoever shows them says so.
+    pub more_comments: bool = false
     /// `.None` when the answer didn't say; so is `sort_order`.
     pub created_at: Option<base.Moment> = .None
     pub description: str = "", pub due: Option<str> = .None, pub labels: Vec<str> = [], pub link: IssueLink
@@ -199,6 +201,8 @@ pub fn Issue.to_link(issue: Issue) -> json.Kept<IssueLink> {
 @derive(std.Json, Eq) pub struct IssuePush {
     pub archive: bool = false
     pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub change: IssueChange = IssueChange {}
+    /// What the board was linked to when this was planned. By the answer it may have another link.
+    pub team: base.TextId<base.of.LinearTeam>, pub project: Option<base.TextId<base.of.LinearProject>> = .None
     pub issue: Option<base.TextId<base.of.LinearIssue>> = .None
     /// What the card said when this was planned. Whether it was edited since shows when the answer comes.
     pub sent: AgreedIssue
@@ -270,4 +274,6 @@ pub fn Named.canvas_may_read(source: Named) -> bool {
     pub rows: Vec<Vec<str>> = []
     /// A time series, so every cell that isn't empty is a number.
     pub timed: bool = false
+    /// There were more rows than these.
+    pub cut: bool = false
 }

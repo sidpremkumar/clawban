@@ -24,7 +24,7 @@ layer Wires(net: Shared<std.sync.Mutex<Net>>): outside.Web, outside.Secrets {
         }
     }
     fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } {
-        let key: Option<str> = Shared.with_mutex(net) { mut n => if name == "grafana-api-key" { n.key.clone() } else { .None } }
+        let key: Option<str> = Shared.with_mutex(net) { mut n => if name == outside.GRAFANA_TOKEN { n.key.clone() } else { .None } }
         if key is .Some(text) { .Some(outside.Secret.new(text)) } else { .None }
     }
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {}
@@ -56,7 +56,7 @@ fn Site.sent(s: Site) -> Vec<Sent> { Shared.with_mutex(s.net) { mut n =>
 
 priv fn metrics(expr: str, datasource: str = "Metrics") -> data.CanvasQuery { data.CanvasQuery { datasource: datasource.clone(), expr: .Some(expr.clone()) } }
 priv fn events(sql: str, datasource: str = "Events") -> data.CanvasQuery { data.CanvasQuery { datasource: datasource.clone(), sql: .Some(sql.clone()) } }
-priv fn read(says: str, legend: str = "") -> data.Series { series_in(parsed(says), legend) ?? data.Series { columns: ["unread"] } }
+priv fn read(says: str, legend: str = "") -> data.Series { if (try series_in(parsed(says), legend)) is .Ok(.Some(got)) { got.clone() } else { data.Series { columns: ["unread"] } } }
 priv fn said(why: outside.Failed) -> str { "${why.why} ${why.quoted}" }
 
 test "an address is completed, and what isn't one is none" {
@@ -73,7 +73,7 @@ test "series share one time line, and a table keeps its cells as text" {
     assert read(SERIES, "pods in {{ns}}").columns == ["time", "pods in api", "pods in web"]
     let table = read(TABLE)
     assert table.columns == ["repo", "n", ""] && table.rows == [["a", "3", "1"], ["b", "4.5", ""]] && !table.timed
-    for nothing in ["", "[]", r#"{"results":{}}"#] { assert series_in(parsed(nothing), "").is_none() }
+    for nothing in ["", "[]", r#"{"results":{}}"#] { assert series_in(parsed(nothing), "")?.is_none() }
 }
 
 priv fn frame(values: str) -> str { "{\"schema\":{\"fields\":[{\"type\":\"time\"},{\"name\":\"Value\",\"type\":\"number\"}]},\"data\":{\"values\":$values}}" }
@@ -84,7 +84,16 @@ test "series of one name are numbered, uneven frames are skipped, and a time lin
     assert two.columns == ["time", "Value", "Value (2)"] && two.rows == [["1", "", "7.5"], ["2", "5", ""]]
     let many = std.text.join(["$n" for n in 0..5_001], ",")
     let long = of([frame("[[$many],[$many]]")])
-    assert long.rows.len() == 5_000 && long.rows[4_999] == ["4999", "4999"]
+    assert long.rows.len() == 5_000 && long.rows[4_999] == ["4999", "4999"] && long.cut && !two.cut
+    for (rows, kept, cut) in [(5_000u64, 5_000u64, false), (5_001, 5_000, true)] {
+        let table = of(["{\"schema\":{\"fields\":[{\"name\":\"n\",\"type\":\"number\"}]},\"data\":{\"values\":[[${std.text.join(["1" for _ in 0..rows], ",")}]]}}"])
+        assert table.rows.len() == kept && table.cut == cut && !table.timed
+    }
+    let most: Vec<str> = [frame("[[1],[1]]") for _ in 0..200]
+    assert of(most).columns.len() == 201
+    most.push(frame("[[1],[1]]"))
+    let why = failure(try series_in(parsed("{\"results\":{\"A\":{\"frames\":${list(most)}}}}"), ""))
+    assert why == refused("That query gives 201 series; a canvas can show 200. Group them, or ask for the top ones.")
 }
 
 test "without an address or a token Grafana isn't asked" {
@@ -186,28 +195,31 @@ test "a failure has neither the token nor the address in it, also when the serve
     }
 }
 
-test "only one SELECT goes to ClickHouse, and of anything else nothing is sent" {
+test "canvas queries only read, and of anything else nothing is sent, in a dry run too" {
     let s = Site.new()
     defer Site.close(move s)
     s.says(200, .Some(SERIES))
-    provide { std.sys.Clock.Test, Wires(s.net), OwnGrafana(s.address) } {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { std.sys.Clock.Test, outside.FakeSystem(system) } { provide { Wires(s.net) } { provide { outside.DryRun } { provide { OwnGrafana(s.address) } {
         for sql in [
             "select 1", " \r\n\tSeLeCt 1 ; \n", "-- INSERT; '\n/* ; \" */ SELECT 1 -- done; '", "SELECT 1; -- done", "WITH x AS (SELECT 1) SELECT * FROM x"
             "SELECT 'a; INSERT', \"b;\", `c;` FROM t", r"SELECT 'it\'s; ', 'it''s; ', '\\' FROM t", "WITH 'INSERT' AS a, inserted_at AS b SELECT a, b"
             "SELECT $$__timeInterval(at) FROM t WHERE $$__timeFilter(at) AND n > $$__from", "SELECT 'é', é FROM t", "SELECT insert FROM t", "SELECT(1)", "SELECT 4 - 2 / 1 * 3"
-        ] {
-            assert (try outside.Grafana.query(events(sql), 60)).is_ok() && s.sent().len() == 2
-        }
+            "SHOW TABLES", "describe t", "EXPLAIN SELECT 1", "SELECT url, file FROM t WHERE input IN (1)", "SELECT 'url(1)', cutURL(x), urls(1) /* s3(1) */ FROM t", "SELECT into, outfile FROM t"
+        ] { assert (try outside.Grafana.query(events(sql), 60)).is_ok() && s.sent().len() == 2 }
         for sql in [
             " ", ";", "-- SELECT 1", "/* SELECT 1 */", "INSERT INTO t SELECT 1", "DROP TABLE t", "SELECTED 1", "é SELECT 1", "(SELECT 1)", "/* a */ (SELECT 1)", "'SELECT' 1"
             "SELECT 1; DROP TABLE t", "SELECT 1;;", "; SELECT 1", "SELECT 1; 'a'", "SELECT '\\'; DROP TABLE t", "SELECT 1 -- a\n; DROP TABLE t", "SELECT 1 /* a */; DROP TABLE t"
             "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x", "with 1 as x insert\tinto t select x", "WITH 1 AS x/**/INSERT/**/INTO t SELECT x", "WITH 1 AS x\u{A0}INSERT\u{A0}INTO t SELECT x"
             "SELECT 'a", "SELECT \"a", "SELECT `a", r"SELECT 'a\'", "SELECT 'a''", "SELECT 'a\\", "SELECT 1 /* a", "SELECT 1 /*/", "WITH 1 AS x # '\n INSERT INTO t SELECT 'a' -- '"
+            "EXPLAIN INSERT INTO t SELECT 1", "SELECT 1 INTO OUTFILE 'a'", "SHOW TABLES into /* a */ outfile 'a'", "WITH 1 AS x // '\n INSERT INTO t SELECT 'a' -- '", "SELECT /* /* */ 1", "WITH ‘'’ AS x INSERT INTO t SELECT 'a' -- '", "WITH “'” AS x INSERT INTO t SELECT 'a' -- '"
+            "SELECT * FROM url('x')", "SELECT * FROM URL -- a\n ('x')", "SELECT * FROM s3Cluster/* a */('x')", "SELECT * FROM `url`('x')", "SELECT * FROM \"u\\x72l\" ('x')", "SELECT * FROM file\u{A0}('x')", "DESCRIBE TABLE remoteSecure('x')", "SELECT (SELECT 1 FROM icebergS3('x'))", "WITH x AS (SELECT * FROM eval('x')) SELECT 1"
             "WITH $$$$'$$$$ AS x INSERT INTO t SELECT 'a' -- '", "WITH $$a$$'$$a$$ AS x INSERT INTO t SELECT 'a' -- '"
         ] {
             let why = failure(try outside.Grafana.query(events(sql), 60))
-            std.test.assert_eq(sql, why.why, "Only one SELECT is allowed here.")
+            std.test.assert_eq(sql, why.why, "Canvas queries only read: one SELECT, and nothing that writes or reaches another server.")
             assert why.fault is .Refused && s.sent().is_empty()
         }
-    }
+    } } } }
 }

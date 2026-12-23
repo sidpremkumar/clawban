@@ -207,15 +207,14 @@ test "a program gets its words, folder and input, and no shell reads them" {
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        let home = h.path.clone()
-        let mac = mac(home, r#"cd "$OLDPWD"; echo "$1|$(pwd -P)|$(cat)"; echo oops >&2; exit 3"#)?
-        std.sys.Fs.make_dir_all("$home/a b")?
+        let mac = mac(h.path, r#"cd "$OLDPWD"; echo "$1|$(pwd -P)|$(cat)"; echo oops >&2; exit 3"#)?
+        std.sys.Fs.make_dir_all("${h.path}/a b")?
         provide { ThisMac(mac, h.state) } {
             let run = rex([r#"$HOME; `id`"#])
-            run.folder = .Some("$home/a b")
+            run.folder = .Some("${h.path}/a b")
             run.input = "typed"
             let ran = outside.Programs.run(run)?
-            assert ran.output == "${run.args[0]}|$home/a b|typed\n"
+            assert ran.output == "${run.args[0]}|${h.path}/a b|typed\n"
             assert ran.errors == "oops\n" && ran.status == 3
         }
     }
@@ -269,14 +268,13 @@ test "a program that ignores being asked is ended, and one that has closed its s
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        let home = h.path.clone()
-        provide { ThisMac(mac(home, r#"trap '' TERM; echo $$ > pid; while :; do :; done"#)?, h.state) } {
-            assert timed_out("$home/pid").fault is .TimedOut
-            wait_until_gone("$home/pid")?
+        provide { ThisMac(mac(h.path, r#"trap '' TERM; echo $$ > pid; while :; do :; done"#)?, h.state) } {
+            assert timed_out("${h.path}/pid").fault is .TimedOut
+            wait_until_gone("${h.path}/pid")?
         }
-        provide { ThisMac(mac(home, r#"echo $$ > pid; exec >&- 2>&-; sleep 0.5; echo > late; exec sleep 86400"#)?, h.state) } {
-            assert timed_out("$home/late").fault is .TimedOut
-            wait_until_gone("$home/pid")?
+        provide { ThisMac(mac(h.path, r#"echo $$ > pid; exec >&- 2>&-; sleep 0.5; echo > late; exec sleep 86400"#)?, h.state) } {
+            assert timed_out("${h.path}/late").fault is .TimedOut
+            wait_until_gone("${h.path}/pid")?
         }
     }
 }
@@ -285,12 +283,11 @@ test "what a program started gets time to tidy up too" {
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        let home = h.path.clone()
-        let mac = mac(home, "(trap 'sleep 0.3; echo > tidied; exit' TERM; echo up > ready; while :; do sleep 0.05; done) &\nexec sleep 86400")?
+        let mac = mac(h.path, "(trap 'sleep 0.3; echo > tidied; exit' TERM; echo up > ready; while :; do sleep 0.05; done) &\nexec sleep 86400")?
         // It is over as soon as the child is.
         mac.grace_ms = PATIENT_MS
         provide { ThisMac(mac, h.state) } {
-            assert timed_out("$home/ready").fault is .TimedOut && std.sys.Fs.exists("$home/tidied")?
+            assert timed_out("${h.path}/ready").fault is .TimedOut && std.sys.Fs.exists("${h.path}/tidied")?
         }
     }
 }

@@ -146,7 +146,7 @@ fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
     std.sys.Fs.make_dir_all("$folder/userdata")?
     write_once("$folder/userdata/statev2.sqlite", "${sample(true)?}$sql")?
     let secrets: Map<str, str> = Map.new()
-    if play.token is .Some(known) { secrets.insert(TOKEN.clone(), known.clone()) }
+    if play.token is .Some(known) { secrets.insert(outside.T3_TOKEN.clone(), known.clone()) }
     let files: Map<str, Vec<u8>> = Map.new()
     files.insert("$folder/userdata/server-runtime.json", std.bytes.of_str("{\"host\":\"0.0.0.0\",\"port\":3773}"))
     let system = Shared.new_mutex<outside.System>(outside.System { folders: with_models(folder, mut files), files, secrets, apps: play.apps.clone() })
@@ -158,7 +158,7 @@ fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
     provide { std.sys.Random.Fixed, outside.FakeSystem(system) } { provide { MadeUp(world) } {
         let done = if play.dry { provide { outside.DryRun } { try act(folder, thread(thread_id), what, play.by_user) } } else { try act(folder, thread(thread_id), what, play.by_user) }
         if done is .Err(why) { got = .Some(why.clone()) }
-        if (try outside.Secrets.get(TOKEN)).ok() is .Some(.Some(secret)) { kept = .Some(secret.expose()) }
+        if (try outside.Secrets.get(outside.T3_TOKEN)).ok() is .Some(.Some(secret)) { kept = .Some(secret.expose()) }
     } }
     let id = provide { std.sys.Random.Fixed } { (try new_id()).ok() ?? "?" }
     let wishes = [line.clone() for line in outside.asked(system) if line.starts_with("wish ")]

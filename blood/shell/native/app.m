@@ -4,8 +4,8 @@
 #import <objc/runtime.h>
 
 enum { MAX_WINDOWS = 16 };
-// `lights` is where the buttons begin, or zero for where macOS has them.
-static struct { uint64_t host; __weak NSWindow *window; NSPoint lights; } g_windows[MAX_WINDOWS];
+// `lights` is where the buttons begin, or zero for where macOS has them, which is `own` once they were moved.
+static struct { uint64_t host; __weak NSWindow *window; NSPoint lights, own; } g_windows[MAX_WINDOWS];
 
 NSWindow *shell_window(uint64_t host) {
     for (int i = 0; i < MAX_WINDOWS; i++) if (host && g_windows[i].host == host) return g_windows[i].window;
@@ -184,9 +184,14 @@ void shell_lights(uint64_t host, float x, float y) {
     NSWindow *window = shell_window(host);
     NSView *bar = [window standardWindowButton:NSWindowCloseButton].superview;
     if (!bar.superview) return;
-    for (int i = 0; i < MAX_WINDOWS; i++) if (g_windows[i].window == window) g_windows[i].lights = NSMakePoint(x, y);
+    int at = 0;
+    while (at < MAX_WINDOWS && g_windows[at].window != window) at++;
+    if (at == MAX_WINDOWS) return;
+    if (!g_windows[at].lights.y) g_windows[at].own = [window standardWindowButton:NSWindowCloseButton].frame.origin;
+    g_windows[at].lights = y ? NSMakePoint(x, y) : g_windows[at].own;
     place_after_layout(bar), place_after_layout(bar.superview);
     place_lights(window);
+    if (!y) g_windows[at].lights = NSZeroPoint;
 }
 
 // 1 while someone can see the window. The window in front counts, whatever AppKit says of it.

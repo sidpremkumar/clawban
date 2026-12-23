@@ -35,7 +35,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let watch: Command = .Pull(.Unwatch { board: board(), pull: "p", thread: .None })
     let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
     let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
-    let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), sent: AgreedIssue { title: "Water" } }))
+    let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: AgreedIssue { title: "Water" } }))
     // A call, and whether it may come from the app and from the MCP server.
     let cases: Vec<(Call, bool, bool)> = [
         (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),
@@ -60,7 +60,7 @@ test "an agent gets only what a tool does" {
     let open: Vec<Command> = [
         new_board(.Rex(.Some(rex(false, false)))), due_today(.Name("Garden")),
         board_edit(.PrLabels(["a"])), .Board(.Delete { board: board() }),
-        new_card(.Notes("n")), card_edit(.Mission(.Some(mission()))), .Card(.Move { card: card(), column: column(), before: .None }),
+        new_card(.Notes("n")), .Card(.Move { card: card(), column: column(), before: .None }),
         .Card(.SetParent { card: card(), parent: .None }), .Card(.SetAutoMove { card: card(), on: true }),
         .Card(.ImportIssue { board: board(), issue: "GAR-1", column: .None }),
         .Agent(.Settle { card: card(), settled: true, remove_worktree: false }),
@@ -82,7 +82,7 @@ test "an agent gets only what a tool does" {
         .Mission(.Together([.Together([])])),
         .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(Owed { mission: mission(), note: .AllMerged }) }),
         .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
-        due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
+        card_edit(.Mission(.Some(mission()))), card_edit(.Mission(.None)), due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
         .Board(.Complete { board: board(), done: true }),
         .Board(.Place { board: board(), before: .None, section: .None }),
         .Board(.SetColumns { board: board(), columns: [] }),
@@ -118,7 +118,7 @@ test "an agent gets only what a tool does" {
         card_edit(.TitleFollowsThread(true)),
         .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() }),
         .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }),
-        .Agent(.Stop { thread: thread() }),
+        .Agent(.Stop { thread: thread() }), .Agent(.ResetLoop { card: card() }),
         .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" }, options: [ModelOption { id: "effort", value: "high" }] }),
         .Agent(.Settle { card: card(), settled: true, remove_worktree: true }),
         .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: true }),

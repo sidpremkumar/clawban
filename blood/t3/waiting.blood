@@ -34,7 +34,7 @@ fn request_title(kind: data.RequestKind, request: std.json.Value, mask: |str| ->
             else if filled(request, "reason") is .Some(why) { first_line(mask(why), 160) } else { "Link needed" },
     }
     if kind == .Secret { line = first_line(line, 160) }
-    start_of(line, LONGEST)
+    base.first_chars(line, LONGEST)
 }
 
 priv fn asked(request: std.json.Value) -> Option<str> {
@@ -48,21 +48,8 @@ priv fn asked(request: std.json.Value) -> Option<str> {
 fn first_line(text: str, most: u64) -> str {
     let line: str = ""
     for each in text.lines() { if line == "" { line = each.clone() } }
-    let cut = start_of(line, most)
+    let cut = base.first_chars(line, most)
     if cut == line && !text.contains("\n") && !text.contains("\r") { line } else { "${cut.trim()}…" }
-}
-
-/// The first `most` characters.
-fn start_of(text: str, most: u64) -> str {
-    let b: [u8] = text
-    let left = most
-    for at in 0..b.len() {
-        // A byte that starts a character.
-        if b[at] & 0xc0 == 0x80 { continue }
-        if left == 0 { return text[..at].clone() }
-        left -= 1
-    }
-    text.clone()
 }
 
 /// What holds a thread whose latest run has ended, by T3's rules: a watched pull request until it is merged, a subagent
@@ -94,9 +81,6 @@ fn background_work(thread: std.json.Value, subagents: Vec<str>, tasks: Vec<std.j
 
 /// Why a run failed, in T3's words: its heading and its message.
 fn failure_words(title: str, message: str) -> str {
-    if message == "" { return if title == "" { NO_DETAILS.clone() } else { title.clone() } }
+    if message == "" { return if title == "" { data.NO_DETAILS.clone() } else { title.clone() } }
     if title == "" || message.starts_with(title) { message.clone() } else { "$title: $message" }
 }
-
-/// `rules` knows this text, so that a card doesn't repeat it.
-const NO_DETAILS: str = "The agent's run failed in T3 (no error details)."

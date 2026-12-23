@@ -30,7 +30,7 @@ priv struct Own { address: str, token: outside.Secret }
 priv fn own(typed: str) -> Own needs { outside.Secrets } fails { outside.Failed } {
     let missing = outside.Failed { fault: .NotReady, why: "Grafana isn't set up. Add its URL and a service-account token in Clawban → Settings → Grafana." }
     let address = address_of(typed) ?? fail missing
-    let token = (outside.Secrets.get("grafana-api-key")? ?? fail missing).expose().trim().clone()
+    let token = (outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail missing).expose().trim().clone()
     if token.is_empty() { fail missing }
     Own { address, token: outside.Secret.new(token) }
 }
@@ -98,7 +98,7 @@ priv fn source(own: Own, wanted: str) -> data.Named needs { outside.Web } fails 
 
 /// Asks for the last `minutes`: an hour when it is 0, and 90 days at most.
 priv fn run_query(own: Own, what: data.CanvasQuery, minutes: u64) -> data.Series needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
-    if what.sql is .Some(sql) { if !sql.is_empty() && !is_one_select(sql) { fail refused("Only one SELECT is allowed here.") } }
+    if what.sql is .Some(sql) { if !sql.is_empty() && !only_reads(sql) { fail refused("Canvas queries only read: one SELECT, and nothing that writes or reaches another server.") } }
     let source = source(own, what.datasource)?
     let ms = std.num.min(if minutes == 0 { HOUR } else { minutes }, LONGEST) * 60_000
     let parts: Vec<(str, str)> = [
@@ -119,36 +119,50 @@ priv fn run_query(own: Own, what: data.CanvasQuery, minutes: u64) -> data.Series
     let body = object([("queries", list([object(parts)])), ("from", quoted("${to - ms.to_i64()}")), ("to", quoted("$to"))])
     let answer = own.asks("ds/query", .Some(body))?
     if error_in(answer) is .Some(words) { fail outside.Failed { fault: .Refused, why: "Grafana couldn't run the query.", quoted: own.quotable(words) } }
-    series_in(answer, what.legend.clone() ?? "") ?? fail outside.Failed { fault: .Unreadable, why: "Grafana returned no results." }
+    series_in(answer, what.legend.clone() ?? "")? ?? fail outside.Failed { fault: .Unreadable, why: "Grafana returned no results." }
 }
 
-/// Whether this is a single SELECT, or a WITH that writes nothing. A guard against slips and careless agents, not the limit itself:
-/// that is what the user of Grafana's data source may do. What it can't be sure of it refuses.
-priv fn is_one_select(sql: str) -> bool {
-    let (at, first, is_over) = (0u64, "", false)
+/// The functions of ClickHouse that read a file, start a program or ask another server, and those that begin with one of `FAMILIES`.
+const REACHING: str = " arrowflight bigquery elasticsearch eval executable file filecluster filesystem input jdbc mongodb mssql mysql odbc oracle postgresql redis sqlite url urlcluster ytsaurus "
+const FAMILIES: Vec<str> = ["azureblobstorage", "cosn", "deltalake", "gcs", "hdfs", "hudi", "iceberg", "oss", "paimon", "remote", "s3", "sftp"]
+
+/// Canvas queries only read. What the user of Grafana's data source may do is the limit itself, and this one comes before it. It steps
+/// over quoted text and comments, and refuses what it can't be sure of.
+priv fn only_reads(sql: str) -> bool {
+    // `last` is the word before this place, or a quote for quoted text, whatever blanks and comments are between.
+    let (at, first, last, is_over) = (0u64, "", "", false)
     while at < sql.len() {
         let c = sql.byte(at)
         if is_blank(c) { at += 1; continue }
         if sql[at..].starts_with("--") { at = behind(sql, at, "\n") ?? sql.len(); continue }
-        if sql[at..].starts_with("/*") { at = behind(sql, at + 2, "*/") ?? return false; continue }
-        // `#` begins a comment for some servers only.
-        if is_over || c == '#' { return false }
+        if sql[at..].starts_with("/*") {
+            let end = behind(sql, at + 2, "*/") ?? return false
+            // Some servers let one stand in another.
+            if sql[at + 2..end].contains("/*") { return false }
+            at = end
+            continue
+        }
+        // Comments and quotes for some servers only.
+        for odd in ["#", "//", "‘", "“"] { if sql[at..].starts_with(odd) { return false } }
+        if is_over { return false }
         if c == ';' { is_over = true; at += 1; continue }
         let end = sql.skip_bytes(at) { b => is_wordy(b) }
         let word = std.text.ascii_lower_str(sql[at..end].clone())
         if first.is_empty() {
+            if !(" select with show describe explain ".contains(" $word ")) || word.is_empty() { return false }
             first = word.clone()
-            if first != "select" && first != "with" { return false }
         }
-        if c == '\'' || c == '"' || c == '`' { at = after_quoted(sql, at) ?? return false; continue }
+        if c == '\'' || c == '"' || c == '`' { at = after_quoted(sql, at) ?? return false; last = "'"; continue }
         // `$$ … $$` and `$name$ … $name$` are quotes too. Grafana's own `$__interval` has no second one.
         if c == '$' {
             let close = sql.skip_bytes(at + 1) { b => is_wordy(b) }
             if close < sql.len() && sql.byte(close) == '$' { return false }
         }
-        if first == "with" && word == "insert" { return false }
-        // To the start of the next letter, whichever alphabet it is from.
+        if c == '(' && (last == "'" || REACHING.contains(" $last ") || FAMILIES.any({ f => last.starts_with(f) })) { return false }
+        if (word == "insert" && (first == "with" || first == "explain")) || (word == "outfile" && last == "into") { return false }
+        // To the start of the next letter. One of another alphabet can be a blank, so `last` stays.
         at = if end > at { end } else { sql.skip_bytes(at + 1) { b => b >= 128 && b < 192 } }
+        if c < 128 { last = if word.is_empty() { "." } else { word } }
     }
     !first.is_empty()
 }
