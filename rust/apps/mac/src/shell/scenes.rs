@@ -73,9 +73,7 @@ fn store_error(app: &mut AppState) {
 
 /// The first start on the Swift app's boards is done.
 fn took_over(app: &mut AppState) {
-    let words = "2 boards, 31 cards and 1 mission came across, with 12 settings you had changed.\n\n\
-                 Your old data wasn't changed, and there is a backup of it with a note on how to go back. Help → Show \
-                 Backup from Before This Version finds it again.";
+    let words = "2 boards, 31 cards and 1 mission came across, with 12 settings you had changed.";
     app.dialog = Some(Dialog::TookOver(words.to_owned()));
 }
 

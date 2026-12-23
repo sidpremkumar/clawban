@@ -1,10 +1,13 @@
 //! A thread the user started in T3 Code, as a hands-off card that follows it. The thread isn't renamed or messaged.
 
+use std::sync::Arc;
+
 use clawban_domain::board::Board;
 use clawban_domain::board::workspace::T3Workspace;
 use clawban_domain::card::threads::{Row, claims, rows};
 use clawban_domain::ids::{ColumnId, ThreadId};
 use clawban_engine::command::{SessionCommand, SessionOptions};
+use clawban_engine::query::View;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::{Button, Chip, EmptyState, Field, LoadingState, SheetChrome, icons};
@@ -13,6 +16,7 @@ use rune::{El, TextEdit, Tx, col, el, row};
 use super::{change, footnote, list, state};
 use crate::screens::settings::form;
 use crate::screens::settings::outside::{Outside, Threads};
+use crate::shell::kept::{Kept, Made, Same};
 use crate::shell::route::ImportSource;
 use crate::shell::state::AppState;
 
@@ -22,7 +26,7 @@ pub enum Listing {
     Loading,
     /// T3's command line tool isn't on this Mac.
     NoCli,
-    Listed(Threads),
+    Listed(Arc<Threads>),
 }
 
 #[derive(Default)]
@@ -33,6 +37,30 @@ pub struct Sessions {
     pub error: Option<String>,
     /// "Create Linear ticket" as changed here; `None` shows the board's.
     pub ticket: Option<bool>,
+    /// Every row there is, by the boards and cards and what T3 listed.
+    all: Kept<(Same<View>, Same<Threads>), Vec<Row>>,
+    /// The places of those the search leaves, by the revision of all.
+    found: Kept<(u64, String), Vec<usize>>,
+}
+
+/// The rows the search leaves.
+struct Shown {
+    all: Made<Vec<Row>>,
+    found: Made<Vec<usize>>,
+}
+
+impl Shown {
+    fn len(&self) -> usize {
+        self.found.len()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Row> {
+        self.found.iter().map(|at| &self.all[*at])
+    }
+
+    fn row(&self, place: usize) -> &Row {
+        &self.all[self.found[place]]
+    }
 }
 
 fn sessions(app: &mut AppState) -> &mut Sessions {
@@ -69,51 +97,65 @@ impl Sessions {
         } else {
             None
         };
-        self.listing = Listing::Listed(threads);
+        self.listing = Listing::Listed(Arc::new(threads));
     }
 
     /// The rows the search leaves.
-    fn rows(&self, app: &AppState) -> Vec<Row> {
-        let (Listing::Listed(found), Some(view)) = (&self.listing, app.view()) else {
-            return Vec::new();
+    fn rows(&self, app: &AppState) -> Option<Shown> {
+        let (Listing::Listed(listed), Some(view)) = (&self.listing, app.view()) else {
+            return None;
         };
-        let claims = claims(view.boards(), &view.workspace().cards);
-        let mut rows = rows(&found.threads, &found.projects, &claims);
-        rows.retain(|row| row.matches(&self.query.text));
-        rows
+        let from = (Same::of(&view), Same::of(listed));
+        let all = self.all.get(from, |_| {
+            let claims = claims(view.boards(), &view.workspace().cards);
+            rows(&listed.threads, &listed.projects, &claims)
+        });
+        let from = (all.revision, self.query.text.to_string());
+        let found = self.found.get(from, |(_, query)| {
+            let rows = all.iter().enumerate();
+            let rows = rows.filter(|(_, row)| row.matches(query));
+            rows.map(|(at, _)| at).collect()
+        });
+        Some(Shown { all, found })
+    }
+
+    /// How often each was made: every row, and what the search leaves.
+    #[cfg(test)]
+    pub fn counts(&self) -> [u64; 2] {
+        [self.all.count(), self.found.count()]
     }
 
     /// Which row Return imports: the highlighted one while it is shown, else the first.
-    fn current(&self, rows: &[Row]) -> Option<usize> {
+    fn current(&self, rows: &Shown) -> Option<usize> {
         let highlighted = self.highlighted.as_ref();
         let at = rows.iter().position(|r| Some(&r.thread.id) == highlighted);
-        at.or((!rows.is_empty()).then_some(0))
+        at.or((rows.len() > 0).then_some(0))
     }
 }
 
-fn shown(app: &AppState) -> (Vec<Row>, Option<usize>) {
-    let Some(state) = app.screens.get::<super::ImportState>() else {
-        return (Vec::new(), None);
-    };
-    let rows = state.t3.rows(app);
-    let current = state.t3.current(&rows);
-    (rows, current)
+/// The rows, and the place of the one that Return imports.
+fn shown(app: &AppState) -> Option<(Shown, usize)> {
+    let sessions = &app.screens.get::<super::ImportState>()?.t3;
+    let rows = sessions.rows(app)?;
+    let current = sessions.current(&rows)?;
+    Some((rows, current))
 }
 
 fn step(app: &mut AppState, step: isize, tx: &mut Tx) {
-    let (rows, current) = shown(app);
-    let Some(to) = list::moved(rows.len(), current, step) else {
+    let Some((rows, current)) = shown(app) else {
         return;
     };
-    let id = rows[to].thread.id.clone();
+    let Some(to) = list::moved(rows.len(), Some(current), step) else {
+        return;
+    };
+    let id = rows.row(to).thread.id.clone();
     tx.scroll_into_view(row_key(&id));
     sessions(app).highlighted = Some(id);
 }
 
 fn pick_current(app: &mut AppState, tx: &mut Tx) {
-    let (mut rows, current) = shown(app);
-    if let Some(current) = current {
-        pick(app, rows.swap_remove(current), tx);
+    if let Some((rows, current)) = shown(app) {
+        pick(app, rows.row(current).clone(), tx);
     }
 }
 
@@ -201,8 +243,12 @@ fn row_key(id: &ThreadId) -> String {
 
 pub fn view(app: &AppState, theme: &Theme, sessions: &Sessions, board: Option<&Board>) -> El {
     let rows = sessions.rows(app);
-    let current = sessions.current(&rows);
-    let is_on_card = current.is_some_and(|at| rows[at].on_card.is_some());
+    let current = rows.as_ref().and_then(|rows| {
+        let at = sessions.current(rows)?;
+        Some((at, rows.row(at)))
+    });
+    let is_on_card = current.is_some_and(|(_, row)| row.on_card.is_some());
+    let current = current.map(|(at, _)| at);
     let label = if is_on_card { "Show Card" } else { "Import" };
     let primary = Button::primary(label)
         .key("import")
@@ -216,7 +262,7 @@ pub fn view(app: &AppState, theme: &Theme, sessions: &Sessions, board: Option<&B
         .body("Open T3 Code once to install it.")
         .action(Button::secondary("Try Again").key("retry").on_press(load))
         .build(theme),
-        _ => list_body(app, theme, sessions, (&rows, current, board)),
+        _ => list_body(app, theme, sessions, (rows.as_ref(), current, board)),
     };
     let chrome = SheetChrome::new("Import T3 Session", primary)
         .icon(&icons::BOLT)
@@ -237,7 +283,7 @@ fn list_body(
     app: &AppState,
     theme: &Theme,
     sessions: &Sessions,
-    (rows, current, board): (&[Row], Option<usize>, Option<&Board>),
+    (rows, current, board): (Option<&Shown>, Option<usize>, Option<&Board>),
 ) -> El {
     let field = Field::new("Search sessions", &sessions.query)
         .placeholder("Search sessions by title or project")
@@ -255,16 +301,16 @@ fn list_body(
         });
     let shown = if matches!(sessions.listing, Listing::Loading) {
         LoadingState::Spinner("Loading T3 sessions…".to_owned()).build(theme)
-    } else if rows.is_empty() {
+    } else if let Some(rows) = rows.filter(|rows| rows.len() > 0) {
+        let row = |(at, row)| thread_row(app, theme, row, current == Some(at));
+        list::choices(rows.iter().enumerate().map(row))
+    } else {
         let none = if sessions.query.text.is_empty() {
             "No T3 sessions found."
         } else {
             "No matching sessions."
         };
         list::list([list::words(theme, none)])
-    } else {
-        let row = |(at, row)| thread_row(app, theme, row, current == Some(at));
-        list::choices(rows.iter().enumerate().map(row))
     };
     col()
         .w_full()

@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::state::model::{ChatMessage, phase_tint};
 use crate::state::nav::Thread;
 use crate::theme::ACCENT_TEXT;
+use clawban_domain::chat::provenance::Provenance;
 use clawban_domain::mission::phase::MissionPhase;
 
 /// The key of a thread's chat. Each is its own, so each opens at its newest message.
@@ -33,10 +34,14 @@ pub fn captain(ui: &Ui<'_>) -> El {
         Thread::Mission(id) => app.store.mission(id),
         Thread::Board => None,
     };
+    let from = match &nav.thread {
+        Thread::Mission(_) => Provenance::MissionMate,
+        Thread::Board => Provenance::Captain,
+    };
     let messages = app.store.messages(&nav.chat(&app.store.board().id));
     let rows = messages.iter().enumerate().map(|(i, each)| {
         let id = format!("{}-{i}", scroll_key(&nav.thread));
-        message(ui, &id, each)
+        message(ui, &id, each, from)
     });
     let said = if messages.is_empty() {
         empty(ui)
@@ -202,7 +207,8 @@ pub fn words(ui: &Ui<'_>, id: &str, message: &ChatMessage, width: f32) -> El {
     chat_block(&cx, &ChatBlock::Item(ChatItem::new(id, kind)))
 }
 
-fn message(ui: &Ui<'_>, id: &str, message: &ChatMessage) -> El {
+/// A message of a chat, headed by who it is `from` unless it is yours.
+fn message(ui: &Ui<'_>, id: &str, message: &ChatMessage, from: Provenance) -> El {
     let words = words(ui, id, message, ui.width - 2.0 * SIDE);
     if message.from_user {
         return words;
@@ -212,7 +218,7 @@ fn message(ui: &Ui<'_>, id: &str, message: &ChatMessage) -> El {
         .center_y()
         .gap(7.0)
         .child(avatar(ui))
-        .child(ui.strong_small("Captain", ink));
+        .child(ui.strong_small(from.label(), ink));
     let cards = message
         .attachments
         .iter()

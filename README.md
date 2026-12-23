@@ -211,7 +211,7 @@ Screenshots use the demo board: `open -n Clawban.app --args --demo`.
 
 Data lives in `~/Library/Application Support/Clawban/workspace.json`. The app updates itself: Settings → Updates.
 
-**Coming from the earlier SwiftUI app**? It updates into this one. On its first start this app copies your boards, canvases and settings into a backup folder and imports them; the old `store.json` stays as it was. Help → Show Backup from Before This Version opens the folder, which says what was imported and how to go back.
+**Coming from the earlier SwiftUI app**? It updates into this one. On its first start this app imports your boards, canvases and settings and says what came across. If the import is cut short, the next start does it again from the beginning.
 
 ## MCP
 

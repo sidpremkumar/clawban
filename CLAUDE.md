@@ -5,10 +5,10 @@
 A push or merge to `main` is a beta. CI runs on Sid's Mac (self-hosted runner `clawban-build-mac`, never
 GitHub-hosted runners): after the checks pass, `.github/workflows/rune-release.yml` runs `scripts/rune/publish-update.sh`, and copies opted in
 to beta updates offer it within 30 min. It only builds when something the app is built from changed since the last build
-(`scripts/ci-release-plan.sh -v` shows the plan); docs, tests and CI changes build nothing. When the merged PR is
+(`scripts/ci-release-plan.sh -v` shows the plan); docs, tests, CI, release script and iPhone changes build nothing. When the merged PR is
 labelled `release`, the same job then runs `scripts/rune/promote-release.sh` and every installed copy gets the newest beta
-(`scripts/ci-promote-plan.sh -v`). Only label a PR `release` when Sid asks for it. None of it happens unless the
-repository variable `CLAWBAN_RUNE_RELEASE` is `1`; run the plans with it set too.
+(`scripts/ci-promote-plan.sh -v`). Only label a PR `release` when Sid asks for it. No switch has to be on for this: a push
+to `main` is enough. `gh workflow disable rune-release.yml` stops it.
 
 - Only push to `main` what you're happy to have on every beta install within the hour.
 - `[skip release]` in a commit message (or a `Release: none` line) keeps that commit from triggering a release, but `scripts/ci-release-plan.sh` sweeps earlier commits since the last tag — for multi-PR epics (such as `feat/rex-runtime`), land staged PRs onto the integration branch first and open **one** consolidated PR to `main` once closing sweeps pass.

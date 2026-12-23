@@ -1,7 +1,7 @@
 //! The Bridge: everything that waits on the user, across boards, answered here where there is a form for it.
 //!
-//! The list is worked out from the boards each time ([`clawban_engine::query::View::bridge`]). What is kept here is only
-//! which item is picked and what is typed into its form.
+//! The list is worked out from the boards when they change ([`AppState::on_the_bridge`]), never stored. What is kept here
+//! is its order, which item is picked and what is typed into its form.
 
 pub mod act;
 mod card;
