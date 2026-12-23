@@ -13,7 +13,7 @@ const FILE: str = r#"{
       "createdAt": "2026-03-01T09:00:00Z",
       "icon": {"image": {"fileName": "a.png", "new": 3}, "new": 4},
       "id": "00000000-0000-4000-8000-0000000000B1",
-      "inbox": [{"createdAt": "2026-03-01T09:00:00Z", "detail": "", "id": "ib-000001", "kind": "decision", "options": [{"label": "Yes", "new": 5}], "summary": "Ship?"}],
+      "inbox": [{"createdAt": "2026-03-01T09:00:00Z", "detail": "", "id": "ib-000001", "kind": "decision", "options": [{"label": "Yes", "new": 5}], "resolvedBy": "captain", "summary": "Ship?"}],
       "name": "Garden",
       "new": {"deep": [1, {"a": null}]},
       "review": {"pinned": [{"new": 6, "number": 7, "repo": "acme/garden"}], "queries": [], "threads": {"acme/garden#7": {"new": 7, "startedAt": "2026-03-01T09:00:00Z", "threadID": "t-2"}}},
@@ -72,6 +72,7 @@ const FILE: str = r#"{
 test "a file with unknown keys at every level comes back as it was" {
     let read: json.Kept<Workspace> = std.json.decode<json.Kept<Workspace>>(FILE)?
     assert read.value.missions.len() == 1
+    assert read.value.boards[0].value.inbox[0].value.resolved_by == .Some(.Captain)
     let written: str = std.json.encode<json.Kept<Workspace>>(read)
     assert std.json.format_pretty(written)? == std.json.format_pretty(FILE)?
 }
