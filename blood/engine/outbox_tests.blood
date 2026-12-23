@@ -1,5 +1,7 @@
 namespace engine
 
+// The random numbers are real ones here: a message goes by its id.
+
 fn later(seconds: i64) -> base.Moment { AT.plus(base.Span.seconds(seconds)) }
 fn seat_somebody(mut o: Owner) {
     o.boards.value.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "captain" } }))
@@ -16,7 +18,7 @@ fn App.take(mut a: App, m: Message) { if !a.got.any({ g => g.0 == m.id }) { a.go
 test "an engine that ends before, during or after a send loses no message and sends none twice" {
     // Where it ends: before it asked what is due, before the send, after it, and once that was noted.
     for end in 0..4u64 {
-        provide { files.Fake, Titles } {
+        provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
             let app: App = App { got: [] }
             let o: Owner = opened("one")?
             seat_somebody(mut o)
@@ -43,7 +45,7 @@ test "an engine that ends before, during or after a send loses no message and se
 }
 
 test "a message that fails is tried five times, then the user hears of it and can send it again" {
-    provide { files.Fake, Titles } {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
         let _ = o.act(asking("a", "tell one"), AT)?
@@ -72,7 +74,7 @@ test "a message that fails is tried five times, then the user hears of it and ca
 }
 
 test "messages for one seat go in their order, and those that wait go together" {
-    provide { files.Fake, Titles } {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
         let _ = o.act(asking("a", "tell one"), AT)?
@@ -90,7 +92,7 @@ test "messages for one seat go in their order, and those that wait go together" 
 }
 
 test "a message waits for an empty seat, goes to whoever has it then, and goes with its board" {
-    provide { files.Fake, Titles } {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         let _ = o.act(asking("a", "tell one"), AT)?
         assert o.due(AT).is_empty() && o.next_due().is_none()
@@ -104,7 +106,7 @@ test "a message waits for an empty seat, goes to whoever has it then, and goes w
 }
 
 test "nothing goes out that couldn't be noted, and a list nobody can read is left alone" {
-    provide { files.Fake, Titles } {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
         let _ = o.act(asking("a", "tell one"), AT)?
