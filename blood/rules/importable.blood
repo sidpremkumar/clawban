@@ -28,11 +28,12 @@ priv fn pane_key(pane: data.RexPane) -> str { "${pane.session_id.text} ${pane.bl
 
 /// From what was just read: `seen.threads`, or the issues of `seen.due`. Coordinators and threads that a thread started are left out.
 /// The latest thread comes first, and the most urgent issue.
-priv fn importable(boards: data.Workspace, board: data.Board, from: data.Source, seen: data.Seen) -> Vec<data.Importable> {
+priv fn importable(boards: data.Workspace, board: Option<data.Board>, from: data.Source, seen: data.Seen) -> Vec<data.Importable> {
     if from is .DueIssues { .. } {
-        let (.Some(day), .Ok(due)) = (board.due_today.clone(), try seen.all_due()) else { return [] }
+        let .Some(of) = board else { return [] }
+        let (.Some(day), .Ok(due)) = (of.due_today.clone(), try seen.all_due()) else { return [] }
         let mine: Vec<data.Issue> = due.filter({ issue => is_due(issue, day.value.day, day.value.include_overdue) })
-        return [data.Importable { what: .Issue(one.0.clone()), was_removed: one.1 } for one in missing_from(boards, board, mine)]
+        return [data.Importable { what: .Issue(one.0.clone()), was_removed: one.1 } for one in missing_from(boards, of, mine)]
     }
     let (held, out): (Held, Vec<data.Importable>) = (held(boards, .None), [])
     let threads: Vec<data.Thread> = seen.threads.filter({ thread => thread.parent.is_none() })

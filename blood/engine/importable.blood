@@ -5,23 +5,27 @@ namespace engine
 priv const OVERDUE: str = "overdue"
 
 /// Why nothing is read for it. The window says it.
-fn Owner.why_not(o: Owner, from: data.Source, board: base.Id<base.of.Board>) -> Option<str> {
-    let i: u64 = o.boards.value.boards.find_index({ b => b.value.id == board }) ?? return .Some("That board isn't there any more.")
+fn Owner.why_not(o: Owner, from: data.Source, board: Option<base.Id<base.of.Board>>) -> Option<str> {
+    let has_day: bool = false
+    if board is .Some(id) {
+        let i: u64 = o.boards.value.boards.find_index({ b => b.value.id == id }) ?? return .Some("That board isn't there any more.")
+        has_day = o.boards.value.boards[i].value.due_today.is_some()
+    }
     match from {
         .Threads { .. } => .None
         .Panes => if o.settings.value.rex.value.enabled { .None } else { .Some("Rex is turned off in Settings.") }
-        .DueIssues { .. } => if o.boards.value.boards[i].value.due_today.is_some() { .None } else { .Some("This board isn't a Due Today board.") }
+        .DueIssues { .. } => if has_day { .None } else { .Some("This board isn't a Due Today board.") }
         _ => .Some("Nothing can be imported from there.")
     }
 }
 
 /// For issues the board's day.
-fn Owner.wants_importable(o: Owner, from: data.Source, board: base.Id<base.of.Board>) -> Option<Needed> {
+fn Owner.wants_importable(o: Owner, from: data.Source, board: Option<base.Id<base.of.Board>>) -> Option<Needed> {
     if o.why_not(from, board).is_some() { return .None }
     let out: Needed = Needed {}
     if from is .DueIssues { .. } {
         for b in o.boards.value.boards {
-            if b.value.id == board && b.value.due_today is .Some(due) { out.from = if due.value.include_overdue { [due.value.day.clone(), OVERDUE.clone()] } else { [due.value.day.clone()] } }
+            if board == .Some(b.value.id) && b.value.due_today is .Some(due) { out.from = if due.value.include_overdue { [due.value.day.clone(), OVERDUE.clone()] } else { [due.value.day.clone()] } }
         }
     }
     .Some(out)
@@ -66,7 +70,5 @@ fn Owner.importable(o: Owner, what: data.Read, came: data.Page) -> data.Page nee
     seen.due = .Some(due)
     let page: data.Page = data.BoardRules.page(o.boards.value, o.settings.value, what, seen) ?? fail data.Refused { why: "That board isn't there any more." }
     let .Importable(shown) = page else { return page }
-    let out: Vec<data.Importable> = shown.clone()
-    for row in mut out { if row.what is .Thread(thread) { row.project = names.lookup(thread.id.text) ?? "" } }
-    .Importable(out)
+    .Importable([data.Importable { project: if row.what is .Thread(thread) { names.lookup(thread.id.text) ?? "" } else { "" }, ..row.clone() } for row in shown])
 }

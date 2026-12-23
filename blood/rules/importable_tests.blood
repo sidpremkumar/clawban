@@ -3,7 +3,7 @@ namespace rules
 
 /// A line for each row: what it is, the board and card it is on, and whether the user deleted it.
 priv fn offered(w: data.Workspace, from: data.Source, board: u64, seen: data.Seen) -> Vec<str> {
-    let .Some(.Importable(rows)) = page_for(w, .Importable { from: from.clone(), board: n<base.of.Board>(board) }, seen) else { return ["NO PAGE"] }
+    let .Some(.Importable(rows)) = page_for(w, .Importable { from: from.clone(), board: if board == 0 { .None } else { .Some(n<base.of.Board>(board)) } }, seen) else { return ["NO PAGE"] }
     let out: Vec<str> = []
     for row in rows {
         let name: str = match row.what { .Thread(thread) => thread.id.text.clone(), .Issue(issue) => issue.link.identifier.clone() }
@@ -25,8 +25,8 @@ test "a thread or a pane is offered when it can be imported, and one that is on 
     let seen: data.Seen = saw([a_thread(id, .Idle, []) for id in ["mate-1", "grow-1", "abc-1", "going-1", "left-1", "sub-1", "late-1"]])
     seen.threads[5].parent = .Some(text_of("free-1"))
     seen.threads[6].updated_at = .Some(NOW)
-    // The latest first, whatever board asks.
-    for board in [GARDEN, HOUSE] { assert offered(w, .Threads { project: .None }, board, seen) == ["late-1", "abc-1 on House/1", "going-1", "left-1"] }
+    // The latest first, whatever board asks, and also without one.
+    for board in [GARDEN, HOUSE, 0] { assert offered(w, .Threads { project: .None }, board, seen) == ["late-1", "abc-1 on House/1", "going-1", "left-1"] }
 
     let import: data.Command = taking("rex:block:1", .None, GARDEN)
     let _ = with_issues(mut w, import, saw([a_pane("block:1")]), data.Settings {})?
