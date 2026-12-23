@@ -137,15 +137,26 @@ pub shareable service Linear {
     fn who() -> str fails { Failed };
 }
 
+/// A PNG. `name` is for its file, `alt` stands in where it can't be seen, and `caption` is a line above it.
+@derive(Eq) pub struct Picture { pub png: Vec<u8>, pub name: str, pub alt: str, pub caption: Option<str> = .None }
+
 /// Pull requests go by their address.
 pub shareable service GitHub {
+    /// One that can't be read isn't among them. Fails only when none was read, and at once while GitHub's limit is used up.
     /// At most 30 seconds for each question to GitHub, here and in `search`.
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed };
     /// Those of these branches of the repository in `folder`. At most 15 seconds.
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
     fn search(query: str) -> Vec<data.Pull> fails { Failed };
     fn open(pull: str) -> data.PullPage fails { Failed };
+    /// `Run` isn't for here: the engine looks that command up and calls `run`.
     fn act(pull: str, what: data.PullAct) fails { Failed };
+    /// Runs a command of the user's own in their shell, as it stands in their settings, with the pull request in the places it names.
+    /// Gives its last lines, or fails with them. They may hold a secret, so they are shown and never logged.
+    fn run(pull: str, command: str) -> str fails { Failed };
+    /// Puts a picture on it, in a comment or at the end of its description, and gives the Markdown that shows it.
+    fn picture(pull: str, picture: Picture, in_text: bool) -> str fails { Failed };
+    /// Labels, and who can be asked for a review.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
 }
 

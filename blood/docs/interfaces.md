@@ -409,6 +409,13 @@ shows both keeps them apart, and `mcp` marks the second as data.
   worktree stays. `steps` is true only when the user has approved them.
 - A pane's agent gets a `PaneOwner`, with its card or its mission in the role: the engine makes its id and its token first, passes only the token's file, and lets the token
   work once `start` has given the pane.
+- `PullAct.Merge` has the head the user saw, never an empty one. When the pull request has moved on, the merge is refused and says so.
+- `PullAct.Run` names one of the user's own commands. Only the engine knows their settings, so it looks the text up and calls
+  `GitHub.run`; `GitHub.act` refuses it. No text of a program ever comes in over the socket. What `run` gives may hold a secret:
+  it is shown, never logged.
+- `GitHub.look` and `find` leave out what changes with every word somebody writes, such as `Pull.updated_at`; `search` and `open`
+  have it. `PullPage.text` holds addresses that open its pictures without a sign-in, so it is neither saved nor logged. Nor are
+  people's names.
 - No function here reads the time. Pass a `base.Moment` in.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
