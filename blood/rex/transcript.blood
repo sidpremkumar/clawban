@@ -90,8 +90,8 @@ fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: 
     let at = base.Moment.parse(json.text_in(all, "timestamp") ?? "")
     let by: data.Speaker = if (json.text_in(message, "role") ?? json.text_in(all, "type") ?? "") == "user" { .User } else { .Agent }
     if json.text_in(message, "content") is .Some(said) {
-        let text = shown(secrets, said)
-        if !text.is_empty() { out.push(data.ChatItem { at, by, id: "$id-0", text }) }
+        let (text, pictures) = said_by(secrets, by, said)
+        if !text.is_empty() || !pictures.is_empty() { out.push(data.ChatItem { at, by, id: "$id-0", pictures, text }) }
         return
     }
     let blocks = json.objects_in(message, "content") ?? []
@@ -100,8 +100,10 @@ fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: 
         let item = data.ChatItem { at, by: .Agent, id: "$id-$i", text: "" }
         match json.text_in(block, "type") ?? "" {
             "text" => {
+                let (text, pictures) = said_by(secrets, by, json.text_in(block, "text") ?? "")
                 item.by = by
-                item.text = shown(secrets, json.text_in(block, "text") ?? "")
+                item.text = text
+                item.pictures = pictures
             }
             "thinking" => {
                 item.body = .Thought
@@ -137,7 +139,7 @@ fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: 
             }
             _ => { continue }
         }
-        if !item.text.is_empty() { out.push(item) }
+        if !item.text.is_empty() || !item.pictures.is_empty() { out.push(item) }
     }
 }
 
@@ -153,6 +155,14 @@ priv fn call(name: str, input: std.json.Value) -> (data.ChatTool, str) {
     // A mark of Markdown in the agent's words would end the quote.
     let what = one_line(if key.is_empty() { name.clone() } else { json.text_in(input, key) ?? name.clone() }, 200).replace("`", "'")
     (tool, "$did `$what`")
+}
+
+/// The words, and the pictures that the user sent as paths. They come out first, as cleaning and cutting could change a path. An
+/// agent that writes such a line keeps it.
+priv fn said_by(secrets: Shared<std.sync.Mutex<keys.Redactor>>, by: data.Speaker, text: str) -> (str, Vec<data.ChatPicture>) {
+    if by != .User { return (shown(secrets, text), []) }
+    let (words, pictures) = data.without_paths(text)
+    (shown(secrets, words), [data.ChatPicture { name: shown(secrets, p.name), path: p.path.clone() } for p in pictures])
 }
 
 /// Without secrets, and not longer than a reader wants it.

@@ -42,7 +42,7 @@ test "one picture that isn't a file of ours refuses the whole message" {
         let home: str = dir.join("home")?
         let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
         let big: Vec<u8> = PNG[..].to_vec()
-        while big.len() <= MOST_PICTURE { big.push(0) }
+        while big.len() <= data.MOST_PICTURE { big.push(0) }
         for (digit, bytes) in [("0", PNG[..].to_vec()), ("1", big), ("2", std.bytes.of_str("GIF89a")), ("3", [])] { paste(home, named(digit), bytes)? }
         paste(dir.path(), "own", PNG[..].to_vec())?
         // A link in the place of the picture, and one in the place of its folder.

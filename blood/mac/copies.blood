@@ -9,10 +9,6 @@ pub shareable service Copies {
     fn drop(names: Vec<str>);
 }
 
-/// The engine takes no more and no other name.
-priv const MOST_BYTES: u64 = 5_242_880
-priv const COPY: str = "image.png"
-
 /// `all`: the folder of all copies, or none when it can't be used.
 layer InFolder(all: Option<files.Folder>): Copies needs { std.sys.Fs, std.sys.Random } {
     fn keep(paths: Vec<str>) -> Vec<str> fails { data.Refused } {
@@ -32,7 +28,7 @@ priv fn copied(all: Option<files.Folder>, path: str) -> str needs { std.sys.Fs, 
     let .Some(folder) = all else { fail data.Refused { why: "Clawban can't use its folder for pictures." } }
     let picture = read_pasted(path)?
     let name = try { std.Uuid.v4()?.text().replace("-", "") } catch { std.os.Errno { .. } => fail data.Refused { why: "macOS gave no random number." } }
-    try { files.Folder.open(folder.path_of(name)?)?.unlinked()?.save(COPY, picture)? } catch { why => {
+    try { files.Folder.open(folder.path_of(name)?)?.unlinked()?.save(data.PICTURE_FILE, picture)? } catch { why => {
         remove(all, [name])
         fail data.Refused { why: "The picture can't be kept: ${why.text()}" }
     } }
@@ -40,7 +36,7 @@ priv fn copied(all: Option<files.Folder>, path: str) -> str needs { std.sys.Fs, 
 }
 
 priv fn read_pasted(path: str) -> Vec<u8> needs { std.sys.Fs } fails { data.Refused } {
-    let found: Option<Vec<u8>> = try { files.Folder.open(std.path.parent(path) ?? "")?.load(std.path.file_name(path) ?? "", MOST_BYTES)? } catch {
+    let found: Option<Vec<u8>> = try { files.Folder.open(std.path.parent(path) ?? "")?.load(std.path.file_name(path) ?? "", data.MOST_PICTURE)? } catch {
         files.Failed { why, .. } => fail data.Refused { why: if why is .TooBig { "A picture is over 5 MB." } else { "A picture can't be read." } }
     }
     found ?? fail data.Refused { why: "A picture isn't there any more." }
@@ -51,7 +47,7 @@ priv fn remove(all: Option<files.Folder>, names: [str]) needs { std.sys.Fs } {
     let .Some(folder) = all else { return }
     for name in names {
         let _ = (try {
-            files.Folder.open(folder.path_of(name)?)?.unlinked()?.remove(COPY)?
+            files.Folder.open(folder.path_of(name)?)?.unlinked()?.remove(data.PICTURE_FILE)?
             folder.remove(name)?
         }).is_ok()
     }

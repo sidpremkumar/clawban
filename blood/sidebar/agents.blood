@@ -186,15 +186,13 @@ priv fn service_tone(s: data.ServiceState) -> kit.Tone {
     match s { .Off | .Unchecked => .SidebarMuted, .Works => .Green, .NeedsSetup => .Amber, .Refused | .Unreadable => .Red }
 }
 
-priv fn is_wanting(r: data.ServiceRow) -> bool { r.state is .NeedsSetup | .Refused | .Unreadable }
-
 /// One line for all: what is wrong, or else how many there are. One nobody asked yet is no news.
 fn services_words(rows: [data.ServiceRow]) -> str {
     let (bad, on) = (0u64, 0u64)
     let worst = ""
     for r in rows {
         if !(r.state is .Off) { on += 1 }
-        if !is_wanting(r) { continue }
+        if !r.is_failing() { continue }
         bad += 1
         worst = "${service_name(r.service)} ${if r.state is .NeedsSetup { "needs setup" } else { "has a problem" }}"
     }
@@ -224,7 +222,7 @@ priv fn draw_foot(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
                     let short = if r.service is .T3 { "T3" } else { service_name(r.service) }
                     if !first { v.text("before-$short", "·", t.words(mut v, .Micro, .SidebarMuted)) }
                     first = false
-                    v.text(short, short, t.words(mut v, .Micro, if is_wanting(r) { .SidebarText } else { .SidebarMuted }))
+                    v.text(short, short, t.words(mut v, .Micro, if r.is_failing() { .SidebarText } else { .SidebarMuted }))
                     kit.dot(mut v, "dot-$short", 6.0, t.color(service_tone(r.state)))
                 }
             }

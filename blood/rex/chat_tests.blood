@@ -139,6 +139,24 @@ test "tools and thoughts are entries too, a call has its result, and a long text
     for bad in ["", "[]", "{", "{\"message\":5}", "{\"message\":{\"content\":7}}"] { std.test.assert_eq(bad, said_in(secrets, [bad.clone()]).len(), 0) }
 }
 
+test "pictures sent as paths are shown for the user's messages alone, and one with nothing else stays" {
+    let secrets = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+    defer Shared.release_mutex<keys.Redactor>(move secrets)
+    let path = "/a/AKIAIOSFODNN7EXAMPLE/image.png"
+    let sent = "${data.IMAGE_PATH}$path]"
+    let picture = data.ChatPicture { name: "image.png", path }
+    let long = "é".repeat(6_010)
+    for (text, words, count) in [("Look\\n\\n$sent\\n$sent", "Look", 2u64), (sent, "", 1), ("$long\\n\\n$sent", "${"é".repeat(6_000)}\n… (10 more characters)", 1), ("Look", "Look", 0)] {
+        for content in ["\"$text\"", "[{\"type\":\"text\",\"text\":\"$text\"}]"] {
+            let all = said_in(secrets, [line("x", "user", content)])
+            assert all.len() == 1 && all[0].by == .User && all[0].text == words && all[0].pictures == [picture.clone() for _ in 0..count]
+            // An agent that writes such a line keeps it, without the secret.
+            let agents = said_in(secrets, [line("x", "assistant", content)])
+            assert agents.len() == 1 && agents[0].pictures.is_empty() && agents[0].text.contains(data.IMAGE_PATH) == (count > 0 && words.len() < 100) && !agents[0].text.contains("AKIA")
+        }
+    }
+}
+
 test "the text in a pane is asked for every two seconds, and is only shown" {
     provide { std.sys.Host } {
         let w = World.new([])?

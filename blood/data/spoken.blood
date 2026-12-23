@@ -39,3 +39,20 @@ pub const NOTE_OPEN: str = "[Clawban] Still open in the Inbox"
 pub const NOTE_QUESTIONS: str = "[Clawban] Question cards still waiting"
 pub const NOTE_DECISIONS: str = "[Clawban] Mission decisions waiting"
 pub const NOTE_CONTINUE: str = "[Clawban] Missions waiting on Continue"
+
+/// The line that sends a picture to an agent as a path, with a `]` behind it.
+pub const IMAGE_PATH: str = "[Attached image, sent as a file path. Open it to view it: "
+
+/// Takes the lines out that name a picture's path.
+pub fn without_paths(text: str) -> (str, Vec<ChatPicture>) {
+    let out: Vec<ChatPicture> = []
+    let kept: Vec<str> = []
+    for line in text.split("\n") {
+        let said = line.trim()
+        if said.starts_with(IMAGE_PATH) && said.ends_with("]") {
+            let path = said[IMAGE_PATH.len()..said.len() - 1].clone()
+            out.push(ChatPicture { name: std.path.file_name(path) ?? path.clone(), path })
+        } else { kept.push(line.clone()) }
+    }
+    if out.is_empty() { (text.clone(), out) } else { (std.text.join(kept, "\n").trim().clone(), out) }
+}

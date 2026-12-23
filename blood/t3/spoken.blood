@@ -28,8 +28,6 @@ fn spoken(text: str, by_agent: bool) -> (data.Speaker, str) {
 }
 
 const ATTACHMENTS: str = "userdata/attachments"
-/// The line that sends an image to an agent as a path.
-const IMAGE_PATH: str = "[Attached image, sent as a file path. Open it to view it: "
 /// T3 names an image in the text as `![name](t3-context://v1/image/<id>)`.
 const IMAGE_LINK: str = "](t3-context://v1/image/"
 
@@ -44,7 +42,7 @@ struct Shelf {
 /// The user's own words, and the pictures of the message: attached ones, those T3 names in the text, then those sent as paths. The
 /// text is somebody else's and can be long and full of links, so each part of it is looked at once.
 fn pictures_of(mut shelf: Shelf, text: str, payload: std.json.Value) -> (str, Vec<data.ChatPicture>) needs { outside.Others } {
-    let (words, sent) = without_paths(without_notes(text))
+    let (words, sent) = data.without_paths(without_notes(text))
     let attached: std.Set<str> = std.Set.new()
     let out: Vec<data.ChatPicture> = []
     for record in json.objects_in(payload, "attachments") ?? [] {
@@ -87,22 +85,8 @@ fn without_notes(text: str) -> str {
     for note in NOTES { start = std.num.min(start, text.find("\n\n$note") ?? start) }
     let lines: Vec<str> = [text[..start].clone()]
     let after = text[start..].clone()
-    for line in after.split("\n") { if line.starts_with(IMAGE_PATH) { lines.push(line.clone()) } }
+    for line in after.split("\n") { if line.starts_with(data.IMAGE_PATH) { lines.push(line.clone()) } }
     std.text.join(lines, "\n")
-}
-
-/// Takes the lines out that name an image's path.
-fn without_paths(text: str) -> (str, Vec<data.ChatPicture>) {
-    let out: Vec<data.ChatPicture> = []
-    let kept: Vec<str> = []
-    for line in text.split("\n") {
-        let path = after(line.trim(), IMAGE_PATH) ?? ""
-        if path.ends_with("]") {
-            path = path[..path.len() - 1].clone()
-            out.push(data.ChatPicture { name: last_part(path) ?? path.clone(), path })
-        } else { kept.push(line.clone()) }
-    }
-    if out.is_empty() { (text.clone(), out) } else { (std.text.join(kept, "\n").trim().clone(), out) }
 }
 
 /// The next image T3 names from `begin` on: where it starts, its id, and where it ends. Neither its name nor its id has a `]`, and

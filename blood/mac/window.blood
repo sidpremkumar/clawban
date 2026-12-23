@@ -130,7 +130,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.services = known.clone()
                 w.side.services = known.rows.clone()
                 w.side.offers_rex = known.offers_rex
-                w.side.can_sync = known.rows.any({ r => r.service == .Linear && r.is_connected() })
+                w.side.can_sync = if known.row_of(.Linear) is .Some(r) { r.is_connected() } else { false }
             }
             .Board(page) => if w.side.on == .Board(page.board.id) { w.page = .Some((page.clone(), it.revision)) }
             .Inbox(rows) => if w.on is .Some(board) && it.read == .Inbox(.Some(board)) { w.panel.inbox = [row.needs_user for row in rows if row.needs_user].len() }
