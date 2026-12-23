@@ -1,8 +1,10 @@
 /// The page of `windows boxes`: a box to write in, and another one in a dialog, a popover or a toast over it.
 namespace windows
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq)
 pub enum Over { Nothing, Dialog, Popover, Toast }
+
+priv fn word(over: Over) -> str { match over { .Nothing => "Nothing", .Dialog => "Dialog", .Popover => "Popover", .Toast => "Toast" } }
 
 /// What comes over the dialog.
 @derive(Copy, Eq)
@@ -35,7 +37,7 @@ pub struct Boxes {
 /// The box is the second row of a list that scrolls.
 priv fn body(p: Boxes, t: kit.Theme, mut v: ui.View<Msg>) {
     v.col("body", ui.Box { w: .Fill, h: .Fixed { pt: 150.0 } }) { mut v =>
-        v.text("title", "In the ${p.over}, ${p.clicks} clicks", t.words(mut v, .Body, .Text))
+        v.text("title", "In the ${word(p.over)}, ${p.clicks} clicks", t.words(mut v, .Body, .Text))
         kit.scroll(mut v, "list", "Rows", p.list, kit.ScrollLook {}, t, { what => .Boxes { it: .Scroll { what } } }) { mut v, i =>
             v.col_ix(i, ui.Box { w: .Fill, min_h: if i == 1 { 0.0 } else { 30.0 } }) { mut v =>
                 if i == 1 { draft(p.above, ABOVE, t, mut v) } else { v.text("row", "Row $i", t.words(mut v, .Body, .TextDim)) }
@@ -53,7 +55,7 @@ fn Boxes.draw(p: Boxes, t: kit.Theme, mut v: ui.View<Msg>) {
     v.stack("all", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.col("window", ui.Box { w: .Fill, h: .Fill, gap: 20.0, pad: ui.Insets { left: 20.0, top: 40.0, right: 20.0 } }) { mut v =>
             v.row("open", ui.Box { h: .Fixed { pt: 30.0 }, gap: 10.0 }) { mut v =>
-                for over in [Over.Dialog, .Popover, .Toast] { v.button("$over", "Open ${over}", .Boxes { it: .Show { over } }) }
+                for over in [Over.Dialog, .Popover, .Toast] { v.button(word(over), "Open ${word(over)}", .Boxes { it: .Show { over } }) }
             }
             v.space()
             draft(p.under, UNDER, t, mut v)
