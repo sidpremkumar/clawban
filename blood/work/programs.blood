@@ -162,7 +162,9 @@ fn see_to_end(id: u64, what: outside.Run, mac: Mac) -> outside.Ran needs { Sys, 
     Sys.end(id, mac.grace_ms)
     // What it said last tells why better than we can.
     if !(end is .Ok(.TooMuch)) { let _ = read(id, mut output, mut errors, LAST_WORDS_MS, LAST_WORDS_MS, mac.most_bytes)? }
-    let quoted = last_line(errors) ?? last_line(output) ?? ""
+    // Of a command of the user's own they see as much as when it comes to its end.
+    let last = if what.tool == "zsh" { "${last_lines(output, 12)}\n${last_lines(errors, 12)}" } else { last_lines(errors, 1) }
+    let quoted = if last.trim().is_empty() { last_lines(output, 1) } else { last.trim().clone() }
     let unsure = if what.reads { "" } else { " Clawban doesn't know whether it did what it was asked to." }
     match end {
         .Ok(.TimedOut) => fail outside.Failed { fault: .TimedOut, why: "${what.tool} took too long and was ended.$unsure", quoted },
@@ -172,12 +174,12 @@ fn see_to_end(id: u64, what: outside.Run, mac: Mac) -> outside.Ran needs { Sys, 
     }
 }
 
-/// The last line with something in it, cut to what fits in a message.
-fn last_line(said: std.bytes.Bytes) -> Option<str> {
-    let text = std.text.from_utf8_lossy(said.view_of()[std.num.max(said.len(), LAST_LINE) - LAST_LINE..]).trim()
-    let lines = text.lines()
-    let line = lines.pop() ?? return .None
-    if line.is_empty() { .None } else { .Some(line[..line.floor_char_boundary(std.num.min(line.len(), LAST_LINE))].clone()) }
+/// The last lines with something in them, cut to what fits in a message.
+fn last_lines(said: std.bytes.Bytes, most: u64) -> str {
+    let text = std.text.from_utf8_lossy(said.view_of()[std.num.max(said.len(), LAST_LINE * most) - LAST_LINE * most..])
+    let lines = [line.clone() for line in text.lines() if !line.trim().is_empty()]
+    let last: Vec<str> = lines[lines.len() - std.num.min(lines.len(), most)..].to_vec()
+    std.text.join(last, "\n").trim().clone()
 }
 
 fn next(state: Shared<std.sync.Mutex<Map<u64, Followed>>>, id: u64, wait_ms: u64, grace_ms: u64) -> Option<str> needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {

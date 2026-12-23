@@ -449,7 +449,7 @@ test "canvases and icons lie in folders of their own, and no name leads out" {
         assert pages.load("abc-1.html", 100)?.is_none()
         std.sys.Fs.remove("${place.path()}/canvases")?
         std.sys.Fs.symlink(dir.path(), "${place.path()}/canvases")?
-        assert (try held.inner(.Canvases)).is_err()
+        assert (try held.inner(.Canvases)).is_err() && (try pages.save("abc-1.html", "x")).is_err() && !std.sys.Fs.exists("${dir.path()}/abc-1.html")?
         // One that was handed out before the data folder was replaced is no way into the other.
         std.sys.Fs.rename(place.path(), dir.join("moved")?)?
         std.sys.Fs.make_dir_all("${place.path()}/icons")?

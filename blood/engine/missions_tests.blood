@@ -133,9 +133,9 @@ test "what Clawban notices about a mission goes to the missions, and the rest to
         let now: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "t" } }
         for what in [
             data.Noticed.MilestoneGone { mission: MISSION }, .MateFailed { mission: MISSION, why: "" }, .NoteTold { mission: MISSION, note: .ReviewAsked(1) }
-            .Crew { board: HOME, seat: .MissionMate(MISSION), now: now.clone(), handoff: .None }
+            .Crew { board: HOME, seat: .MissionMate(MISSION), was: .None, now: now.clone(), handoff: .None }
         ] { assert why(try o.act(noticing(what), AT)) == "Not for missions." }
-        for what in [data.Noticed.Crew { board: HOME, seat: .Captain, now: now.clone(), handoff: .None }, .Synced { board: HOME, trouble: .None }] {
+        for what in [data.Noticed.Crew { board: HOME, seat: .Captain, was: .None, now: now.clone(), handoff: .None }, .Synced { board: HOME, trouble: .None }] {
             assert why(try o.act(noticing(what), AT)) == "Only titles."
         }
         assert o.prompt(MISSION) == "Go on."
@@ -157,7 +157,7 @@ test "what waits for the user goes along with the user's words to a coordinator,
 test "what a sync says of issues goes to its own rules, and what it has to send goes out after the save" {
     provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
         let o: Owner = opened("one")?
-        let done: Done = o.act_all([noticing(.Issues { board: HOME, issues: [], states: [], milestones: .None, read_at: AT })], AT)
+        let done: Done = o.act_all([noticing(.Issues { board: HOME, team: base.TextId<base.of.LinearTeam> { text: "t" }, project: .None, issues: [], states: [], milestones: .None, read_at: AT })], AT)
         assert done.answers.len() == 1 && done.answers[0] is .Ok(said) && said.notes == ["from the sync"]
         assert done.after.len() == 1 && titles(opened("two")?)[0] == "synced"
         let .Card(.PushIssue(push)) = done.after[0] else { assert false; return }

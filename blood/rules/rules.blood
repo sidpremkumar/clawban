@@ -6,6 +6,7 @@ namespace rules
 pub layer Rules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         check_agent(boards, command, by, now.seen)?
+        if by == .Clawban { check_itself(boards, command)? }
         match command {
             .Card(what) => card_command(mut boards, what, by, now)?
             .Agent(what) => agent_command(mut boards, what, now)?
@@ -14,6 +15,10 @@ pub layer Rules: data.BoardRules {
             .Canvas(what) => canvas_command(mut boards, what, by, now)?
             .Crew(what) => crew_command(mut boards, what, by, now)?
             .Pull(.Act { .. }) => outside(command)
+            .Noticed(what) => {
+                if by != .Clawban { fail no("Only Clawban itself says what it saw.") }
+                noticed(mut boards, what, now)?
+            }
             .Pull(.Watch { board, pull, thread, why }) => {
                 watch_pull(mut boards, board, pull, thread, why, by, now)?
                 data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
@@ -22,8 +27,8 @@ pub layer Rules: data.BoardRules {
                 unwatch_pull(mut boards, board, pull, thread, by)?
                 data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
             }
-            // Missions, settings and what the watchers saw are not for these rules.
-            .Mission(_) | .App(_) | .Noticed(_) => fail no("The boards don't know that command.")
+            // Missions and settings are not for these rules.
+            .Mission(_) | .App(_) => fail no("The boards don't know that command.")
         }
     }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }
@@ -54,6 +59,14 @@ priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fail
     for i in 0..boards.boards.len() { if boards.boards[i].value.id == id { return i } }
     fail gone("board")
 }
+
+/// A mission of that board, whatever its phase.
+priv fn mission_of(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> Option<data.Mission> {
+    let .Some(there) = boards.missions.get_view(board.text()) else { return .None }
+    for mission in there.view_of() { if mission.value.id == id { return .Some(mission.value.clone()) } }
+    .None
+}
+priv fn is_open(mission: data.Mission) -> bool { !(mission.phase is .Done | .Cancelled) }
 
 priv fn card_at(boards: data.Workspace, id: base.Id<base.of.Card>) -> u64 fails { data.Refused } {
     for i in 0..boards.cards.len() { if boards.cards[i].value.id == id { return i } }

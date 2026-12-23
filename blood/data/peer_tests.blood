@@ -31,7 +31,7 @@ priv fn asks(by: Caller, command: Command) -> Call { .Act(Ask { change: "c", by,
 
 test "only the app speaks for the user, and only the MCP server for agents" {
     let approve: Command = .Mission(.Approve { mission: mission(), plan_revision: .Some(1), skip_review: true })
-    let merge: Command = .Pull(.Act { pull: "p", act: .Merge { method: .Squash, as_admin: false } })
+    let merge: Command = .Pull(.Act { pull: "p", act: .Merge { head: "h", method: .Squash, as_admin: false } })
     let watch: Command = .Pull(.Unwatch { board: board(), pull: "p", thread: .None })
     let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
     let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
@@ -119,7 +119,7 @@ test "an agent gets only what a tool does" {
         .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() }),
         .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }),
         .Agent(.Stop { thread: thread() }),
-        .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" } }),
+        .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" }, options: [ModelOption { id: "effort", value: "high" }] }),
         .Agent(.Settle { card: card(), settled: true, remove_worktree: true }),
         .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .MissionMate(mission()), how: start() }),
@@ -144,8 +144,8 @@ test "an agent gets only what a tool does" {
         act(.Resolve { thread: "t", resolved: true }),
         act(.Reviewers { add: ["a"], remove: [] }),
         act(.Labels { add: ["a"], remove: [] }),
-        act(.RerunFailed),
-        act(.Merge { method: .Squash, as_admin: false }),
+        act(.RerunFailed { check: "c" }),
+        act(.Merge { head: "h", method: .Squash, as_admin: false }),
         act(.Run { action: "a" }),
         .App(.Set { key: "app.dockBadge", value: "false" }),
         .App(.SetSecret { name: "n", value: .None }),
