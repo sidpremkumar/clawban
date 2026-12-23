@@ -383,6 +383,10 @@ test "three failures pause a card and tell the user once" {
     settle(mut w.boards[0].value, 0, "Dismissed", at_minute(2))
     let _ = says_at(mut w, 3, .Pulls([checked(.Failing, "555eeee")]))?
     assert asks_open(w) == 1 && w.boards[0].value.inbox.len() == 2 && w.boards[0].value.inbox[1].value.id != item.id
+    // Their button lets the agent go on and closes that. A card without an agent has nothing to reset.
+    for _ in 0..2 { assert run(mut w, .Agent(.ResetLoop { card: c(1) }), .User) == "" && agent_in(w).loop_guard.is_none() && asks_open(w) == 0 }
+    w.cards[0].value.agent = .None
+    assert run(mut w, .Agent(.ResetLoop { card: c(1) }), .User) == "" && run(mut w, .Agent(.ResetLoop { card: c(99) }), .User) == "That card no longer exists."
 }
 
 test "passing checks free a card, unless another pull request of it fails" {

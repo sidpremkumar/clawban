@@ -18,6 +18,15 @@ priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, no
             let _ = card_at(boards, card)?
             outside(.Agent(command.clone()))
         }
+        .ResetLoop { card } => {
+            let i: u64 = card_at(boards, card)?
+            if boards.cards[i].value.agent.clone() is .Some(agent) {
+                let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+                forgive(mut agent.value, mut boards.boards[b].value, "Reset from Card Detail", now.seen.at)
+                boards.cards[i].value.agent = .Some(agent)
+            }
+            data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+        }
         .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } => outside(.Agent(command.clone()))
     }
 }

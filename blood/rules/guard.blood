@@ -37,6 +37,8 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             check_start(.None, there, how)?
         }
+        .Agent(.ResetLoop { .. }) => fail no(ONLY_THE_USER)
+        .Agent(.Send { thread, reset_loop, .. }) => check_loop(boards, thread, reset_loop, by)?
         .Canvas(.Delete { board, canvas, with_favorite }) => {
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             check_delete(boards.missions.lookup(board.text()) ?? [], there.canvases[canvas_at(there, canvas)?].value, with_favorite, by)?
@@ -67,7 +69,7 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
             .MarkRead { card: .None } | .Add { .. } | .ImportIssue { .. } | .MoveIssue { .. } => false
         }
         .Agent(what) => match what {
-            .Start { card: id, .. } | .Settle { card: id, .. } | .Detach { card: id } => id == card.id
+            .Start { card: id, .. } | .Settle { card: id, .. } | .Detach { card: id } | .ResetLoop { card: id } => id == card.id
             .Import { card: id, thread, .. } => id == .Some(card.id) || has_thread(card, thread)
             .Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .SetModel { thread, .. } => has_thread(card, thread)
             .QuickTask { .. } => false
@@ -139,6 +141,25 @@ priv fn check_start(card: Option<data.Card>, board: data.Board, how: data.Start)
     if rex.is_none() { rex = board.rex.clone() }
     let in_rex: bool = rex.is_some() && (runtime ?? (if board.rex.is_some() { .Rex } else { .T3 })) == .Rex
     for spot in spots(if in_rex { .None } else { t3 }, if in_rex { rex } else { .None }) { if !spot.in_folder { fail only_folder() } }
+}
+
+/// Whoever runs a board's agents leaves one alone that keeps failing, until they say that what was in its way is gone.
+priv fn check_loop(boards: data.Workspace, thread: base.TextId<base.of.Thread>, reset: bool, by: data.Caller) fails { data.Refused } {
+    if reset {
+        if by is .CardAgent { .. } { fail no("A card's agent can't reset a loop.") }
+        return
+    }
+    // The user's other agents may, as they aren't told of what the board's agents do.
+    if by is .Agent { return }
+    for kept in boards.cards[..] {
+        let .Some(agent) = kept.value.agent.clone() else { continue }
+        if !is_paused(agent.value) || !has_thread(kept.value, thread) { continue }
+        let failed: str = if agent.value.loop_guard is .Some(guard) { guard.value.summary ?? "" } else { "" }
+        fail no_for(
+            "Automated steering is paused for this card (${paused_words(agent.value)}). Resolve the underlying blocker first, or pass `reset_loop: true` to clear the circuit breaker and resume (or the user clicks Reset Loop & Resume on the card)."
+            if failed.is_empty() { kept.value.title.clone() } else { "${kept.value.title}: $failed" }
+        )
+    }
 }
 
 /// Its agent is at work, or waits, on the user or on what it started.
