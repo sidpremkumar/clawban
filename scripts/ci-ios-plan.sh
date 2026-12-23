@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # scripts/ci-ios-plan.sh — should the push-to-main iOS job (.github/workflows/ios.yml, job "testflight") upload a
 # new TestFlight build for HEAD? Prints one word:
 #
@@ -36,9 +36,9 @@ say "Last TestFlight build was ${tag} (${base:0:7}); HEAD is $(git rev-parse --s
 
 for c in $(git rev-list --no-merges "$base..HEAD"); do
   files=$(git diff-tree --no-commit-id --name-only -r "$c")
-  [ -n "$files" ] && grep -Eq "$IOS_APP" <<< "$files" || continue
+  [ -n "$files" ] && printf '%s\n' "$files" | /usr/bin/grep -E "$IOS_APP" >/dev/null || continue
   msg=$(git log -1 --format=%B "$c")
-  if grep -qiF '[skip testflight]' <<< "$msg" || grep -qiE '^[[:space:]]*testflight:[[:space:]]*none' <<< "$msg"; then
+  if printf '%s\n' "$msg" | /usr/bin/grep -iF '[skip testflight]' >/dev/null || printf '%s\n' "$msg" | /usr/bin/grep -iE '^[[:space:]]*testflight:[[:space:]]*none' >/dev/null; then
     say "  ${c:0:7} changes the iOS app but opts out: $(git log -1 --format=%s "$c")"
     continue
   fi

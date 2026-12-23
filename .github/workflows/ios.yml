@@ -55,6 +55,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           FORCE: ${{ inputs.force }}
+          TMPDIR: ${{ runner.temp }}
         run: |
           if [ "$EVENT" = "pull_request" ]; then
             plan=build
@@ -131,6 +132,7 @@ jobs:
         timeout-minutes: 5
         env:
           FORCE: ${{ inputs.force }}
+          TMPDIR: ${{ runner.temp }}
         run: |
           if [ "$FORCE" = "true" ]; then plan=testflight; else plan=$(./scripts/ci-ios-plan.sh -v); fi
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
