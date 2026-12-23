@@ -71,7 +71,7 @@ static ShellSlot *add(NSView *content, uint32_t slot) {
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) {
     NSView *content = shell_window(host).contentView;
     ShellSlot *box = find(content, slot);
-    if (!content || (view && view.superview == box)) return;
+    if (!content || (box && view.superview == box)) return;
     for (NSView *old in box.subviews.copy) [old removeFromSuperview];
     if (!view) return;
     // A slot that is on screen already has its box in place, so the view shows without another frame.
