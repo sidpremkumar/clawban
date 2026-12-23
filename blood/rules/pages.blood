@@ -32,6 +32,7 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             .Some(.Canvases(canvases_page(boards, boards.boards[b].value)))
         }
         .Search(text) => .Some(.Search(search_page(boards, text, seen)))
+        .Sessions(prompt) => .Some(.Sessions(sessions_page(boards, prompt, seen)))
         _ => .None
     }
 }
@@ -190,6 +191,7 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         row.thread = .Some(agent.thread_id.clone())
         row.can_chat = agent.can_chat()
         row.runtime = .Some(agent.runs_in())
+        row.settled = agent.settled ?? false
         row.background = agent.is_working() && !agent.status.is_active()
         row.to_review = agent.has_open_pull() && !agent.is_working() && !agent.needs_input()
             && !(agent.settled ?? false) && !is_closed(board, card.column_id)

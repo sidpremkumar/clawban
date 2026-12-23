@@ -1,0 +1,78 @@
+/// What is there already for a new session: those its prompt seems to be about, so that the user can go on with one.
+namespace rules
+
+/// A title is close from here on: all of its words are there, not only its letters.
+const CLOSE: i64 = 500
+/// Fewer words say too little to compare titles.
+const FEWEST_WORDS: u64 = 3
+const MOST_SIMILAR: u64 = 3
+
+/// A link to a pull request brings the cards whose agent has it, also those that are filed away. Else it is the cards of the issues the
+/// prompt names, in its order, then the closest titles, and only of agents that aren't filed away or missing.
+priv fn sessions_page(boards: data.Workspace, prompt: str, seen: data.Seen) -> data.SessionsPage {
+    let text: str = prompt.trim()
+    if text.is_empty() { return data.SessionsPage {} }
+    let names: Vec<str> = issues_in(text)
+    let out: data.SessionsPage = data.SessionsPage { ticket: free_issue(boards, names) }
+    if data.pull_parts(text).is_some() && !text.contains(" ") && !text.contains("\n") {
+        out.like = [data.Like { card: row.clone(), why: .PullRequest } for row in search_page(boards, text, seen).cards]
+        return out
+    }
+    let live: Vec<data.CardRow> = search_page(boards, "", seen).cards.filter({ row => !row.settled && !(row.agent is .Some(.Missing)) })
+    for name in names { for row in live { if row.issue is .Some(issue) && std.text.upper(issue) == name { out.like.push(data.Like { card: row.clone(), why: .Ticket }) } } }
+    let wanted: str = base.bare(text)
+    if words_in(wanted) < FEWEST_WORDS { return out }
+    let close: Vec<(i64, data.CardRow)> = []
+    for row in live {
+        if out.like.any({ one => one.card.id == row.id }) { continue }
+        let title: str = base.bare(row.title)
+        // The title is in the prompt, or the prompt in the title.
+        let points: i64 = max(score(wanted, title) ?? 0, if words_in(title) < FEWEST_WORDS { 0 } else { score(title, wanted) ?? 0 })
+        if points >= CLOSE { close.push((points, row.clone())) }
+    }
+    close.sort_by { a, b => b.0.cmp(a.0) }
+    for i in 0..std.num.min(close.len(), MOST_SIMILAR) { out.like.push(data.Like { card: close[i].1.clone(), why: .Similar }) }
+    out
+}
+
+priv fn words_in(text: str) -> u64 { [word for word in text.split_whitespace()].len() }
+
+/// The first that no card has, whatever becomes of that card.
+priv fn free_issue(boards: data.Workspace, names: Vec<str>) -> Option<str> {
+    if names.is_empty() { return .None }
+    let taken: std.Set<str> = std.Set.new()
+    for card in boards.cards {
+        for link in [card.value.linear.clone(), card.value.imported_from.clone()] { if link is .Some(one) { let _ = taken.insert(std.text.upper(one.value.identifier)) } }
+    }
+    names.find({ name => !taken.contains(name) })
+}
+
+/// The issues of Linear's a text names, in capitals, each once and in order: links to one, and names like `ENG-12` anywhere in it.
+priv fn issues_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let part: str = ""
+    for c in "$text ".chars() {
+        // What stands around a link.
+        if !(c is ' ' | '\n' | '\t' | '\r' | '<' | '>' | '(' | ')' | '[' | ']' | '"' | '\'') { part.push_char(c); continue }
+        for name in bare_names(part) { if !out.contains(name) { out.push(name.clone()) } }
+        if std.text.lower(part).contains("linear.app/") && data.issue_named(part) is .Some(name) { if !out.contains(name) { out.push(name) } }
+        part = ""
+    }
+    out
+}
+
+/// Two to ten letters, a dash and up to nine digits, with no letter or digit beside them.
+priv fn bare_names(part: str) -> Vec<str> {
+    let (out, bytes): (Vec<str>, [u8]) = ([], part[..])
+    for dash in 0..bytes.len() {
+        if bytes[dash] != '-' { continue }
+        let (from, to): (u64, u64) = (dash, dash + 1)
+        while from > 0 && std.text.is_ascii_alpha(bytes[from - 1]) { from -= 1 }
+        while to < bytes.len() && std.text.is_ascii_digit(bytes[to]) { to += 1 }
+        let (letters, digits): (u64, u64) = (dash - from, to - dash - 1)
+        if letters < 2 || letters > 10 || digits < 1 || digits > 9 { continue }
+        if (from > 0 && std.text.is_ascii_digit(bytes[from - 1])) || (to < bytes.len() && std.text.is_ascii_alpha(bytes[to])) { continue }
+        out.push(std.text.upper(part[from..to]))
+    }
+    out
+}
