@@ -91,11 +91,9 @@ priv fn draw_gap(mut v: ui.View<In>, b: Board, room: f32, open: bool, across: bo
 
 fn heard(on: Part, col: u64, e: ui.InputEvent) -> ui.Reply<In> {
     let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
+    if kit.menu_press(e) is .Some(at) && !at.by_key { return .Send(.Context { on, x, y }) }
     match e.kind {
-        .Down { button, clicks } => {
-            if button is .Right || button is .Left && e.mods.ctrl { return .Send(.Context { on, x, y }) }
-            if button is .Left { .Send(.Down { on, x, y, clicks }) } else { .Pass }
-        }
+        .Down { button, clicks } => if button is .Left { .Send(.Down { on, x, y, clicks }) } else { .Pass }
         .Move => .Send(.Move { x, y, t_ns: e.time_ns })
         .Up { button } => if button is .Left { .Send(.Up) } else { .Take }
         .Cancel => .Send(.Lost)
