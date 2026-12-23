@@ -129,7 +129,9 @@ where its packages' rows add up to more.
   folder of its own as `attachments/<name>/image.png`, 0700 and 0600, and `pictures` has the names: 32 of `0-9a-f`, never a path. Only
   the user's message may have any. The engine refuses the whole message over a link, another file or one that is missing, and else
   puts a line with each path under the words. **What was sent stays**, as the agent opens it later. The app removes one that the user
-  takes off a message, or gives up with it before anything was sent.
+  takes off a message, or gives up with it before anything was sent. An empty file `unsent` lies beside each until the engine has taken
+  its message. A picture that still has it after a week, and that neither the boards nor the app's unsent text name, is cleared once the engine
+  has started, and no other ever is: `engine/clearing.blood`.
   Take back puts the paths of a waiting message's pictures into the box, and sent again the app copies them anew, under new names.
 - **What the boards need from outside first**, a project for `CreateForProject` or an icon from an `https` address
   (`BoardCommand.asks_first`): the rules check the whole command, change nothing and give it back. `engine.first` makes or fetches it
