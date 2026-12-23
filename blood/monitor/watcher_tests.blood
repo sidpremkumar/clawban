@@ -91,7 +91,7 @@ test "an update time that moved a little is not said, anything else is" {
     let was: data.Agent = data.Agent { updated_at: .Some(at(100)), ..on.agent.clone() }
     let w: Watcher = Watcher {}
     assert w.is_news(on, .Some(was.clone()))
-    let _ = w.looks.put(on.card.text(), Look { at: .Some(at(100)), said: .Some((.Some(was.clone()), on.agent.clone())) })
+    let _ = w.looks.put(on.card.text(), Look { at: .Some(at(100)), said: .Some((.Some(was.clone()), on.agent.clone())), ..on.unseen() })
     let moves: Vec<(i64, bool)> = [(100, false), (105, false), (41, false), (159, false), (160, true), (40, true)]
     for (seconds, is_news) in moves {
         assert w.is_news(on, .Some(data.Agent { updated_at: .Some(at(seconds)), ..was.clone() })) == is_news

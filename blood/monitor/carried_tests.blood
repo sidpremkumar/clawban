@@ -170,21 +170,46 @@ test "a card's labels are its own, or the board's and its own together" {
     assert labels_for(card, board) == ["only"]
 }
 
-test "nothing is remembered of a card that is gone" {
+test "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" {
     let agent: data.Agent = with_pull(an_agent("t-1", .Completed), 7, .Open)
-    let card: base.Id<base.of.Card> = n<base.of.Card>(1)
+    let key: str = n<base.of.Card>(1).text()
     let w: Watcher = Watcher {}
-    let _ = w.settling.put(card.text(), Tries.over())
-    let _ = w.left_alone.put(card.text(), true)
-    w.labels = [Label { card, url: "u/7", again: .Some(at(700)) }]
+    let _ = w.left_alone.put(key.clone(), true)
+    let _ = w.settled.put(key.clone(), "t-0")
+    let _ = w.settling.put(key.clone(), Tries.over())
+    let _ = w.looks.put(key.clone(), Look { at: .Some(at(100)), thread: "t-1" })
+    w.labels = [Label { card: n<base.of.Card>(1), url: "u/7", again: .Some(at(700)) }]
     let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: in_done([]), ends_s: 60 })
     defer Shared.release_mutex<Night>(move night)
-    // How much of it is left while the card is there, and when it isn't.
-    for (there, left) in [(in_done([agent]), 1u64), (in_done([]), 0)] {
+    let (there, gone): (data.Workspace, data.Workspace) = (in_done([agent]), in_done([]))
+    // When, the boards then, and how much of it is left. After ten minutes with its card there, all of it still is.
+    let rounds: Vec<(i64, data.Workspace, u64)> = [(100, there.clone(), 1), (101, gone.clone(), 1), (102, there.clone(), 1), (699, gone.clone(), 1), (701, gone, 0)]
+    for (when, boards, left) in rounds {
         provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night) } {
-            w.tidy(agents_on(there), at(100))
-            let _ = w.label(there, at(100))?
+            w.tidy(boards, at(when))
+            let next: Option<base.Moment> = w.label(boards, at(when))?
+            // A card that is gone has nobody wake up.
+            assert next.is_some() == (boards.cards.len() > 0)
         } }
-        assert w.settling.len() == left && w.left_alone.len() == left && w.labels.len() == left
+        for (what, count) in [("looks", w.looks.len()), ("tries", w.settling.len()), ("settled", w.settled.len()), ("left alone", w.left_alone.len()), ("labels", w.labels.len())] {
+            std.test.assert_eq("$what at $when", count, left)
+        }
+    }
+    w = Watcher {}
+    let _ = w.settling.put(key, Tries.over())
+    for when in [100i64, 800] { w.tidy(there, at(when)) }
+    assert w.settling.len() == 1
+}
+
+test "another agent on a card is looked at and settled as if it were the first" {
+    let first: data.Agent = an_agent("t-1", .Completed)
+    let second: data.Agent = an_agent("t-2", .Completed)
+    for agents in [[first.clone(), second.clone()], [in_rex(first), in_rex(second)]] {
+        provide { std.sys.Clock.Test } {
+            let night: Night = Night { boards: in_done([agents[0].clone()]), ends_s: 40, later: [(10, in_done([agents[1].clone()]), changed())] }
+            let m: Morning = sleep_through(night, outside.Known { agents: agents.clone(), news: quiet(99, []) }, true)
+            std.test.assert_eq("settled at", seconds(m), [0, 10])
+            assert m.count("agents.look") == 2
+        }
     }
 }

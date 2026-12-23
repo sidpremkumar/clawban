@@ -141,12 +141,12 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/telling.rs` `a_missing_and_a_signed_out_gh_are_told_apart_and_each_once` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/telling.rs` `a_runtime_that_stops_answering_is_told_once` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/telling.rs` `a_start_is_told_when_it_begins_and_when_it_ends_however_it_does` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/tidy.rs` `how_a_threads_run_stood_goes_with_its_card` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/tidy.rs` `when_a_card_was_looked_at_goes_with_it` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/tidy.rs` `how_settling_went_goes_with_its_card` | `monitor/carried_tests.blood` "nothing is remembered of a card that is gone" |
-| `clawban-engine/src/monitor/tests/tidy.rs` `that_a_card_is_left_alone_goes_with_it` | `monitor/carried_tests.blood` "nothing is remembered of a card that is gone" |
+| `clawban-engine/src/monitor/tests/tidy.rs` `how_a_threads_run_stood_goes_with_its_card` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes". A run has no signature of its own here: T3's news says that one began |
+| `clawban-engine/src/monitor/tests/tidy.rs` `when_a_card_was_looked_at_goes_with_it` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
+| `clawban-engine/src/monitor/tests/tidy.rs` `how_settling_went_goes_with_its_card` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
+| `clawban-engine/src/monitor/tests/tidy.rs` `that_a_card_is_left_alone_goes_with_it` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
 | `clawban-engine/src/monitor/tests/tidy.rs` `when_a_thread_was_renamed_goes_with_its_card` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/tidy.rs` `a_label_that_failed_goes_with_its_card_and_one_under_way_when_it_ends` | `monitor/carried_tests.blood` "nothing is remembered of a card that is gone". One at a time is under way, and the loop waits for its end |
+| `clawban-engine/src/monitor/tests/tidy.rs` `a_label_that_failed_goes_with_its_card_and_one_under_way_when_it_ends` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes". One at a time is under way, and the loop waits for its end |
 | `clawban-engine/src/monitor/tests/tidy.rs` `a_folder_is_known_until_it_may_be_searched_again` | later: step 6: what follows from a look |
 | `clawban-engine/src/automation/log.rs` `every_move_gets_a_line_in_the_data_folders_own_log` | later: step 6: the loop guard and labels |
 | `clawban-engine/src/automation/tests.rs` `cards_only_go_forward` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |

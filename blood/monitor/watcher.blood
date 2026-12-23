@@ -8,8 +8,13 @@ const FOR_EVER_MS: u64 = 9_000_000_000_000
 /// How far the update time of an agent may move, with nothing else new, before it is said.
 const SLACK: base.Span = base.Span { ms: 60_000 }
 
+/// How often what is known of cards that are gone is let go of. Not at once: the user may undo that.
+const TIDY_EVERY: base.Span = base.Span { ms: 600_000 }
+
 /// What is known of an agent on a card.
 struct Look {
+    /// The agent's thread. With another one on the card nothing of this holds.
+    thread: str
     /// When it last had its turn. `.None` when that came to nothing because the card changed meanwhile.
     at: Option<base.Moment> = .None
     /// When it was last seen. `.None` when that is no longer all there is to know: T3 wrote something since, or a look failed.
@@ -32,8 +37,11 @@ pub struct Watcher {
     /// GitHub said to leave it alone until then.
     priv github_held: Option<base.Moment> = .None
     priv said: u64 = 0
-    /// How settling went, and the hands-off cards that were left alone, both for their cards' stay in Done.
+    priv tidied_at: Option<base.Moment> = .None
+    /// How settling failed, the threads that were settled, and the hands-off cards that were left alone, all for their cards' stay
+    /// in Done.
     priv settling: Map<str, Tries> = Map.new()
+    priv settled: Map<str, str> = Map.new()
     priv left_alone: Map<str, bool> = Map.new()
     /// What the agents had when this was last looked at, and what is still to be labelled.
     priv had: Map<str, Had> = Map.new()
@@ -44,6 +52,8 @@ pub bundle Watches = { data.Engine, outside.Agents, outside.GitHub, Carries }
 
 /// An agent on a card, as the boards have it.
 struct OnCard { card: base.Id<base.of.Card>, agent: data.Agent }
+
+fn OnCard.unseen(on: OnCard) -> Look { Look { thread: on.agent.thread_id.text.clone() } }
 
 priv fn agents_on(boards: data.Workspace) -> Vec<OnCard> {
     let out: Vec<OnCard> = []
@@ -95,7 +105,7 @@ fn not_after(at: Option<base.Moment>, now: base.Moment) -> Option<base.Moment> {
 /// One round: does what is due, and says when the next is. `.None` when nothing will be due by itself.
 pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { Watches } fails { data.Gone } {
     let agents: Vec<OnCard> = agents_on(boards)
-    w.tidy(agents, now)
+    w.tidy(boards, now)
     let next: Option<base.Moment> = .None
     for (who, rex) in [(Asks.Rex, true), (Asks.T3, false)] {
         if w.asks.contains(who) {
@@ -118,18 +128,28 @@ fn Watcher.last_look(w: Watcher, on: OnCard) -> Option<base.Moment> {
     if w.looks.get_view(on.card.text()) is .Some(look) { look.at } else { .None }
 }
 
-/// Lets go of what is known of agents that are gone, and of moments that are still to come.
-fn Watcher.tidy(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) {
-    let there: std.Set<str> = std.Set.new()
-    for on in agents { let _ = there.insert(on.card.text()) }
-    w.looks.retain { card, _ => there.contains(card) }
+/// Lets go of what is known of an agent that made way for another, now and then of cards that are gone, and of moments that are
+/// still to come.
+fn Watcher.tidy(mut w: Watcher, boards: data.Workspace, now: base.Moment) {
+    w.tidied_at = not_after(w.tidied_at, now)
+    let is_time: bool = if w.tidied_at is .Some(at) { now.since(at).ms >= TIDY_EVERY.ms } else { true }
+    if is_time { w.tidied_at = .Some(now) }
+    // The thread on each card.
+    let there: Map<str, str> = Map.new()
+    for card in boards.cards {
+        let _ = there.put(card.value.id.text(), if card.value.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" })
+    }
+    w.looks.retain { card, look => if there.get_view(card) is .Some(thread) { thread == look.thread } else { !is_time } }
+    if is_time {
+        w.settling.retain { card, _ => there.get_view(card).is_some() }
+        w.settled.retain { card, _ => there.get_view(card).is_some() }
+        w.left_alone.retain { card, _ => there.get_view(card).is_some() }
+    }
     w.looks.for_each_mut { _, mut look =>
         look.at = not_after(look.at, now)
         look.seen_at = not_after(look.seen_at, now)
     }
-    w.settling.retain { card, _ => there.contains(card) }
     w.settling.for_each_mut { _, mut tries => tries.last = not_after(tries.last, now) }
-    w.left_alone.retain { card, _ => there.contains(card) }
     w.reads.for_each_mut { _, mut read =>
         read.at = not_after(read.at, now)
         read.failed_at = not_after(read.failed_at, now)
@@ -157,7 +177,7 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
     let seen: Option<Vec<Option<data.Agent>>> = try { .Some(outside.Agents.look(threads)?) } catch { outside.Failed { .. } => .None }
     // One that failed has had its turn too, and is tried again when the next one is due.
     for on in due {
-        let i: u64 = w.looks.ensure(on.card.text(), Look {})
+        let i: u64 = w.looks.ensure(on.card.text(), on.unseen())
         w.looks.with_value_mut(i, { mut look => look.at = .Some(now) })
     }
     let .Some(found) = seen else { return }
@@ -176,11 +196,11 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
         let key: str = on.card.text()
         let is_same: bool = if still.get_view(key) is .Some(there) { there == on.agent } else { false }
         if !is_same {
-            let _ = w.looks.put(key, Look {})
+            let _ = w.looks.put(key, on.unseen())
             continue
         }
         let _ = w.say(.Agent { card: on.card, agent: agent.clone() })?
-        let _ = w.looks.put(key, Look { at: .Some(now), seen_at: .Some(now), said: .Some((agent.clone(), on.agent.clone())) })
+        let _ = w.looks.put(key, Look { at: .Some(now), seen_at: .Some(now), said: .Some((agent.clone(), on.agent.clone())), ..on.unseen() })
     }
 }
 
@@ -208,7 +228,7 @@ fn Watcher.worth_it(mut w: Watcher, agents: Vec<OnCard>, due: Vec<OnCard>, now: 
     for on in agents {
         let key: str = on.card.text()
         if is_rex(on.agent) || next_look(on.agent, .None, w.in_front).is_none() { continue }
-        let i: u64 = w.looks.ensure(key.clone(), Look {})
+        let i: u64 = w.looks.ensure(key.clone(), on.unseen())
         if turns.contains(key) { w.looks.with_value_mut(i, { mut look => look.at = .Some(now) }) }
         let known: Option<base.Moment> = w.looks.values_view()[i].seen_at
         let is_known: bool = if known is .Some(at) { !turns.contains(key) || holds(on.agent, at, now) } else { false }

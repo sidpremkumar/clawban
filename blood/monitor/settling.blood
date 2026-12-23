@@ -104,6 +104,8 @@ fn Watcher.settle_done(mut w: Watcher, boards: data.Workspace, rex: bool, now: b
             }
             .IsSettled => { let _ = w.say(.SettledInDone { card: on.card, thread, on: true })? }
             .Settle => {
+                // Another agent on this card since then is settled like the first.
+                if w.settled.get_view(key) is .Some(settled) && settled == thread.text { continue }
                 let tries: Tries = w.settling.lookup(key) ?? Tries {}
                 let .Some(at) = tries.next() else { continue }
                 if at.ms > now.ms {
@@ -112,7 +114,8 @@ fn Watcher.settle_done(mut w: Watcher, boards: data.Workspace, rex: bool, now: b
                 }
                 match carry(.Agent(.Settle { card: on.card, settled: true, remove_worktree: loses_worktree(there, on.card) })) {
                     .Done => {
-                        tries = Tries.over()
+                        tries = Tries {}
+                        let _ = w.settled.put(key.clone(), thread.text.clone())
                         let _ = w.say(.SettledInDone { card: on.card, thread, on: true })?
                     }
                     .Refused => { tries = tries.failed(now) }
@@ -122,12 +125,12 @@ fn Watcher.settle_done(mut w: Watcher, boards: data.Workspace, rex: bool, now: b
                         .TimedOut => {
                             tries = tries.failed(now)
                             // It may have happened all the same.
-                            let _ = w.looks.put(key.clone(), Look {})
+                            let _ = w.looks.put(key.clone(), on.unseen())
                         }
                         _ => { tries = tries.failed(now) }
                     }
                 }
-                next = sooner(next, tries.next())
+                if tries.count > 0 || tries.last.is_some() { next = sooner(next, tries.next()) }
                 let _ = w.settling.put(key, tries)
                 is_fresh = false
             }
@@ -138,6 +141,7 @@ fn Watcher.settle_done(mut w: Watcher, boards: data.Workspace, rex: bool, now: b
 
 fn Watcher.forget_stay(mut w: Watcher, card: str) {
     w.settling.retain { key, _ => key != card }
+    w.settled.retain { key, _ => key != card }
     w.left_alone.retain { key, _ => key != card }
 }
 
