@@ -25,6 +25,15 @@ pub fn Srgb.color(c: Srgb) -> ui.Color {
     ui.Color { r: linear(c.r).to_f32(), g: linear(c.g).to_f32(), b: linear(c.b).to_f32(), a: c.a.to_f32() }
 }
 
+/// As a style sheet writes it: `#FAB838`, and `rgba(255,255,255,0.07)` for one that lets something through. It is made of numbers alone.
+pub fn Srgb.css(c: Srgb) -> str {
+    let parts: Vec<u8> = [(clamp01(part) * 255.0 + 0.5).to_u8() for part in [c.r, c.g, c.b]]
+    let thousandths: u64 = (clamp01(c.a) * 1000.0 + 0.5).to_u64()
+    if thousandths == 1000 { return "#${std.text.ascii_upper_str(std.text.to_hex(parts))}" }
+    let part = if thousandths == 0 { "0" } else { "${thousandths.to_f64() / 1000.0}" }
+    "rgba(${parts[0]},${parts[1]},${parts[2]},$part)"
+}
+
 fn clamp01(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
 
 fn Srgb.faded(c: Srgb, by: f64) -> Srgb { Srgb { a: clamp01(c.a * by), ..c } }

@@ -1,7 +1,7 @@
 namespace engine
 
 priv fn a_request(id: str, kind: data.RequestKind) -> data.Request { data.Request { choices: [data.InboxOption { label: "Yes" }], id: id.clone(), kind, text: "Dig $id?" } }
-priv fn asked_with(thread: str, ids: Vec<str>) -> data.Ask { noticing(.Asks { thread: text_id(thread), requests: [a_request(id, .Approval) for id in ids] }) }
+priv fn asked_with(thread: str, ids: Vec<str>) -> data.Ask { noticing(.Fleeting(.Asks { thread: text_id(thread), requests: [a_request(id, .Approval) for id in ids] })) }
 /// The ids of what the card's page and the Bridge's row of it say. They never differ.
 priv fn shown(o: Owner, card: base.Id<base.of.Card>) -> str needs { Rules } fails { data.Refused } {
     let .Card(page) = o.with_requests(o.read(.Card(card))?) else { return "no page" }

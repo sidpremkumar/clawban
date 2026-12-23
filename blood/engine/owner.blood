@@ -257,7 +257,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
-        if command is .Noticed(.Suggested { .. } | .Asks { .. }) {
+        if command is .Noticed(.Fleeting(_)) {
             if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what looks outside for Clawban says that." } }
             // `act_all` takes them.
             return answer

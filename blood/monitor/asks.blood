@@ -18,7 +18,7 @@ fn Watcher.hear_asks(mut w: Watcher, agents: Vec<OnCard>) needs { data.Engine, o
         let page: data.ChatPage = outside.Agents.chat(on.agent.thread_id, 1, .None) catch { outside.Failed { .. } => { continue } }
         let _ = w.heard.modify(on.card.text(), { mut heard => heard.owes_asks = false })
         if known == .Some(page.requests.clone()) { continue }
-        let _ = w.say(.Asks { thread: on.agent.thread_id.clone(), requests: page.requests.clone() })?
+        let _ = w.say(.Fleeting(.Asks { thread: on.agent.thread_id.clone(), requests: page.requests.clone() }))?
         let _ = w.asked.put(key, page.requests)
     }
 }

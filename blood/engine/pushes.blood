@@ -82,7 +82,7 @@ fn Owner.see(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
     let news: Set<str> = Set.new()
     for ask in asks {
         if ask.by != .Clawban { continue }
-        if ask.command is .Noticed(.Suggested { projects }) { o.projects = projects.clone() }
+        if ask.command is .Noticed(.Fleeting(.Suggested { projects })) { o.projects = projects.clone() }
         let .Noticed(.Pulls { pulls, .. }) = ask.command else { continue }
         for pull in pulls {
             let key: str = data.pull_key(pull.url)

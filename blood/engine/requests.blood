@@ -6,7 +6,7 @@ namespace engine
 /// after the batch, as the same one may say that the agent waits.
 fn Owner.hear_requests(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
     let told: Map<str, Vec<data.Request>> = Map.new()
-    for ask in asks { if ask.by == .Clawban && ask.command is .Noticed(.Asks { thread, requests }) { told.insert(data.thread_key(thread), requests.clone()) } }
+    for ask in asks { if ask.by == .Clawban && ask.command is .Noticed(.Fleeting(.Asks { thread, requests })) { told.insert(data.thread_key(thread), requests.clone()) } }
     if told.is_empty() && o.requests.is_empty() { return [] }
     let now: Map<str, Vec<data.Request>> = Map.new()
     let topics: Vec<data.Topic> = []

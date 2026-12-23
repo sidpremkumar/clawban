@@ -203,7 +203,7 @@ where its packages' rows add up to more.
   - The watchers look at agents at work every 5 seconds while `Read.Looking` has a place, and every 20 while it has none: then the app
     isn't in front. A board that comes to the front is looked at right away, though not within ten seconds of the last.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
-    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
+    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Fleeting(.Suggested)` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
   - `Event.SyncNow` starts a pass of that board, also when Linear asked for a pause or nobody was signed in. What Linear refused is said in
     `Synced.trouble`, before what is wrong with a mission; when only `unsure` is set, nothing is said and the next pass finds out.
@@ -250,9 +250,9 @@ where its packages' rows add up to more.
   Clawban's that shows only at a look: a merge, labels, a comment, an answered or resolved review thread; a message taken back or
   pushed, an answer, a stop. They come also after a time-out or an answer nobody can read, and after no other failure. If `missed` is
   true one of these may be lost, and the next look at its usual time finds it.
-- `Noticed.Suggested { projects }` are all of the user's projects in Linear. The engine keeps them in memory, and `BoardsPage.suggested` has
+- `Noticed.Fleeting` is what the engine only keeps in memory; no rule hears of it. `.Suggested { projects }` are all of the user's projects in Linear. `BoardsPage.suggested` has
   those with a team and without a board. The app leaves out those that the user doesn't want to see: only it knows them.
-- `Noticed.Asks { thread, requests }` is all that the agent in that thread waits with, read by `monitor` once the boards say that it waits,
+- `Noticed.Fleeting(.Asks { thread, requests })` is all that the agent in that thread waits with, read by `monitor` once the boards say that it waits,
   and cleaned like its chat. When it can't be read nothing is said. The engine keeps it in memory by thread until the agent waits no more,
   has another thread, was answered (`Topic.LookAtThread`) or its card is gone. Over the socket only the app gets it, in `CardPage.requests` and the Bridge's rows. It is only to be shown: `Agent.Answer` goes by the
   request as it is read at that moment. An agent in Rex has none, as Rex takes no answers from outside.

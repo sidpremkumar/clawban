@@ -71,7 +71,7 @@ test "a push that wasn't saved with its change isn't on its way, and an answer t
 }
 
 test "what is for the loops in the engine's process nobody else reads, says or hears" {
-    let suggested: data.Command = .Noticed(.Suggested { projects: [] })
+    let suggested: data.Command = .Noticed(.Fleeting(.Suggested { projects: [] }))
     let clawban: data.Caller = .Clawban
     let callers: Vec<data.Caller> = [.User, .Agent, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, clawban]
     for program in [data.Program.App, .Server] {
@@ -124,7 +124,7 @@ test "the user's projects without a board are suggested, and the sidebar is told
         ]
         for (projects, shown, is_news) in steps {
             let before: u64 = o.last()
-            assert o.act_all([noticing(.Suggested { projects: [data.Named { id: p.0.clone(), name: "Beds", teams: p.1.clone() } for p in projects] })], AT).after.is_empty()
+            assert o.act_all([noticing(.Fleeting(.Suggested { projects: [data.Named { id: p.0.clone(), name: "Beds", teams: p.1.clone() } for p in projects] }))], AT).after.is_empty()
             assert suggested(o)? == shown && o.news("one", before).events == (if is_news { [data.Event.Changed(.Boards)] } else { [] })
         }
         // It has a board now.
