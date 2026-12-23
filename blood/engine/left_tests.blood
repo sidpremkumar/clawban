@@ -52,13 +52,15 @@ test "no rule starts somebody beside a coordinator who was starting when an engi
 }
 
 test "what an engine left in a seat ends when somebody sits down or the user empties it, and not by an agent or a refusal" {
-    for (by, thread, ends) in [(data.Caller.Agent, Option<base.TextId<base.of.Thread>>.None, false), (.User, .Some(text_id("nobody knows it")), false), (.User, .None, true)] {
+    let known: Option<base.TextId<base.of.Thread>> = .Some(text_id("t"))
+    for (by, thread, is_ok, ends) in [(data.Caller.Agent, Option<base.TextId<base.of.Thread>>.None, true, false), (.User, .Some(text_id("nobody knows it")), false, false), (.User, .None, true, true), (.User, known, true, true), (.Agent, known, true, true)] {
         provide { Real } {
             let o: Owner = opened("one")?
             in_t3(mut o)
+            o.seen.threads = [thread_of("t", .T3)]
             set_underway(mut o.boards, [Underway { what: .Seat { board: HOME, seat: .Captain }, since: AT, is_left: true }])
             let done = o.act_all([data.Ask { change: "seat", by, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: thread.clone() }) }], AT)
-            assert done.answers[0].is_ok() == thread.is_none() && is_left(o.boards, HOME, .Captain) != ends
+            assert done.answers[0].is_ok() == is_ok && is_left(o.boards, HOME, .Captain) != ends && o.boards.value.boards[0].value.captain.is_some() == (is_ok && thread.is_some())
         }
     }
 }
