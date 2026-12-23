@@ -1,0 +1,75 @@
+/// Whether a coordinator's handoff has all it needs. One that is written to a canvas, a mission's notes or the board's file is read
+/// the same way.
+namespace prompts
+
+/// How old a handoff may be, in milliseconds.
+pub const HANDOFF_AGE: i64 = 7_200_000
+
+/// What a handoff has to say, and the headings that count as each.
+const SECTIONS: [(str, Vec<str>); 5] = [
+    ("Goal", ["goal", "objective"]), ("Current state", ["current state", "state", "status", "where things stand"])
+    ("Open items", ["open items", "open work", "in progress", "remaining", "open"]), ("Next action", ["next action", "next step", "next steps", "next"])
+    ("Blockers", ["blockers", "blocked", "risks", "waiting on"])
+]
+
+/// The tags that start a line of a canvas.
+const BLOCKS: Vec<str> = ["br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+/// The sections `text` doesn't have, or has nothing under.
+pub fn missing_sections(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for line in text.split("\n") { if !line.trim().is_empty() { lines.push(line.trim().clone()) } }
+    let found: std.Set<str> = std.Set.new()
+    for i in 0..lines.len() {
+        let .Some((section, says_more)) = heading(lines[i]) else { continue }
+        let is_followed: bool = i + 1 < lines.len() && !lines[i + 1].starts_with("#") && heading(lines[i + 1]).is_none()
+        if says_more || is_followed { let _ = found.insert(section) }
+    }
+    let out: Vec<str> = []
+    for (name, _) in SECTIONS { if !found.contains(name) { out.push(name.clone()) } }
+    out
+}
+
+/// The section a line starts, and whether the line itself says something of it.
+priv fn heading(line: str) -> Option<(str, bool)> {
+    let is_marked: bool = line.starts_with("#") || line.starts_with("**") || line.starts_with("__")
+    let words: str = without(line, ["#", "-", "*", "•", " ", "\t", "__"])
+    for (name, aliases) in SECTIONS {
+        for alias in aliases {
+            if !std.text.ascii_lower_str(words).starts_with(alias) { continue }
+            // The bold may end before the colon or after it.
+            let rest: str = without(words[alias.len()..].clone(), ["**", "__"])
+            for mark in [":", " —", " -"] {
+                if !rest.starts_with(mark) { continue }
+                let more: str = rest[mark.len()..].clone().replace("*", "").replace("_", "")
+                return .Some((name.clone(), !more.trim().is_empty()))
+            }
+            // "In progress" by itself is as likely to be what a section says.
+            if rest.trim().is_empty() && (is_marked || alias == std.text.lower(name)) { return .Some((name.clone(), false)) }
+        }
+    }
+    .None
+}
+
+/// `text` without any of `marks` at its start.
+priv fn without(text: str, marks: Vec<str>) -> str {
+    let rest: str = text.clone()
+    while marks.any({ m => rest.starts_with(m) }) { for mark in marks { if rest.starts_with(mark) { rest = rest[mark.len()..].clone() } } }
+    rest
+}
+
+/// The words of a page of HTML, with a line for each block.
+pub fn page_text(html: str) -> str {
+    let out: str = ""
+    let parts: Vec<str> = html.split("<")
+    out.push(parts[0])
+    for i in 1..parts.len() {
+        let end: Option<u64> = try parts[i].find(">")
+        let .Some(at) = end else { out.push("<"); out.push(parts[i]); continue }
+        let tag: str = std.text.lower(parts[i][..at]).replace("/", " ").trim().clone()
+        let name: str = tag.split(" ")[0].clone()
+        out.push(if BLOCKS.contains(name) { "\n" } else { " " })
+        out.push(parts[i][at + 1..])
+    }
+    out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}

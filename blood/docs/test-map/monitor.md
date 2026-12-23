@@ -405,9 +405,9 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_of_another_project_is_not_read` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_behind_a_link_is_not_read` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_pane_without_a_transcript_is_estimated_from_its_lines` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `sections_go_by_many_names` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
-| `clawban-engine/src/recycle/tests.rs` `the_session_is_named_near_the_top` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
-| `clawban-engine/src/recycle/tests.rs` `a_canvas_is_read_as_lines` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
+| `clawban-engine/src/recycle/tests.rs` `sections_go_by_many_names` | `prompts/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
+| `clawban-engine/src/recycle/tests.rs` `the_session_is_named_near_the_top` | `crew/handoff_tests.blood` "the session that wrote a handoff is named near its top" |
+| `clawban-engine/src/recycle/tests.rs` `a_canvas_is_read_as_lines` | `prompts/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
 | `clawban-engine/src/recycle/tests.rs` `only_a_whole_new_digest_by_the_live_session_will_do` | `crew/handoff_tests.blood` "only a whole new handoff by the session that sits there will do, and else it is asked for one" |
 | `clawban-engine/src/recycle/tests.rs` `a_noted_path_outside_the_folder_is_not_read` | `crew/handoff_tests.blood` "a noted handoff counts by where it is: a canvas, the notes of a mission or the board's file, and nowhere else" |
 | `clawban-engine/src/recycle/tests.rs` `a_new_session_takes_over_everything_at_once` | later: step 6: handing a full chat over |
