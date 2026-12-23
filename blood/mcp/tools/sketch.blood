@@ -41,7 +41,10 @@ const STYLE: str = r#".nk{--sk:var(--font,-apple-system,BlinkMacSystemFont,"SF P
 .nk-card.t-good{border-color:#4DCC85}.nk-card.t-warn{border-color:#FAB838}.nk-card.t-bad{border-color:#F56161}.nk-card.t-ask{border-color:#B37AFA}"#
 
 fn sketch(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
-    let said: Said = call.publish(drawn(call.args)?, json.text_in(call.args, "title"))?
+    let title: Option<str> = call.text("title")?
+    // `drawn` passes over what is no text.
+    let _ = call.text("subtitle")?
+    let said: Said = call.publish(drawn(call.args)?, title)?
     Said { words: "${said.words}\n\n$AFTER_DRAWING" }
 }
 
