@@ -70,7 +70,7 @@ line here is open**, that is until every line says "merged".
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | in PR #607 | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
-| Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | PP / TT |
+| Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
 | Pull requests: text of a diff can be selected and copied | 8 | 6d | not begun | 40 / 15 |
 | Pull requests: what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,780 / 1,900 |
 | In a list, the keys of a picked row that is scrolled out of sight: they don't arrive in the Bridge and the pull requests | 8 | 6f, in the shared `Rows` | being built | – |
