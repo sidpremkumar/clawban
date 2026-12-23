@@ -90,6 +90,19 @@ class Lines(unittest.TestCase):
                 self.assertIn(printed, said.getvalue())
 
 
+class Colours(unittest.TestCase):
+    def test_no_package_thins_a_finished_colour(self):
+        table = "| `a` | none | no |\n"
+        for file, text, found in (("a/b.blood", "x.scale_alpha(0.3)", True), ("a/b.blood", "t.laid(x, 0.3)", False), ("proofs/c.blood", "x.scale_alpha(0.3)", False)):
+            with self.subTest(file=file, text=text), tempfile.TemporaryDirectory() as folder:
+                root = pathlib.Path(folder)
+                (root / file).parent.mkdir()
+                (root / file).write_text(text)
+                (root / "AGENTS.md").write_text(table)
+                with mock.patch.multiple(facts, ROOT=root, files=lambda file=file: [file]):
+                    self.assertEqual(facts.deps(), [f"{file}: draw see-through colours with Theme.laid, not scale_alpha"] if found else [])
+
+
 class Map(unittest.TestCase):
     def problems(self, says, *closing):
         with tempfile.TemporaryDirectory() as folder:
@@ -189,9 +202,9 @@ class Alone(unittest.TestCase):
 
 
 class Lint(unittest.TestCase):
-    def found(self, *names):
+    def found(self, *names, severity="advice"):
         """What it says when lint has a finding in each of these, with one package in the top folder and one under scripts/."""
-        findings = [{"def_name": name, "rule": "sleep_in_test", "message": "it sleeps"} for name in names]
+        findings = [{"def_name": name, "rule": "sleep_in_test", "message": "it sleeps", "severity": severity} for name in names]
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
             (root / "AGENTS.md").write_text("| `web` | none | yes |\n| `webtest` | `web` | yes |\n")
@@ -206,6 +219,9 @@ class Lint(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.found("ui.row", name), [f"{name}: sleep_in_test: it sleeps"])
         self.assertEqual(self.found("ui.row", "website.page"), [])
+
+    def test_a_warning_is_named_even_when_it_is_none_of_ours(self):
+        self.assertEqual(self.found("ui.row", severity="warning"), ["ui.row: sleep_in_test: it sleeps"])
 
     def test_no_findings_at_all_is_not_a_pass(self):
         with mock.patch("sys.stdin", io.StringIO("{}")):

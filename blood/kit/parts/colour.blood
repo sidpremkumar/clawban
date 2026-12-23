@@ -204,7 +204,7 @@ priv fn swatch<Msg>(mut v: ui.View<Msg>, s: Swatch, custom: Option<Srgb>, t: The
         let id = v.scope_id().child("press")
         v.button_box("press", s.name, .Fill, .Fill, v.style(unseen()), move msg)
         v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), s.hex)
-        let edge = t.color(if on { .Text } else { .HairlineStrong }).scale_alpha(if on { 0.65 } else { 1.0 })
+        let edge = t.laid(t.shade(if on { .Text } else { .HairlineStrong }), if on { 0.65 } else { 1.0 })
         let face = ui.Style {
             radius: RADIUS_MD, bg: .Some(fill), border_w: if on { 1.25 } else { 0.5 }, border: .Some(edge)
             hover_border: .Some(t.color(.FocusRing)), inherit_hover: true, focus_for: id

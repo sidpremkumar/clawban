@@ -7,19 +7,17 @@
 #import <fcntl.h>
 #import <netdb.h>
 #import <pthread.h>
-#import <stdatomic.h>
 #import <unistd.h>
 
 /// Our own clock is the only one: Apple's are set out of its way.
 static const NSTimeInterval NEVER = 7 * 24 * 60 * 60;
 static const size_t MOST_HEADER_BYTES = 256 * 1024;
 
-/// Exchanges that aren't freed yet. Only the tests read it.
-static _Atomic uint64_t g_live;
-
 #ifdef WEB_TEST_BUILD
 /// In scripts/web. Whether `trust` holds with the test's own authority; `why` stays 0 when that has no part in it.
 static BOOL testTrusts(SecTrustRef trust, uint32_t *why);
+/// 1 for an exchange that is made, -1 for one that is freed.
+static void testCounts(int by);
 /// Whether a test may talk to `host`.
 static BOOL testReaches(NSString *host);
 #endif
@@ -59,7 +57,9 @@ typedef WEB(Exchange) Exchange;
 
 - (instancetype)init {
     if (!(self = [super init])) return nil;
-    atomic_fetch_add(&g_live, 1);
+#ifdef WEB_TEST_BUILD
+    testCounts(1);
+#endif
     pthread_mutex_init(&lock, NULL);
     events = [NSMutableArray new];
     if (pipe(ends) != 0) {
@@ -77,7 +77,9 @@ typedef WEB(Exchange) Exchange;
     if (ends[0] >= 0) close(ends[0]);
     if (ends[1] >= 0) close(ends[1]);
     pthread_mutex_destroy(&lock);
-    atomic_fetch_sub(&g_live, 1);
+#ifdef WEB_TEST_BUILD
+    testCounts(-1);
+#endif
 }
 
 /// Adds an event unless the exchange is over. DONE and FAILED are the last: what Apple says after them is dropped, and the

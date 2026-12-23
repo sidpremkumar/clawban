@@ -115,6 +115,10 @@ def deps():
             bad += [f"{manifest}: {name[1]} may not depend on {d}" for d in used if d not in may]
             if not native and "c_sources" in text:
                 bad.append(f"{manifest}: {name[1]} may not have native code")
+    # Blood mixes in linear light, where a thinned colour comes out far too strong: see `kit.Srgb` in AGENTS.md.
+    own = tuple(f"{name}/" for name in table)
+    bad += [f"{f}: draw see-through colours with Theme.laid, not scale_alpha" for f in files()
+            if f.startswith(own) and f.endswith(".blood") and "scale_alpha(" in (ROOT / f).read_text()]
     return bad
 
 
@@ -222,12 +226,13 @@ def test_map(closing=None):
 
 def lint():
     """Reads `blood --json lint` from standard input. It also reports on Blood's own packages, which aren't ours to mend: ours
-    are all in the table, wherever they lie."""
+    are all in the table, wherever they lie. A warning ends `blood lint` with an error, so without one of ours it is named too."""
     found = json.load(sys.stdin).get("findings")
     if found is None:
         return ["blood lint gave no findings; see check"]
-    ours = allowed()
-    return [f"{f['def_name']}: {f['rule']}: {f['message']}" for f in found if f["def_name"].split(".")[0] in ours]
+    table = allowed()
+    ours = [f for f in found if f["def_name"].split(".")[0] in table]
+    return [f"{f['def_name']}: {f['rule']}: {f['message']}" for f in ours or found if f in ours or f["severity"] == "warning"]
 
 
 if __name__ == "__main__":
