@@ -26,8 +26,8 @@ struct Fresh {
 /// With the columns a board starts with.
 fn Draft.fresh() -> Draft {
     let nowhere = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }
-    let d = Draft.of(data.Board { created_at: base.Moment { ms: 0 }, id: nowhere, name: "", symbol: "checklist", sort_order: json.Order { value: 0.0 } })
-    for (name, role) in [("To Do", data.ColumnRole.Todo), ("Doing", .InProgress), ("Done", .Done)] {
+    let d = Draft.of(data.Board { created_at: base.Moment { ms: 0 }, id: nowhere, name: "", symbol: SYMBOL, sort_order: json.Order { value: 0.0 } })
+    for (name, role) in data.FIRST_COLUMNS {
         d.add(.None)
         d.columns[d.columns.len() - 1].name.set(name)
         d.columns[d.columns.len() - 1].role = role
@@ -35,16 +35,23 @@ fn Draft.fresh() -> Draft {
     d
 }
 
-/// Fills in the name that goes with the kind, unless the user wrote one, and a day's icon.
+/// Fills in the name that goes with the kind, unless the user wrote one. Another kind also has another symbol and icon to
+/// start with, unless the user picked one.
 fn Fresh.suggest(mut f: Fresh, mut d: Draft) {
     let is_own = d.name.value.trim() != "" && d.name.value != f.named
-    if f.kind is .Day && d.icon is .Symbol && d.symbol == d.was.symbol { d.icon = .Emoji; d.emoji.set(DAY_ICON) }
-    if !(f.kind is .Day) && d.icon is .Emoji && d.emoji.value == DAY_ICON { d.icon = .Symbol }
+    let usual = if f.kind is .Day { data.DAY_SYMBOL } else { SYMBOL }
+    if usual != d.was.symbol {
+        let is_picked = d.symbol != d.was.symbol
+        if f.kind is .Day && d.icon is .Symbol && !is_picked { d.icon = .Emoji; d.emoji.set(data.DAY_ICON) }
+        if !(f.kind is .Day) && d.icon is .Emoji && d.emoji.value == data.DAY_ICON { d.icon = .Symbol }
+        if !is_picked { d.symbol = usual.clone() }
+        d.was.symbol = usual.clone()
+    }
     if is_own { return }
     let name = match f.kind {
         .Chores => ""
         .Linear => if f.team is .Some(team) { team.name.clone() } else { "" }
-        .Day => if base.Moment.of_day(f.day.value.trim()) is .Some(day) { "Due ${day.short_day()}" } else { f.named.clone() }
+        .Day => if base.Moment.of_day(f.day.value.trim()) is .Some(day) { data.day_name(day) } else { f.named.clone() }
     }
     f.named = name.clone()
     d.name.set(name)
@@ -52,7 +59,7 @@ fn Fresh.suggest(mut f: Fresh, mut d: Draft) {
 
 const NOT_CONNECTED: str = "Connect Linear in Settings first."
 const NO_DAY: str = "Write the day as year-month-day, like 2026-12-31."
-priv const DAY_ICON: str = "📅"
+priv const SYMBOL: str = "checklist"
 
 /// Another team, whose projects and states aren't known yet.
 fn Fresh.pick_team(mut f: Fresh, mut d: Draft, team: data.Named) {
@@ -106,8 +113,10 @@ fn Fresh.wrong(f: Fresh, d: Draft) -> str {
 /// The one command that makes it. `instructions` are its captain's. For a day without any, those of the settings hold.
 fn Fresh.command(f: Fresh, d: Draft, instructions: str) -> data.Command {
     let name = d.name.value.trim().clone()
-    let edits: Vec<data.BoardEdit> = [.Symbol(d.symbol.clone())]
-    if d.icon_edit() is .Some(edit) { edits.push(edit) }
+    let edits: Vec<data.BoardEdit> = []
+    // A day's board has a symbol and an icon by itself, so only what the user has otherwise is said.
+    if !(f.kind is .Day) || d.symbol != d.was.symbol { edits.push(.Symbol(d.symbol.clone())) }
+    if d.icon_edit() is .Some(edit) { edits.push(edit) } else if f.kind is .Day { edits.push(.Icon(.None)) }
     if d.is_review { edits.push(.Review(true)) }
     if instructions.trim() != "" { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
     match f.kind {

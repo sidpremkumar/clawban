@@ -23,6 +23,8 @@ priv const SCENES: [(Scene, str, str); 11] = [
     (.Canvases, "canvases", "A board's canvases in tabs, with their menus and sheets"),
 ]
 
+fn scene_words() -> str { std.text.join([word.clone() for (_, word, _) in SCENES], ", ") }
+
 pub fn scene_named(name: str) -> Option<Scene> {
     for (scene, word, _) in SCENES { if word == name { return .Some(scene) } }
     .None
@@ -365,7 +367,7 @@ impl shell.App<Win, Msg> for Scenes {
 pub fn open(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> Scenes needs { std.sys.Fs } fails { NoData } {
     let name = measured ?? picked ?? ""
     let scene = scene_named(name)
-    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat, spinner, sidebar, both, bridge, settings, board-settings, missions and canvases" } }
+    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are ${scene_words()}" } }
     if measured is .None { return Scenes.new(scene, few_columns(), true) }
     let .Some(from) = folder else { fail NoData { why: "MEASURE_DATA isn't set" } }
     if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, false) }

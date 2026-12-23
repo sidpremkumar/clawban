@@ -69,5 +69,24 @@ test "a day's board is named after its day until the user names it, and what the
     d.name.set(f.named)
     f.kind = .Chores
     f.suggest(mut d)
-    assert d.name.value == "" && d.icon is .Symbol
+    assert d.name.value == "" && d.icon is .Symbol && d.symbol == "checklist"
+}
+
+fn day_edits(f: Fresh, d: Draft) -> Vec<data.BoardEdit> { if f.command(d, "") is .Board(.DueToday { edits, .. }) { edits.clone() } else { [] } }
+
+test "a day's board keeps the symbol and the icon it has by itself until the user picks others" {
+    let (f, d) = (Fresh { kind: .Day, is_connected: true, day: field_of("2026-03-14") }, Draft.fresh())
+    f.suggest(mut d)
+    let name = d.name.value.clone()
+    assert day_edits(f, d) == [.Icon(.Some(data.BoardIcon { emoji: .Some(data.DAY_ICON) })), .Name(name.clone())]
+    // A symbol in place of the icon: another day doesn't bring the icon back.
+    d.icon = .Symbol
+    f.day.set("2026-03-14")
+    f.suggest(mut d)
+    assert d.icon is .Symbol && d.symbol == data.DAY_SYMBOL && day_edits(f, d) == [.Icon(.None), .Name(name.clone())]
+    // One the user picks is said, also the one other boards start with.
+    for picked in ["cart", "checklist"] {
+        d.symbol = picked.clone()
+        assert day_edits(f, d) == [.Symbol(picked.clone()), .Icon(.None), .Name(name.clone())]
+    }
 }
