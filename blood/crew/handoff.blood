@@ -43,7 +43,7 @@ priv fn noted(board: data.Board, missions: Vec<data.Mission>, seat: data.Seat) -
 pub fn handover(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat, file: LeftFile, page: Option<str>, now: base.Moment) -> Handover fails { data.Refused } {
     let board: data.Board = board_of(boards, id)?
     let missions: Vec<data.Mission> = missions_for(boards, id, seat)
-    let .Some(old) = sitting(board, missions, seat) else { fail no("There is no ${seat_name(seat)} whose work a new one could take over.") }
+    let .Some(old) = sitting(board, missions, seat) else { fail no("There is no ${seat.name()} whose work a new one could take over.") }
     let live: base.TextId<base.of.Thread> = old.thread_id.clone()
     let known: Option<data.HandoffDigest> = noted(board, missions, seat)
     let found: Vec<(data.HandoffDigest, str)> = []
