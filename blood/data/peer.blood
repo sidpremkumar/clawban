@@ -9,7 +9,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
     let .Some(program) = from else { return false }
     match call {
         .Hello { .. } | .News { .. } => true
-        .Read(what) => !(what is .Everything || what is .Pushes { .. })
+        .Read(what) => !(what is .Everything || what is .Pushes { .. }) && (program == .Server || !(what is .Looking))
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
             .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. }))
@@ -46,8 +46,8 @@ pub fn Command.has_tool(command: Command) -> bool {
         .Crew(what) => match what {
             .Start { seat, .. } => !(seat is .MissionMate(_))
             .Seat { seat, .. } => seat == .Captain
-            // A note says that a mission's message counts as told. Only the engine may say so.
-            .Tell { note, .. } => note.is_none()
+            // A note makes something count as told. Only Clawban's own rules may say so.
+            .Tell { notes, .. } => notes.is_empty()
             .Post { .. } | .NotifyUser { .. } => true
             _ => false
         }

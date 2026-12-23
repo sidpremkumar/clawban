@@ -3,7 +3,7 @@ namespace rules
 
 priv fn canvas_id(text: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: text.clone() } }
 priv fn a_canvas(id: str, title: str) -> data.CanvasDraft { data.CanvasDraft { id: .Some(canvas_id(id)), title: .Some(title.clone()) } }
-priv fn drawing(path: str, width: u32, scale: u32) -> data.CanvasCommand { .Draw { board: n<base.of.Board>(GARDEN), canvas: canvas_id("plan"), path: .Some(path.clone()), width, scale, pull: .None } }
+priv fn drawing(width: u32, scale: u32) -> data.CanvasCommand { .Draw { board: n<base.of.Board>(GARDEN), canvas: canvas_id("plan"), path: .None, width, scale, pull: .None } }
 priv fn canvas_does(mut w: data.Workspace, command: data.CanvasCommand) -> str { run(mut w, .Canvas(command.clone()), .User) }
 priv fn put_up(mut w: data.Workspace, board: u64, canvas: data.CanvasDraft) -> str {
     canvas_does(mut w, .Publish { board: n<base.of.Board>(board), canvas: canvas.clone(), html: "<p>" })
@@ -65,11 +65,9 @@ test "a refused canvas command says why and changes nothing" {
         (.Delete { board: n<base.of.Board>(HOUSE), canvas: canvas_id("plan") }, "That canvas no longer exists.")
         (.Favorite { board, canvas: canvas_id("other"), on: true }, "That canvas no longer exists.")
         (.Draw { board, canvas: canvas_id("other"), path: .None, width: 800, scale: 2, pull: .None }, "That canvas no longer exists.")
-        (drawing("p/plan.png", 800, 2), "A picture's path has to be a whole one, from / on.")
-        (drawing("/p/plan.html", 800, 2), "A picture's path has to end in .png.")
-        (drawing("/p/plan.png", 319, 2), "A picture is 320 to 2400 wide."), (drawing("/p/plan.png", 2401, 2), "A picture is 320 to 2400 wide.")
-        (drawing("/p/plan.png", 800, 0), "A picture's scale is 1, 2 or 3."), (drawing("/p/plan.png", 800, 4), "A picture's scale is 1, 2 or 3.")
-        (drawing("/p/Plan.PNG", 2400, 3), "")
+        (drawing(319, 2), "A picture is 320 to 2400 wide."), (drawing(2401, 2), "A picture is 320 to 2400 wide.")
+        (drawing(800, 0), "A picture's scale is 1, 2 or 3."), (drawing(800, 4), "A picture's scale is 1, 2 or 3.")
+        (drawing(2400, 3), "")
         (.ForMission { mission: n<base.of.Mission>(1), canvas: .None }, "That mission no longer exists.")
     ]
     for (command, why) in cases { assert canvas_does(mut w, command) == why }

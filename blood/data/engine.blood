@@ -54,6 +54,8 @@ pub const WIRE: u32 = 1
     Health
     /// `Read.Pushes` of this board says something else now.
     Pushes(base.Id<base.of.Board>)
+    /// The user looks at another place or chat than before, or at none. Only what runs in the engine's process hears of it.
+    Looking
 }
 
 @derive(std.Json, Eq) pub enum Event {
@@ -70,7 +72,7 @@ pub const WIRE: u32 = 1
     /// An address, or a file or folder by its path. `app` is a bundle id. An empty `what` brings only that app to the front, and is
     /// refused without one.
     Show { what: str, app: Option<str> }
-    /// A canvas as a PNG in the file `path`, among Clawban's own: the engine takes it from there to where it was asked for. `part` is a CSS
+    /// A canvas as a PNG in the file `path`, among Clawban's own, which `engine.draw` names and empties. `part` is a CSS
     /// selector, and the first thing it fits is drawn instead of the page. It is an agent's text, so it goes to the page as a value
     /// and never into a script.
     Draw { html: str, path: str, width: u32, scale: u32, theme: DrawTheme, part: Option<str> }

@@ -1,0 +1,119 @@
+/// A made-up app draws into the real folder; what isn't ours, and GitHub, are fakes.
+namespace engine
+
+/// The head of a PNG with 1600 by 900 pixels.
+const DRAWN: [u8; 26] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 6, 64, 0, 0, 3, 132, 8, 6]
+priv const TO: str = "/w/trail/plan.png"
+
+/// Draws `bytes`, and notes each wish. Without any it says that it couldn't, and with `late` nobody knows whether it did.
+layer DrawsIt(bytes: Vec<u8>, late: bool, wishes: Shared<std.sync.Mutex<Vec<data.Wish>>>): outside.Desktop needs { std.sys.Fs } {
+    fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
+        Shared.with_mutex(wishes) { mut all => all.push(wish.clone()) }
+        if wish is .Draw { path, .. } && !bytes.is_empty() { std.sys.Fs.write(path, bytes) catch { e => fail outside.Failed { fault: .Unreadable, why: e.kind.message() } } }
+        if late { fail outside.Failed { fault: .TimedOut, why: "No answer." } }
+        !bytes.is_empty()
+    }
+}
+
+/// What came of it in words, then the wishes, what became of `TO`, what GitHub was asked, and how many files are left among ours.
+priv struct Came { drawn: Option<data.Drawn>, why: str, wishes: Vec<data.Wish>, file: Option<Vec<u8>>, github: Vec<str>, left: u64 }
+
+/// `bytes` are what the app draws. `in_home` takes the place of `to`, beside the data folder `Home`.
+priv struct Play {
+    to: Option<str> = .None, bytes: Vec<u8>, late: bool = false, was: Option<Vec<u8>> = .None, links: Vec<str> = []
+    pull: Option<str> = .None, fails: Vec<(str, outside.Failed)> = [], in_home: str = ""
+}
+
+priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let home: str = dir.join("Home")?
+    std.sys.Fs.make_dir_all(home)?
+    let path: Option<str> = if play.in_home.is_empty() { play.to.clone() } else { .Some(dir.join(play.in_home)?) }
+    let files: Map<str, Vec<u8>> = Map.new()
+    if play.was is .Some(old) { files.insert(TO.clone(), old.clone()) }
+    let system = Shared.new_mutex<outside.System>(outside.System { files, links: play.links.clone() })
+    defer Shared.release_mutex<outside.System>(move system)
+    let known = Shared.new_mutex<outside.Known>(outside.Known { fails: play.fails.clone() })
+    defer Shared.release_mutex<outside.Known>(move known)
+    let wishes = Shared.new_mutex<Vec<data.Wish>>([])
+    defer Shared.release_mutex<Vec<data.Wish>>(move wishes)
+    let canvas: data.Canvas = data.Canvas { id: base.TextId<base.of.Canvas> { text: "plan" }, title: "Plan", updated_at: AT }
+    let what: data.CanvasCommand = .Draw { board: HOME, canvas: canvas.id.clone(), path, width: 800, scale: 2, pull: play.pull.clone(), part: .Some(PART), theme: .Light }
+    let came: Result<data.Drawn, outside.Failed> = provide { outside.FakeSystem(system), outside.FakeGitHub(known) } {
+        provide { DrawsIt(play.bytes.clone(), play.late, wishes) } { try draw(home, canvas, "<p>", what) }
+    }
+    let (drawn, why): (Option<data.Drawn>, str) = match came { .Ok(made) => (.Some(made.clone()), ""), .Err(e) => (.None, in_words(e)) }
+    Came {
+        drawn, why, wishes: Shared.with_mutex(wishes) { mut all => all.clone() }, file: Shared.with_mutex(system) { mut s => s.files.lookup(TO) }
+        github: Shared.with_mutex(known) { mut k => k.asked.clone() }, left: (std.sys.Fs.list("$home/renders") ?? []).len()
+    }
+}
+
+priv const PART: str = "\"]</script><b title='x'>"
+
+test "a picture goes to its file and onto the pull request, and nothing stays among ours" {
+    provide { std.sys.Host } {
+        let png: Vec<u8> = DRAWN[..].to_vec()
+        for was in [Option<Vec<u8>>.None, .Some(PNG_SIGN[..].to_vec())] {
+            let came: Came = drawing(Play { to: .Some(TO), bytes: png.clone(), was: was.clone(), pull: .Some("u/7") })?
+            let .Some(drawn) = came.drawn else { assert came.why == ""; return }
+            assert drawn == data.Drawn { across: 1600, bytes: 26, down: 900, height: 450, path: TO, posted: .Some("1 asked"), width: 800 }
+            assert came.file == .Some(png.clone()) && came.left == 0 && came.github == ["github.picture u/7 Plan false"]
+            // The selector goes on as it came, as a value of its own.
+            assert came.wishes.len() == 1 && came.wishes[0] is .Draw { html, part, theme, width: 800, scale: 2, .. } && html == "<p>" && part == .Some(PART) && theme == .Light
+        }
+        // Without a path it stays among ours, and a pull request that can't have it takes nothing away.
+        let no: outside.Failed = outside.Failed { fault: .TimedOut, why: "No answer.", quoted: "q" }
+        let came: Came = drawing(Play { bytes: png.clone(), pull: .Some("u/7"), fails: [("github.picture", no)] })?
+        let .Some(drawn) = came.drawn else { assert came.why == ""; return }
+        assert came.left == 1 && drawn.path.contains("/Home/renders/canvas-") && drawn.path.ends_with(".png") && drawn.posted.is_none()
+        assert drawn.not_posted == .Some(data.Refused { why: "No answer. It may have happened all the same, so look before you try again.", quoted: "q" })
+        let long: Vec<u8> = png.clone()
+        long[21] = 1
+        assert drawing(Play { bytes: long })?.drawn is .Some(cut) && cut.height == 33_218 && cut.is_cut
+    }
+}
+
+test "a picture that may not go there isn't drawn, and what is there stays" {
+    provide { std.sys.Host } {
+        let png: Vec<u8> = DRAWN[..].to_vec()
+        let whole: str = "A picture's path has to be a whole one, from / on, and lead into a folder."
+        let cases: Vec<(str, str)> = [
+            ("plan.png", whole.clone()), ("/plan.png", whole.clone()), ("/w/../w/plan.png", whole.clone()), ("/w//plan.png", whole)
+            ("/w/plan.html", "A picture's path has to end in .png."), ("/w/.png/plan", "A picture's path has to end in .png.")
+        ]
+        for (to, why) in cases {
+            let came: Came = drawing(Play { to: .Some(to.clone()), bytes: png.clone() })?
+            assert came.why == why && came.wishes.is_empty() && came.left == 0
+        }
+        // Our own folder, also in other letters.
+        for at in ["Home/plan.png", "Home/canvases/plan.png", "home/renders/plan.png"] {
+            let came: Came = drawing(Play { bytes: png.clone(), in_home: at.clone() })?
+            assert came.why.starts_with("A picture can't go into Clawban's own folder.") && came.wishes.is_empty()
+        }
+        for link in ["/w", "/w/trail", TO] {
+            let came: Came = drawing(Play { to: .Some(TO), bytes: png.clone(), links: [link.clone()] })?
+            assert came.why.starts_with("The picture can't go there: something on the way is a link") && came.wishes.is_empty() && came.file.is_none()
+        }
+        for old in [std.bytes.of_str("<svg>"), [], PNG_SIGN[0..7].to_vec()] {
+            let came: Came = drawing(Play { to: .Some(TO), bytes: png.clone(), was: .Some(old.clone()), pull: .Some("u/7") })?
+            assert came.why == "There is a file with that name that is no PNG, so it stays as it is." && came.file == .Some(old.clone()) && came.github.is_empty()
+        }
+    }
+}
+
+test "after a drawing that failed nothing is left, and nothing is put anywhere" {
+    provide { std.sys.Host } {
+        let cases: Vec<(Vec<u8>, bool, str)> = [
+            ([], false, "The canvas couldn't be drawn."), (std.bytes.of_str("<html> and more than a head"), false, "What was drawn is no picture."), (PNG_SIGN[..].to_vec(), false, "What was drawn is no picture.")
+            (DRAWN[..].to_vec(), true, "No answer. It may have happened all the same, so look before you try again.")
+        ]
+        for (bytes, late, why) in cases {
+            for to in [Option<str>.None, .Some(TO)] {
+                let came: Came = drawing(Play { to: to.clone(), bytes: bytes.clone(), late, pull: .Some("u/7") })?
+                assert came.why == why && came.left == 0 && came.file.is_none() && came.github.is_empty()
+            }
+        }
+    }
+}

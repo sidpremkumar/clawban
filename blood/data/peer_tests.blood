@@ -38,7 +38,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: AgreedIssue { title: "Water" } }))
     // A call, and whether it may come from the app and from the MCP server.
     let cases: Vec<(Call, bool, bool)> = [
-        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),
+        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false), (.Read(.Pushes { board: board() }), false, false), (.Read(.Looking), false, true),
         (.Quit, true, false), (.Granted { number: 1, granted: true, why: "" }, true, false),
         (asks(.User, approve), true, false), (asks(.Agent, approve), false, false),
         (asks(.User, merge), true, false), (asks(.Agent, merge), false, false),
@@ -74,13 +74,13 @@ test "an agent gets only what a tool does" {
     ]
     for command in open { assert command.has_tool() }
 
-    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .None })
+    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [] })
     assert told.has_tool()
 
     let refused: Vec<Command> = [
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), plan_revision: .Some(1), skip_review: true }])),
         .Mission(.Together([.Together([])])),
-        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(Owed { mission: mission(), note: .AllMerged }) }),
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [.Mission { mission: mission(), note: .AllMerged }] }),
         .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
         card_edit(.Mission(.Some(mission()))), card_edit(.Mission(.None)), due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
         .Board(.Complete { board: board(), done: true }),
