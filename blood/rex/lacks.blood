@@ -14,9 +14,9 @@ priv const SLOW: str = "Rex took too long to answer. Quit Rex.app, open it again
 /// mends it. Rex is never started for it.
 pub fn needs(secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<data.NeedRow> needs { outside.Programs, std.sys.Clock } {
     let until = std.sys.Clock.now() + LACKS_MS * MS
-    match (try version(secrets, until)) {
+    match (try cli_says(secrets, until)) {
         .Ok(says) => {
-            let (state, server) = server(secrets, until)
+            let (state, server) = server_says(secrets, until)
             [data.NeedRow { name: CLI, state: .Works, says }, data.NeedRow { name: SERVER, state, says: server }]
         }
         .Err(why) => {
@@ -28,11 +28,10 @@ pub fn needs(secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<data.NeedRow
 }
 
 /// The version, or why there is none that Clawban can use.
-priv fn version(secrets: Shared<std.sync.Mutex<keys.Redactor>>, until: u64) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+priv fn cli_says(secrets: Shared<std.sync.Mutex<keys.Redactor>>, until: u64) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     if outside.Programs.find("rex").is_none() { fail not_usable("Rex CLI not found in trusted directories (~/.local/bin, /opt/homebrew/bin, Rex Server.app). Install Rex.") }
     let said = json.parsed(read_rex(secrets, ["version", "--json"], until) catch { why =>
-        if why.fault == .TimedOut { fail outside.Failed { fault: .TimedOut, why: SLOW } }
-        fail not_usable("Rex didn't say its version${if why.quoted == "" { "" } else { " (${why.quoted.replace("\n", " ")})" }}. Update Rex.")
+        fail if why.fault == .TimedOut { outside.Failed { fault: .TimedOut, why: SLOW } } else { unsaid(why.quoted) }
     })
     let (.Some(name), .Some(has)) = (json.filled(said, "rex_version"), json.number_in(said, "api_revision")) else {
         fail not_usable("Unexpected output from `rex version --json`. Clawban needs Rex API revision $OLDEST. Update Rex.")
@@ -40,9 +39,10 @@ priv fn version(secrets: Shared<std.sync.Mutex<keys.Redactor>>, until: u64) -> s
     if has < OLDEST { fail not_usable("Rex API revision $has is older than required minimum $OLDEST. Update Rex.") }
     "v$name (API rev $has)"
 }
+priv fn unsaid(quoted: str) -> outside.Failed { not_usable("Rex didn't say its version${if quoted == "" { "" } else { " (${quoted.replace("\n", " ")})" }}. Update Rex.") }
 priv fn not_usable(why: str) -> outside.Failed { outside.Failed { fault: .NotReady, why: why.clone() } }
 
-priv fn server(secrets: Shared<std.sync.Mutex<keys.Redactor>>, until: u64) -> (data.NeedState, str) needs { outside.Programs, std.sys.Clock } {
+priv fn server_says(secrets: Shared<std.sync.Mutex<keys.Redactor>>, until: u64) -> (data.NeedState, str) needs { outside.Programs, std.sys.Clock } {
     let listed = read_rex(secrets, ["ls", "--json"], until) catch { why =>
         return (.Warning, if why.fault == .TimedOut { SLOW.clone() } else { "Rex server not running — open Rex.app or start a Rex agent to launch it." })
     }

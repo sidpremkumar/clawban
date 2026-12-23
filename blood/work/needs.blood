@@ -31,9 +31,12 @@ fn clove_says(text: str) -> (data.NeedState, str) {
     for word in text.replace("\n", " ").split(" ") {
         let plain = word.split("-")[0].split("+")[0].clone()
         let numbers: Vec<u64> = []
-        for part in plain.split(".") { if (try std.num.parse_u64(part)) is .Ok(n) { numbers.push(n) } }
+        for part in plain.split(".") {
+            let n: Option<u64> = try std.num.parse_u64(part)
+            if n is .Some(n) { numbers.push(n) }
+        }
         if numbers.len() != 3 || plain.split(".").len() != 3 { continue }
-        let at = (0..3).find({ i => numbers[i] != OLDEST_CLOVE[i] }) ?? 0
+        let at = [0u64, 1, 2].find({ i => numbers[i] != OLDEST_CLOVE[i] }) ?? 0
         let is_old = numbers[at] < OLDEST_CLOVE[at]
         return if is_old { (.Warning, "Clove $plain is older than required minimum 0.1.48. Update Clove.") } else { (.Works, "v$plain") }
     }

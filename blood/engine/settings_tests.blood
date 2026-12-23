@@ -107,7 +107,8 @@ test "what a service said stands until another setting of it, and is told once" 
         for tools in looks { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, tools: tools.clone() }, AT)? }
         assert o.settings_page().tools == [stands(.Claude, .Missing), stands(.Codex, .Installed)] && o.last() == before + 3
         // What Rex needs is told once, and stays until somebody looks again.
-        for needs in [[data.NeedRow { name: "Clove", state: .Optional, says: "Not installed" }], []] { for _ in 0..2 { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, needs: needs.clone() }, AT)? } }
+        let found: Vec<Vec<data.NeedRow>> = [[data.NeedRow { name: "Clove", state: .Optional, says: "Not installed" }], []]
+        for needs in found { for _ in 0..2 { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, needs: needs.clone() }, AT)? } }
         assert o.settings_page().needs.len() == 1 && o.last() == before + 4
         let _ = o.act_all([setting("rex.enabled", "false"), setting("grafana.url", "\"https://other.example\"")], AT)
         assert o.services().map({ row => row.state }) == [.Works, .Off, .Works, .Unchecked]

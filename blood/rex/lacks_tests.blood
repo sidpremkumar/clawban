@@ -91,7 +91,7 @@ test "the command and the server have a row each, and without the command nothin
             assert none.map({ row => row.state }) == [data.NeedState.Missing, .Warning] && none[1].says.starts_with("Unavailable until") && outside.asked(w.system).is_empty()
             Shared.with_mutex(w.system) { mut s => s.tools.insert("rex", "/opt/homebrew/bin/rex") }
             w.answers([version(37), sessions_with("web"), clients("connected")])
-            assert needs(w.secrets).map({ row => row.says }) == ["v1.0.2-preview.2 (API rev 37)", "Running (1 session) · Rex.app connected"]
+            assert needs(w.secrets).map({ row => row.says.clone() }) == ["v1.0.2-preview.2 (API rev 37)", "Running (1 session) · Rex.app connected"]
         }
     }
 }
