@@ -99,6 +99,8 @@ namespace data
 /// A card as boards, the Bridge and search show it.
 @derive(std.Json, Eq) pub struct CardRow {
     pub agent: Option<AgentStatus> = .None
+    /// What kind of answer its agent waits for, as far as that is known.
+    pub asks_for: Option<RequestKind> = .None
     /// When its agent was started, and the thread to open its chat. A hands-off card has them too, as the window is the user's own:
     /// whoever shows a row to an agent leaves out what `hands_off` keeps from it.
     pub agent_since: Option<base.Moment> = .None, pub thread: Option<base.TextId<base.of.Thread>> = .None
@@ -118,6 +120,10 @@ namespace data
     pub parent: Option<base.Id<base.of.Card>> = .None, pub priority: u8 = 0, pub pulls: Vec<Pull> = [], pub runtime: Option<Runtime> = .None
     /// What the card's face says of its agent, or what the captain asks.
     pub says: Option<str> = .None
+    /// Its agent's thread is filed away.
+    pub settled: bool = false
+    /// The loop its agent is stuck in: one that is paused, or that trying again can't end. Without the attempts that were counted.
+    pub stuck: Option<LoopGuard> = .None
     /// How many of its subtasks are done, and how many there are.
     pub subtasks: Vec<u32> = [], pub title: str
     /// Its agent is done and has a pull request open, in a column where work goes on.

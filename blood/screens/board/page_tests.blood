@@ -117,6 +117,22 @@ priv fn offers(p: data.BoardPage, closed: bool) -> bool {
     columns(p, Site { shows_done: true, ..site() })[at].cards[0].agent == .None { can_start: true }
 }
 
+test "a card says what kind of answer is wanted, which loop its agent is stuck in, and whether it is filed away" {
+    let asks = with_agent(21, 12, "Ask", .Waiting, .Some(.Answer), "The key of the pier")
+    let kinds: Vec<(data.RequestKind, str)> = [(.Approval, "Needs your approval"), (.Question, "Asked you a question"), (.Secret, "Needs a secret from you"), (.Link, "Needs a linked environment")]
+    for (kind, words) in kinds { assert does(data.CardRow { asks_for: .Some(kind), ..asks.clone() }) == .Waiting { asks: words.clone(), detail: "The key of the pier" } }
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(ago(1)), summary: .Some("The checks fail") }
+    let stuck = data.CardRow { settled: true, stuck: .Some(guard), ..with_agent(21, 12, "Dig", .Failed, .Some(.Failed)) }
+    let shown = columns(page([stuck.clone()]), site())[1].cards[0].clone()
+    assert (shown.stuck, shown.stuck_by) == ("Loop paused · 3x CI", "The checks fail") && shown.agent == .Failed { why: "Loop paused · 3x CI", detail: "The checks fail" }
+    assert shown.settled == .Some(true)
+    // One that starts anew leaves it behind, and a thread that is gone can't be filed away.
+    let p = page([stuck, with_agent(22, 12, "Gone", .Missing)])
+    p.starting = [id(21)]
+    let cards = columns(p, site())[1].cards.clone()
+    assert cards[0].stuck == "" && cards[1].settled.is_none()
+}
+
 test "an agent is offered only where one can start" {
     let p = page([row(21, 11, "Paint the pier"), row(22, 14, "Moor the ferry")])
     assert !offers(p, false)
