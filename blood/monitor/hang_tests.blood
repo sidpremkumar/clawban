@@ -2,13 +2,13 @@ namespace monitor
 
 /// T3 that says nothing until the test lets it.
 layer Hangs(gate: Shared<std.sync.Latch>): outside.Agents {
-    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { outside.Failed } {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } {
         gate.with { latch => latch.wait() }
         fail outside.Failed { fault: .TimedOut, why: "T3 didn't answer." }
     }
     fn news(since: str) -> outside.AgentNews fails { outside.Failed } { outside.AgentNews { stamp: "", threads: .None } }
     fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
-    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
+    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { outside.Failed } { [] }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }

@@ -227,7 +227,7 @@ test "an agent that can't be read is asked again at its turn or when T3 has news
     let news_at_10: Vec<outside.AgentNews> = [quiet(1, [])[0].clone(), quiet(1, [])[0].clone(), outside.AgentNews { stamp: "x", threads: .Some([done.thread_id.clone()]) }]
     for left in quiet(99, []) { news_at_10.push(left.clone()) }
     for (news, looks) in [(quiet(99, []), 1u64), (news_at_10, 2)] {
-        let known: outside.Known = outside.Known { agents: [works.clone(), done.clone()], news }
+        let known: outside.Known = outside.Known { agents: [works.clone(), done.clone()], news: news.clone() }
         for _ in 0..9 { known.fails.push(("agents.sees t-2", outside.Failed { fault: .Unreadable, why: "T3's row is cut short." })) }
         provide { std.sys.Clock.Test } {
             let m: Morning = sleep_through(Night { boards: boards([works.clone(), done.clone()]), ends_s: 25 }, known, true)
