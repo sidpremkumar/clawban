@@ -266,11 +266,13 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
     defer Shared.release_mutex<SignIns>(move signing_in)
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
     defer Shared.release_mutex<outside.Known>(move state)
+    let runs: Shared<std.sync.Mutex<Vec<outside.Run>>> = Shared.new_mutex<Vec<outside.Run>>([])
+    defer Shared.release_mutex<Vec<outside.Run>>(move runs)
     let denials: std.sync.Channel<data.Denial> = std.sync.Channel.unbounded<data.Denial>()
     defer std.sync.Channel.release(move denials)
     let log: std.sync.Sink<data.Denial> = denials.sink()
     defer log.release()
-    provide { std.sys.Host, Titles, From(.Some(.App)), outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks, InWorks(works.todo, works.bell), outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeGitHub(state), Offline, NoPocket, Notes(state) } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks, InWorks(works.todo, works.bell), outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeGitHub(state), Offline, NoPocket, Notes(state), Claude(runs, outside.Ran { status: 0, output: "links", errors: "" }) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let redactor: keys.Redactor = keys.Redactor.new()
@@ -291,14 +293,14 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
             let _ = b.ask(listener, app, .Hello { build: "7" })?
             let _ = b.ask(listener, other, .Hello { build: "7" })?
             for by in agents() {
-                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck, .ConnectT3, .Tools { cli: .Claude, on: true }, .AddRepo { folder: "/w/atlas" }] {
+                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck, .ConnectT3, .Tools { cli: .Claude, on: true }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }] {
                     b.server.sets_up(mut b.hub, 1, data.Ask { change: "a", by, command: .App(what.clone()) }, what)
                     assert said_by(b.told(listener, desk, app)?) == ONLY_THE_USER
                 }
             }
             assert b.server.late.is_empty() && Shared.with_mutex(works.todo) { mut t => t.jobs.is_empty() } && Passes.clean(KEY) == KEY
             let said: Vec<str> = []
-            let went: Option<bool> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), InSettingUp(desk.door, desk.bell, signing_in) } {
+            let went: Option<bool> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), InSettingUp(desk.door, desk.bell, dir.path(), signing_in) } {
                 scope {
                     let workers = fork { work_off(3) }
                     let went: Option<bool> = try {
@@ -308,7 +310,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
                         said.push(said_by(b.told(listener, desk, other)?))
                         said.push(said_by(b.told(listener, desk, app)?))
                         for what in [key(data.LINEAR_KEY, .Some(" $KEY
-")), .SetSecret { name: "other", value: .None }, .AddRepo { folder: "/w/atlas" }, key(data.LINEAR_KEY, .Some(REFUSED))] {
+")), .SetSecret { name: "other", value: .None }, .AddRepo { folder: "/w/atlas" }, key(data.LINEAR_KEY, .Some(REFUSED)), .FindSetting { words: "open links" }] {
                             asks_for(app, std.json.encode<data.AppCommand>(what), what)?
                             said.push(said_by(b.told(listener, desk, app)?))
                         }
@@ -319,7 +321,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
                     went
                 }
             }
-            assert went == .Some(true) && said == ["", "", "Connected as Ada.", "Clawban keeps no secret of that name.", "", "Nobody has [REDACTED]."]
+            assert went == .Some(true) && said == ["", "", "Connected as Ada.", "Clawban keeps no secret of that name.", "", "Nobody has [REDACTED].", "links"]
             let page: data.SettingsPage = b.server.owner.settings_page()
             assert page.services.any({ row => row.service == .Linear && row.state == .Works }) && page.settings.rex.value.local_repos.len() == 1
             // Whatever is saved or logged after it.

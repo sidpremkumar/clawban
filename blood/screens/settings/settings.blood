@@ -64,7 +64,7 @@ pub enum In {
     Menu { key: str, what: kit.LayerIn }
     Pick { what: kit.MenuIn }
     Search { what: kit.FieldIn }
-    ClearSearch
+    ClearSearch, Ask
     Template { what: kit.FieldIn }
     /// What was done in the native box of `LONG[at]`, and that Tab came to it.
     Typed { at: u64, heard: kit.composer.Heard }
@@ -110,6 +110,7 @@ pub struct Screen {
     /// Counts keys, so that only the pause after the last one saves.
     keys: u64 = 0
     query: ui.TextField = ui.TextField {}
+    asked: Asked = Asked {}
     lit: Option<str> = .None
     lights: u64 = 0
     list: kit.Scroll
@@ -352,7 +353,11 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
                 if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), value) } else if s.menu == ARGS { s.pick_args(value) } else { s.set(s.menu.clone(), value) }
             }
         }
-        .Search { what: .Change { change } } => { let _ = s.query.apply_change(change) }
+        .Search { what: .Change { change } } => {
+            let _ = s.query.apply_change(change)
+            s.forget_asked()
+        }
+        .Ask => s.ask_claude()
         .Search { what: .Submit } => {
             let best = found(s.query.value)
             if best.len() > 0 { s.jump(best[0].id, mut cmds) }
@@ -360,6 +365,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Search { .. } => ()
         .ClearSearch => {
             s.query = ui.TextField {}
+            s.forget_asked()
             cmds.focus(s.search_id())
         }
         .Template { what: .Change { change } } => {
