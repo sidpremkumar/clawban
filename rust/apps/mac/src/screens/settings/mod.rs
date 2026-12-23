@@ -42,6 +42,7 @@ use rune::{Cx, El, ScrollSpec, Tx, col, el, icon, row};
 
 use self::catalog::{Category, Section, section_of};
 use super::Screen;
+use crate::shell::after_panic::AfterPanic;
 use crate::shell::route::{About, Route};
 use crate::shell::state::AppState;
 use crate::shell::views;
@@ -148,7 +149,7 @@ fn fresh(app: &AppState, about: About, asked: u64) -> Window {
 }
 
 /// Asks away in the background, and hands the answer over if the window still wants it.
-fn look_up<T: Send + 'static>(
+fn look_up<T: AfterPanic + Send + 'static>(
     app: &mut AppState,
     tx: &mut Tx,
     work: impl FnOnce() -> T + Send + 'static,

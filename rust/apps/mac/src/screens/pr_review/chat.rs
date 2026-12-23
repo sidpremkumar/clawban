@@ -212,9 +212,10 @@ impl AppState {
         let Some(engine) = self.engine().cloned() else {
             return;
         };
-        let look = move || engine.ports().lookups.t3_installed();
-        let done = |app: &mut Self, is_there: bool, _: &mut Tx| {
-            app.chat_pane().has_t3 = Some(is_there);
+        let look = move || Some(engine.ports().lookups.t3_installed());
+        let done = |app: &mut Self, is_there: Option<bool>, _: &mut Tx| {
+            // When nobody could look, a start says what is wrong.
+            app.chat_pane().has_t3 = Some(is_there.unwrap_or(true));
         };
         self.in_background(look, done, tx);
     }

@@ -26,6 +26,7 @@ use crate::notify::{Sent, Tools};
 use crate::outbox::{Dispatcher, Line};
 use crate::ports::Target;
 use crate::query::View;
+use crate::services::{Care, PANICKED};
 
 /// How long a request to review a plan waits after it couldn't be sent. Nothing else would repeat it.
 const ASK_AGAIN: Span = Span::seconds(30);
@@ -290,7 +291,8 @@ impl Errands {
             }
             std::mem::take(&mut desk.messages)
         };
-        side_by_side(waiting, |errand| match errand {
+        let care = self.tools.engine.care();
+        side_by_side(&care, waiting, |errand| match errand {
             Errand::HandsOff { card, on, watches } => dispatcher.hands_off(card, on, watches),
             Errand::TellCaptain { board, text } => self.tell(board, None, To::Captain, &text, true),
             Errand::Mission {
@@ -341,7 +343,11 @@ impl Errands {
     fn send_to(&self, to: &CoordinatorThread, text: &str, automated: bool) -> Sent {
         match self.tools.obstacle(to) {
             Some(why) => Sent::NotNow(why.to_owned()),
-            None => self.tools.send_as(to, text.to_owned(), automated),
+            None => {
+                let send = || self.tools.send_as(to, text.to_owned(), automated);
+                let sent = self.tools.engine.care().once("a message", send);
+                sent.unwrap_or_else(|| Sent::Failed(PANICKED.to_owned()))
+            }
         }
     }
 
@@ -420,7 +426,8 @@ impl Errands {
     /// Starts the mates and agents that wait to be started, all at once. It takes as long as the slowest does.
     pub fn start(&self, monitor: &Monitor) {
         let waiting = std::mem::take(&mut self.desk().starts);
-        side_by_side(waiting, |errand| match errand {
+        let care = self.tools.engine.care();
+        side_by_side(&care, waiting, |errand| match errand {
             Errand::HandOffMission {
                 board,
                 mission,
@@ -448,9 +455,13 @@ impl Errands {
     }
 
     fn start_agent(&self, monitor: &Monitor, (board, mission): Place, card: CardId) {
-        if let Err(why) = monitor.start_agent(card, &StartOptions::default()) {
-            self.failed(board, Some(mission), why.to_string());
-        }
+        let start = || monitor.start_agent(card, &StartOptions::default());
+        let why = match self.tools.engine.care().once("an agent's start", start) {
+            Some(Ok(_)) => return,
+            Some(Err(why)) => why.to_string(),
+            None => PANICKED.to_owned(),
+        };
+        self.failed(board, Some(mission), why);
     }
 
     /// Gives the mission a mate of its own, unless it has one or is over. When that fails, the captain keeps it.
@@ -460,7 +471,11 @@ impl Errands {
         let (board, id) = place;
         let is_wanted = || find(&engine.view(), place).is_some_and(needs_handoff);
         let started = if is_wanted() {
-            start_mission_mate(engine, &self.tools.out, board, id, brief).map(drop)
+            let start = || start_mission_mate(engine, &self.tools.out, board, id, brief);
+            match engine.care().once("a mate's start", start) {
+                Some(started) => started.map(drop).map_err(|why| why.to_string()),
+                None => Err(PANICKED.to_owned()),
+            }
         } else {
             Ok(())
         };
@@ -476,8 +491,8 @@ impl Errands {
         drop(desk);
         // Whoever opens the tab again and again is told once. The start of planning has more to say than that.
         if is_news || brief == MateBrief::Planning {
-            let reason = why.to_string();
-            self.feed(monitor, place, MissionEvent::MateFailed { brief, reason });
+            let failed = MissionEvent::MateFailed { brief, reason: why };
+            self.feed(monitor, place, failed);
         }
         engine.announce(Change::MissionsChanged(board));
         false
@@ -523,7 +538,7 @@ impl Errands {
 }
 
 /// Does the errands of each mission in order, and those of several missions at the same time.
-fn side_by_side(errands: VecDeque<Errand>, run: impl Fn(Errand) + Sync) {
+fn side_by_side(care: &Arc<Care>, errands: VecDeque<Errand>, run: impl Fn(Errand) + Sync) {
     let mut groups: Vec<(Option<MissionId>, Vec<Errand>)> = Vec::new();
     for errand in errands {
         let mission = mission_of(&errand);
@@ -532,14 +547,16 @@ fn side_by_side(errands: VecDeque<Errand>, run: impl Fn(Errand) + Sync) {
             None => groups.push((mission, vec![errand])),
         }
     }
-    let run = &run;
+    // One that panics is a bug, and no reason to stop the others.
+    let run = &|errand| {
+        let _ = care.once("a mission's errand", || run(errand));
+    };
     std::thread::scope(|scope| {
         let all: Vec<_> = groups
             .into_iter()
             .map(|(_, group)| scope.spawn(move || group.into_iter().for_each(run)))
             .collect();
         for one in all {
-            // One that panicked is a bug, and no reason to stop the others.
             let _ = one.join();
         }
     });

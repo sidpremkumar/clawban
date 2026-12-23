@@ -10,7 +10,7 @@ use super::{merged_pr, open_pr};
 use crate::monitor::Reach;
 use crate::monitor::agent::{AgentState, Event, Sighting, Step, step};
 use crate::monitor::fakes::{PANE, Watch, completed, with_pulls};
-use crate::testing::{T0, agent};
+use crate::testing::{T0, agent, on_a_pool};
 use clawban_domain::agent_runtime::{AgentSnapshot, RuntimeKind};
 
 // RexBugSweepRegressionTests
@@ -124,6 +124,24 @@ fn a_board_that_comes_to_the_front_is_read_again_but_not_twice_in_a_row() {
     watch.wait(refresh::MIN_INTERVAL);
     watch.monitor.refresh_board(board);
     assert_eq!(watch.eyes.looks(), 2);
+}
+
+#[test]
+fn a_board_whose_reading_panics_is_read_again_later() {
+    let watch = Watch::new();
+    let done = with_pulls("t-1", AgentStatus::Completed, &[open_pr()]);
+    let card = watch.with_card(ColumnRole::Review, done);
+    let board = watch.card(card).board_id;
+    watch.eyes.pulls("t-1", &[open_pr()]);
+    watch.eyes.bug.plant("pulls");
+    let refresh = || on_a_pool(|| drop(watch.monitor.refresh_board(board)));
+    refresh();
+    refresh();
+    assert_eq!(watch.eyes.looks(), 1, "not at once");
+    watch.wait(refresh::MIN_INTERVAL);
+    refresh();
+    assert_eq!(watch.eyes.looks(), 2);
+    assert_eq!(watch.eyes.asked_pulls(), [open_pr().url]);
 }
 
 #[test]

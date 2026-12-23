@@ -49,6 +49,7 @@ use clawban_store::files::FileError;
 
 use crate::engine::Draft;
 use crate::events::{Change, Errand};
+use crate::services::PANICKED;
 
 /// A change to make with [`crate::engine::Engine::apply`].
 #[derive(Clone, Debug)]
@@ -179,6 +180,9 @@ pub struct Outcome {
 /// Why a command was refused, in words for the user or an agent.
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
+    /// The change panicked, so nothing came of it.
+    #[error("{PANICKED}")]
+    Broke,
     #[error("That board no longer exists.")]
     BoardGone,
     #[error("That section no longer exists.")]

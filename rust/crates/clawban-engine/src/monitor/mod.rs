@@ -352,6 +352,13 @@ impl Monitor {
             }
             desk.activation = Activation::Refreshing;
         }
+        let care = self.engine.care();
+        let progress = care.once("a board's refresh", || self.read_board(board, now));
+        self.desk().activation = Activation::Idle { last: Some(now) };
+        progress.unwrap_or_default()
+    }
+
+    fn read_board(&self, board: BoardId, now: Timestamp) -> Vec<Progress> {
         let view = self.engine.view();
         let targets = refresh::agent_targets(view.all_cards().on(board));
         let mut progress = Vec::new();
@@ -368,7 +375,6 @@ impl Monitor {
         let pulls = refresh::pr_targets(cards, |url| known.get(url));
         let pulls: Vec<_> = pulls.into_iter().map(str::to_owned).collect();
         progress.extend(self.read_pulls(&pulls, true));
-        self.desk().activation = Activation::Idle { last: Some(now) };
         progress
     }
 

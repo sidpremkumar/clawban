@@ -7,6 +7,7 @@ use clawban_kit::ui::{Button, Tier};
 use clawban_kit::ui::{EmptyState, ErrorState, LoadingState};
 use rune::{El, FileDialogOptions, Tx, col, el};
 
+use super::after_panic::AfterPanic;
 use super::command::Command;
 use super::state::{AppState, Phase};
 use crate::startup::{Found, ImportRefused, Session, StartupError};
@@ -190,6 +191,13 @@ impl AppState {
 enum Imported {
     Opened(Result<Box<Session>, StartupError>),
     Refused(clawban_store::lock::LockedRoot, ImportRefused),
+}
+
+impl AfterPanic for Imported {
+    fn after_panic() -> Self {
+        // The lock went with the panic, so trying again takes it anew.
+        Self::Opened(AfterPanic::after_panic())
+    }
 }
 
 impl Phase {

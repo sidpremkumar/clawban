@@ -1,12 +1,14 @@
 //! Reading pull requests from GitHub through `gh`: the open ones of each board's repo, and those agents opened. Only
 //! reads, and never on the UI thread.
 
+use crate::shell::after_panic::AfterPanic;
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use clawban_domain::pr::PrDetails;
 use clawban_domain::pr::ids::RepoId;
 use clawban_domain::time::Timestamp;
+use clawban_engine::services::PANICKED;
 use clawban_integrations::git::Git;
 use clawban_integrations::github::pr::{BATCH_SIZE, Batch, open_prs};
 use clawban_integrations::github::{Client, GhError};
@@ -48,6 +50,15 @@ pub enum Trouble {
     RateLimited { until: Timestamp },
     Offline,
     Other(String),
+}
+
+impl AfterPanic for Reading {
+    fn after_panic() -> Self {
+        Self {
+            trouble: Some(Trouble::Other(PANICKED.to_owned())),
+            ..Self::default()
+        }
+    }
 }
 
 impl From<GhError> for Trouble {

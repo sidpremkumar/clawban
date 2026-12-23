@@ -121,8 +121,9 @@ impl Syncer {
             self.step(Step::Stop);
             return;
         };
+        let care = self.engine.care();
         for moved in moves {
-            self.follow(&linear, &moved);
+            care.once("a move in Linear", || self.follow(&linear, &moved));
         }
         let is_stopped = matches!(*lock(&self.state), State::Stopped);
         let events = [
@@ -134,7 +135,9 @@ impl Syncer {
         for event in events.into_iter().flatten() {
             if self.step(event) == Effect::Run {
                 self.engine.announce(Change::SyncChanged);
-                let retry_after = self.sync(&linear);
+                // One that panicked is over too, or there would never be another.
+                let retry_after = care.once("a sync with Linear", || self.sync(&linear));
+                let retry_after = retry_after.flatten();
                 self.step(Step::Finished { retry_after });
                 self.engine.announce(Change::SyncChanged);
                 // It took in everything that was asked for before.

@@ -1,10 +1,12 @@
 //! What Rex needs on this Mac, one by one.
 
+use crate::shell::after_panic::AfterPanic;
 use clawban_kit::ui::counted;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::RexCli;
+use clawban_engine::services::PANICKED;
 use clawban_integrations::process::{ProcessRunner, Tool, version};
 use clawban_integrations::rex::RexClient;
 use clawban_integrations::rex::client::REMOTE_CONTROL_WARNING;
@@ -31,6 +33,19 @@ pub struct Readiness {
     /// Where each coding CLI is, in the order of [`RexCli`].
     pub agents: Vec<(RexCli, Option<String>)>,
     pub hooks: Vec<(RexCli, Result<HookStatus, String>)>,
+}
+
+impl AfterPanic for Readiness {
+    fn after_panic() -> Self {
+        let unknown = || Item::Failing(PANICKED.to_owned());
+        Self {
+            cli: unknown(),
+            server: unknown(),
+            clove: unknown(),
+            agents: Vec::new(),
+            hooks: Vec::new(),
+        }
+    }
 }
 
 impl Readiness {

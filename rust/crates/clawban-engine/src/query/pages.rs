@@ -7,6 +7,7 @@ use clawban_domain::ids::CanvasId;
 use clawban_store::files::Files;
 
 use crate::ports::Work;
+use crate::services::{Care, PANICKED};
 
 /// Something that takes a while to get and may not be there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,7 +28,7 @@ impl<T> Loadable<T> {
     }
 }
 
-type Page = Loadable<Arc<str>>;
+pub(crate) type Page = Loadable<Arc<str>>;
 
 /// A version of a canvas has a page of its own, so a new version is read anew.
 type Key = (CanvasId, u32);
@@ -50,12 +51,21 @@ fn known(kept: &mut VecDeque<(Key, Page)>, key: &Key) -> Option<Page> {
     Some(page)
 }
 
+/// Reads a page from disk.
+pub(crate) fn read(files: &Files, canvas: &CanvasId) -> Page {
+    match files.canvas_page(canvas) {
+        Ok(html) => Page::Ready(html.into()),
+        Err(why) => Page::Failed(why.to_string()),
+    }
+}
+
 impl Pages {
     /// The page as far as it is known. When nobody asked before, `read_later` gets the work, and may do it at once.
     pub(crate) fn get(
         self: &Arc<Self>,
         key: Key,
-        files: &Files,
+        care: Arc<Care>,
+        read: impl FnOnce(&CanvasId) -> Page + Send + 'static,
         read_later: impl FnOnce(Work),
     ) -> Page {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -67,12 +77,11 @@ impl Pages {
             kept.pop_front();
         }
         drop(kept);
-        let (pages, files, asked) = (Arc::clone(self), files.clone(), key.clone());
+        let (pages, asked) = (Arc::clone(self), key.clone());
         read_later(Box::new(move || {
-            let page = match files.canvas_page(&key.0) {
-                Ok(html) => Page::Ready(html.into()),
-                Err(why) => Page::Failed(why.to_string()),
-            };
+            let page = care.once("reading a canvas", || read(&key.0));
+            // One that panicked isn't being read any more.
+            let page = page.unwrap_or_else(|| Page::Failed(PANICKED.to_owned()));
             pages.set(&key, page);
         }));
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -90,5 +99,26 @@ impl Pages {
     pub(crate) fn retry(&self, canvas: &CanvasId) {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.retain(|((id, _), page)| id != canvas || !matches!(page, Page::Failed(_)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Rig, on_a_pool};
+
+    #[test]
+    fn a_page_whose_reading_panics_says_so_and_can_be_tried_again() {
+        let (rig, pages) = (Rig::new(), Arc::<Pages>::default());
+        let get = |read: fn(&CanvasId) -> Page| {
+            let key = ("status".into(), 1);
+            pages.get(key, rig.engine.care(), read, on_a_pool)
+        };
+        let page = get(|_| panic!("no such page"));
+        assert_eq!(page, Page::Failed(PANICKED.to_owned()));
+        assert!(rig.services_log().contains("no such page"));
+        pages.retry(&"status".into());
+        let page = get(|_| Page::Ready("back".into()));
+        assert_eq!(page, Page::Ready("back".into()));
     }
 }

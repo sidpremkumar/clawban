@@ -8,12 +8,14 @@ use std::sync::Arc;
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::engine::Engine;
 use clawban_engine::outbound::{Answer, GitHubAct, GitHubDone, Outbound};
+use clawban_engine::services::PANICKED;
 use clawban_integrations::github::action;
 use clawban_integrations::github::review::Verdict;
 use rune::Tx;
 
 use super::state::{Note, Outcome};
 use crate::screens::bridge::act::Sent;
+use crate::shell::after_panic::AfterPanic;
 use crate::shell::state::AppState;
 
 /// One thing to do, and the user's own button behind it, if it was one.
@@ -112,6 +114,12 @@ pub enum ActError {
     /// A command of the user's ended badly. `output` is the end of what it printed.
     #[error("{why}")]
     Ended { why: String, output: String },
+}
+
+impl AfterPanic for ActError {
+    fn after_panic() -> Self {
+        Self::Refused(PANICKED.to_owned())
+    }
 }
 
 /// Does one of them. What comes back is what a command printed.

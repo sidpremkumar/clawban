@@ -1,8 +1,10 @@
 //! Asking the user's Claude where a setting is.
 
+use crate::shell::after_panic::AfterPanic;
 use std::time::Duration;
 
 use clawban_domain::search::settings::{SettingsAnswer, ask_prompt};
+use clawban_engine::services::PANICKED;
 use clawban_integrations::process::{Invocation, ProcessError, ProcessRunner, Tool};
 
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -17,6 +19,12 @@ pub enum AskError {
     Unreadable,
     #[error("Couldn't ask Claude ({0}).")]
     Failed(String),
+}
+
+impl AfterPanic for AskError {
+    fn after_panic() -> Self {
+        Self::Failed(PANICKED.to_owned())
+    }
 }
 
 /// Runs the user's `claude`. Takes seconds.

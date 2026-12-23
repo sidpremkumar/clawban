@@ -1,5 +1,6 @@
 //! The demo boards for tests: a folder of their own, fakes for everything outside it.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -62,6 +63,11 @@ pub fn demo_engine() -> Demo {
         root,
         _folder: folder,
     }
+}
+
+/// Runs it as Rune's pool runs a task: nobody hears of a panic.
+pub fn on_a_pool(work: impl FnOnce()) {
+    let _ = catch_unwind(AssertUnwindSafe(work));
 }
 
 /// Looks after a worker under test, and the folder it writes in.
