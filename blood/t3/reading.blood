@@ -1,0 +1,38 @@
+/// Reading T3's JSON a field at a time. One that is missing or of another type is `.None`, so an odd field never loses the rest.
+namespace t3
+
+/// What `text` holds, or a null when it isn't JSON.
+fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
+fn number_in(from: std.json.Value, key: str) -> Option<u64> { from.get_view(key)?.as_u64() }
+fn time_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(text_in(from, key)?) }
+
+/// The objects in the list `key`; anything else in it is left out.
+fn objects_in(from: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let .Some(list) = from.get_view(key) else { return [] }
+    let out: Vec<std.json.Value> = []
+    if !list.is_array() { return out }
+    for i in 0..list.len() { if list.at_view(i) is .Some(item) { if item.is_object() { out.push(item.to_owned()) } } }
+    out
+}
+
+/// The status T3 calls `word`.
+fn status_of(word: str) -> data.AgentStatus {
+    match std.json.decode<data.AgentStatus>(std.json.encode<str>(word)) ?? data.AgentStatus.Unknown {
+        // Clawban's own words, which no run of T3's has.
+        .Idle | .Missing => .Unknown,
+        status => status,
+    }
+}
+
+/// `state` is where its state is written: on it, or on its `snapshot`.
+fn pull_of(pull: std.json.Value, state: Option<str>) -> Option<data.PullRequest> {
+    let known: Option<data.PrState> = match std.text.ascii_lower_str(state ?? "") {
+        "open" => .Some(.Open),
+        "merged" => .Some(.Merged),
+        "closed" => .Some(.Closed),
+        _ => .None,
+    }
+    .Some(data.PullRequest { number: number_in(pull, "number")?, repository: text_in(pull, "repository"), state: known, url: text_in(pull, "url")? })
+}
