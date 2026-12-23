@@ -93,11 +93,12 @@ test "on the real disk only the user can read the files, and a save that was cut
         let folder: str = dir.join("keep")?
         let k = Keep.at(folder)
         assert std.sys.Fs.lstat(folder)?.mode & 511 == 448
-        // As `Keep.put` starts it, before the rename.
-        let cut_off = std.sys.AtomicFile.create(std.path.join(folder, "work.json"), 384)?
+        // While it is being written: the text is in the temporary file, and the rename is still to come.
+        let cut_off = k.written("work.json", "half")?
         defer std.sys.AtomicFile.abort(move cut_off)
         let left = std.sys.Fs.list(folder)?
-        assert left.len() == 1 && std.sys.Fs.lstat(std.path.join(folder, left[0].name))?.mode & 511 == 384
+        assert left.len() == 1 && std.sys.Fs.read_text(std.path.join(folder, left[0].name))? == "half"
+        assert left[0].name != "work.json" && std.sys.Fs.lstat(std.path.join(folder, left[0].name))?.mode & 511 == 384
         let _ = k.begin(ms(AT))
         assert std.sys.Fs.list(folder)?.len() == 1 // Only `running`.
         assert k.save(Work { open: 1, draft: "text" }) && k.stopped(TRAP, later(1))

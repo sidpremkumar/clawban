@@ -64,7 +64,7 @@ a message when it stays closed; this one doesn't.
 Each change is saved before the app does anything else that could fail. **At most lost:** on the Mac, what was typed in the one turn
 of the main loop that traps, normally less than a frame; on the iPhone, the one change being handled. Saving took 0.2 to 0.3 ms on average for 100 to 10,000 characters and 0.8 ms for a million; the slowest was 8 ms. The file isn't
 flushed to the disk, so a power cut can lose more. Text over 4 MB isn't saved, and the user is told. An unreadable file is put
-aside as `work-broken.json` instead of being written over. The files are readable only by the user (0600, tested on the real disk), and
+aside as `work-broken.json` instead of being written over. The files are readable only by the user (0600, the temporary one too, tested on the real disk), and
 what a save leaves when the app is killed in the middle is removed at the next start.
 
 ## iPhone
@@ -73,7 +73,7 @@ what a save leaves when the app is killed in the middle is removed at the next s
 doesn't close, and iOS doesn't say a word. The user has to swipe it away.
 
 **With it:** every call into Blood goes through one function in `phone/main.m`, `ran`, which looks for a trap afterwards, writes the
-report and shows a fresh screen in the same process. An iPhone app can't start itself again, so this is the closest there is. After the third fault an alert says so, and only its button goes on.
+report and shows a fresh screen in the same process, one for each fault. The third UI test counts them. An iPhone app can't start itself again, so this is the closest there is. After the third fault an alert says so, and only its button goes on.
 
 - What the old screen held in memory isn't given back. How much that is wasn't measured.
 - Faults that end the app send the user to the home screen. The next start brings the text back and says the app didn't close

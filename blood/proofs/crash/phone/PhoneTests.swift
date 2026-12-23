@@ -61,4 +61,19 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
         keep("frozen")
     }
+
+    /// Every return to the app faults, outside Blood's own controller: one new screen each time, and none after the third.
+    func test3FaultOnReturnOpensOneScreen() {
+        app.launchArguments = ["-fault-shown"]
+        app.launch()
+        for screen in 1...3 {
+            XCTAssertTrue(app.windows["Screen \(screen)"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.textViews.matching(identifier: "Message").count, 1)
+            XCUIDevice.shared.press(.home)
+            app.activate()
+        }
+        XCTAssertTrue(app.buttons["Open the board"].waitForExistence(timeout: 5))
+        sleep(2)
+        XCTAssertTrue(app.windows["Screen 3"].exists, "two restarts, and it stays closed")
+    }
 }

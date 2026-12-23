@@ -10,13 +10,13 @@
 @end
 
 static UIWindow *window;
+static BOOL asked(NSString *option) { return [NSProcessInfo.processInfo.arguments containsObject:option]; }
 static NSData *folder(void) {
     NSURL *home = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:NULL];
-    return [[home URLByAppendingPathComponent:@"Crash trial"].path dataUsingEncoding:NSUTF8StringEncoding];
+    return [[home URLByAppendingPathComponent:asked(@"-fault-shown") ? @"Shown trial" : @"Crash trial"].path dataUsingEncoding:NSUTF8StringEncoding];
 }
 /// Runs one call into Blood. False when it ended in a fault, which is then being dealt with, and its answer is no use.
 static BOOL ran(void (^call)(void));
-static BOOL asked(NSString *option) { return [NSProcessInfo.processInfo.arguments containsObject:option]; }
 
 @implementation Screen {
     UITextView *_text;
@@ -51,7 +51,11 @@ static BOOL asked(NSString *option) { return [NSProcessInfo.processInfo.argument
     if (handle) ran(^{ crash_phone_typed(handle, text.bytes, text.length); });
 }
 
-+ (void)open { window.rootViewController = [[Screen alloc] initWithSnapshotURL:nil]; }
++ (void)open {
+    static int screens;
+    window.accessibilityIdentifier = [NSString stringWithFormat:@"Screen %d", ++screens]; // The UI tests count them.
+    window.rootViewController = [[Screen alloc] initWithSnapshotURL:nil];
+}
 
 /// After too many faults the app no longer starts itself, so that it can't go round for ever.
 + (void)stay {
@@ -63,16 +67,21 @@ static BOOL asked(NSString *option) { return [NSProcessInfo.processInfo.argument
 @end
 
 static BOOL ran(void (^call)(void)) {
+    static BOOL dealing;
     call();
     if (!blood_last_trap_code()) return YES;
     // `-stock` shows what Blood's controller does when left alone.
     if (asked(@"-stock")) return NO;
+    // One screen for one fault, also when the old screen's last calls fail too.
+    if (dealing) return NO;
+    dealing = YES;
     NSData *printed = [NSData dataWithBytes:blood_last_trap_msg() length:strlen(blood_last_trap_msg())], *home = folder();
     // Not here: Blood's controller is in the middle of its call.
     // A fault in `crash_phone_stopped` itself answers false, so that the app stays closed.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (crash_phone_stopped(home.bytes, home.length, printed.bytes, printed.length)) [Screen open];
         else [Screen stay];
+        dealing = NO;
     });
     return NO;
 }
@@ -111,7 +120,10 @@ uint32_t blood_ios_event(uint64_t handle, uint32_t kind, uint32_t mods, int32_t 
 }
 - (void)shown:(BOOL)shown {
     NSData *home = folder();
-    ran(^{ crash_phone_shown(home.bytes, home.length, shown); });
+    ran(^{
+        if (shown && asked(@"-fault-shown")) crash_phone_fault((const uint8_t *)"index", 5); // For the UI test.
+        else crash_phone_shown(home.bytes, home.length, shown);
+    });
 }
 - (void)sceneDidEnterBackground:(UIScene *)scene { (void)scene; _away = YES; [self shown:NO]; }
 // Also called at the start, where Blood's own opening has to find the mark of the last time as it was.

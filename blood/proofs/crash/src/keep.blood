@@ -39,6 +39,11 @@ priv fn Keep.file(k: Keep, name: str) -> str { std.path.join(k.folder, name) }
 /// All of the old file or all of the new, whenever the app stops. It isn't flushed to the disk: a fault of the app can't
 /// lose it, only a power cut can.
 priv fn Keep.put(k: Keep, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.AtomicFile.commit(k.written(name, text)?)?
+}
+
+/// The new file beside the old one, private from its first byte.
+fn Keep.written(k: Keep, name: str, text: str) -> std.sys.AtomicFile needs { std.sys.Fs } fails { std.sys.IoError } {
     if text.len() > MOST_BYTES { fail std.sys.io(.Invalid, name) }
     let f = std.sys.AtomicFile.create(k.file(name), PRIVATE_FILE)?
     f.write_all(std.bytes.of_str(text)) catch {
@@ -47,7 +52,7 @@ priv fn Keep.put(k: Keep, name: str, text: str) needs { std.sys.Fs } fails { std
             fail e
         }
     }
-    std.sys.AtomicFile.commit(move f)?
+    f
 }
 
 priv fn Keep.get(k: Keep, name: str) -> str needs { std.sys.Fs } {
