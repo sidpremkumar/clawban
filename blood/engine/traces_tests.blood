@@ -102,7 +102,7 @@ test "a card that the user takes from its coordinators or gives back gets a line
                 number: n, since: AT, thread_id: base.TextId<base.of.Thread> { text: "captain" }, url: "https://github.com/acme/garden/pull/$n"
             }))
         }
-        for title in ["take", "Mow", "give", "take"] { let _ = o.act(asking(title.clone(), title), AT)? }
+        for title in ["take", "Mow", "give", "take"] { let _ = o.act(asking(title, title), AT)? }
         let _ = o.act(asking("again", "take"), AT)?
         let start: str = "${AT.text()} Garden:"
         assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "$start “take” hands-off ON (cleared 2 PR watch(es))\n$start “give” hands-off OFF\n$start “take” hands-off ON\n"
