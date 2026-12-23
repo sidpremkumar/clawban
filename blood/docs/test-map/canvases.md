@@ -1,0 +1,39 @@
+# Canvases
+
+The screen is `screens.canvases`: tabs, menus and sheets. The page of the canvas on show is still to come.
+
+| Rust test | Blood |
+| --- | --- |
+| `mac/src/screens/canvases/cards.rs` `a_page_is_cut_until_it_is_shown_whole_and_never_endless` | later: step 8: a canvas in a chat, an inbox item or the Bridge |
+| `mac/src/screens/canvases/cards.rs` `a_page_is_read_from_its_folder_and_nowhere_else` | later: step 8: a canvas in a chat, an inbox item or the Bridge |
+| `mac/src/screens/canvases/render.rs` `a_dark_picture_keeps_the_apps_dark_theme_and_a_light_one_is_light` | later: step 8: pictures of a canvas, for its tools and its export |
+| `mac/src/screens/canvases/render.rs` `a_picture_has_the_apps_colours_from_the_start_and_after_each_change` | later: step 8: pictures of a canvas, for its tools and its export |
+| `mac/src/screens/canvases/query.rs` `only_a_declared_query_runs_and_the_page_hears_why_it_failed` | later: step 8: `screens.canvases`: a page's queries |
+| `mac/src/screens/canvases/state.rs` `an_answer_is_good_for_twenty_seconds` | later: step 8: `screens.canvases`: a page's queries |
+| `mac/src/screens/canvases/state.rs` `a_chats_pages_go_with_it_and_an_items_with_the_item` | later: step 8: a canvas in a chat, an inbox item or the Bridge |
+| `mac/src/screens/canvases/state.rs` `a_pick_lasts_until_another_canvas_is_the_main_one` | `screens/canvases/canvases_tests.blood` "the yard keeps its pick until another canvas is the main one, and a mission shows its own alone" |
+| `mac/src/screens/canvases/tests.rs` `tab_reaches_every_control` | `screens/canvases/canvases_tests.blood` "without a canvas it says who draws one, and every control is reached with Tab". The buttons for a page come with it, in step 8 |
+| `mac/src/screens/canvases/tests.rs` `a_tab_shows_its_canvas_and_favorites_come_first` | `screens/canvases/canvases_tests.blood` "a tab shows its canvas and the app keeps the pick", `screens/canvases/canvases_tests.blood` "a tab is named in the chat with ⌘ held, and its menu opens by right click and by ⇧F10"; the order is `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
+| `mac/src/screens/canvases/tests.rs` `a_tab_is_named_in_the_chat_with_command_held` | `screens/canvases/canvases_tests.blood` "a tab is named in the chat with ⌘ held, and its menu opens by right click and by ⇧F10". The app puts the line into the box, in step 8 |
+| `mac/src/screens/canvases/tests.rs` `a_canvas_goes_only_after_the_user_said_so` | `screens/canvases/canvases_tests.blood` "a canvas goes only after the user said so" |
+| `mac/src/screens/canvases/tests.rs` `a_studio_page_is_linked_renamed_and_unlinked` | `screens/canvases/canvases_tests.blood` "a page elsewhere is linked, renamed and unlinked" |
+| `mac/src/screens/canvases/tests.rs` `a_page_gets_an_answer_to_each_query_or_why_there_is_none` | later: step 8: `screens.canvases`: a page's queries |
+| `mac/src/screens/canvases/tests.rs` `a_page_opens_links_and_nothing_else` | later: step 8: `screens.canvases`: the page of the canvas on show |
+| `mac/src/screens/canvases/tests.rs` `a_part_of_a_page_is_quoted_in_the_chat_it_is_in` | later: step 8: `screens.canvases`: the page of the canvas on show |
+| `mac/src/screens/canvases/tests.rs` `a_canvas_in_the_chat_gets_taller_and_opens_in_its_tab` | later: step 8: a canvas in a chat, an inbox item or the Bridge |
+| `mac/src/screens/canvases/tests.rs` `a_page_under_a_popover_gets_no_clicks` | later: step 8: `screens.canvases`: the page of the canvas on show |
+| `mac/src/screens/canvases/tests.rs` `a_popover_closes_with_what_it_hangs_from` | later: step 8: `screens.captain`: its popovers |
+| `mac/src/screens/canvases/tests.rs` `tab_reaches_the_retry_wherever_a_page_cannot_be_read` | later: step 8: `screens.canvases`: the page of the canvas on show |
+| `mac/src/screens/canvases/tests.rs` `pages_hear_that_command_is_held` | later: step 8: `screens.canvases`: the page of the canvas on show |
+| `mac/src/screens/canvases/tests.rs` `a_page_hears_of_its_board_only_when_that_changed` | later: step 8: `screens.canvases`: the page of the canvas on show |
+| `mac/src/screens/canvases/tests.rs` `an_inbox_items_page_stands_in_the_item` | later: step 8: a canvas in a chat, an inbox item or the Bridge |
+| `mac/src/screens/canvases/tests.rs` `the_yard_shows_the_boards_canvas_and_the_missions_its_own` | `screens/canvases/canvases_tests.blood` "the yard keeps its pick until another canvas is the main one, and a mission shows its own alone" |
+| `mac/src/screens/canvases/tests.rs` `a_query_that_was_answered_is_not_asked_again_at_once` | later: step 8: `screens.canvases`: a page's queries |
+| `mac/src/screens/canvases/goldens.rs` `a_canvas_among_others` | later: step 8: `screens.canvases`: its pictures |
+| `mac/src/screens/canvases/goldens.rs` `the_only_canvas` | later: step 8: `screens.canvases`: its pictures |
+| `mac/src/screens/canvases/goldens.rs` `no_canvas` | later: step 8: `screens.canvases`: its pictures |
+| `mac/src/screens/canvases/goldens.rs` `a_canvas_without_its_page` | later: step 8: `screens.canvases`: its pictures |
+| `mac/src/screens/canvases/goldens.rs` `before_a_canvas_is_deleted` | later: step 8: `screens.canvases`: its pictures |
+| `mac/src/screens/canvases/goldens.rs` `a_canvas_and_a_page_in_the_chat` | later: step 8: `screens.canvases`: its pictures |
+| `mac/src/screens/canvases/goldens.rs` `the_boards_canvas_beside_its_chat` | later: step 8: `screens.canvases`: its pictures |
+| `mac/src/screens/canvases/goldens.rs` `a_missions_canvas_in_its_workbench` | later: step 8: `screens.canvases`: its pictures |
