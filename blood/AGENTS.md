@@ -101,6 +101,7 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 - `foo_tests.blood` beside `foo.blood`. Use a table where cases are alike.
 - Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
   `not covered: why` means never, `later: step 6: why` means then.
+- Whoever writes a row of the test map opens the Rust test and names what its Blood test asserts; the review samples ten.
 - **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
@@ -114,7 +115,7 @@ the app gets no Dock icon, never becomes active, stays behind all windows, ignor
 its own. Events go straight into its own queue, and pictures are taken of the window even when it is covered.
 
 - `--takes-focus` is only for what really needs the keyboard: typing into a native text box, input methods, and AppKit
-  menus. It refuses unless nobody has touched the Mac for 5 minutes, and stops when someone does. Say in the PR which cases
+  menus. It refuses unless nobody is at the Mac, and ends the app at the first touch. Say in the PR which cases
   need it. No case does yet.
 - Don't open the app any other way for a check, and don't write a second harness. Add commands to `scripts/drive/drive.m`.
 - The bundle id is `dev.clawban.blood`. Never use `com.sidpremkumar.clawban`, its preferences, `~/Library/Application
@@ -130,7 +131,8 @@ answer is exit 0, or exit 1 with the reason:
 | Command | Before | Refuses beside |
 | --- | --- | --- |
 | `blood/scripts/facts.py busy check` | Blood's `check.sh` (asks it itself) | a measurement |
-| `blood/scripts/facts.py busy` | a window (`play.sh` asks it itself), a simulator, a release build | a measurement, the Rust check |
+| `blood/scripts/facts.py busy` | a window (`play.sh` asks it itself), a simulator, a release build | a measurement |
+| `blood/scripts/facts.py busy timed` | the second run of a `(timed)` test (`check.sh` asks it itself) | a measurement, the Rust check |
 | `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check |
 
 - **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 30 minutes and says for

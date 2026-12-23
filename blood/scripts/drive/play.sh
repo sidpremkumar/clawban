@@ -3,9 +3,9 @@
 #   play.sh PACKAGE CASE OUT [--takes-focus]      play.sh mac empty /tmp/blood-2a
 # The case is cases/PACKAGE/CASE.txt: a line "launch ARGS" starts the app, the lines after it are drive.m's commands.
 # The app stays behind the user's windows and never gets the keyboard, so this can run while someone uses the Mac.
-# --takes-focus gives it the keyboard for at most 10 seconds, for what "keys" in a case can't do. It refuses unless nobody has
-# touched the Mac for 5 minutes, and with a locked screen, an app that fills one, or a microphone in use. It stops as soon as
-# someone touches the Mac, and puts the app that was in front there again.
+# --takes-focus gives it the keyboard for at most 10 seconds, for what "keys" in a case can't do. It refuses, with 3,
+# unless nobody is at the Mac, and ends the app at the first touch: see "Nobody at the Mac" in ../measure/README.md. A case that
+# ends by itself puts the app that was in front there again.
 # It exits with drive.m's code: 5 is a picture that macOS refused, 6 an eyes.swift that hung.
 # DRIVE_BIN plays into another program instead of building PACKAGE.
 set -euo pipefail
@@ -27,7 +27,8 @@ export PATH="$PATH:$HOME/.blood/bin"
 jobs=()
 [ "$tools/eyes" -nt "$here/eyes.swift" ] || { swiftc -O "$here/eyes.swift" -o "$tools/eyes" & jobs+=($!); }
 [ "$tools/drive.dylib" -nt "$here/drive.m" ] || {
-    clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit -framework CoreAudio -framework QuartzCore "$here/drive.m" -o "$tools/drive.dylib" & jobs+=($!); }
+    clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit -framework QuartzCore "$here/drive.m" -o "$tools/drive.dylib" & jobs+=($!); }
+[ "$focus" = 0 ] || [ "$root/build/usage" -nt "$here/../measure/usage.swift" ] || { swiftc -O "$here/../measure/usage.swift" -o "$root/build/usage" & jobs+=($!); }
 [ -n "${DRIVE_BIN:-}" ] || { (cd "$root" && blood build "$package.main" -o "build/$package") & jobs+=($!); }
 for j in ${jobs[@]+"${jobs[@]}"}; do wait "$j"; done
 
@@ -47,6 +48,11 @@ rm -f "$out"/launch-*.txt
 awk -v out="$out" '/^launch( |$)/ { n++ } n { print > (out "/launch-" n ".txt") }' "$script"
 [ -f "$out/launch-1.txt" ] || { echo "play: $script launches nothing" >&2; exit 2; }
 [ "$focus" = 0 ] || [ ! -f "$out/launch-2.txt" ] || { echo "play: with --takes-focus a case launches the app once" >&2; exit 2; }
+if [ "$focus" = 1 ]; then
+    # So that no window gets past the rule on a test's word.
+    [ -z "${MEASURE_FAKE:-}" ] || [ "$(head -c 2 "$app/Contents/MacOS/app")" = "#!" ] || { echo "play: made-up facts are for a test's script, not for an app" >&2; exit 2; }
+    why="$("$root/build/usage" may)" || { echo "play: refused --takes-focus: ${why:-usage failed}" >&2; exit 3; }
+fi
 caffeinate -d -w $$ &
 
 # Ends what this script started and what is still there, by its number and only if it is still that program.
@@ -78,11 +84,13 @@ for part in "$out"/launch-*.txt; do
     # shellcheck disable=SC2086 # the launch line is a list of words
     CLAWBAN_HOME="$out/home" DRIVE_SCRIPT="$part" DRIVE_OUT="$out" DRIVE_EYES="$tools/eyes" DRIVE_FOCUS="$focus" \
         DYLD_INSERT_LIBRARIES="$tools/drive.dylib" "$app/Contents/MacOS/app" $words > "$log" 2>&1 &
-    app_pid=$! began=$SECONDS
+    app_pid=$! began=$SECONDS guard=""
+    [ "$focus" = 0 ] || { "$root/build/usage" end "$app_pid" > "$out/guard.txt" & guard=$!; }
     while kill -0 "$app_pid" 2>/dev/null && [ $((SECONDS - began)) -lt "$LIMIT" ]; do sleep 0.1; done
     if kill -0 "$app_pid" 2>/dev/null; then echo "play: the app didn't end in $LIMIT seconds" >&2; end_ours; code=142
     else wait "$app_pid" || code=$?; end_ours; fi
     cat "$log"
+    if [ -n "$guard" ] && wait "$guard"; then echo "play: stopped: $(cat "$out/guard.txt")" >&2; code=3; fi
     [ $code = 0 ] || failed=$code
     case $code in
         5) echo "play: macOS doesn't let this terminal take pictures. The app is not at fault." >&2; break ;;
