@@ -9,8 +9,10 @@
 //   win TITLE (waits for it; the rest goes to this window) · size W H · wait MS · say WORDS
 //   move X Y · down X Y · drag X Y MS · up · click X Y [COUNT] · right X Y · wheel X Y DY [TIMES]
 //   key CODE [cmd,shift,opt,ctrl] · type TEXT · shot NAME · ax NAME · press LABEL (through accessibility)
-//   says TEXT (fails unless something in the window reads exactly so) · drop N (the display takes none of the next N frames)
-//   pixel X Y RRGGBB (fails unless the window shows about that colour there)
+//   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
+//   a few tenths of a second behind that tree: use it before a shot)
+//   drop N (the display takes none of the next N frames)
+//   pixel X Y RRGGBB (waits until the window's picture has about that colour there)
 //   cover on|off (as if other windows lay over it or not; it counts as seen until then) · hide · show · menu PATH (picks
 //   an item of the menu bar, such as View/Theme/Light) · pick PATH (the same in the right-click menu that opens next)
 // The app ends after the last line. Exit codes: 0 all done, 1 a command failed, 3 the focus isn't to be had, 4 the app
@@ -65,6 +67,10 @@ static void stay_behind(void) {
     replace(NSWindow.class, @selector(occlusionState), ^NSWindowOcclusionState(NSWindow *w) {
         return w.isVisible && !g_covered ? NSWindowOcclusionStateVisible : 0;
     });
+    // Asked for the real pointer and its button, macOS says far away and not pressed. The script's events carry their own.
+    replace(object_getClass(NSEvent.class), @selector(mouseLocation), ^(id c) { (void)c; return NSMakePoint(-9000, -9000); });
+    replace(object_getClass(NSEvent.class), @selector(pressedMouseButtons), ^NSUInteger(id c) { (void)c; return 0; });
+    replace(NSWindow.class, @selector(mouseLocationOutsideOfEventStream), ^(id w) { (void)w; return NSMakePoint(-9000, -9000); });
     // The first window goes behind everything; the app's later ones just above it.
     __block __weak NSWindow *first = nil;
     void (^show)(NSWindow *) = ^(NSWindow *w) {
@@ -200,7 +206,8 @@ static void eyes(NSString *what, NSString *name) {
     NSArray<NSString *> *args = @[@"eyes", what, pid];
     if ([what isEqual:@"shot"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", [NSString stringWithFormat:@"%@/%@.png", out, name]]];
     if ([what isEqual:@"pixel"]) args = [[args arrayByAddingObject:g_win.title ?: @""] arrayByAddingObjectsFromArray:[name componentsSeparatedByString:@" "]];
-    if ([what isEqual:@"press"] || [what isEqual:@"says"]) args = [args arrayByAddingObject:name];
+    if ([what isEqual:@"see"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", name]];
+    if ([what isEqual:@"press"] || [what isEqual:@"expect"]) args = [args arrayByAddingObject:name];
     char *argv[8] = { 0 };
     for (NSUInteger i = 0; i < args.count; i++) argv[i] = strdup(args[i].UTF8String);
     posix_spawn_file_actions_t files;
@@ -221,6 +228,11 @@ static CGEventFlags flags_in(NSString *s) {
         | ([s containsString:@"opt"] ? kCGEventFlagMaskAlternate : 0) | ([s containsString:@"ctrl"] ? kCGEventFlagMaskControl : 0);
 }
 
+// AppKit says so by itself only for a window that isn't behind others, as this one always is.
+static void tell_seen(void) {
+    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification object:g_win];
+}
+
 static void run_line(NSString *line) {
     NSRange space = [line rangeOfString:@" "];
     NSString *name = space.length ? [line substringToIndex:space.location] : line;
@@ -233,14 +245,11 @@ static void run_line(NSString *line) {
     else if (is(@"wait")) usleep((useconds_t)(a * 1000));
     else if (is(@"say")) fprintf(stderr, "drive: %s\n", words.UTF8String);
     else if (!g_win) stop(1, "name a window with win before ", name.UTF8String);
-    else if (is(@"shot") || is(@"ax") || is(@"press") || is(@"pixel") || is(@"says")) eyes(name, words);
+    else if (is(@"shot") || is(@"ax") || is(@"press") || is(@"pixel") || is(@"expect") || is(@"see")) eyes(name, words);
     else if (is(@"size")) on_main(^{ [g_win setContentSize:NSMakeSize(a, b)]; });
-    else if (is(@"cover")) on_main(^{
-        g_covered = [words isEqual:@"on"];
-        [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification object:g_win];
-    });
-    else if (is(@"hide")) on_main(^{ [g_win orderOut:nil]; });
-    else if (is(@"show")) on_main(^{ [g_win orderFront:nil]; });
+    else if (is(@"cover")) on_main(^{ g_covered = [words isEqual:@"on"], tell_seen(); });
+    else if (is(@"hide")) on_main(^{ [g_win orderOut:nil], tell_seen(); });
+    else if (is(@"show")) on_main(^{ [g_win orderFront:nil], tell_seen(); });
     else if (is(@"menu")) on_main(^{ choose(NSApp.mainMenu, words); });
     else if (is(@"pick")) on_main(^{ g_pick = words; });
     else if (is(@"move")) on_main(^{ mouse(NSEventTypeMouseMoved, a, b, 0); });

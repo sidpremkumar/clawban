@@ -1,0 +1,97 @@
+/// The Mac app: `crash FOLDER` opens the window, `crash fault NAME` does one fault without a window, and the window
+/// starts `crash guard FOLDER PID` beside itself, which outlives it.
+namespace crash
+
+extern service Native {
+    fn guard_start(folder: [u8]) = "crash_guard_start";
+    fn guard_next(pid: u64, mut printed: [u8]) -> i64 = "crash_guard_next";
+    fn text_open(host: u64, text: [u8]) = "crash_text_open";
+    fn text_place(x: f32, y: f32, w: f32, h: f32) = "crash_text_place";
+    fn text_focus() = "crash_text_focus";
+    /// How long the text is in bytes if it changed since it was last taken, else -1.
+    fn text_changed() -> i64 = "crash_text_changed";
+    fn text_take(mut out: [u8]) -> u64 = "crash_text_take";
+}
+
+/// Saves the text view's words.
+priv fn save_text(mut a: App, k: Keep) needs { Native, std.sys.Fs } {
+    let n = Native.text_changed()
+    if n < 0 { return }
+    let bytes: Vec<u8> = [0 for _ in 0..n.to_u64()]
+    let got = Native.text_take(mut bytes)
+    a.typed(k, bytes[0..got])
+}
+
+priv fn run_window(folder: str) -> u8 needs { ui.WindowHost, Native, std.sys.Fs, std.sys.Clock } {
+    Native.guard_start(std.bytes.of_str(folder))
+    let k = Keep.at(folder)
+    let a = App.new(k.begin(ms(std.sys.Clock.wall())))
+    let sh = ui.Window.open(460.0, 560.0, "Crash trial", .Light, .Standard)
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    let w = ui.Scene.open<Msg>(512, 460.0, 560.0)
+    Native.text_open(sh.host_handle(), std.bytes.of_str(a.work.draft))
+    let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let events: [ui.engine.HostEvent; 32] = [none; 32]
+    loop {
+        let kind = w.step_host_with(a, mut sh, draw)
+        if w.surface(DRAFT_SLOT) is .Some(p) { Native.text_place(p.rect.x, p.rect.y, p.rect.w, p.rect.h) }
+        let _ = sh.present(mut w, kind, w.wants_frame_now())
+        let on = sh.poll_inputs_with(60_000, mut events, mut w, mut a, ui.OutlineText {}, draw, { a, move m, move cmds =>
+            a.asked.push(m)
+            cmds
+        })
+        // First what was typed is saved, and only then is anything done that could go wrong.
+        save_text(mut a, k)
+        for m in std.mem.replace(mut a.asked, []) {
+            update(mut a, m)
+            let _ = k.save(a.work)
+            w.invalidate()
+            // The press gave Blood's own view the keyboard.
+            Native.text_focus()
+        }
+        if !on { break }
+    }
+    k.end()
+    0
+}
+
+/// Waits until the app is gone, writes down why, and starts it again if that makes sense.
+priv fn guard(folder: str, pid: u64) needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let some: [u8; 4096] = [0; 4096]
+    let printed = std.bytes.Bytes.new()
+    loop {
+        let n = Native.guard_next(pid, mut some)
+        if n < 0 { break }
+        // Only the end matters, where the fault is.
+        if printed.len() > 65536 {
+            let end = printed.view_of()[32768..].to_vec()
+            printed.clear()
+            printed.push_bytes(end)
+        }
+        printed.push_bytes(some[0..n.to_u64()])
+    }
+    let again = Keep.at(folder).stopped(std.text.from_utf8_lossy(printed), std.sys.Clock.wall())
+    let waits = std.sys.Fs.exists(std.path.join(folder, "wait")) ?? false
+    if !again || waits { return }
+    let program = std.sys.Process.self_path() ?? ""
+    let end = std.text.find(program, "/Contents/MacOS/") ?? 0
+    if end == 0 { return }
+    let open = std.sys.command("/usr/bin/open")
+    // `-g`: Blood's window comes to the front by itself.
+    for arg in ["-n", "-g", program[0..end].clone(), "--args", folder.clone()] { std.sys.arg(mut open, arg) }
+    let _ = try std.sys.Process.run_status(open)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, Native, Faulty, std.tasks.PoolTasks } {
+        let first = std.sys.Env.arg(0) ?? ""
+        let second = std.sys.Env.arg(1) ?? ""
+        match first {
+            "" => { std.sys.Stdio.eprintln("crash FOLDER, or crash fault NAME"); 2 }
+            "fault" => { let r = fault(second, 7); std.sys.Stdio.eprintln("went on with $r"); 0 }
+            "guard" => { guard(second, std.num.parse_u64(std.sys.Env.arg(2) ?? "") ?? 0); 0 }
+            _ => run_window(first)
+        }
+    }
+}

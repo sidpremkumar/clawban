@@ -1,21 +1,51 @@
-# What the Rust tests of the shell check, and where Blood checks it
-
-Paths are from `rust/apps/mac/src/` and `blood/`. "Played" is a case under `scripts/drive/cases/`, run by hand with
-`play.sh`.
+# The window: loop, menus, slots
 
 | Rust test | Blood |
 | --- | --- |
-| `shell/tests.rs` `the_menus_have_every_command_with_its_shortcut` | `mac/menus_tests.blood` "the menus have every command with its shortcut, and no shortcut twice". The menu "Screens" is the Rust demo's, one item a screen; it comes with the first screens |
-| `the_text_grows_until_its_menu_item_is_off` | "items are off when they can't do anything, and some come and go"; the steps and ends of the zoom are in `kit/theme/theme_tests.blood`; played in `mac/menus` |
-| `a_theme_from_the_menu_colours_the_window` | "the theme menu checks what is chosen, and hides the side while T3 Code picks it"; the colours are played in `mac/menus`. Other themes than Classic come with the settings |
-| `menu_items_open_their_screens` | Not yet: there are no screens. Each card that makes one answers its `mac.Command` and tests that |
-| `shell/takeover/tests.rs` the item "Show Backup from Before This Version" | "items are off when they can't do anything, and some come and go". When there is a backup is the takeover's card |
-| `shell/visible_tests.rs` `a_covered_window_is_hidden_until_it_shows_or_is_in_front` | The rule is AppKit's own state, read in `shell/native/app.m`; played in `mac/menus` (`cover on`, `cover off`) |
-| `an_hour_hidden_asks_no_service_and_showing_asks_them_once`, `a_hidden_window_still_has_its_agents_watched_and_the_user_notified` | Not here: the loop only says `Event.Seen`, and runs timers either way. What polls and what goes on is the engine's card |
-| The rest of `shell/tests.rs` (links, history, drafts, sidebar, first launch) and of `takeover/tests.rs` | Not the window's: the cards of those screens |
-| `platform/tray.rs`, `notify.rs`, `links.rs`, `preferences.rs`, `main_thread.rs`, `update/**` | Other cards: the menu bar item, notifications, links, preferences, the watchdog and updates |
-| `clawban-kit` `effects` `what_moves_for_hours_is_drawn_calmly` | Core Animation gets 30 frames a second in `shell/native/moving.m`, and Blood draws none; the PR has the measured CPU |
+| `mac/src/shell/tests.rs` `the_menus_have_every_command_with_its_shortcut` | `mac/menus_tests.blood` "the menus have every command with its shortcut, and no shortcut twice". The menu "Screens" is the Rust demo's and isn't ported |
+| `mac/src/shell/tests.rs` `the_text_grows_until_its_menu_item_is_off` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom"; played in `scripts/drive/cases/mac/menus.txt` |
+| `mac/src/shell/tests.rs` `a_theme_from_the_menu_colours_the_window` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; the colour on screen in `scripts/drive/cases/mac/menus.txt` and `scripts/drive/cases/mac/frames.txt`. Themes other than Classic are step 8's |
+| `mac/src/shell/tests.rs` `menu_items_open_their_screens` | not covered: later, step 8: the menus send their commands, but there are no screens yet to open |
+| `mac/src/shell/tests.rs` `what_no_screen_answers_yet_says_so` | not covered: only the unfinished Rust app needed it; the placeholder window shows the command instead |
+| `mac/src/shell/tests.rs` `each_form_of_link_opens_its_place` | not covered: later, step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `a_link_to_what_is_gone_says_so_and_stays` | not covered: later, step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `a_link_before_there_are_boards_waits_for_them` | not covered: later, step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `a_clicked_notification_lands_with_a_bar_that_says_why` | not covered: later, step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `back_and_forward_go_through_where_the_user_was` | not covered: later, step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `going_back_to_a_chat_opens_it_and_leaves_an_open_one_as_it_is` | not covered: later, step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `a_mission_that_is_gone_comes_to_the_boards_own_chat` | not covered: later, step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `back_from_a_shipping_yard_closes_it_and_forward_opens_it_again` | not covered: later, step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `an_open_session_sheet_keeps_its_draft_under_every_kind_of_link` | not covered: later, step 8: the session sheets come with the import screen |
+| `mac/src/shell/tests.rs` `only_a_sheet_with_something_in_it_has_a_draft` | not covered: later, step 8: the session sheets come with the import screen |
+| `mac/src/shell/tests.rs` `a_session_is_imported_from_where_the_board_runs_its_agents` | not covered: later, step 8: the session sheets come with the import screen |
+| `mac/src/shell/tests.rs` `a_click_on_a_board_shows_it` | not covered: later, step 8: the sidebar comes with the other Mac screens |
+| `mac/src/shell/tests.rs` `a_completed_board_has_a_check_in_its_row` | not covered: later, step 8: the sidebar comes with the other Mac screens |
+| `mac/src/shell/tests.rs` `return_opens_the_board_that_has_the_focus` | not covered: later, step 8: the sidebar comes with the other Mac screens |
+| `mac/src/shell/tests.rs` `a_board_is_renamed_in_its_row` | not covered: later, step 8: the sidebar comes with the other Mac screens |
+| `mac/src/shell/tests.rs` `a_section_is_named_in_a_dialog_and_a_board_deleted_after_one` | not covered: later, step 8: the sidebar comes with the other Mac screens |
+| `mac/src/shell/tests.rs` `everything_in_the_sidebar_and_toolbar_is_reached_with_tab` | not covered: later, step 8: the sidebar comes with the other Mac screens |
+| `mac/src/shell/tests.rs` `an_agent_to_review_opens_its_pull_request` | not covered: later, step 8: PR review is a screen of that step |
+| `mac/src/shell/tests.rs` `a_card_is_added_from_the_menu_bar` | not covered: later, step 8: it is quick add from the menu bar's popover, not one of these menus |
+| `mac/src/shell/tests.rs` `the_first_launch_imports_a_copy_and_remembers_where_it_came_from` | not covered: later, step 8: the first launch and the import are screens of that step |
+| `mac/src/shell/tests.rs` `an_import_that_fails_leaves_the_first_launch_with_the_reason` | not covered: later, step 8: the first launch and the import are screens of that step |
+| `mac/src/shell/tests.rs` `new_board_goes_on_without_an_import` | not covered: later, step 8: the first launch and the import are screens of that step |
+| `mac/src/shell/tests.rs` `a_whole_run_writes_nothing_in_the_shipped_apps_folder` | not covered: later, step 6: who owns the boards folder is the engine's |
+| `mac/src/shell/tests.rs` `a_second_copy_finds_the_first_one` | not covered: later, step 6: who owns the boards folder is the engine's |
+| `mac/src/shell/tests.rs` `boards_from_a_newer_clawban_are_left_alone_until_they_can_be_read` | not covered: later, step 6: who owns the boards folder is the engine's |
+| `mac/src/shell/tests.rs` `imported_boards_are_never_live_beside_the_installed_app` | not covered: later, step 6: who owns the boards folder is the engine's |
+| `mac/src/shell/tests.rs` `a_live_copy_stops_acting_once_the_installed_app_opens` | not covered: later, step 6: who owns the boards folder is the engine's |
+| `mac/src/shell/tests.rs` `a_broken_secrets_file_is_said_and_left_as_it_is` | not covered: later, step 5: secrets are one of its shared layers |
+| `mac/src/shell/visible_tests.rs` `a_covered_window_is_hidden_until_it_shows_or_is_in_front` | `scripts/drive/cases/mac/menus.txt` and `scripts/drive/cases/mac/frames.txt`: `cover on` and `cover off`. The rule for the window in front is AppKit's, read in `shell/native/app.m`, and not played |
+| `mac/src/shell/visible_tests.rs` `an_hour_hidden_asks_no_service_and_showing_asks_them_once` | not covered: later, step 6: the loop says `Event.Seen`; what asks the services is the engine |
+| `mac/src/shell/visible_tests.rs` `a_hidden_window_still_has_its_agents_watched_and_the_user_notified` | not covered: later, step 6: the loop runs timers either way; the watching is the engine's |
+| `clawban-kit/src/effects/mod.rs` `what_moves_for_hours_is_drawn_calmly` | not covered: Blood draws none of it. Core Animation does, at the 30 frames a second set in `shell/native/moving.m` |
 
-New here, without a Rust test because Rune does it: `shell/loop_tests.blood` (how long the loop waits; played in `mac/frames`),
-`shell/press_tests.blood` (a press outlives a repeated frame and a resize; played in `mac/press`) and
-`shell/menu_tests.blood` (menus as text for AppKit).
+The menus are one table in `mac/menus.blood`; Rust's are in `mac/src/platform/menu.rs`, which has no tests of its own. The rest of
+`mac/src/platform/`, `mac/src/update/` and the takeover belong to the cards that port them.
+
+New here, without a Rust test because Rune does it:
+
+- `shell/loop_tests.blood`: how long the loop waits. Played in `scripts/drive/cases/mac/frames.txt`.
+- `shell/press_tests.blood`: a press outlives a repeated frame and a resize. Played in `scripts/drive/cases/mac/press.txt`.
+- `shell/menu_tests.blood`: menus as text for AppKit.
+- `scripts/drive/cases/mac/scroll.txt`, filmed with `scripts/drive/film.swift`: native views move with what is drawn.

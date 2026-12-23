@@ -12,7 +12,7 @@ let title = args[1], out = URL(fileURLWithPath: args[3])
 
 final class Film: NSObject, SCStreamOutput {
     var frames = 0, moved = 0, saved = 0, last = -1
-    var gaps: [Int: Int] = [:]
+    var gaps: [Int: Int] = [:], moving: [Int: Int] = [:]
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard let info = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
@@ -27,14 +27,19 @@ final class Film: NSObject, SCStreamOutput {
         var first = -1, y = 130
         while y < high - 100 {
             guard card(y), !card(y - 1) else { y += 1; continue }
+            let end = (y..<high).first { !card($0) } ?? high
             if first < 0 { first = y }
-            // The blue frame's top line, near its left end, well inside the card.
-            if let line = (y..<y + 60).first(where: { at(80, $0).b - at(80, $0).r > 20 }) { gaps[line - y, default: 0] += 1 }
-            y += 60
+            // Only cards that show whole, as the list's edge cuts others, and in them the blue frame's top and bottom line.
+            let blue = (y..<end).filter { at(80, $0).b - at(80, $0).r > 20 }
+            if (87...89).contains(end - y), let top = blue.first, let bottom = blue.last, bottom - top > 30 {
+                gaps[top - y, default: 0] += 1
+                if first != last { moving[top - y, default: 0] += 1 }
+            }
+            y = end
         }
         frames += 1
         if first != last { moved += 1 }
-        if first != last, moved > 40, saved < 4 {
+        if first != last, moved > 8, saved < 4 {
             let image = CIContext().createCGImage(CIImage(cvPixelBuffer: picture), from: CGRect(x: 0, y: high - 800, width: 900, height: 800))!
             let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
             saved += 1
@@ -56,6 +61,7 @@ let config = SCStreamConfiguration()
 config.width = Int(window.frame.width * 2)
 config.height = Int(window.frame.height * 2)
 config.minimumFrameInterval = CMTime(value: 1, timescale: 120)
+config.pixelFormat = kCVPixelFormatType_32BGRA
 config.queueDepth = 8
 config.showsCursor = false
 config.ignoreShadowsSingleWindow = true
@@ -66,4 +72,4 @@ try await stream.startCapture()
 try await Task.sleep(for: .seconds(seconds))
 try? await stream.stopCapture()
 print("\(film.frames) frames, the rows moved in \(film.moved)")
-for (gap, times) in film.gaps.sorted(by: { $0.key < $1.key }) { print("blue frame \(gap) px below its card's top: \(times) times") }
+for (gap, times) in film.gaps.sorted(by: { $0.key < $1.key }) { print("blue frame \(gap) px below its card's top: \(times) times, \(film.moving[gap] ?? 0) of them just after a move") }
