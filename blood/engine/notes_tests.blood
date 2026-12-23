@@ -44,7 +44,7 @@ test "what is in a letter already isn't put down again, and one that was given u
     let cases: Vec<(data.Owed, data.Owed, data.Seat, bool)> = [
         (items(["a", "b"]), items(["b", "c"]), .Captain, false), (items(["a"]), items(["b"]), .Captain, true)
         (items(["a"]), items(["a"], .SentAgain), .Captain, true), (items(["a"]), items(["a"]), .Minion, true)
-        (a_pull("u"), a_pull("u"), .Captain, false), (a_pull("u"), a_pull("u", .Failing), .Captain, true), (a_pull("u"), a_pull("v"), .Captain, true)
+        (a_pull("u"), a_pull("u"), .Captain, false), (a_pull("https://github.com/acme/garden/pull/7"), a_pull("github.com/Acme/Garden/pull/7/files"), .Captain, false), (a_pull("u"), a_pull("u", .Failing), .Captain, true), (a_pull("u"), a_pull("v"), .Captain, true)
         (a_pull("u"), a_pull("u"), .Minion, true), (of_mission(.AllMerged), of_mission(.AllMerged), .Minion, false)
     ]
     for (first, second, seat, is_new) in cases {
@@ -139,12 +139,16 @@ fn with_mission(mut o: Owner, mate: Option<str>) {
 }
 
 test "a message for a mission's mate who can't be told goes to the captain, and what the mission is owed doesn't" {
-    // Whether the mission has a mate, whether the board has a captain, and whether it is a note.
-    for (has_mate, has_captain, is_note) in [(true, true, false), (false, true, false), (true, false, false), (false, false, false), (true, true, true), (false, true, true)] {
+    // Who the mission's mate is, whether the board has a captain, and whether it is a note. One that is settled has left the seat.
+    for (mate, has_captain, is_note) in [("mate", true, false), ("", true, false), ("settled", true, false), ("mate", false, false), ("", false, false), ("mate", true, true), ("", true, true), ("settled", true, true)] {
+        let has_mate: bool = mate == "mate"
         provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
             let o: Owner = opened("one")?
             if has_captain { seat_somebody(mut o) }
-            with_mission(mut o, if has_mate { .Some("mate") } else { .None })
+            with_mission(mut o, if mate.is_empty() { .None } else { .Some(mate.clone()) })
+            if mate == "settled" {
+                let _ = o.boards.value.missions.modify(HOME.text(), { mut all => all[0].value.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), ..who(mate).value })) })
+            }
             owe(mut o, "m", "Yes, fish.", if is_note { [of_mission(.AllMerged)] } else { [] }, .MissionMate(MISSION))
             let at: base.Moment = if has_mate { fail_all(mut o, "m") } else { AT }
             let out: Vec<Message> = o.due(at)

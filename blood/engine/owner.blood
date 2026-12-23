@@ -210,11 +210,14 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
 }
 
 /// Whether what follows is the very thing that was asked for. The rules put a start in another form, of the card they made for it or
-/// for the same seat. Whatever else a rule makes of the user's word isn't the user's word.
+/// for the same seat. Completing or reopening a board is settling its threads, and never takes a worktree. Whatever else a rule makes
+/// of the user's word isn't the user's word.
 priv fn is_the_ask(asked: data.Command, answer: data.Answer, command: data.Command) -> bool {
     asked == command || match (asked, command) {
         (.Agent(.QuickTask { .. }), .Agent(.Start { card, .. })) => answer.made == [data.Place.Card(card)]
         (.Crew(.Start { board, seat, .. }), .Crew(.Start { board: there, seat: other, .. })) => board == there && seat == other
+        (.Board(.Complete { board, done }), .Crew(.Settle { board: there, settled, .. })) => board == there && done == settled
+        (.Board(.Complete { done, .. }), .Agent(.Settle { settled, remove_worktree, .. })) => done && settled && !remove_worktree
         _ => false
     }
 }
