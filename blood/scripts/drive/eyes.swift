@@ -1,5 +1,5 @@
 // Looks at a process's windows from outside, also when they are behind others:
-//   eyes shot PID TITLE OUT.png     a picture, by ScreenCaptureKit
+//   eyes shot PID TITLE OUT.png     a picture, by ScreenCaptureKit; TITLE - is its widest window
 //   eyes ax PID                     the accessibility tree, as VoiceOver reads it
 //   eyes press PID LABEL            presses the first element with that label, through accessibility
 import AppKit
@@ -12,7 +12,8 @@ func stop(_ why: String) -> Never {
 
 func shot(_ pid: Int32, _ title: String, _ path: String) async throws {
     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-    guard let window = content.windows.first(where: { $0.owningApplication?.processID == pid && $0.title == title }) else {
+    let fitting = content.windows.filter { $0.owningApplication?.processID == pid && (title == "-" || $0.title == title) }
+    guard let window = title == "-" ? fitting.max(by: { $0.frame.width < $1.frame.width }) : fitting.first else {
         stop("no window \(title)")
     }
     let filter = SCContentFilter(desktopIndependentWindow: window)

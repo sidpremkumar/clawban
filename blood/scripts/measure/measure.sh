@@ -96,16 +96,17 @@ in_its_way() {
 }
 if in_its_way; then die "something listens on 47822, or the update lab runs"; fi
 
-usage="$out/bin/usage" stamp="$(cat "$here"/{usage,shot}.swift "$here/probe.m" | shasum | cut -c1-12)"
+usage="$out/bin/usage" stamp="$(cat "$here"/{usage.swift,probe.m,../drive/eyes.swift} | shasum | cut -c1-12)"
 if [ "$(cat "$out/bin/stamp" 2>/dev/null)" != "$stamp" ]; then
-    for tool in usage shot; do swiftc -O "$here/$tool.swift" -o "$out/bin/$tool"; done
+    swiftc -O "$here/usage.swift" -o "$out/bin/usage"
+    swiftc -O "$here/../drive/eyes.swift" -o "$out/bin/eyes"
     clang -O2 -fobjc-arc -dynamiclib -framework AppKit -framework QuartzCore "$here/probe.m" -o "$out/bin/probe.dylib"
     echo "$stamp" > "$out/bin/stamp"
 fi
 [ -f "$out/data/chat.json" ] || python3 "$here/data.py" "$out/data"
 checked="$("$usage" check)" idle="${checked##*idle }" others="$(sed '/^idle/d' <<< "$checked" | paste -sd' ' -)"
 # Whatever else keeps the Mac busy, but for the window server: a leftover screen recorder, a search.
-others+="$(ps -Aceo pcpu=,comm= | awk '$1 > 100 && $2 != "WindowServer" || $1 > 20 && /replayd|shot$/ { load = $1; $1 = ""; printf "%s (%d%% of a core) ", $0, load }')"
+others+="$(ps -Aceo pcpu=,comm= | awk '$1 > 100 && $2 != "WindowServer" || $1 > 20 && /replayd|(shot|eyes)$/ { load = $1; $1 = ""; printf "%s (%d%% of a core) ", $0, load }')"
 if [ -n "$others" ] && [ -z "$trying" ]; then die "$others runs; wait for it, or --try"; fi
 if [ -n "$focus" ]; then
     [ "$idle" -ge 300 ] || die "--takes-focus needs a user who has been idle for 5 minutes; it is $idle s"

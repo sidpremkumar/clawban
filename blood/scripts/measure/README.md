@@ -20,7 +20,7 @@ The limits are the same for every run and app. Fixed on 2026-12-22, before the f
 Such a run is left out of the table, stays in `results.tsv` with the reason, and is repeated at the end, once. The table gives the
 rest of the Mac's load for each round that counts. That load, and so the 200%, includes the window server's work for the measured
 app itself: a scene that is always disturbed by "a busy Mac" while the Mac is quiet says something about the app. Nothing starts while a build, the Rust check, another measurement or any process
-over 100% of a core runs (20% for `replayd` and `shot`), nor the whole app while the update lab runs or 47822 is taken.
+over 100% of a core runs (20% for `replayd`, `shot` and `eyes`), nor the whole app while the update lab runs or 47822 is taken.
 
 ## What the figures leave out
 - **Scenes run without the focus**, on both sides: the window never becomes key and knows nothing of the real pointer. An app in use may

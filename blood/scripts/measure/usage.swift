@@ -205,8 +205,8 @@ if after.covered != 0 && action != "hide" { spoiled.insert("covered") }
 if after.active != (ProcessInfo.processInfo.environment["MEASURE_FOCUS"] == nil ? 0 : 1) && action != "hide" { spoiled.insert("wrong focus") }
 if a[1] == "try" { spoiled.insert("a try") }
 if a[8] != "-" {
-    // shot.swift, built beside this.
-    let shot = try Process.run(URL(fileURLWithPath: a[0]).deletingLastPathComponent().appendingPathComponent("shot"), arguments: [String(pid), a[8]])
+    // ../drive/eyes.swift, built beside this.
+    let shot = try Process.run(URL(fileURLWithPath: a[0]).deletingLastPathComponent().appendingPathComponent("eyes"), arguments: ["shot", String(pid), "-", a[8]])
     shot.waitUntilExit()
 }
 end(pid)

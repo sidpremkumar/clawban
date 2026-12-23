@@ -5,6 +5,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)" repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" tag=v0.1.514
 out="$(mkdir -p "${1:?usage: prepare-rust.sh OUT}" && cd "$1" && pwd)"
+"$here/../facts.py" busy || exit 1  # says what a build would spoil
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/Library/Caches/clawban-blood-trials/target}"
 
 git -C "$repo" diff --quiet "$tag" -- rust/crates/clawban-kit rust/Cargo.toml rust/Cargo.lock ||
