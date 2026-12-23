@@ -1,0 +1,85 @@
+/// The app's own window on pages that the test brings, without an engine.
+namespace mac
+
+priv fn number<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+priv fn boards(count: u64) -> data.Page { .Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n + 1), name: "Board ${n + 1}", symbol: "tray", open: 2 } for n in 0..count] }) }
+
+priv struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0 }
+
+priv fn rig() -> Rig {
+    let r = Rig { a: Mac { theme: kit.Theme.new(.Dark), page: TextPage.new(), shows_window: true }, w: ui.Scene.open<Msg>(4096, 1280.0, 800.0) }
+    r.w.prefer(.Instant)
+    r
+}
+
+priv fn shown(a: Mac, mut v: ui.View<Msg>) { shell.App.draw(a, Win.Main, mut v) }
+
+/// The window hears it, and lays out until nothing changes, as the main loop does.
+priv fn Rig.hear(mut r: Rig, move msg: Msg) {
+    let (cmds, host) = (ui.Cmds.new<Msg>(), ui.FakeShell {})
+    shell.App.update(mut r.a, msg, mut cmds)
+    for _ in 0..4 {
+        r.w.invalidate()
+        let _ = r.w.step_with(r.a, mut host, ui.OutlineText {}, shown)
+        if !shell.App.laid_out(mut r.a, Win.Main, r.w, 0) { return }
+    }
+}
+priv fn Rig.came(mut r: Rig, move it: Came) { r.hear(.Came { it: move it }) }
+priv fn Rig.page(mut r: Rig, move page: data.Page) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Boards, revision: r.revision, page: move page } })
+}
+/// Whether VoiceOver finds it.
+priv fn Rig.says(r: Rig, text: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(text) }) }
+/// The commands that wait for the engine, which gets them now.
+priv fn Rig.commands(mut r: Rig) -> Vec<(u64, data.Command)> {
+    let out: Vec<(u64, data.Command)> = []
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command } { out.push((n, command.clone())) } }
+    out
+}
+
+test "a command goes to the engine once, and nothing sends it again when the answer is lost or no" {
+    let r = rig()
+    r.page(boards(2))
+    r.hear(.Side { what: .Sync(number(1)) })
+    r.hear(.Side { what: .Sync(number(2)) })
+    let sent = r.commands()
+    assert sent.len() == 2 && sent[0].0 != sent[1].0 && sent[1].1 == .Board(.Sync { board: number(2) })
+    r.came(.Ended { n: sent[0].0, how: .Gone(data.Gone { may_have_acted: true }) })
+    assert r.says("may be done already. Look before you do it again.")
+    r.came(.Ended { n: sent[1].0, how: .Refused(data.Refused { why: "Linear said no.", quoted: "limit reached" }) })
+    assert r.says("Linear said no.") && r.says("limit reached")
+    r.came(.Joined)
+    assert r.commands().is_empty()
+}
+
+test "without an engine the boards stay, a line says why, and only the user starts one that was given up" {
+    let r = rig()
+    r.hear(.Now { at: base.Moment { ms: 0 } })
+    assert r.says("Starting Clawban's engine") && r.a.window.orders == [ToLink.Show([.Boards, .Bridge])]
+    r.page(boards(2))
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    assert r.says("Board 2") && r.says("The engine stopped.") && !r.says("Try Again")
+    r.came(.Apart { why: data.Refused { why: "It stopped several times." }, gave_up: true })
+    assert r.says("It stopped several times.") && r.says("Try Again")
+    r.a.window.orders.clear()
+    r.hear(.Again)
+    assert r.a.window.orders == [ToLink.Again] && !r.says("Try Again")
+    r.came(.Joined)
+    assert r.says("Board 2") && !r.says("stopped several")
+}
+
+test "a board just made shows, whether its page or the answer comes first" {
+    for page_first in [true, false] {
+        let r = rig()
+        r.page(boards(1))
+        let answer: Came = .Ended { n: 1, how: .Did(data.Answer { made: [.Board(number(2))], notes: [] }) }
+        if page_first { r.page(boards(2)) }
+        r.came(move answer)
+        if !page_first {
+            assert r.a.window.board() is .None
+            r.page(boards(2))
+        }
+        assert r.a.window.board() is .Some(row) && row.name == "Board 2"
+    }
+}

@@ -14,6 +14,13 @@ pub enum Msg {
     /// On the text page.
     Text { it: TextMsg }
     Toasts { what: kit.ToastIn }
+    Side { what: sidebar.In }
+    /// The engine's threads brought something.
+    Came { it: Came }
+    /// "Try Again", when the engine stopped too often.
+    Again
+    Now { at: base.Moment }
+    Minute
     Unsaved
     Closed
     Reopened
@@ -33,6 +40,9 @@ pub struct Mac {
     /// `mac text` shows `page` instead of the rows.
     shows_text: bool = false
     page: TextPage
+    /// The app's own window, unless a word at the start asked for one of the pages above.
+    shows_window: bool = false
+    window: Window = Window.new()
     toasts: kit.Toasts = kit.Toasts.new()
     /// Counts messages: while it stands still, there is nothing new to save.
     changes: u64 = 0
@@ -63,7 +73,22 @@ priv fn Mac.set_theme(mut a: Mac) {
     }
 }
 
-priv fn Mac.run(mut a: Mac, it: Command) {
+priv fn Mac.show(mut a: Mac, move toast: kit.Toast, mut cmds: ui.Cmds<Msg>) { let _ = a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }) }
+
+/// Until the screens are there that take it.
+priv fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
+    a.show(kit.Toast { mood: .Info, title: "$what isn't in this version yet.", key: "later" }, mut cmds)
+}
+
+fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
+    let asked = ui.Cmds.new<sidebar.In>()
+    a.window.side.on(move what, mut asked)
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Side { what: move what } })) })
+    let later = a.window.heed()
+    if later != "" { a.not_yet(later, mut cmds) }
+}
+
+priv fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
     a.said = "$it"
     match it {
         .TextBigger => a.menu.zoom = a.menu.zoom.larger()
@@ -72,8 +97,16 @@ priv fn Mac.run(mut a: Mac, it: Command) {
         .Theme { at } => a.menu.theme = at
         .Look { mode } => a.menu.mode = mode
         .ToggleBridge => a.shows_text = !a.shows_text
+        .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
+        .SyncLinear => {
+            if a.window.board() is .Some(row) { a.window.act(.Board(.Sync { board: row.id })) }
+            return
+        }
         // The cards that make the screens answer the others.
-        _ => return
+        _ => {
+            if a.shows_window { a.not_yet("That", mut cmds) }
+            return
+        }
     }
     a.set_theme()
 }
@@ -82,7 +115,8 @@ impl shell.App<Win, Msg> for Mac {
     fn theme(a: Self) -> view kit.Theme { a.theme }
 
     fn windows(a: Self) -> Vec<shell.Spec<Win>> {
-        [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open }]
+        let lights: Option<(f32, f32)> = if a.shows_window { .Some((14.0, 15.0)) } else { .None }
+        [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open, lights }]
     }
 
     fn menus(a: Self) -> shell.Menu<Msg> { menu_bar(a.menu) }
@@ -93,7 +127,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
         v.stack("mac", ui.Box.fill()) { mut v =>
-            if a.shows_text { a.page.draw(a.theme, mut v) } else if a.canvas.on { draw_canvas(a, mut v) } else { draw_rows(a, mut v) }
+            if a.shows_text { a.page.draw(a.theme, mut v) } else if a.shows_window { draw_window(a.window, a.theme, mut v) } else if a.canvas.on { draw_canvas(a, mut v) } else { draw_rows(a, mut v) }
             kit.toasts(mut v, a.toasts, a.theme, { what => .Toasts { what } })
         }
     }
@@ -103,7 +137,7 @@ impl shell.App<Win, Msg> for Mac {
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
         match msg {
-            .Do { it } => a.run(it)
+            .Do { it } => a.run(it, mut cmds)
             .Canvas { it } => a.do_canvas(it)
             .Page { slot, it } => a.said = page_says(slot, it)
             .Choose { row } => {
@@ -112,6 +146,7 @@ impl shell.App<Win, Msg> for Mac {
             }
             .System { is } => {
                 a.system = is
+                a.window.side.bars = is.bars
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
@@ -119,6 +154,15 @@ impl shell.App<Win, Msg> for Mac {
             .Text { it } => a.page.update(it.clone(), mut a.asks, mut cmds)
             // None of them has a button of its own.
             .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            .Side { what } => a.on_side(what.clone(), mut cmds)
+            .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
+            .Again => {
+                a.window.stand = .Starting
+                a.window.orders.push(.Again)
+            }
+            .Now { at } => a.window.side.now = at
+            // It only wakes the loop: `main` reads the clock.
+            .Minute => cmds.after(std.time.millis(60_000), .Minute)
             .Unsaved => a.tell("What you type can't be saved right now.", mut cmds)
             // The app stays in the menu bar.
             .Closed => a.open = false
@@ -139,11 +183,12 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> {
+        a.window.menus(mut a.asks)
         for one in a.toasts.to_say() { a.asks.push(.Say { text: one.text.clone(), urgent: one.urgent }) }
         std.mem.replace(mut a.asks, [])
     }
 
-    fn laid_out(mut _a: Self, _win: Win, _scene: ui.Scene<Msg>, _now_ns: u64) -> bool { false }
+    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool { a.shows_window && a.window.side.measured(scene) }
 
     fn due(_a: Self) -> Option<u64> { .None }
 
