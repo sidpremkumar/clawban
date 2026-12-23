@@ -21,6 +21,7 @@ priv fn watch_pull(
     if watched.find_index({ old => is_watch(old.value, key, thread) }) is .Some(i) { new = watched.try_remove(i) ?? new } else if watched.len() >= WATCHES {
         fail no_for("That board watches $WATCHES pull requests already. Stop watching some first.", boards.boards[b].value.name)
     }
+    new.value.thread_id = thread
     for card in boards.cards { if card.value.board_id == id && has_pull(card.value, pull) { new.value.card_id = .Some(card.value.id); break } }
     let reason: str = first_chars(one_line(why ?? ""), WHY_LIMIT)
     if !reason.is_empty() { new.value.why = .Some(reason) }
@@ -36,7 +37,7 @@ priv fn unwatch_pull(mut boards: data.Workspace, id: base.Id<base.of.Board>, pul
     boards.boards[b].value.watched_prs = watched
 }
 
-priv fn is_watch(watch: data.PrWatch, pull: str, thread: base.TextId<base.of.Thread>) -> bool { watch.thread_id == thread && pull_key(watch.url) == pull }
+priv fn is_watch(watch: data.PrWatch, pull: str, thread: base.TextId<base.of.Thread>) -> bool { same_thread(watch.thread_id, thread) && pull_key(watch.url) == pull }
 
 /// Whose watch it is. A coordinator has only its own, whatever thread it names, so that it can't end another's. For the user it
 /// is the captain's, unless they name another coordinator of that board.
@@ -55,7 +56,7 @@ priv fn watcher(boards: data.Workspace, id: base.Id<base.of.Board>, named: Optio
     let is_seated: bool = !(by is .User | .Agent | .Clawban)
     for seat in seats {
         let .Some(one) = sits(boards, id, seat) else { continue }
-        if is_seated || (if named is .Some(thread) { thread_key(thread) == thread_key(one.thread_id) } else { seat == .Captain }) { return one.thread_id.clone() }
+        if is_seated || (if named is .Some(thread) { same_thread(thread, one.thread_id) } else { seat == .Captain }) { return one.thread_id.clone() }
     }
     if named.is_some() || is_seated { fail no_for("That thread coordinates nothing on this board.", name) }
     fail no_for("That board has no captain to tell about the pull request.", name)

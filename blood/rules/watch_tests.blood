@@ -41,6 +41,8 @@ test "watching again keeps since when, and a board watches only so many" {
     let old: json.Kept<data.PrWatch> = json.keep(data.PrWatch { last_reported: .Some(json.keep(seen)), number: 2, since: NOW, thread_id: text_of("captain"), url: "${PULL}2", why: .Some("CI") })
     old.extras.push(json.Extra { key: "later", raw: "1" })
     w.boards[0].value.watched_prs = [old.clone()]
+    // Watched under the thread's other name.
+    w.boards[0].value.watched_prs[0].value.thread_id = text_of("mcp:CAPTAIN")
     for (why, kept) in [(" ", "CI"), ("a\n b", "a b"), ("é".repeat(201), "é".repeat(200))] {
         assert run(mut w, .Pull(.Watch { board, pull: "github.com/ACME/garden/pull/2#top", thread: .None, why: .Some(why.clone()) }), .Captain { board }) == ""
         old.value.why = .Some(kept.clone())
