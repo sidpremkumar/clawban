@@ -58,7 +58,7 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 12,400 | 7,450 | | |
+| [2 Window](#2-window) | 12,600 | 7,450 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,450 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,330 | 3,960 | | |
@@ -67,7 +67,7 @@ The last two columns are filled in as each step closes.
 | [8 Other Mac screens](#8-other-mac-screens) | 15,722 | 5,540 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
-| [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 1,000 | 0 | | |
+| [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 800 | 0 | | |
 | **Total** | **81,382** | **53,830** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
@@ -79,7 +79,8 @@ The captain has set every row anew since. **The total, 135,212, is a ceiling tha
 81,382 lines of product and 53,830 of tests. Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
-800 lines of product that the finished steps 2 and 3 don't need went to the tests of steps 6 and 7. No feature is cut for it.
+800 lines of product went to the tests of steps 6 and 7: 300 each that steps 2 and 3 don't need, and 200 of steps 11 and 12. No feature
+is cut for it.
 
 What a package of step 6 needs more comes from another of its rows. Lines of product it doesn't use are saved, not handed to a later step.
 Whoever sees that step 7's packages don't fit says so before the lines are written.
@@ -95,7 +96,7 @@ Whoever sees that step 7's packages don't fit says so before the lines are writt
 - Lines are saved by design: not by dense code, dropped features, or less safety and error handling.
 - **The target is not proven.** The one part that all three have says Blood isn't shorter by itself: the bridge is 428 lines in Swift,
   818 in Rust and 752 in the Blood trial. SwiftUI also gave the Swift app its text, lists and menus, which Blood needs from us; that is
-  why step 2 has 12,400. Steps 2 and 3 show whether the target holds, and the checkpoint reports it with figures. Going on past it is not
+  why step 2 has 12,600. Steps 2 and 3 show whether the target holds, and the checkpoint reports it with figures. Going on past it is not
   a claim that it holds.
 
 **How the size is kept down**
@@ -141,7 +142,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 12,400 lines, 7,450 of tests.*
+*Budget: 12,600 lines, 7,450 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -247,7 +248,7 @@ Bundling, signing and Sparkle updates, with the Rust app updating to Blood and b
 
 ### 11 Comparison
 
-*Budget: 1,000 lines together with step 12, no tests.*
+*Budget: 800 lines together with step 12, no tests.*
 
 Comparison with the whole Rust app, screen by screen, and data safety on copies of made-up data: Rust to Blood, back to Rust, and after a
 crash.
