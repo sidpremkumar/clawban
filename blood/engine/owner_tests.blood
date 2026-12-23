@@ -109,7 +109,7 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
-        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs") }) catch { e => fail data.Refused { why: e.text() } }
+        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Renders => std.path.join(home, "renders") }) catch { e => fail data.Refused { why: e.text() } }
     }
 }
 

@@ -117,6 +117,16 @@ test "a board's list of canvases says whose each is, and what each agent should 
     assert page.tidy.map({ t => t.count }) == [7, 7] && page.tidy.map({ t => t.mission }) == [.None, .Some(n<base.of.Mission>(1))]
     assert [canvas.id.text.clone() for canvas in page.tidy[0].old] == ["b0", "b1", "b2", "b3", "b4", "b5", "b6"]
     assert [canvas.id.text.clone() for canvas in page.tidy[1].old] == ["m0", "m1", "m2", "m3", "m4", "m5"]
+    // A mate that was settled has left it, so the captain looks after its canvases too. The plan still stays.
+    let left: data.Workspace = w.clone()
+    let missions: Vec<json.Kept<data.Mission>> = left.missions.lookup(board.text()) ?? []
+    missions[0].value.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: text_of("mate") }))
+    left.missions.insert(board.text(), missions)
+    let .Some(.Canvases(alone)) = page_for(left, .Canvases { board }, now().seen) else { assert false; return }
+    assert alone.tidy.map({ t => t.count }) == [14] && alone.tidy[0].mission.is_none() && alone.tidy[0].old.len() == 13
+    let (before, delete): (data.Workspace, data.Command) = (w.clone(), .Canvas(.Delete { board, canvas: canvas_id("m0") }))
+    assert run(mut before, delete, .Captain { board }) == "That canvas belongs to a mission that is still open and has its own mate. [Grow]"
+    assert run(mut left, delete, .Captain { board }) == "" && left.boards[0].value.canvases.len() == 13
     // Once it is over, everybody looks after its canvases.
     let over: data.Workspace = with_plan(.Done, true)
     over.boards[0].value.canvases = w.boards[0].value.canvases.clone()
