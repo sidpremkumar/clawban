@@ -1,0 +1,119 @@
+/// What would be lost with a worktree beside its commits and changes: files that git ignores, which it removes without a word, work
+/// that is half done, and other repositories inside.
+namespace work
+
+/// Made again by a build or an install. Of what is in them only the top is looked at.
+priv const MADE_AGAIN: [str; 19] = [
+    "build", "target", "node_modules", ".build", "DerivedData", "dist", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".gradle", "Pods"
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "coverage"
+]
+/// Settings, keys, certificates and data, which nobody can make again.
+priv const PRECIOUS_STARTS: [str; 8] = [".env", "id_", "credentials", "secret", ".netrc", ".npmrc", ".pypirc", ".pgpass"]
+priv const PRECIOUS_ENDS: [str; 33] = [
+    ".env", ".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".cer", ".crt", ".der", ".csr", ".mobileprovision", ".provisionprofile", ".kdbx", ".gpg", ".asc", ".age"
+    ".sqlite", ".sqlite3", ".db", ".db3", ".mdb", ".realm", "-wal", "-shm", "-journal", ".sql", ".dump", ".bak", ".rdb", ".tfstate", ".tfvars"
+]
+/// What git keeps while something is half done.
+priv const UNDER_WAY: [(str, str); 7] = [
+    ("rebase-merge", "A rebase"), ("rebase-apply", "A rebase"), ("MERGE_HEAD", "A merge"), ("CHERRY_PICK_HEAD", "A cherry-pick"), ("REVERT_HEAD", "A revert")
+    ("sequencer", "A cherry-pick or a revert"), ("BISECT_LOG", "A bisect")
+]
+/// Larger ones aren't compared, and count as different.
+priv const MOST_COMPARED: u64 = 67_108_864
+/// In all ignored folders together.
+priv const MOST_LOOKED_AT: u64 = 20_000
+
+/// How many changes `git status -z` has, and the ignored paths, a folder with a slash at its end.
+priv fn read_status(text: str) -> (u64, Vec<str>) {
+    let (n, ignored): (u64, Vec<str>) = (0, [])
+    let is_from = false
+    for entry in text.split("\0") {
+        // After a new name comes the old one.
+        if is_from {
+            is_from = false
+            continue
+        }
+        if entry.len() < 4 { continue }
+        if entry.starts_with("!! ") {
+            ignored.push("${entry[3..]}")
+            continue
+        }
+        n += 1
+        is_from = entry[..2].contains("R") || entry[..2].contains("C")
+    }
+    (n, ignored)
+}
+
+priv fn is_precious(name: str) -> bool {
+    let small = std.text.ascii_lower_str(name)
+    PRECIOUS_STARTS.any({ start => small.starts_with(start) }) || PRECIOUS_ENDS.any({ end => small.ends_with(end) })
+}
+
+/// Fills in `ignored`, and says in `why_not` what must stay whatever anybody says about the rest.
+priv fn look_at_ignored(mut out: outside.Worktree, repo: str, ignored: Vec<str>) needs { std.sys.Fs } {
+    let left = MOST_LOOKED_AT
+    for path in ignored {
+        let bare = if path.ends_with("/") { "${path[..path.len() - 1]}" } else { path.clone() }
+        // Nobody misses what the Finder makes for itself.
+        if file_name(bare) == ".DS_Store" { continue }
+        let is_made_again = bare.split("/").any({ part => MADE_AGAIN.any({ name => name == part }) })
+        look_into(mut out, repo, bare, if is_made_again { 1 } else { 100 }, mut left)
+        // Of a precious file the reasons say it already, when it is nowhere else.
+        if !is_made_again && (path.ends_with("/") || !is_precious(file_name(bare))) { out.ignored.push(path.clone()) }
+    }
+}
+
+/// The precious files and the repositories at `path` and `depth` folders below it.
+priv fn look_into(mut out: outside.Worktree, repo: str, path: str, depth: u64, mut left: u64) needs { std.sys.Fs } {
+    let whole = "${out.path}/$path"
+    if left == 0 { return note(mut out, "Git ignores more in it than can be looked at") }
+    left -= 1
+    if (try std.sys.Fs.lstat(whole)).is_err() { return note(mut out, "What git ignores can't be read: $path") }
+    if !is_folder(whole) {
+        if is_precious(file_name(path)) && !is_same(whole, "$repo/$path") { note(mut out, "An ignored file is nowhere else: $path") }
+        return
+    }
+    if depth == 0 { return }
+    let found = try std.sys.Fs.list(whole)
+    let .Ok(inside) = found else { return note(mut out, "What git ignores can't be read: $path") }
+    if depth > 1 && inside.any({ one => one.name == ".git" }) { return note(mut out, "Another repository is inside it: $path") }
+    for one in inside { look_into(mut out, repo, "$path/${one.name}", depth - 1, mut left) }
+}
+
+priv fn note(mut out: outside.Worktree, why: str) { if !out.why_not.contains(why) { out.why_not.push(why.clone()) } }
+
+/// Byte for byte, and both are files.
+priv fn is_same(one: str, other: str) -> bool needs { std.sys.Fs } {
+    let (a, b) = ((try std.sys.Fs.lstat(one)), (try std.sys.Fs.lstat(other)))
+    if a is .Ok(x) && b is .Ok(y) && x.kind is .File && y.kind is .File && x.len == y.len && x.len <= MOST_COMPARED {
+        let (mine, theirs) = ((try std.sys.Fs.read(one)), (try std.sys.Fs.read(other)))
+        return mine is .Ok(m) && theirs is .Ok(t) && m == t
+    }
+    false
+}
+
+/// Work that is half done, submodules, and other worktrees inside this one.
+priv fn look_for_others(mut out: outside.Worktree, listed: Result<Vec<Listed>, str>) needs { outside.Programs, std.sys.Fs } {
+    let place = try said(git(out.path, ["rev-parse", "--absolute-git-dir"]))
+    match place {
+        .Ok(folder) => for (name, what) in UNDER_WAY {
+            if std.sys.Fs.exists("${without_newline(folder)}/$name") ?? true { note(mut out, "$what is under way") }
+        }
+        .Err(e) => out.why_not.push("Whether something is under way isn't known: ${words(e)}")
+    }
+    let index = git(out.path, ["ls-files", "--stage", "-z"])
+    index.timeout_ms = FILES_MS
+    let files = try said(index)
+    match files {
+        .Ok(text) => if text.split("\0").any({ line => line.starts_with("160000 ") }) { out.why_not.push("It has a submodule") }
+        .Err(e) => out.why_not.push("Submodules can't be looked for: ${words(e)}")
+    }
+    // Whether the list can be read is asked with the lock.
+    if listed is .Ok(all) { for one in all { if is_inside(real(one.path) ?? one.path, out.path) { out.why_not.push("Another worktree is inside it: ${file_name(one.path)}") } } }
+}
+
+/// The first three by name.
+priv fn few(names: Vec<str>) -> str {
+    let first = [name.clone() for name in names[..std.num.min<u64>(names.len(), 3)]]
+    if names.len() > 3 { "${std.text.join(first, ", ")} and ${names.len() - 3} more" } else { std.text.join(first, ", ") }
+}
