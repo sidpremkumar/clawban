@@ -63,7 +63,7 @@ pub fn try_key(key: outside.Secret) -> str needs { outside.Web, std.sys.Clock } 
 
 /// The client, the verifier and the check value of the page that is now open.
 priv fn show_page(redirect: str) -> (str, str, str)
-    needs { outside.Web, outside.Desktop, outside.Hashes, std.sys.Random, std.sys.Clock } fails { outside.Failed } {
+    needs { outside.Web, outside.Desktop, outside.Hashes, std.sys.Random } fails { outside.Failed } {
     let body: str = "{\"client_name\":\"Clawban\",\"redirect_uris\":[${quote(redirect)}],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}"
     let answer: outside.Response = send(outside.Request { method: "POST", url: "$ISSUER/register", body: std.bytes.of_str(body), headers: [plain("Content-Type", "application/json")] })?
     let client: str = (good<Client>(answer) ?? { fail not_granted(answer, []) }).client_id

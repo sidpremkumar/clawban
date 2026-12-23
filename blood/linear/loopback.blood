@@ -87,7 +87,7 @@ priv fn say(raw: i32, status: str, text: str) needs { std.sys.Net } {
     let answer: std.bytes.Bytes = std.bytes.Bytes.new()
     answer.push_str("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n$page")
     let fd: std.os.Fd = std.os.from_raw(raw)
-    let _ = try std.sys.Net.send_from(fd, answer, 0)
+    let _ = std.sys.Net.send_from(fd, answer, 0) ?? 0
     let _ = std.os.into_raw(move fd)
 }
 

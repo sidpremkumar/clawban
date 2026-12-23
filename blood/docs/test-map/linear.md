@@ -122,6 +122,7 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
   have 6,000 issues either way, where Rust stops at 2,000 by the tools.
 - When Linear saved a change but can't be asked what became of it, that counts as "nobody knows" and never as "not sent". In Rust a
   new issue could be made twice there.
+- A list or an answer that comes after the board was unlinked, or linked to something else, changes nothing. Rust doesn't look.
 - An empty list of milestones by the tools is a failure of its own (`NotFound`), as it may be a reply that wasn't understood.
 
 ## Links and Donzo

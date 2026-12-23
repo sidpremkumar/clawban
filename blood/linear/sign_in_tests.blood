@@ -5,7 +5,7 @@ namespace linear
 struct Browser { fds: Vec<i32> = [], shown: Vec<str> = [], extra: str = "", opens: bool = true }
 
 priv fn dial(port: u16, text: str) -> i32 needs { std.sys.Net } {
-    let fd: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) catch { _ => return -1 }
+    let .Ok(fd) = try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) else { return -1 }
     let raw: i32 = std.os.into_raw(move fd)
     if !text.is_empty() { tell(raw, text) }
     raw
@@ -219,7 +219,7 @@ test "a dry run asks with a sign-in that still holds, renews none and changes no
 // The listener
 
 /// A clock on which each look at it after a wait is `takes` later, and in the first wait `half` says the rest of its request.
-struct Wait { looks: u64 = 0, takes: u64 = TICK, half: Option<i32> = .None }
+@derive(Copy) struct Wait { looks: u64 = 0, takes: u64 = TICK, half: Option<i32> = .None }
 layer Waits(state: Shared<std.sync.Mutex<Wait>>): std.sys.Clock needs { std.sys.Net } {
     fn now() -> u64 { Shared.with_mutex(state) { mut w => w.looks * w.takes } }
     fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
@@ -235,7 +235,7 @@ layer Waits(state: Shared<std.sync.Mutex<Wait>>): std.sys.Clock needs { std.sys.
 
 /// Has the listener take what `callers` say, which is there before it looks: what each was shown, and how it ended.
 priv fn catches(state: Shared<std.sync.Mutex<Wait>>, callers: Vec<str>, takes: u64, goes_on: bool) -> (Vec<str>, str) needs { std.sys.Net, std.sys.Clock } {
-    let listener: std.os.Fd = listen() catch { _ => return ([], "no listener") }
+    let .Ok(listener) = try listen() else { return ([], "no listener") }
     let port: u16 = std.sys.Net.local_port(listener) ?? 0
     let fds: Vec<i32> = [dial(port, text) for text in callers]
     let half: Option<i32> = if callers.len() > 0 && callers[0].ends_with("=half") { .Some(fds[0]) } else { .None }
