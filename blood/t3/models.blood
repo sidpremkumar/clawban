@@ -29,7 +29,7 @@ fn models(folder: str) -> Vec<Model> needs { outside.Others } fails { outside.Fa
     let caches = "$folder/caches"
     let found: Vec<Provider> = []
     let settings = parsed(text_of("$folder/userdata/settings.json")?)
-    for file in outside.Others.list(caches, caches, MOST_PROVIDERS)? ?? [] {
+    for file in outside.Others.list(caches, caches, MOST_PROVIDERS, false)? ?? [] {
         if file.is_folder || !file.name.ends_with(".json") { continue }
         let provider = parsed(text_of("$caches/${file.name}")?)
         let id = text_in(provider, "instanceId") ?? ""

@@ -78,10 +78,10 @@
 | `clawban-domain/src/no_io_tests.rs` `grouped_imports_are_fine_unless_they_do_io` | not covered: `rules` may use only the packages that its row in AGENTS.md names, none of which reads a file, a clock or the network, and `scripts/facts.py deps` checks that |
 | `clawban-domain/src/agent_runtime.rs` `rex_is_reachable_only_once_turned_on` | later: step 6: `t3` and `rex` |
 | `clawban-domain/src/agent_runtime.rs` `a_new_session_runs_where_its_board_works_and_else_where_the_setting_says` | later: step 6: `t3` and `rex` |
-| `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 8: the board names a card after the link that was pasted |
 | `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
-| `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | not covered: nothing in the app calls the function |
+| `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | later: step 7: `mcp.tools` finds a card by a pull request or a branch |
 | `clawban-domain/src/pr/tests/action.rs` `every_spelling_becomes_a_quoted_reference` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it" |
 | `clawban-domain/src/pr/tests/action.rs` `preview_writes_each_value_single_quoted` | later: step 8: the page of a pull request shows a command with its values before it runs |
 | `clawban-domain/src/pr/tests/action.rs` `variables_carry_the_values_on_one_line` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went", `github/acts_tests.blood` "zsh gives every value back as one word, whatever quotes stand around it" |
@@ -94,45 +94,45 @@
 | `clawban-domain/src/pr/tests/action.rs` `unknown_placeholders_are_left_alone` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it" |
 | `clawban-domain/src/pr/tests/action.rs` `review_action_quotes_placeholders` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it". How it is shown is the page's, in step 8 |
 | `clawban-domain/src/pr/tests/action.rs` `action_placeholders_both_styles` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it". How it is shown is the page's, in step 8 |
-| `clawban-domain/src/pr/tests/board_list.rs` `aggregates` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/board_list.rs` `filters` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/board_list.rs` `sort_puts_failing_then_needs_review_first` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/board_list.rs` `groups_follow_the_most_urgent_pr` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/board_list.rs` `badges_of_open_prs` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `mixed_open_and_merged_is_not_fully_merged` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `all_merged_is_fully_merged` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `merged_plus_closed_is_fully_merged` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `no_prs_or_no_merge_or_unknown_state_is_not_done` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `counts_offer_only_filters_that_narrow_the_list` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `all_open_with_some_failing_offers_only_all_and_failing` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `query_matches_number_title_repo_branch_and_every_word` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `deduplicated_preserves_first_seen_order` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `refresh_order_puts_live_prs_first` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `has_multiple_repos` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `closed_pr_card_line_fallback` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `filtering_and_sorting_five_hundred_prs` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/card_list.rs` `the_review_line_is_about_the_most_urgent_pr` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/board_list.rs` `aggregates` | not covered: nothing in the app calls the function |
+| `clawban-domain/src/pr/tests/board_list.rs` `filters` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/board_list.rs` `sort_puts_failing_then_needs_review_first` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/board_list.rs` `groups_follow_the_most_urgent_pr` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/board_list.rs` `badges_of_open_prs` | not covered: nothing in the app calls the function |
+| `clawban-domain/src/pr/tests/card_list.rs` `mixed_open_and_merged_is_not_fully_merged` | later: step 6: `rules`: what a card says of open and merged ones together. That it isn't done is in `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
+| `clawban-domain/src/pr/tests/card_list.rs` `all_merged_is_fully_merged` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark", `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
+| `clawban-domain/src/pr/tests/card_list.rs` `merged_plus_closed_is_fully_merged` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
+| `clawban-domain/src/pr/tests/card_list.rs` `no_prs_or_no_merge_or_unknown_state_is_not_done` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
+| `clawban-domain/src/pr/tests/card_list.rs` `counts_offer_only_filters_that_narrow_the_list` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/card_list.rs` `all_open_with_some_failing_offers_only_all_and_failing` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/card_list.rs` `query_matches_number_title_repo_branch_and_every_word` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/card_list.rs` `deduplicated_preserves_first_seen_order` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/card_list.rs` `refresh_order_puts_live_prs_first` | not covered: nothing in the app calls the function |
+| `clawban-domain/src/pr/tests/card_list.rs` `has_multiple_repos` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/card_list.rs` `closed_pr_card_line_fallback` | not covered: nothing in the app calls the function |
+| `clawban-domain/src/pr/tests/card_list.rs` `filtering_and_sorting_five_hundred_prs` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/card_list.rs` `the_review_line_is_about_the_most_urgent_pr` | not covered: nothing in the app calls the function |
 | `clawban-domain/src/pr/tests/ids.rs` `key_from_link_and_shorthand` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests/ids.rs` `a_pull_request_link_names_its_repo` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests/ids.rs` `remote_parsing_rejects_crafted_urls` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
-| `clawban-domain/src/pr/tests/labels.rs` `card_repos_are_one_per_folder_most_recent_first` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `a_rex_card_uses_its_rex_repo` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `card_repos_put_the_boards_last_task_project_first` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `other_repos_and_text_color` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `parse_trims_dedupes_and_drops_empty` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `labels_section_shows_when_agents_can_open_prs` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `a_missing_label_is_named_with_its_repo` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `changes` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `message` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `first_sighting_tells_only_what_needs_acting` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `ready_to_merge` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `card_pr_ready_to_merge_goes_to_the_events_thread` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `is_due` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `a_fenced_reason_brings_its_instruction` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `messages_match_swift` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `canonical_url` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `the_log_reports_each_role_newest_first` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `card_repos_are_one_per_folder_most_recent_first` | later: step 8: the pickers of labels |
+| `clawban-domain/src/pr/tests/labels.rs` `a_rex_card_uses_its_rex_repo` | later: step 8: the pickers of labels |
+| `clawban-domain/src/pr/tests/labels.rs` `card_repos_put_the_boards_last_task_project_first` | later: step 8: the pickers of labels |
+| `clawban-domain/src/pr/tests/labels.rs` `other_repos_and_text_color` | later: step 8: the pickers of labels |
+| `clawban-domain/src/pr/tests/labels.rs` `parse_trims_dedupes_and_drops_empty` | later: step 8: the pickers of labels, where nothing but commas is typed. The rest is in `rules/cards_tests.blood` "a card's own pull request labels replace the board's, and an edit keeps keys it doesn't know" |
+| `clawban-domain/src/pr/tests/labels.rs` `labels_section_shows_when_agents_can_open_prs` | later: step 8: the pickers of labels |
+| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | later: step 6: `monitor`: labelling pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | later: step 6: `monitor`: labelling pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | later: step 8: the pickers of labels |
+| `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | later: step 8: the pickers of labels |
+| `clawban-domain/src/pr/tests/labels.rs` `a_missing_label_is_named_with_its_repo` | later: step 6: `monitor`: labelling pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `changes` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `message` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `first_sighting_tells_only_what_needs_acting` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `ready_to_merge` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `card_pr_ready_to_merge_goes_to_the_events_thread` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `is_due` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `a_fenced_reason_brings_its_instruction` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `messages_match_swift` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `canonical_url` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `the_log_reports_each_role_newest_first` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
