@@ -136,9 +136,8 @@ void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size
 
 // Gives Blood the next decoded picture and says which it is: host, number, Blood's number (0: it can't be shown), width and
 // height in pixels. 0 when there is none.
-// The loop has no pool of its own, and a picture's megabytes would stay in there for good.
 uint64_t shell_picture_next(uint64_t *out, size_t cap) {
-    while (g_room && cap >= 5) @autoreleasepool {
+    while (g_room && cap >= 5) {
         ShellPicture *p;
         @synchronized(g_room) {
             p = g_done.firstObject;
