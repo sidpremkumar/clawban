@@ -87,6 +87,6 @@ priv fn Owner.take(mut o: Owner, at: base.Moment, is_again: bool) needs { Rules,
     }
     if next != o.boards && o.commit(next, at) is .Some(why) { fail why }
     // The file goes only once there is a line for all of it that wasn't taken over.
-    if !lost.write(o.folder, o.home) { fail data.Refused { why: "$TAKEN stays, because logs/moves.log can't be written: it has messages for a thread that no board has any more." } }
+    if !lost.write(o.home) { fail data.Refused { why: "$TAKEN stays, because logs/moves.log can't be written: it has messages for a thread that no board has any more." } }
     folder.remove(TAKEN) catch { e => fail data.Refused { why: e.text() } }
 }

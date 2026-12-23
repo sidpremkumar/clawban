@@ -86,7 +86,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         if is_spoilt { continue }
         if next == o.boards {
             // What a rule left out it says also when that was all.
-            let _ = moves.write(o.folder, o.home)
+            let _ = moves.write(o.home)
             return Done { answers, after }
         }
         let failed: Option<data.Refused> = if (try moves.save_pictures(o.home, next.value)) is .Err(why) { .Some(why) } else { o.commit(next, at) }
@@ -96,7 +96,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             for i in 0..asks.len() { none.push(.Err(refused.lookup(i) ?? why.clone())) }
             return Done { answers: none, after: [] }
         }
-        let _ = moves.write(o.folder, o.home)
+        let _ = moves.write(o.home)
         return Done { answers, after }
     }
 }

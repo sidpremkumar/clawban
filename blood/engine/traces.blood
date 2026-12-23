@@ -86,15 +86,14 @@ priv fn start_of(text: str, most: u64) -> str {
     out
 }
 
-/// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about.
-fn Moves.write(m: Moves, folder: files.Folder, home: str) -> bool needs { std.sys.Fs } {
+/// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about. `append` takes one caller at
+/// a time for a file: this one's is the engine's own thread, which has the `Owner`.
+fn Moves.write(m: Moves, home: str) -> bool needs { std.sys.Fs, Keeper } {
     if m.lines.is_empty() { return true }
-    // Else a folder would be made where the data folder was.
-    if !folder.is_same() { return false }
     try {
-        files.Folder.open(std.path.join(home, "logs"))?.append("moves.log", std.text.join(m.lines, ""), MOST_LOG)?
+        Keeper.folder(home, .Logs)?.append("moves.log", std.text.join(m.lines, ""), MOST_LOG)?
         true
-    } catch { files.Failed { .. } => false }
+    } catch { files.Failed { .. } => false, data.Refused { .. } => false }
 }
 
 /// One plain name, not a hidden one: it comes from a file, and must not lead out of its folder.
