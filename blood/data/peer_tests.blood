@@ -37,7 +37,10 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
     let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: AgreedIssue { title: "Water" } }))
     // A call, and whether it may come from the app and from the MCP server.
+    let draw: Command = .Canvas(.Draw { board: board(), canvas: canvas(), path: .Some("/w/a.png"), width: 800, scale: 2, pull: .None })
+    let placed: Command = .Canvas(.Draw { board: board(), canvas: canvas(), path: .Some("/w/a.png"), width: 800, scale: 2, pull: .None, into: ["/w"] })
     let cases: Vec<(Call, bool, bool)> = [
+        (asks(.User, draw), true, false), (asks(.Agent, draw), false, true), (asks(.User, placed), false, false), (asks(.Agent, placed), false, false),
         (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false), (.Read(.Pushes { board: board() }), false, false), (.Read(.Looking), false, true), (.Read(.Cards { board: board() }), false, true),
         (.Quit, true, false), (.Granted { number: 1, granted: true, why: "" }, true, false),
         (.Read(.Who { token: .Some("a"), block: .None, thread: .None }), false, true), (.Denied(Denial { by: .Agent, reason: "r", tool: "t" }), false, true),
