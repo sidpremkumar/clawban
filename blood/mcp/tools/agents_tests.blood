@@ -25,8 +25,7 @@ test "an agent starts where the card or its board says, or in the project that i
     let w: World = equipped()
     let start: fn(World, str) -> Did = { w, args => does(w, "start_agent", "{\"card\":\"Mend the fence\"$args}") }
     assert start(w, "").why.contains("Pass `project`") && start(w, r#","project":"nope""#).why.contains("No T3 Code project") && start(w, r#","project":"garden","provider":"claude""#).why == "Pass `model` along with `provider`."
-    let wrong: Did = start(w, r#","project":"garden","model":"huge""#)
-    assert wrong.asks.is_empty() && wrong.said.is_none()
+    assert start(w, r#","project":"garden","model":"huge""#).is_no()
     let did: Did = start(w, r#","project":"garden","provider":"claude","model":"small-1","instructions":"Use oak.","worktree":true"#)
     let place: data.T3Workspace = data.T3Workspace { base_branch: "trunk", ..t3_place("g") }
     assert did.commands() == [.Card(.Edit { card: fence().id, edits: [.T3(.Some(place.clone()))] }), starting({ how => data.Start { prompt: .Some("Use oak."), model: .Some(data.T3Model { model: "small-1", provider: "claude" }), worktree: .Some(true), ..how.clone() } })]
@@ -52,8 +51,7 @@ test "a parent's subtasks get the agents" {
     let w: World = staffed()
     w.boards[0].t3 = .Some(json.keep(t3_place("g")))
     w.cards[1].parent_card_id = .Some(fence().id)
-    let no: Did = does(w, "start_agent", r#"{"card":"Mend the fence"}"#)
-    assert no.asks.is_empty() && no.why.starts_with("\"Mend the fence\" is a parent of \"Plant beans\": start agents on the subtasks")
+    assert does(w, "start_agent", r#"{"card":"Mend the fence"}"#).is_no("\"Mend the fence\" is a parent of \"Plant beans\": start agents on the subtasks")
     assert does(w, "start_agent", r#"{"card":"Mend the fence","parent_ok":true}"#).asks.len() == 1
 }
 
@@ -85,7 +83,7 @@ test "a message waits its turn or doesn't, and not when the agent asks the user 
 
 test "an agent's chat is read from its end, with what it asks" {
     let w: World = staffed()
-        let secret: data.Request = data.Request { id: "s-1", kind: .Secret, text: "A key" }
+    let secret: data.Request = data.Request { id: "s-1", kind: .Secret, text: "A key" }
     chatting(mut w, .Waiting, [line("first", .User, .Words), line("hm", .Agent, .Thought), line("second", .Captain, .Words), line("x".repeat(2001), .Agent, .Words)], [a_question(), secret])
     let did: Did = does(w, "read_agent", r#"{"card":"Mend the fence","messages":2}"#)
     assert did.at("messages.0") == r#"{"role":"user","text":"second"}"# && did.at("messages.1.role") == "assistant" && did.at("messages.1.text") == "${"x".repeat(2000)}…" && did.at("messages.2") == ""

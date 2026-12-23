@@ -27,10 +27,7 @@ test "cards are added all or none, in one change" {
         (r#"{"title":"x","priority":5}"#, "Card 1 (\"x\"): Unknown priority \"5\"."), (r#"{"title":"x","priority":true}"#, "Card 1 (\"x\"): clawban_add_cards: `priority` must be")
         (r#"{"title":"ok"},{"title":" "}"#, "Card 2 has no title."), (r#"{"title":"x","column":"nowhere"}"#, "Card 1 (\"x\"): No column")
         (r#"{"title":"x","due_date":"2020-02-30"}"#, "Card 1 (\"x\"): due_date \"2020-02-30\" isn't"), ("", "`cards` must be a non-empty array"), (many, "At most 50 cards per call (got 51).")
-    ] {
-        let no: Did = does(w, "add_cards", "{\"board\":\"Garden\",\"cards\":[$cards]}")
-        assert no.why.starts_with(why) && no.asks.is_empty()
-    }
+    ] { assert does(w, "add_cards", "{\"board\":\"Garden\",\"cards\":[$cards]}").is_no(why) }
 }
 
 test "a whole brief isn't called thin" {
@@ -96,8 +93,7 @@ test "nobody who is held to a board adds to, changes, labels or deletes another 
         assert own.asks.len() == 1 && own.asks[0].by == by
     }
     // A card's agent changes no other card on its board.
-    let agent: Did = held(w, "update_card", "{\"card\":\"${card_id(12)}\",\"title\":\"x\"}", roles(GARDEN)[3])
-    assert agent.asks.is_empty() && agent.why == "Access denied: a card agent can only access its own card."
+    assert held(w, "update_card", "{\"card\":\"${card_id(12)}\",\"title\":\"x\"}", roles(GARDEN)[3]).is_no("Access denied: a card agent can only access its own card.")
 }
 
 test "labels for pull requests are set and turned off" {

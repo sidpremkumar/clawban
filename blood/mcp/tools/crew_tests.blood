@@ -38,21 +38,22 @@ test "a thread becomes the captain by asking, and the seat is emptied" {
 test "the user is asked or told, in the name of whoever asks" {
     let w: World = crewed()
     let notify: fn(World, str, data.Caller) -> Did = { w, args, by => does(w, "notify_user", args, by) }
-    let asked: fn(Option<base.Id<base.of.Card>>, str) -> Vec<data.Command> = { card, title =>
-        [.Crew(.NotifyUser { board: garden(), card, mission: .None, title: title.clone(), text: "Retry?", action: .None })]
+    let asked: fn(Option<base.Id<base.of.Board>>, Option<base.Id<base.of.Card>>, str, data.Telling) -> Vec<data.Command> = { board, card, title, kind =>
+        [.Crew(.NotifyUser { board, card, mission: .None, title: title.clone(), text: "Retry?", action: .None, kind })]
     }
+    let fence: Option<base.Id<base.of.Card>> = .Some(n<base.of.Card>(11))
     let question: Did = notify(w, r#"{"message":" Retry? "}"#, roles(GARDEN)[0])
-    assert question.commands() == asked(.None, "Captain has a question") && question.words().contains("AskUserQuestion") && question.words().contains("clawban://board/${board_id(GARDEN)}/mate") && question.at("kind") == "question"
-    let mate: Did = notify(w, r#"{"message":"Retry?","kind":"reply_to_agent"}"#, roles(GARDEN)[1])
-    assert mate.commands() == asked(.None, "Mission mate wants your call on an agent") && mate.words().contains("clawban://mission/")
+    assert question.commands() == asked(.Some(garden()), .None, "", .Question) && question.words().contains("AskUserQuestion") && question.words().contains("clawban://board/${board_id(GARDEN)}/mate") && question.at("kind") == "question"
+    let mate: Did = notify(w, r#"{"message":"Retry?","kind":"reply_to_agent","card":"Mend the fence"}"#, roles(GARDEN)[1])
+    assert mate.commands() == asked(.Some(garden()), fence, "", .ReplyToAgent) && mate.words().contains("clawban://mission/")
     let update: Did = notify(w, r#"{"message":"Retry?","kind":"update","card":"Mend the fence"}"#, .Agent)
-    assert update.commands() == asked(.Some(n<base.of.Card>(11)), "Captain update") && update.words() == "Notified the user. [Open in Clawban](clawban://card/${card_id(11)})"
-    assert notify(w, r#"{"message":"Retry?","title":"Beans"}"#, roles(GARDEN)[0]).commands() == asked(.None, "Beans")
-    for args in [r#"{"message":"  "}"#, "{}", r#"{"message":"hi","kind":"shout"}"#] { assert notify(w, args, roles(GARDEN)[0]).asks.is_empty() && notify(w, args, roles(GARDEN)[0]).said.is_none() }
-    // Without a board it is the one that is open.
-    assert notify(w, r#"{"message":"Retry?"}"#, .Agent).why.starts_with("Missing `board`.")
+    assert update.commands() == asked(.Some(garden()), fence, "", .Update) && update.words() == "Notified the user. [Open in Clawban](clawban://card/${card_id(11)})"
+    for args in [r#"{"message":"  "}"#, "{}", r#"{"message":"hi","kind":"shout"}"#, r#"{"message":"hi","kind":"notice"}"#] { assert notify(w, args, roles(GARDEN)[0]).is_no() }
+    // Whoever has no board and names none is heard all the same, and not in the name of the board that is open.
     w.open = .Some(GARDEN)
-    assert notify(w, r#"{"message":"Retry?"}"#, .Agent).asks.len() == 1
+    let nowhere: Did = notify(w, r#"{"message":"Retry?","kind":"update","title":"Beans"}"#, .Agent)
+    assert nowhere.commands() == asked(.None, .None, "Beans", .Update) && nowhere.words() == "Notified the user."
+    assert notify(w, r#"{"message":"Retry?","board":"house"}"#, .Agent).commands() == asked(.Some(n<base.of.Board>(HOUSE)), .None, "", .Question)
 }
 
 test "a captain tells its minion and a mission's mate, and the mate posts to the board" {
@@ -86,12 +87,8 @@ test "nobody who is held to a board tells, seats or starts anybody on another on
     for by in roles(GARDEN) {
         for (tool, args) in [
             ("tell_minion", r#","message":"x""#), ("tell_mission_mate", r#","mission":"spring","text":"x""#), ("post_to_board", r#","text":"x""#), ("notify_user", r#","message":"x""#), ("start_mate", ""), ("set_mate", r#","clear":true"#)
-        ] {
-            let did: Did = held(w, tool, "{$house$args}", by)
-            assert did.why.starts_with("Access denied") && did.asks.is_empty()
-        }
-        let about: Did = held(w, "notify_user", "{\"message\":\"x\",\"card\":\"${card_id(21)}\"}", by)
-        assert about.said.is_none() && about.asks.is_empty()
+        ] { assert held(w, tool, "{$house$args}", by).is_no("Access denied") }
+        assert held(w, "notify_user", "{\"message\":\"x\",\"card\":\"${card_id(21)}\"}", by).is_no()
     }
     // A captain that isn't held may look at another board, and still tells nobody's mate there.
     assert does(w, "tell_mission_mate", "{$house,\"mission\":\"spring\",\"text\":\"x\"}", roles(GARDEN)[0]).why.contains("is for \"House\"'s captain")

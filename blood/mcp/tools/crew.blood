@@ -46,21 +46,28 @@ priv fn set_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused,
     said("${with_notes(words, answer)} $link", board_info(board_page(board.id)?))?
 }
 
-/// A question or an update for the user. A board has to be named by whoever has none, unless one is open in the app.
+/// A question or an update for the user, about the board that is named, else the card's, else the caller's own. The rules make its title.
 priv fn notify_user(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let text: str = call.words("message")? ?? { fail refused("Missing `message`. Say what you need or want to tell the user.") }
-    let kind: str = std.text.lower(call.words("kind")? ?? "question")
-    if !(kind is "question" | "reply_to_agent" | "update") { fail call.wrong("kind", "question, reply_to_agent or update") }
-    let card: Option<data.Card> = if call.words("card")?.is_some() { .Some(call.card()?) } else { .None }
-    let board: data.Board = if call.words("board")?.is_none() && card is .Some(about) { board_page(about.board_id)?.board } else { call.board_to_fill()?.board }
-    let speaker: str = if call.by is .MissionMate { board: own, .. } && own == board.id { "Mission mate" } else { "Captain" }
-    let title: str = call.words("title")? ?? match kind { "question" => "$speaker has a question", "update" => "$speaker update", _ => "$speaker wants your call on an agent" }
-    let answer: data.Answer = call.act("notify", .Crew(.NotifyUser { board: board.id, card: if card is .Some(about) { .Some(about.id) } else { .None }, mission: .None, title, text, action: .None }))?
-    let next: str = if kind == "update" { "" } else {
+    let named: str = std.text.lower(call.words("kind")? ?? "question")
+    let kind: data.Telling = match named { "question" => .Question, "reply_to_agent" => .ReplyToAgent, "update" => .Update, _ => fail call.wrong("kind", "question, reply_to_agent or update") }
+    let card: Option<base.Id<base.of.Card>> = .None
+    let board: Option<base.Id<base.of.Board>> = .None
+    if call.words("card")?.is_some() {
+        let about: data.Card = call.card()?
+        card = .Some(about.id)
+        board = .Some(about.board_id)
+    }
+    if call.words("board")?.is_some() || (board.is_none() && call.own_board().is_some()) { board = .Some(call.board_or_own()?.board.id) }
+    let answer: data.Answer = call.act("notify", .Crew(.NotifyUser { board, card, mission: .None, title: call.words("title")? ?? "", text, action: .None, kind }))?
+    let about: Option<str> = if card is .Some(id) { .Some(card_link(id)) } else { .None }
+    let chat: Option<str> = if call.by is .MissionMate { board: own, mission } && board == .Some(own) { .Some(mission_link(mission)) } else if board is .Some(id) { .Some(captain_link(id)) } else { .None }
+    // As a click on the notification.
+    let link: Option<str> = if kind == .Update && about.is_some() { about } else if chat.is_some() { chat } else { about }
+    let next: str = if kind == .Update { "" } else {
         " Now ask it with your question tool (AskUserQuestion) so they can pick an answer, or else stop and wait for their reply in this thread; don't act on it yet."
     }
-    let link: str = if kind == "update" && card is .Some(about) { card_link(about.id) } else if call.by is .MissionMate { mission, .. } { mission_link(mission) } else { captain_link(board.id) }
-    said("${with_notes("Notified the user.", answer)} ${open_in_clawban(link)}$next", NotifiedInfo { kind })?
+    said("${with_notes("Notified the user.", answer)}${if link is .Some(to) { " ${open_in_clawban(to)}" } else { "" }}$next", NotifiedInfo { kind: named })?
 }
 
 priv fn tell_minion(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {

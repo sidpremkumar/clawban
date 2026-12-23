@@ -125,19 +125,19 @@
 | `clawban-mcp/src/tools/tests/messages.rs` `a_card_that_goes_round_in_circles_isnt_steered` | `rules/guard_tests.blood` "an agent that keeps failing is left alone until somebody resets its loop, and the button is the user's" |
 | `clawban-mcp/src/tools/tests/messages.rs` `a_guard_that_trips_while_t3_is_asked_stops_the_message` | `rules/guard_tests.blood` "an agent that keeps failing is left alone until somebody resets its loop, and the button is the user's": the rules look when the message is sent, and not before |
 | `clawban-mcp/src/tools/tests/messages.rs` `nothing_is_sent_or_answered_in_a_dry_run` | later: step 7: `mcp.tools` says so with `Answer.dry_run` |
-| `clawban-mcp/src/tools/tests/talk.rs` `a_captains_reply_comes_back_as_somebody_elses_words` | later: step 7: `mcp.tools`: `ask_board_mate` |
-| `clawban-mcp/src/tools/tests/talk.rs` `a_question_nobody_answers_in_time_is_still_delivered` | later: step 7: `mcp.tools`: `ask_board_mate` |
-| `clawban-mcp/src/tools/tests/talk.rs` `only_a_chat_with_the_user_asks_other_boards` | later: step 7: `mcp.tools`: `ask_board_mate` |
-| `clawban-mcp/src/tools/tests/talk.rs` `a_missions_mate_is_asked_by_id_or_link` | later: step 7: `mcp.tools`: `ask_board_mate` |
-| `clawban-mcp/src/tools/tests/talk.rs` `a_captain_is_asked_by_its_link` | later: step 7: `mcp.tools`: `ask_board_mate` |
-| `clawban-mcp/src/tools/tests/talk.rs` `a_mission_without_a_mate_or_an_unknown_one_cant_be_asked` | later: step 7: `mcp.tools`: `ask_board_mate` |
-| `clawban-mcp/src/tools/tests/talk.rs` `a_captain_whose_thread_cant_be_read_isnt_asked` | later: step 7: `mcp.tools`: `ask_board_mate` |
+| `clawban-mcp/src/tools/tests/talk.rs` `a_captains_reply_comes_back_as_somebody_elses_words` | `mcp/tools/ask_tests.blood` "a captain's or a mate's answer comes back, whole or in part"; the question's fence in `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" |
+| `clawban-mcp/src/tools/tests/talk.rs` `a_question_nobody_answers_in_time_is_still_delivered` | `mcp/tools/ask_tests.blood` "a question nobody answers in time is delivered, and Rex's answers are read there" |
+| `clawban-mcp/src/tools/tests/talk.rs` `only_a_chat_with_the_user_asks_other_boards` | `mcp/tools/ask_tests.blood` "only a chat with the user asks, and only somebody who is there" |
+| `clawban-mcp/src/tools/tests/talk.rs` `a_missions_mate_is_asked_by_id_or_link` | `mcp/tools/ask_tests.blood` "a captain's or a mate's answer comes back, whole or in part" |
+| `clawban-mcp/src/tools/tests/talk.rs` `a_captain_is_asked_by_its_link` | `mcp/tools/ask_tests.blood` "a question nobody answers in time is delivered, and Rex's answers are read there"; the words in `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" |
+| `clawban-mcp/src/tools/tests/talk.rs` `a_mission_without_a_mate_or_an_unknown_one_cant_be_asked` | `mcp/tools/ask_tests.blood` "only a chat with the user asks, and only somebody who is there" |
+| `clawban-mcp/src/tools/tests/talk.rs` `a_captain_whose_thread_cant_be_read_isnt_asked` | `mcp/tools/ask_tests.blood` "only a chat with the user asks, and only somebody who is there" |
 | `clawban-mcp/src/tools/tests/talk.rs` `a_captain_tells_its_minion_and_the_minion_answers_in_the_inbox` | `mcp/tools/crew_tests.blood` "a captain tells its minion and a mission's mate, and the mate posts to the board"; what it settles in `rules/tell_tests.blood` "what the minion is told settles the items it names, once" |
 | `clawban-mcp/src/tools/tests/talk.rs` `a_board_without_a_minion_has_none_to_tell` | `mcp/tools/crew_tests.blood` "a captain tells its minion and a mission's mate, and the mate posts to the board" |
 | `clawban-mcp/src/tools/tests/talk.rs` `a_mission_mate_and_its_captain_tell_each_other` | `mcp/tools/crew_tests.blood` "a captain tells its minion and a mission's mate, and the mate posts to the board"; the words in `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" and `rules/crew_tests.blood` "a note says who left it, and the captain hears what a mission's mate posts" |
 | `clawban-mcp/src/tools/tests/talk.rs` `only_a_mission_mate_posts_and_only_its_captain_answers` | `mcp/tools/crew_tests.blood` "a captain tells its minion and a mission's mate, and the mate posts to the board" |
 | `clawban-mcp/src/tools/tests/talk.rs` `a_post_is_kept_when_the_captain_cant_be_reached` | `rules/crew_tests.blood` "a note says who left it, and the captain hears what a mission's mate posts": it is saved before the captain is told |
-| `clawban-mcp/src/tools/tests/talk.rs` `a_captain_in_rex_gets_the_message_as_it_is` | later: step 7: `mcp.tools`: `ask_board_mate` |
+| `clawban-mcp/src/tools/tests/talk.rs` `a_captain_in_rex_gets_the_message_as_it_is` | `mcp/tools/ask_tests.blood` "a question nobody answers in time is delivered, and Rex's answers are read there"; the words, the same for both, in `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" |
 | `clawban-mcp/src/tools/tests/talk.rs` `nobody_is_told_in_a_dry_run` | later: step 7: `mcp.tools` says so with `Answer.dry_run` |
 | `clawban-mcp/src/tools/tests/notify.rs` `a_captains_question_opens_its_chat` | `mcp/tools/crew_tests.blood` "the user is asked or told, in the name of whoever asks" |
 | `clawban-mcp/src/tools/tests/notify.rs` `a_notification_says_something_of_a_known_kind` | `mcp/tools/crew_tests.blood` "the user is asked or told, in the name of whoever asks" |

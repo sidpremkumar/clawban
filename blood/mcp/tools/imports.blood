@@ -8,7 +8,7 @@ const SESSIONS: str = "Rex Sessions"
 @derive(std.Json) struct ImportedThread { @std.Json(flatten: true) card: CardInfo, thread_id: str }
 
 /// The board to import to: the one asked for, else the caller's own, else the one that is open in the app.
-fn Call.board_to_fill(call: Call) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+priv fn Call.board_to_fill(call: Call) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
     if call.words("board")?.is_none() && call.own_board().is_none() && open_board()? is .Some(id) { return board_page(id)? }
     call.board_or_own()?
 }

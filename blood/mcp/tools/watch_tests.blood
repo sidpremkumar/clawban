@@ -49,10 +49,7 @@ test "a pull request is known by its link, its name, or its number when that is 
         let did: Did = watches(w, "{\"pr\":$text}", roles(GARDEN)[0])
         assert did.asks.len() == 1 && did.at("url") == PULL_7
     }
-    for text in ["8", "0", "\"nothing\"", "\"trails#7\"", "\"acme/trails#0\"", "\"https://example.com/acme/trails/pull/7\""] {
-        let did: Did = watches(w, "{\"pr\":$text}", roles(GARDEN)[0])
-        assert did.why.starts_with("Couldn't tell which PR") && did.asks.is_empty()
-    }
+    for text in ["8", "0", "\"nothing\"", "\"trails#7\"", "\"acme/trails#0\"", "\"https://example.com/acme/trails/pull/7\""] { assert watches(w, "{\"pr\":$text}", roles(GARDEN)[0]).is_no("Couldn't tell which PR") }
     // Two of that number.
     w.rows[0].pulls.push(data.Pull { url: "https://github.com/acme/shed/pull/7", ..pull })
     assert watches(w, r#"{"pr":7}"#, roles(GARDEN)[0]).why.starts_with("Couldn't tell which PR")
@@ -66,19 +63,12 @@ test "whoever has no seat on the board watches nothing there, unless for its cap
     }
     assert watches(w, args, .Agent).commands() == watch(.None) && watches(w, args, .Agent, .Some("mcp:t-mate")).commands() == watch(.Some("mcp:t-mate"))
     let only: str = "Only \"Garden\"'s captain or minion can watch PRs (Clawban messages the thread that asked)."
-    let stranger: Did = watches(w, args, .Agent, .Some("t-other"))
-    assert stranger.why == only && stranger.asks.is_empty()
+    assert watches(w, args, .Agent, .Some("t-other")).is_no(only)
     // A card's agent, and the coordinators of another board that may look at this one.
     for by in [roles(GARDEN)[3], roles(HOUSE)[0], roles(HOUSE)[1], roles(HOUSE)[2]] {
-        for args in [args.clone(), r#"{"board":"garden"}"#] {
-            let did: Did = watches(w, args, by)
-            assert did.why == only && did.asks.is_empty()
-        }
+        for args in [args.clone(), r#"{"board":"garden"}"#] { assert watches(w, args, by).is_no(only) }
     }
-    for by in roles(GARDEN) {
-        let did: Did = held(w, "watch_pr", r#"{"board":"House","pr":"acme/trails#7"}"#, by)
-        assert did.why.starts_with("Access denied") && did.asks.is_empty()
-    }
+    for by in roles(GARDEN) { assert held(w, "watch_pr", r#"{"board":"House","pr":"acme/trails#7"}"#, by).is_no("Access denied") }
     for i in 0..3 { assert watches(w, args, roles(GARDEN)[i]).commands() == watch(.None) }
     w.boards[0].captain = .None
     assert watches(w, args, .Agent).why == "\"Garden\" has no captain to tell about the PR."
