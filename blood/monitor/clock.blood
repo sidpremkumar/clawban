@@ -74,7 +74,7 @@ fn run_clock() needs { data.Engine, outside.Agents, std.sys.Clock } fails { data
     while true {
         let next: Option<base.Moment> = .Some(moment().plus(REMIND_EVERY))
         if everything()? is .Some(boards) { next = clock_round(boards, mut last, moment())? }
-        ear.sleep(next)?
+        let _ = ear.sleep(next, { e => is_of_boards(e) })?
     }
 }
 
