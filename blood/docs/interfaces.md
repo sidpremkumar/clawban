@@ -344,9 +344,22 @@ ones without a certificate our own builds have. A path or a pid could be another
 - macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine
   speaks first, and why the token has to be the same after every line. The app and the MCP server do their part: they never
   use a socket they were started with, not even as their output.
-- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app. Nor does it against one
-  that starts the app's program with a library of its own in it (`DYLD_INSERT_LIBRARIES`), for as long as the app isn't
-  signed with the hardened runtime. Step 10 decides on that; the check is the same with and without.
+
+Three things have to hold before any app starts the engine:
+
+1. **A program counts only when it runs with the hardened runtime**, or anybody could start it with a library of theirs in it
+   (`DYLD_INSERT_LIBRARIES`) and its code would still be ours. The engine asks macOS for that of the running process, and says no
+   to one without, the app and the MCP server too. Builds for tests get in by being signed for it as well, which takes no
+   certificate: `codesign --force --options runtime --sign - <program>`. The engine has no switch, setting or debug build that lets
+   others in. Whatever packs the app signs it so, and gives it no entitlement that opens it again, such as
+   `com.apple.security.cs.allow-dyld-environment-variables`, `disable-library-validation` or `get-task-allow`.
+2. **The app and the MCP server call `engine.begins_clean()` first in `main`** and end at once when it says false. It closes all they
+   were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
+3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp`, and only macOS says where that is
+   (`Own.read`): no argument, environment or link does.
+
+`scripts/engine/check.sh` tries all three with programs of our own. This doesn't hold against a program that changes Clawban's
+own files, no more than in the Rust app.
 
 **When no engine answers**, `Gone` says whether it may have acted. The caller asks again with the same `change`, at most for
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which

@@ -1,9 +1,10 @@
 /// `serve` is the engine as the app starts it, with something beside it that asks outside and never hears back. `kill` is an
 /// app that asks for one card after the other and kills the engine meanwhile. `quit` is one that quits.
-/// All of them work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
+/// `begins` says whether 99 is still open. In one folder it is there as `Clawban`, the app, and as `clawban-engine`, or `ENGINE` says
+/// where that is. All of them work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
 namespace engine.rounds
 
-const USAGE: str = "serve | kill ROUNDS | quit"
+const USAGE: str = "serve | kill ROUNDS | quit | begins"
 const BUILD: str = "rounds"
 const MS: u64 = 1_000_000
 
@@ -18,11 +19,16 @@ priv fn run() -> u8 needs { Needs } {
     std.sys.Process.ignore_sigpipe()
     let args = std.os.args()
     try {
+        if !engine.begins_clean() { fail Stop { why: "it was started with a connection to the engine" } }
         let place = store.Place.new(std.sys.Env.var("CLAWBAN_HOME") ?? "") catch { e => fail Stop { why: e.text() } }
         let what = if args.is_empty() { "" } else { args[0].clone() }
         if what == "serve" { serve(place)? } else if what == "kill" && args.len() == 2 {
             kill(place, std.num.parse_u64(args[1]) ?? 100)?
-        } else if what == "quit" { quit(place)? } else { fail Stop { why: USAGE } }
+        } else if what == "quit" { quit(place)? } else if what == "begins" {
+            let read: Option<str> = try std.sys.Fs.read_text("/dev/fd/99")
+            if read.is_some() { fail Stop { why: "99 is still open" } }
+            std.sys.Stdio.write_out("99 was closed\n") catch { _ => fail Stop { why: "nobody listens" } }
+        } else { fail Stop { why: USAGE } }
         0
     } catch { Stop { why } => { std.sys.Stdio.eprintln(why); 1 } }
 }
@@ -45,10 +51,9 @@ layer NothingOutside: engine.Outside {
 }
 
 priv fn serve(place: store.Place) needs { Needs } fails { Stop } {
-    let own = std.sys.Process.self_path() ?? ""
     let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine) catch { e => fail Stop { why: e.refusal(place).why } })
     defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
-    provide { rules.Rules, Nobody, NoSync, NothingOutside, engine.OnThisMac, engine.InStore(place, held), engine.Callers(engine.Own.read(own, "")) } {
+    provide { rules.Rules, Nobody, NoSync, NothingOutside, engine.OnThisMac, engine.InStore(place, held), engine.Callers(engine.Own.read()) } {
         try {
             let owner = engine.Owner.start("${std.os.current_pid()}", place, held, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
             let listener = engine.listen(place, owner.folder)?
@@ -85,7 +90,7 @@ priv linear struct Line { fd: std.os.Fd }
 priv fn wait(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (ms * MS).to_i64() }) }
 
 priv fn started(place: store.Place) -> std.sys.IoChild needs { Needs } fails { Stop } {
-    let command = std.sys.command(std.sys.Process.self_path() ?? "")
+    let command = std.sys.command(std.sys.Env.var("ENGINE") ?? "${std.path.parent(std.sys.Process.self_path() ?? "") ?? ""}/clawban-engine")
     std.sys.arg(mut command, "serve")
     std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true }) catch { _ => fail Stop { why: "the engine doesn't start" } }
 }
