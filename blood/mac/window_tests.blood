@@ -125,18 +125,21 @@ test "the sidebar's agents stay folded the next time, and one is marked as read 
     assert next.side.folded.agents
 }
 
-test "a click on a notification opens the window at its board, also at one that comes only with the next page" {
+fn click(board: u64) -> Msg { .Opens { it: opened_by(std.json.encode<Opens>(Opens { at: .Some(.Mission(number(9))), board: .Some(number(board)) })) } }
+
+test "a click on a notification opens the window at its board, also before the first page, and says so when that is gone" {
     let r = rig()
-    r.page(boards(2))
     r.hear(.Closed)
-    r.hear(.Opens { it: opened_by(std.json.encode<Opens>(Opens { at: .Some(.Inbox(number(2))), board: .Some(number(2)) })) })
-    assert r.a.open && r.a.window.side.on == .Board(number(2))
-    r.hear(.Opens { it: Opens { board: .Some(number(3)) } })
-    assert r.a.window.side.on == .Board(number(2))
+    r.hear(click(2))
     r.page(boards(3))
-    assert r.a.window.side.on == .Board(number(3))
+    assert r.a.open && r.a.window.side.on == .Board(number(2)) && !r.says("That board is gone.")
+    r.hear(.Closed)
+    r.hear(.Opens { it: Opens { at: .Some(.Inbox(number(3))) } })
+    assert r.a.open && r.a.window.side.on == .Board(number(3))
     // One that is about nothing, or has something else in it.
     r.hear(.Closed)
     r.hear(.Opens { it: opened_by("https://example.com") })
-    assert r.a.open && r.a.window.side.on == .Board(number(3))
+    assert r.a.open && r.a.window.side.on == .Board(number(3)) && !r.says("That board is gone.")
+    r.hear(click(4))
+    assert r.a.window.side.on == .Board(number(3)) && r.says("That board is gone.")
 }

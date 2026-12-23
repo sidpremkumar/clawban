@@ -177,7 +177,7 @@ impl shell.App<Win, Msg> for Mac {
             .Opens { it } => {
                 if !a.open { a.window.shows_chat(true) }
                 a.open = true
-                a.window.go(it)
+                if a.window.open(it.at, it.board) is .Some(toast) { a.show(toast, mut cmds) }
             }
             .Quit => {
                 a.window.is_due = true

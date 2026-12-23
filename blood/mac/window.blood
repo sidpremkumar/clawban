@@ -34,6 +34,8 @@ pub struct Window {
     count: u64 = 0
     /// A board just made. It shows once the sidebar's page has it.
     made: Option<base.Id<base.of.Board>> = .None
+    /// One to open that was asked for before there was a page.
+    wanted: Option<base.Id<base.of.Board>> = .None
     /// Whether what is typed goes to the app.
     is_front: bool = false
     /// What this engine was last told that the user looks at, and which orders told it so.
@@ -96,6 +98,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.go_to_made()
                 if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
+                if w.wanted.take() is .Some(id) { return w.open(.Some(.Board(id))) }
             }
             .Board(page) => if w.side.on == .Board(page.board.id) { w.chats.go(captain_of(page.board), "Captain", "The captain") }
             .Chat(page) => w.chats.page(it.read, page)
@@ -181,10 +184,17 @@ fn Window.save(mut w: Window, held: store.Held, prefs: store.Prefs<Left>) -> str
     } }
 }
 
-/// Goes to the board, as soon as the sidebar's page has it. The cards that make the screens open `to.at` on it.
-fn Window.go(mut w: Window, to: Opens) {
-    if to.board.is_some() { w.made = to.board }
-    w.go_to_made()
+/// Goes to the board of that place, or gives the words for one that is gone and stays where it is. `on` is the board when the place
+/// doesn't name it. The cards that make the screens open the place itself.
+fn Window.open(mut w: Window, at: Option<data.Place>, on: Option<base.Id<base.of.Board>> = .None) -> Option<kit.Toast> {
+    let board: Option<base.Id<base.of.Board>> = match at { .Some(.Board(id) | .Inbox(id)) => .Some(id), _ => on }
+    let .Some(id) = board else { return .None }
+    if w.revision == 0 { w.wanted = .Some(id); return .None }
+    if !w.boards.boards.view_of().any({ b => b.id == id }) { return .Some(kit.Toast { mood: .Info, title: "That board is gone.", key: "gone" }) }
+    // What was made before doesn't take the window away again.
+    w.made = .None
+    w.side.on = .Board(id)
+    .None
 }
 
 /// The page with it may come before the answer that names it, or after.
