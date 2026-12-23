@@ -189,7 +189,7 @@ priv fn a_look(boards: data.Workspace, link: data.LinearLink, remote: Remote, se
     if boards.missions.get_view(board) is .Some(missions) {
         for mission in missions[..] {
             let .Some(to) = mission.value.linear.clone() else { continue }
-            if !mission.value.sync_to_linear || mission.value.phase == .Cancelled || link.project_id != .Some(to.value.project_id.clone()) { continue }
+            if !mission.value.is_synced() || link.project_id != .Some(to.value.project_id.clone()) { continue }
             synced.push((mission.value.id, to.value.milestone_id.text.clone()))
         }
     }
