@@ -1,5 +1,5 @@
 /// Real pages in WebKit, without a window: `CFRunLoop` runs where the app's loop would. What needs a window, such as the wheel,
-/// a click and a popover, is played in scripts/drive/cases/mac/canvas.txt.
+/// a click and a popover, is played in scripts/drive/cases/windows/canvas.txt.
 namespace shell
 
 priv extern service RunLoop {
@@ -15,13 +15,13 @@ priv const AWAY: str = "http://127.0.0.1:59009/x"
 
 priv fn open(html: str, slot: u32 = 1) -> u64 needs { Native } { Native.page_show(HOST, slot, std.bytes.of_str(kit.web_document("$SAY$html")), 0) }
 priv fn tell(name: str, json: str) needs { Native } { Native.page_tell(HOST, 1, std.bytes.of_str(name), std.bytes.of_str(json)) }
-priv fn said(text: str) -> PageEvent { .Said { text: text.clone() } }
-priv fn refused(what: str) -> PageEvent { .Refused { what: what.clone() } }
+priv fn said(text: str) -> kit.WebEvent { .Said { text: text.clone() } }
+priv fn refused(what: str) -> kit.WebEvent { .Refused { what: what.clone() } }
 
 /// Lets WebKit work until the pages did `wanted`, for ten seconds at most. What they did before that.
-priv fn until(wanted: PageEvent) -> Vec<PageEvent> needs { Native, RunLoop, std.test.Asserts } {
+priv fn until(wanted: kit.WebEvent) -> Vec<kit.WebEvent> needs { Native, RunLoop, std.test.Asserts } {
     let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
-    let before: Vec<PageEvent> = []
+    let before: Vec<kit.WebEvent> = []
     for _ in 0..1000 {
         while next_page_event() is .Some(one) {
             if one.it == wanted { return before }
@@ -33,7 +33,7 @@ priv fn until(wanted: PageEvent) -> Vec<PageEvent> needs { Native, RunLoop, std.
     before
 }
 
-priv fn saw(wanted: PageEvent) -> bool needs { Native, RunLoop, std.test.Asserts } {
+priv fn saw(wanted: kit.WebEvent) -> bool needs { Native, RunLoop, std.test.Asserts } {
     let _ = until(wanted)
     true
 }
@@ -99,7 +99,7 @@ test "a page can't load anything into a frame, and an empty one can't speak for 
 test "a page can't go anywhere, and a script's click on a link opens nothing" {
     provide { Native, RunLoop } {
         let link = "document.body.append(Object.assign(document.createElement('a'), { href: 'AWAY', target: '', id: 'a' })); document.getElementById('a').click()"
-        let cases: [(str, PageEvent); 10] = [
+        let cases: [(str, kit.WebEvent); 10] = [
             ("location.href = 'AWAY'", refused(AWAY)),
             ("location.href = 'about:blank'", refused("about:blank")),
             ("location.reload()", refused("about:blank")),
@@ -145,7 +145,7 @@ test "the app and a page talk, also before the page is there, and a page can't s
         tell("nothing", "1")
         assert saw(said("true,false"))
         assert saw(said("7 '</script>\""))
-        assert saw(PageEvent.Loaded { height: 600.0 })
+        assert saw(kit.WebEvent.Loaded { height: 600.0 })
         tell("board", "{\"cards\":8,\"name\":\"b\"}")
         assert saw(said("8 b"))
         for odd in ["{ type: 'open' }", "4", "null", "'x'.repeat(5e6)"] {
@@ -260,7 +260,7 @@ test "loading again shows the last page, and a zoomed page keeps its height" {
         for zoom in [1.0f32, 1.5] {
             Native.page_zoom(HOST, 1, zoom)
             let _ = open("<style>body { margin: 0 }</style><div style='height:900px'>x</div>")
-            assert saw(PageEvent.Loaded { height: 900.0 })
+            assert saw(kit.WebEvent.Loaded { height: 900.0 })
         }
         Native.page_keep(HOST, [])
     }
@@ -269,7 +269,7 @@ test "loading again shows the last page, and a zoomed page keeps its height" {
 test "only the pages the app no longer lists are closed" {
     provide { Native, RunLoop } {
         for slot in [1u32, 2] { open("<script>window.ask = n => say('page ' + n)</script>", slot) }
-        for _ in 0..2 { assert saw(PageEvent.Loaded { height: 600.0 }) }
+        for _ in 0..2 { assert saw(kit.WebEvent.Loaded { height: 600.0 }) }
         Native.page_keep(HOST, [2])
         tell("ask", "1")
         Native.page_tell(HOST, 2, std.bytes.of_str("ask"), std.bytes.of_str("2"))
@@ -394,7 +394,7 @@ test "a real click opens one link, whatever the page does with the event, and no
         let frame = "const d = frames[0].document; d.body.innerHTML = '<a href=\"https://example.com/first\" target=\"_top\" style=\"position:fixed;inset:0\">x</a>'"
         let first = "https://example.com/first"
         let next = "https://example.com/again"
-        let cases: [(str, Vec<PageEvent>); 4] = [
+        let cases: [(str, Vec<kit.WebEvent>); 4] = [
             ("$link<script>addEventListener('click', () => {})</script>", [.Link { url: first.clone() }]),
             // The page's own handler comes first here, so its script's click has the press, and the real link gets nothing.
             ("$link$again<script>$twice</script>", [.Link { url: next.clone() }, refused(first), refused(next)]),
@@ -404,7 +404,7 @@ test "a real click opens one link, whatever the page does with the event, and no
         for (html, wanted) in cases {
             let page = open("$big$html")
             Objects.give(content, Objects.selector(c"addSubview:"), page)
-            let _ = until(PageEvent.Loaded { height: 600.0 })
+            let _ = until(kit.WebEvent.Loaded { height: 600.0 })
             click(page)
             for event in wanted { assert until(event.clone()).len() == 0 }
         }
@@ -423,8 +423,8 @@ test "Return in a page opens one link, and holding it opens no more" {
     provide { Native, RunLoop, Objects } {
         let again = "https://example.com/again"
         let page = open("<a id='again' href='$again'></a><script>addEventListener('keydown', e => { say(e.key); again.click(); })</script>")
-        let _ = until(PageEvent.Loaded { height: 600.0 })
-        for (repeats, does) in [(0u8, PageEvent.Link { url: again.clone() }), (1, refused(again))] {
+        let _ = until(kit.WebEvent.Loaded { height: 600.0 })
+        for (repeats, does) in [(0u8, kit.WebEvent.Link { url: again.clone() }), (1, refused(again))] {
             press_return(page, repeats)
             assert saw(said("Enter")) && until(does).len() == 0
         }

@@ -55,7 +55,14 @@ impl App<Two, Told> for Pair {
         if !a.open.contains(.First) { a.draft.close() }
         a.hand_over()
     }
-    fn hear(_a: Self, event: Event<Two>) -> Option<Told> { if event is .CloseAsked { .. } { .Some(.Close) } else if event is .Front { is: false } { .Some(.Open) } else { .None } }
+    fn hear(_a: Self, event: Event<Two>) -> Option<Told> { 
+        match event {
+            .CloseAsked { .. } => .Some(.Close)
+            .Folder { win: .Second, path: "/work/Gärten" } => .Some(.Open)
+            .Front { is: false } => .Some(.Open)
+            _ => .None
+        }
+    }
     fn asks(mut a: Self) -> Vec<Ask<Two, Told>> { std.mem.replace(mut a.asks, []) }
     fn laid_out(mut _a: Self, _win: Two, _scene: ui.Scene<Told>, _now_ns: u64) -> bool { false }
     fn due(_a: Self) -> Option<u64> { .None }
@@ -100,6 +107,34 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
             l.do_asks()
             assert !std.sys.Fs.exists(sent)?
         }
+    }
+}
+
+priv extern service Picking { fn keep(host: u64, path: [u8]) = "shell_folder_keep"; }
+
+test "a folder the user picked is told once, to the window that is still there" {
+    provide { ui.WindowHost, Native, Picking } {
+        let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: [.First], draft: kit.composer.Draft.new("") }
+        let bar = App.menus(app)
+        let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: move bar, seat: Seat { app: move app, win: .None } }
+        for win in [Two.First, Two.Second] {
+            l.panes.push(Pane { win, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+        }
+        l.panes[0].gone = true
+        l.hear_folder()
+        // Windows without a host have the handle 0, and nobody has 9.
+        let unheard: [(u64, str); 2] = [(9, "/work/Gärten"), (0, "/work")]
+        for (host, path) in unheard {
+            Picking.keep(host, std.bytes.of_str(path))
+            l.hear_folder()
+            assert l.seat.app.open.len() == 2
+        }
+        Picking.keep(0, std.bytes.of_str("/work/Gärten"))
+        l.hear_folder()
+        let none: [u64; 2] = [0; 2]
+        assert l.seat.app.open.len() == 1 && Native.folder_next(mut none) == 0
+        for p in mut l.panes { p.gone = true }
+        l.close_gone()
     }
 }
 

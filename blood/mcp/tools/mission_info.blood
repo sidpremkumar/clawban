@@ -1,0 +1,217 @@
+/// A mission as the tools show it. A field with nothing to say is left out.
+namespace mcp.tools
+
+@derive(std.Json) struct MissionInfo {
+    id: str, title: str, goal: str, phase: data.Phase, autonomy: data.Autonomy, link: str
+    @std.Json(omit_empty: true) milestone: Option<str>
+    @std.Json(omit_empty: true) base_branch: Option<str>
+    @std.Json(omit_empty: true) notes: Option<str>
+    @std.Json(omit_empty: true) canvas: Option<str>
+    decisions: Vec<DecisionInfo>, agent_defaults: Vec<str>, waiting_on_user: Vec<str>
+    @std.Json(omit_empty: true) plan: Option<str>
+    @std.Json(omit_empty: true) plan_revision: Option<u32>
+    /// Only for whoever reviews the plan: what the verdict has to cover.
+    @std.Json(omit_empty: true) expected_lenses: Option<Vec<data.Lens>> = .None
+    @std.Json(omit_empty: true) stages: Vec<StageInfo>
+    /// A question came up in the build, so it is being planned again.
+    @std.Json(omit_empty: true) replanning: Option<bool>
+    @std.Json(omit_empty: true) checks: Option<Vec<CheckInfo>>
+    /// Only for whoever runs the closing checks: what each looks for.
+    @std.Json(omit_empty: true) sweeps: Vec<SweepInfo> = []
+    @std.Json(omit_empty: true) review: Option<ReviewInfo>
+    @std.Json(omit_empty: true) scoping: Option<Vec<ScopingInfo>>
+    @std.Json(omit_empty: true) acceptance: Option<Vec<CriterionInfo>>
+    @std.Json(omit_empty: true) original_plan_digest: Option<str>
+    @std.Json(omit_empty: true) effective_plan_digest: Option<str>
+    @std.Json(omit_empty: true) frozen_at: Option<str>
+    @std.Json(omit_empty: true) amendments: Vec<AmendmentInfo>
+    @std.Json(omit_empty: true) escapes: Vec<EscapeInfo>
+}
+
+@derive(std.Json) struct DecisionInfo { id: str, question: str, answer: str }
+
+@derive(std.Json) struct SweepInfo { check: data.CheckKind, means: str }
+
+@derive(std.Json) struct StageInfo {
+    id: str, title: str
+    /// Only for whoever reviews the plan.
+    @std.Json(omit_empty: true) brief: Option<str> = .None
+    wave: u32
+    /// Only when the plan says it: none isn't the same as not said.
+    @std.Json(omit_empty: true) deps: Option<Vec<str>>
+    @std.Json(omit_empty: true) write_scopes: Vec<str>
+    @std.Json(omit_empty: true) size: Option<data.StageSize>
+    @std.Json(omit_empty: true) card: Option<str>
+    @std.Json(omit_empty: true) card_title: Option<str> = .None
+    @std.Json(omit_empty: true) status: Option<str>
+    @std.Json(omit_empty: true) pr: Option<u64> = .None
+    @std.Json(omit_empty: true) pr_url: Option<str> = .None
+    /// All of them, and the card's title above, only for whoever runs the closing checks.
+    @std.Json(omit_empty: true) prs: Option<Vec<PullInfo>> = .None
+    /// From here on only while it is built and checked. "missing" when nobody showed it working.
+    @std.Json(omit_empty: true) proof: Option<str> = .None
+    @std.Json(omit_empty: true) proof_source: Option<str> = .None
+    @std.Json(omit_empty: true) proof_head_sha: Option<str> = .None
+    @std.Json(omit_empty: true) proof_pr_url: Option<str> = .None
+    /// Commits were pushed after the proof.
+    @std.Json(omit_empty: true) proof_stale: Option<bool> = .None
+    @std.Json(omit_empty: true) current_head_sha: Option<str> = .None
+}
+
+@derive(std.Json) struct CheckInfo {
+    check: data.CheckKind, name: str, state: data.CheckState, summary: str, findings: Vec<str>
+    @std.Json(omit_empty: true) by: Option<data.RunBy>
+}
+
+@derive(std.Json) struct ReviewInfo {
+    /// What counts: the worst of its own and its lenses'.
+    verdict: data.Verdict, raw_verdict: data.Verdict, summary: str, findings: Vec<str>, by: data.RunBy
+    @std.Json(omit_empty: true) plan_revision: Option<u32>
+    @std.Json(omit_empty: true) lenses: Vec<json.Kept<data.LensVerdict>>
+    @std.Json(omit_empty: true) disagreements: Vec<str>
+}
+
+@derive(std.Json) struct ScopingInfo {
+    lens: data.ScopeLens, status: data.ScopeStatus, citations: Vec<str>
+    @std.Json(omit_empty: true) limit_reason: Option<str>
+}
+
+@derive(std.Json) struct CriterionInfo {
+    id: str, text: str, stage: str, proof_signal: str, status: data.AcceptanceStatus
+    @std.Json(omit_empty: true) superseded_by: Option<str>
+    @std.Json(omit_empty: true) evidence: Option<str>
+    @std.Json(omit_empty: true) proof_head_sha: Option<str>
+    @std.Json(omit_empty: true) verified_at: Option<str>
+    /// "stale" once the pull request moved on from the commit it was seen on, and how far.
+    @std.Json(omit_empty: true) effective_status: Option<str> = .None
+    @std.Json(omit_empty: true) stale_diff: Option<str> = .None
+    @std.Json(omit_empty: true) proof_stale: Option<bool> = .None
+    @std.Json(omit_empty: true) current_head_sha: Option<str> = .None
+}
+
+@derive(std.Json) struct AmendmentInfo {
+    seq: u32, reason: str, affected_stages: Vec<str>, summary: str, status: data.AmendmentStatus, proposed_at: str
+    @std.Json(omit_empty: true) approved_at: Option<str>
+    @std.Json(omit_empty: true) supersedes_ac: Vec<SupersessionInfo>
+    @std.Json(omit_empty: true) updated_briefs: Vec<BriefInfo>
+}
+
+@derive(std.Json) struct SupersessionInfo { id: str, replacement_id: str, replacement_text: str, stage_tag: str, proof_signal: str }
+@derive(std.Json) struct BriefInfo { stage: str, brief: str }
+@derive(std.Json) struct EscapeInfo { stage: str, kind: data.EscapeKind, description: str, recorded_at: str }
+
+priv fn stand_name(stands: data.Stand) -> str {
+    match stands { .NotStarted => "notStarted", .Working => "working", .PrOpen => "prOpen", .Merged => "merged" }
+}
+
+/// "S1" for the first.
+fn stage_tag(at: u64) -> str { "S${at + 1}" }
+
+priv fn time_of(at: Option<base.Moment>) -> Option<str> { if at is .Some(known) { .Some(iso(known)) } else { .None } }
+
+priv fn unless_empty<T: std.Clone>(all: Vec<T>) -> Option<Vec<T>> { if all.is_empty() { .None } else { .Some(all.clone()) } }
+
+/// `cards`: all of its board.
+fn mission_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
+    let m: view data.Mission = row.mission
+    let has_checks: bool = m.phase is .Checks | .Done || !m.checks.is_empty()
+    let review: Option<ReviewInfo> = .None
+    if m.review is .Some(kept) {
+        let r: view data.Review = kept.value
+        review = .Some(ReviewInfo {
+            verdict: row.verdict ?? r.verdict, raw_verdict: r.verdict, summary: r.summary.clone(), findings: r.findings.clone(), by: r.by
+            plan_revision: r.plan_revision, lenses: r.lenses.clone(), disagreements: r.disagreements.clone()
+        })
+    }
+    MissionInfo {
+        id: m.id.text(), title: m.title.clone(), goal: m.goal.clone(), phase: m.phase, autonomy: m.autonomy, link: mission_link(m.id)
+        milestone: m.milestone.clone(), base_branch: m.base_branch.clone(), notes: m.notes.clone(), canvas: text_of(m.canvas_id)
+        decisions: [DecisionInfo { id: "D${d.value.number}", question: d.value.question.clone(), answer: d.value.answer.clone() } for d in m.decisions]
+        agent_defaults: m.agent_defaults.clone(), waiting_on_user: [q.value.question.clone() for q in m.questions]
+        plan: m.plan.clone(), plan_revision: m.plan_revision, stages: [stage_info(row, i, cards) for i in 0..row.stages.len()]
+        replanning: yes(m.phase == .Build && !m.questions.is_empty()), checks: if has_checks { .Some([check_info(c.value) for c in m.checks]) } else { .None }, review
+        scoping: unless_empty([ScopingInfo { lens: s.value.lens, status: s.value.status, citations: s.value.citations.clone(), limit_reason: s.value.limit_reason.clone() } for s in m.scoping])
+        acceptance: unless_empty([criterion_info(row, c.value) for c in m.acceptance])
+        original_plan_digest: m.original_plan_digest.clone(), effective_plan_digest: m.effective_plan_digest.clone(), frozen_at: time_of(m.frozen_at)
+        amendments: [amendment_info(a.value) for a in m.amendments]
+        escapes: [EscapeInfo { stage: e.value.stage_tag.clone(), kind: e.value.kind, description: e.value.description.clone(), recorded_at: iso(e.value.recorded_at) } for e in m.escapes]
+    }
+}
+
+/// With what its reviewer reads: every brief, and what the verdict has to cover.
+fn plan_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
+    let info: MissionInfo = mission_info(row, cards)
+    info.plan_revision = .Some(info.plan_revision ?? 0)
+    info.expected_lenses = .Some([lens for lens in data.LENSES])
+    info.scoping = .Some(info.scoping ?? [])
+    info.acceptance = .Some(info.acceptance ?? [])
+    for i in 0..info.stages.len() {
+        info.stages[i].brief = .Some(row.stages[i].stage.brief.clone())
+        info.stages[i].status = .None
+    }
+    info
+}
+
+/// With what the closing checks read: every pull request of its stages, and what each check looks for.
+fn build_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
+    let info: MissionInfo = mission_info(row, cards)
+    info.sweeps = [SweepInfo { check: .Performance, means: data.CheckKind.Performance.means() }, SweepInfo { check: .Bugs, means: data.CheckKind.Bugs.means() }]
+    for i in 0..info.stages.len() {
+        info.stages[i].prs = .Some([])
+        let .Some(card) = cards.find({ card => row.stages[i].stage.card_id == .Some(card.id) }) else { continue }
+        info.stages[i].card_title = .Some(card.title.clone())
+        if card.agent is .Some(agent) { info.stages[i].prs = .Some([pull_info(pull.value) for pull in agent.value.pull_requests]) }
+    }
+    info
+}
+
+priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> StageInfo {
+    let (on, stage): (data.StageRow, data.Stage) = (row.stages[at].clone(), row.stages[at].stage.clone())
+    let deps: Option<Vec<str>> = if stage.deps is .Some(ids) { .Some([other.tag.clone() for other in row.stages if ids.contains(other.stage.id)]) } else { .None }
+    let info: StageInfo = StageInfo {
+        id: on.tag.clone(), title: stage.title.clone(), wave: on.wave, deps, write_scopes: stage.write_scopes ?? [], size: stage.size
+        card: if stage.card_id is .Some(id) { .Some(id.text()) } else { .None }, status: .Some(stand_name(on.stands))
+    }
+    if cards.find({ card => stage.card_id == .Some(card.id) }) is .Some(card) && card.agent is .Some(agent) && agent.value.shown_pull() is .Some(pull) {
+        info.pr = .Some(pull.number)
+        info.pr_url = .Some(pull.url)
+    }
+    if !(row.mission.phase is .Build | .Checks) { return info }
+    let proof: str = stage.proof ?? ""
+    info.proof = .Some(if proof.is_empty() { "missing" } else { proof.clone() })
+    if !proof.is_empty() && stage.proof_source == .Some(.Pr) { info.proof_source = .Some("pr") }
+    info.proof_head_sha = stage.proof_head_sha
+    info.proof_pr_url = stage.proof_pr_url
+    if on.stale_proof { info.proof_stale = .Some(true); info.current_head_sha = on.head }
+    info
+}
+
+priv fn check_info(check: data.Check) -> CheckInfo {
+    CheckInfo { check: check.kind, name: check.kind.label(), state: check.state, summary: check.summary.clone(), findings: check.findings.clone(), by: check.by }
+}
+
+priv fn criterion_info(row: data.MissionRow, c: data.Acceptance) -> CriterionInfo {
+    let info: CriterionInfo = CriterionInfo {
+        id: c.id.clone(), text: c.text.clone(), stage: c.stage_tag.clone(), proof_signal: c.proof_signal.clone(), status: c.status
+        superseded_by: c.superseded_by.clone(), evidence: c.evidence.clone(), proof_head_sha: c.proof_head_sha.clone(), verified_at: time_of(c.verified_at)
+    }
+    if row.stale.get_cloned(c.id) is .Some(diff) {
+        info.effective_status = .Some("stale")
+        info.stale_diff = .Some(diff)
+        info.proof_stale = .Some(true)
+        if row.stages.find({ s => is_same(s.tag, c.stage_tag) }) is .Some(on) { info.current_head_sha = on.head }
+    }
+    info
+}
+
+priv fn amendment_info(a: data.Amendment) -> AmendmentInfo {
+    AmendmentInfo {
+        seq: a.seq, reason: a.reason.clone(), affected_stages: a.affected_stages.clone(), summary: a.summary.clone(), status: a.status
+        proposed_at: iso(a.proposed_at), approved_at: time_of(a.approved_at)
+        supersedes_ac: [SupersessionInfo {
+            id: s.value.id.clone(), replacement_id: s.value.replacement_id.clone(), replacement_text: s.value.replacement_text.clone()
+            stage_tag: s.value.stage_tag.clone(), proof_signal: s.value.proof_signal.clone()
+        } for s in a.supersedes]
+        updated_briefs: [BriefInfo { stage: b.value.stage_tag.clone(), brief: b.value.brief.clone() } for b in a.updated_briefs]
+    }
+}

@@ -9,16 +9,10 @@ priv fn crew_prompt(boards: data.Workspace, settings: data.Settings, id: base.Id
     for kept in boards.boards[..] {
         if kept.value.id != id { continue }
         let board: view data.Board = kept.value
-        let told: str = if board.rex.is_some() { on_rex(board, seat) } else { on_t3(board, seat, stages_at_once(settings)) }
+        let told: str = if board.rex.is_some() { on_rex(board, seat) } else { on_t3(board, seat, data.stages_at_once(settings.missions.value.max_parallel_stages)) }
         return "$told${prompts.standing_instructions(settings.captain.value.instructions, board.captain_instructions ?? "")}"
     }
     ""
-}
-
-/// The user's choice, or two; never more than a plan may have.
-priv fn stages_at_once(settings: data.Settings) -> u64 {
-    let chosen: u64 = settings.missions.value.max_parallel_stages.to_u64()
-    if chosen == 0 { 2 } else { std.num.min(chosen, 12) }
 }
 
 priv fn on_t3(board: data.Board, seat: data.Seat, most: u64) -> str {
@@ -77,7 +71,7 @@ priv fn about_linear(board: data.Board) -> str {
 
 priv fn linked(board: data.Board) -> str {
     if board.linked_canvases.is_empty() { return "" }
-    let named: Vec<str> = board.linked_canvases.map { c => "${c.value.title} (https://studio.vitalize.build/c/${c.value.id.text}, id `${c.value.id.text}`)" }
+    let named: Vec<str> = board.linked_canvases.map { c => "${c.value.title} (${c.value.address()}, id `${c.value.id.text}`)" }
     " Linked now: ${std.text.join(named, "; ")}."
 }
 

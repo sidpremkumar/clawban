@@ -92,6 +92,7 @@ pub shareable service Agents {
     /// `by_user` only for what the user did in the app: false for an agent's tool, a mate, a rule and the monitor, and for whatever is
     /// sent again later, when the agent may ask something else. The engine knows it from who called, never from what a caller
     /// says. In T3 Code an act without it fails as `NotReady` when Clawban isn't connected, and asks for no token.
+    /// Only the user answers approvals.
     fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed };
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
@@ -114,11 +115,34 @@ pub shareable service Restarts {
     fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { Failed };
 }
 
+/// What the user signs in to, for the settings. No failure has a key in it, not even a part of one.
+pub shareable service Accounts {
+    /// Tries a key that isn't kept yet, `name` as in `data.LINEAR_KEY`: whose it is, a user's or an organisation's name. `address` is
+    /// the one that is saved for Grafana, and empty for the others. A token goes only there, and follows no redirect.
+    fn whose(name: str, address: str, key: Secret) -> str fails { Failed };
+    /// Shows Linear's page in the browser and waits for minutes. It keeps nothing itself: the user may have given it up meanwhile.
+    fn sign_in() -> SignedIn fails { Failed };
+    /// Gets a token from the T3 Code on this Mac, and keeps it.
+    fn connect_t3() fails { Failed };
+    /// Asks the service itself, with what is kept. What goes wrong is in the row.
+    fn stands(service: data.Service) -> data.ServiceRow;
+    /// Whether that app is on this Mac at all, used or not.
+    fn is_here(app: data.Runtime) -> bool;
+}
+pub struct SignedIn { pub keep: Secret, pub name: str }
+
 /// Clawban's hook in the settings of the agents' command lines.
 pub shareable service RexHooks {
     fn hook(cli: data.RexCli) -> data.HookState fails { Failed };
     /// Changes nothing else in the file. Taking it out leaves each byte as it was before.
     fn set_hook(cli: data.RexCli, on: bool) fails { Failed };
+}
+
+/// Clawban's MCP server in the settings of the agents' command lines.
+pub shareable service AgentTools {
+    /// Starts no program.
+    fn tools(cli: data.RexCli) -> data.ToolsState fails { Failed };
+    fn set_tools(cli: data.RexCli, on: bool) fails { Failed };
 }
 
 /// `One` goes by an identifier or an id. `Due` is of the user's own open issues, `day` such as `2026-03-14` as the Mac has it.
