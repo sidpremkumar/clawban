@@ -1,0 +1,104 @@
+/// What the page opens over itself: the menus of its column, its priority and what else can be done, and the calendar.
+namespace screens.card
+
+/// Linear's, by their numbers.
+priv const PRIORITIES: [str; 5] = ["No Priority", "Urgent", "High", "Medium", "Low"]
+fn priority_word(n: u8) -> str { if n < 5 { PRIORITIES[n.to_u64()].clone() } else { PRIORITIES[0].clone() } }
+
+/// What an entry does. `LetGo` is for the agent, and only one of them at a time.
+enum Act { Nothing, Do(data.Command), LetGo(data.AgentCommand), Wish(Wish), Reveal { path: str } }
+
+/// The agent is being settled or detached.
+fn Screen.is_letting_go(s: Screen, k: Known) -> bool { s.asked.any({ one => one.card == k.card.id && one.lets_go }) }
+
+fn Screen.does(mut s: Screen, k: Known, act: Act) {
+    match act {
+        .Nothing => {}
+        .Do(command) => s.run(k, command)
+        .LetGo(command) => if !s.is_letting_go(k) { s.run(k, .Agent(command.clone()), true) }
+        .Wish(wish) => s.outs.push(.Wish { card: k.card.id, wish })
+        .Reveal { path } => s.outs.push(.Reveal { path: path.clone() })
+    }
+}
+
+/// A card without a date is due today until another day is picked.
+fn Screen.opens(mut s: Screen, k: Known, which: Under, mut cmds: ui.Cmds<In>) {
+    s.under = which
+    if which is .Due {
+        let today = s.now.day_in(s.zone)
+        let day = if k.card.due_date is .Some(due) { due.day_in(s.zone) } else { today }
+        if k.card.due_date.is_none() { s.sets_due(k, .Some(base.noon_in(day, s.zone))) }
+        s.calendar = kit.Calendar { at: day, chosen: .Some(day), today }
+        return cmds.focus(kit.day_button(s.calendar_id(), day))
+    }
+    s.menu = match which { .Column => k.columns_menu(), .Priority => k.priorities_menu(), _ => s.more_menu(k) }
+}
+
+priv fn Known.columns_menu(k: Known) -> Vec<(kit.MenuItem, Act)> {
+    let out: Vec<(kit.MenuItem, Act)> = []
+    for i in 0..k.columns.len() {
+        let here = k.columns[i].id == k.card.column_id
+        out.push((kit.MenuItem { label: k.columns[i].name.clone(), on: .Some(here) }, if here { .Nothing } else { .Do(.Card(.Move { card: k.card.id, column: k.columns[i].id, before: k.tops[i] })) }))
+    }
+    out
+}
+
+priv fn Known.priorities_menu(k: Known) -> Vec<(kit.MenuItem, Act)> {
+    [(kit.MenuItem { label: priority_word(n), on: .Some(n == k.card.priority) }, Act.Do(.Card(.Edit { card: k.card.id, edits: [.Priority(n)] }))) for n in 0..5u8]
+}
+
+priv fn item(label: str, act: Act, group: bool = false) -> (kit.MenuItem, Act) { (kit.MenuItem { label: label.clone(), group }, act.clone()) }
+
+/// The entry of a thing that is on or off, which turns it.
+priv fn switch(label: str, on: bool, act: Act, group: bool = false) -> (kit.MenuItem, Act) { (kit.MenuItem { label: label.clone(), on: .Some(on), group }, act.clone()) }
+
+/// The entry of what lets go of the agent, which waits while that is under way.
+priv fn lets_go(busy: bool, label: str, command: data.AgentCommand) -> (kit.MenuItem, Act) { (kit.MenuItem { label: label.clone(), disabled: busy }, .LetGo(command.clone())) }
+
+priv fn Screen.more_menu(s: Screen, k: Known) -> Vec<(kit.MenuItem, Act)> {
+    let (card, id) = (k.card.clone(), k.card.id)
+    let out: Vec<(kit.MenuItem, Act)> = []
+    if card.agent is .Some(kept) {
+        let agent: data.Agent = kept.value.clone()
+        let (in_rex, busy) = (agent.runs_in() is .Rex, s.is_letting_go(k))
+        out.push(item("Refresh status", .Wish(.Look)))
+        if agent.worktree_path is .Some(path) { out.push(item("Reveal worktree", .Reveal { path: path.clone() })) }
+        let settled = agent.settled ?? false
+        if settled && !in_rex { out.push(lets_go(busy, "Unsettle thread", .Settle { card: id, settled: false, remove_worktree: false })) }
+        if !settled && !agent.status.is_active() {
+            out.push(lets_go(busy, if in_rex { "Settle pane" } else { "Settle thread" }, .Settle { card: id, settled: true, remove_worktree: false }))
+            if has_worktree(agent) { out.push(lets_go(busy, "Settle pane & remove worktree", .Settle { card: id, settled: true, remove_worktree: true })) }
+        }
+        let moves = card.auto_move ?? true
+        if k.auto_moves { out.push(switch("Auto-move with agent", moves, .Do(.Card(.SetAutoMove { card: id, on: !moves })))) }
+        if agent.loop_guard.is_some() { out.push(item("Reset Loop & Resume", .Do(.Agent(.ResetLoop { card: id })))) }
+        out.push(lets_go(busy, if in_rex { "Detach pane" } else { "Detach thread" }, .Detach { card: id }))
+    }
+    let (hands_off, issue) = (card.hands_off ?? false, data.issue_of(card))
+    out.push(switch("Hands-off: the captain leaves this card alone", hands_off, .Do(.Card(.SetHandsOff { card: id, on: !hands_off })), card.agent.is_some()))
+    if card.agent.is_some() || k.has_place { out.push(item("PR labels…", .Wish(.Labels))) }
+    if issue.is_none() && !card.pending_archive { out.push(item("Link Linear ticket…", .Wish(.LinkIssue))) }
+    if k.in_linear && issue.is_none() && (card.local_only ?? false) { out.push(item("Create Linear ticket", .Do(.Card(.CreateTicket { card: id })))) }
+    let (last, act) = item(if card.linear.is_some() { "Delete card (archives the Linear issue)" } else { "Delete card" }, .Do(.Card(.Delete { card: id })), true)
+    out.push((kit.MenuItem { kind: .Danger, ..last }, act))
+    out
+}
+
+/// It has a worktree of its own that settling can remove.
+fn has_worktree(agent: data.Agent) -> bool { agent.worktree_path.is_some() && agent.rex is .Some(pane) && !(pane.value.worktree_kind is .None) }
+
+/// What lies over the window: what is open, and the tooltip. The window draws it last, in a stack that fills it; `key` is the last part
+/// of `s.over`.
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    if s.layers.open.len() > 0 {
+        let layer = s.layers.open[0]
+        if s.under is .Due {
+            kit.popover(mut v, key, "Due date", layer, t.calendar_wide(), t, In.Under { which: .Due, what: .Close }) { mut v => kit.calendar(mut v, "calendar", "Due date", s.calendar, t, { what => In.Day { what } }) }
+        } else {
+            let items: Vec<kit.MenuItem> = [one.clone() for (one, _) in s.menu]
+            let (label, wide): (str, f32) = match s.under { .Column => ("Card column", 200.0), .Priority => ("Card priority", 160.0), _ => ("Card actions", 330.0) }
+            kit.menu(mut v, key, label, layer, items, t.scaled(wide), t, { what => In.Pick { what } })
+        }
+    }
+    kit.tooltip(mut v, s.layers, t)
+}

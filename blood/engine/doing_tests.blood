@@ -265,6 +265,7 @@ test "an act says whether the user did it, and none is done again by itself" {
         .Send { thread: thread.clone(), text: "Go.", deliver: .Steer }, .Unsend { thread: thread.clone(), message: "m" }, .Push { thread: thread.clone(), message: "m", deliver: .Interrupt }
         .Answer { thread: thread.clone(), request: "r", picked: ["Yes"], text: .None }, .Stop { thread: thread.clone() }
         .SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" }, options: [data.ModelOption { id: "effort", value: "high" }] }
+        .Rename { thread: thread.clone(), title: .Some("Sow") }
     ]
     for by_user in [true, false] {
         let errands: Vec<Errand> = []
@@ -350,6 +351,26 @@ test "after an act that may have changed something outside, whoever watches it l
             let came: Seen = does([errand.clone(), errand], true, known)?
             assert came.asked.filter({ a => a.starts_with("chairs.acted") }) == (if may_be && !look.is_empty() { Vec.filled(2, "chairs.acted {\"$look\":{\"0\":\"t\"}}") } else { [] })
         }
+    }
+}
+
+test "a completed board asks for T3 Code once, and says once that it isn't connected" {
+    if with_agent(false)? is .Everything(boards) {
+        boards.cards[1].value.agent = boards.cards[0].value.agent.clone()
+        let all: Vec<Errand> = [Errand { command: .Agent(.Settle { card, settled: true, remove_worktree: false }), by_user: true } for card in [FIRST, SECOND, FIRST]]
+        let act: str = "agents.act t {\"Settle\":{\"0\":true}}"
+        for (fault, said) in [(outside.Fault.NotReady, 1u64), (.TimedOut, 3)] {
+            let came: Seen = does_on(.Everything(boards.clone()), all, failing("agents.act", fault))?
+            assert came.failed.len() == said && came.asked == (if said == 1 { ["$act by the user", act.clone(), act.clone()] } else { Vec.filled(3, "$act by the user") })
+        }
+        // They are one job, and an agent that starts on one of the cards afterwards waits for all of it.
+        let t: Todo = Todo { jobs: lanes([all[0].clone(), to_thread("a"), all[1].clone()]) }
+        for job in lanes([Errand { command: .Agent(.Start { card: SECOND, how: how() }), by_user: true }]) { t.jobs.push(job.clone()) }
+        assert t.jobs.len() == 3 && t.begin() is .Some(one) && one.lanes == [FIRST.text(), SECOND.text()] && t.begin() is .Some(other) && other.lanes == ["a"] && t.begin().is_none()
+        t.busy = [FIRST.text()]
+        t.jobs.push(Job { lanes: [FIRST.text(), "b"], work: .Errands([]) })
+        t.jobs.push(Job { lanes: ["b"], work: .Errands([]) })
+        assert t.begin() is .Some(start) && start.lanes == [SECOND.text()] && t.begin().is_none()
     }
 }
 

@@ -84,8 +84,6 @@ fn Panel.on_seat(s: Panel) -> Option<(data.Seat, Sitter)> {
     if k.captain is .Some(who) { .Some((.Captain, who.clone())) } else { .None }
 }
 
-fn seat_name(seat: data.Seat) -> str { match seat { .Captain => "captain", .Minion => "minion", .MissionMate(_) => "mission mate" } }
-
 /// The app that the board's sessions run in.
 fn Known.app(k: Known) -> data.Runtime { if k.works is .Rex { .. } { .Rex } else { .T3 } }
 
@@ -163,12 +161,11 @@ fn Panel.stuck_lines(s: Panel) -> Vec<StuckLine> {
         if !one.shows(s.now) { continue }
         match one {
             .Letter { seat, parts, tries, why, .. } => out.push(StuckLine {
-                is_letter: true, title: "${if parts == 1 { "A message" } else { "$parts messages" }} never reached the ${seat_name(seat)}"
+                is_letter: true, title: "${if parts == 1 { "A message" } else { "$parts messages" }} never reached the ${seat.name()}"
                 detail: "Given up after ${if tries == 1 { "one try" } else { "$tries tries" }}${if why == "" { "" } else { ": $why" }}"
             })
-            .Item { item, was_sent, since } => {
-                let about: str = "An inbox item"
-                for (id, summary) in k.items { if id == item && summary != "" { about = "“$summary”" } }
+            .Item { summary, was_sent, since, .. } => {
+                let about = if summary == "" { "An inbox item" } else { "“${base.first_chars(summary, SUMMARY)}”" }
                 let ago = s.now.since(since).ago()
                 out.push(StuckLine { is_letter: false, title: "$about waits for the captain", detail: if was_sent { "Sent $ago, not looked at yet" } else { "Filed $ago, not sent yet" } })
             }
@@ -177,25 +174,18 @@ fn Panel.stuck_lines(s: Panel) -> Vec<StuckLine> {
     out
 }
 
-/// The items that a page has stuck, with the start of what they say.
-fn items_of(page: data.BoardPage) -> Vec<(base.TextId<base.of.InboxItem>, str)> {
-    [(kept.value.id.clone(), base.first_chars(kept.value.summary, SUMMARY)) for kept in page.board.inbox if page.stuck.view_of().any({ one => one is .Item { item, .. } && item == kept.value.id })]
-}
-
 // The menus.
-
-priv const GROUPS: [data.AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
 
 /// The cards whose agents are at work or wait, the most urgent first.
 fn Panel.chats(s: Panel) -> Vec<data.CardRow> {
     let out: Vec<data.CardRow> = []
     let .Some(k) = s.known else { return out }
-    for group in GROUPS { for c in k.agents { if c.group(s.now) == .Some(group) { out.push(c.clone()) } } }
+    for group in data.AGENT_GROUPS { for c in k.agents { if c.group(s.now) == .Some(group) { out.push(c.clone()) } } }
     out
 }
 
 /// "Rotate the lamps — needs you".
-priv fn chat_words(c: data.CardRow) -> str { "${base.first_chars(c.title, TITLE)} — ${standing(c.agent, c.needs is .Some(.Answer), false).words()}" }
+priv fn chat_words(k: Known, c: data.CardRow) -> str { "${base.first_chars(c.title, TITLE)} — ${standing(c.agent, c.needs is .Some(.Answer), k.starting.contains(c.id)).words()}" }
 
 /// What `Out.Menu` asks the window to open.
 pub fn Panel.menu<Msg>(s: Panel, which: Listed, send: |In| -> Msg) -> shell.Menu<Msg> {
@@ -204,13 +194,13 @@ pub fn Panel.menu<Msg>(s: Panel, which: Listed, send: |In| -> Msg) -> shell.Menu
     let (chats, turn) = (s.chats(), s.turn)
     if which is .Chats {
         if k.captain.is_some() { m.choice("Captain", send(.Switch { card: .None }), k.agent.is_none()) }
-        for c in chats { m.choice(chat_words(c), send(.Switch { card: .Some(c.id) }), s.left.agent_card == .Some(c.id)) }
+        for c in chats { m.choice(chat_words(k, c), send(.Switch { card: .Some(c.id) }), s.left.agent_card == .Some(c.id)) }
         return m
     }
     let .Some(captain) = k.captain else { return m }
     if chats.len() > 0 {
         m.begin("Switch to Agent Chat")
-        for c in chats { m.item(chat_words(c), send(.Switch { card: .Some(c.id) })) }
+        for c in chats { m.item(chat_words(k, c), send(.Switch { card: .Some(c.id) })) }
         m.end()
         m.line()
     }
