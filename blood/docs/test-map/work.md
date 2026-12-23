@@ -1,0 +1,75 @@
+# Programs, git, worktrees and Clove
+
+The 29 tests of `rust/crates/clawban-integrations/src/process`, the 5 of `git`, the 22 of `worktree` and the 13 of `clove`.
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-integrations/src/process/tests.rs` `accepts_root_owned_git_and_a_trusted_link` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `rejects_a_relative_path_and_a_writable_file_or_folder` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `rejects_a_file_someone_else_owns` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `reads_versions_and_enforces_the_minimum` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `rex_is_found_in_its_app_when_it_is_not_linked` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `runs_with_its_arguments_folder_stdin_and_status` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `the_environment_is_the_allow_list_and_what_the_call_adds` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_tool_that_is_nowhere_is_not_installed` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_hung_process_is_ended_at_its_timeout` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_process_that_ignores_sigterm_is_killed` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_timeout_ends_everything_the_process_started` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `what_the_process_started_gets_the_grace_too` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_failed_wait_ends_in_a_timeout` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `an_interrupted_wait_is_made_again` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_child_left_behind_does_not_hold_up_the_result` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_flood_of_output_is_refused_and_a_large_one_is_not` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `stdin_nobody_reads_is_no_failure` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `the_fake_records_its_calls` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `lines_arrive_whole_and_the_long_ones_are_dropped` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_last_line_without_a_newline_is_handed_over` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_last_line_that_is_too_long_is_dropped` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `cancelling_a_stream_ends_everything_the_process_started` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `cancelling_a_stream_ends_the_process` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_stream_ends_with_its_process_even_when_a_child_holds_it` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_stream_that_closes_takes_what_the_process_started_along` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `cancelling_a_stream_ends_a_child_that_outlived_the_process` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_cancel_right_after_the_exit_was_seen_ends_the_child_too` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_failed_look_ends_everything_and_is_the_error` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/process/tests.rs` `a_panic_over_a_line_ends_everything` | later: step 6: `outside.Programs` in the package `work` |
+| `clawban-integrations/src/git/tests.rs` `asks_in_its_folder_without_prompting` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/git/tests.rs` `branches_and_the_one_to_start_from` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/git/tests.rs` `the_tree_lists_every_tracked_file` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/git/tests.rs` `failures_say_what_went_wrong` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/git/tests.rs` `branch_names_that_could_mean_something_else_are_refused` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/occupants.rs` `open_files_and_folders_are_read` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/parse.rs` `git_lists_worktrees_with_spaces_and_locks` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/parse.rs` `clove_lists_clones_in_every_shape` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/parse.rs` `sizes_are_in_bytes` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/paths.rs` `only_a_repos_own_folders_count` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/paths.rs` `a_tilde_is_home` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/state.rs` `nothing_is_deleted_without_a_confirmation_and_a_check` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/state.rs` `a_taken_name_is_tried_once_more` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/state.rs` `a_refused_removal_leaves_the_worktree_as_it_was` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `clove_tries_a_second_name_and_reports_forks` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `git_is_used_when_clove_is_missing` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `the_real_lsof_sees_what_this_test_has_open` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `real_git_makes_worktrees_and_keeps_those_with_work_in_them` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `nothing_is_removed_without_a_confirmation_for_that_path` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `a_squashed_pull_request_covers_its_commits` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `a_pull_request_has_to_be_merged_with_the_same_commit` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `uncommitted_and_unpushed_work_is_counted` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `a_program_in_the_worktree_keeps_it` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `force_gets_past_lost_work_only` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `a_file_changed_after_the_merge_keeps_it` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `a_sweep_takes_only_what_is_merged_and_still_free` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/worktree/tests.rs` `worktrees_are_checked_four_at_a_time_and_listed_in_order` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `layouts` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `enabling_makes_a_new_file` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `only_the_layout_changes` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `indentation_follows_the_file` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `empty_objects_and_one_line_files` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `disabling_a_first_member_takes_the_comma_after_it` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `other_layouts_and_broken_files_are_refused` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `switching_writes_and_removes_the_file` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `the_file_is_synced_before_the_rename_and_its_folder_after` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `a_file_that_cannot_be_synced_leaves_the_old_one_and_nothing_else` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `a_folder_that_cannot_be_synced_is_no_failed_change` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `clove_repos_in_every_shape` | later: step 6: `outside.Repos` in the package `work` |
+| `clawban-integrations/src/clove/tests.rs` `a_failed_layout_says_what_to_do` | later: step 6: `outside.Repos` in the package `work` |
