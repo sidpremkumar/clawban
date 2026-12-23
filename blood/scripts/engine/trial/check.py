@@ -17,11 +17,11 @@ class Trial:
         self.top = Path(tempfile.mkdtemp(prefix="clawban-trial.", dir="/tmp")).resolve()
         self.home = self.top / "data"
         self.started = []
-        for name, built in ("clawban-engine", "engine-trial"), ("Clawban", "engine-rounds"):
+        for name, built in ("clawban-engine", "engine-trial"), ("Clawban", "engine-rounds"), ("clawban-mcp", "engine-rounds"):
             to = self.top / "app" / name
             to.parent.mkdir(exist_ok=True)
             shutil.copy(ROOT / "build" / built, to)
-            subprocess.run(["codesign", "--force", "--options", "runtime", "--sign", "-", to], check=True, capture_output=True, timeout=30)
+            subprocess.run(["codesign", "--force", "--options", "runtime", "--identifier", f"trial.{name}", "--sign", "-", to], check=True, capture_output=True, timeout=30)
 
     def __enter__(self):
         return self
@@ -44,9 +44,9 @@ class Trial:
         self.started.append(p)
         return p
 
-    def app(self, *args):
-        """The test's own app, which starts the engine beside it, talks to it and quits it or kills it."""
-        p = subprocess.run([self.top / "app/Clawban", *args], env=self.env(), capture_output=True, text=True, timeout=50)
+    def app(self, *args, name="Clawban"):
+        """The test's own app, which starts the engine beside it, talks to it and quits it or kills it. By its other name it is the MCP server."""
+        p = subprocess.run([self.top / "app" / name, *args], env=self.env(), capture_output=True, text=True, timeout=50)
         assert p.returncode == 0, p.stderr
         return p.stdout
 
@@ -136,6 +136,24 @@ def quits_and_is_killed(t):
     assert "each card is there once" in t.app("kill", "10")
 
 
+def only_the_app_is_the_user(t):
+    """What is done outside counts as the user's only when the app itself asked for it, whoever the MCP server says it is."""
+    p = t.start()
+    t.hello(p)
+    replies = {}
+    for name in "Clawban", "clawban-mcp":
+        for by in "User", "Agent":
+            what = {"Agent": {"Answer": {"thread": "t-1", "request": f"{name} {by}", "picked": ["Approve once"], "text": None}}}
+            replies[name, by] = json.loads(t.app("say", json.dumps({"Act": {"change": f"{name} {by}", "by": by, "command": what}}), name=name))
+    # Quitting, unlike a kill, ends what it is at first.
+    t.app("say", json.dumps("Quit"))
+    told = p.communicate(timeout=5)[1].decode().splitlines()
+    assert "Refused" in replies["Clawban", "Agent"] and "Refused" in replies["clawban-mcp", "User"], replies
+    errands = [line.split(": ", 1) for line in told if line.startswith("errand by ")]
+    assert [(who, json.loads(what)["Agent"]["Answer"]["request"]) for who, what in errands] == [
+        ("errand by the user", "Clawban User"), ("errand by somebody else", "clawban-mcp Agent")], (told, replies)
+
+
 def ends_alone(t):
     p = t.start()
     begun = time.monotonic()
@@ -152,6 +170,7 @@ CASES = {
     "one that is led to another engine ends without a word": led_to_another_engine,
     "a folder in use is waited for, then refused": a_folder_in_use,
     "it quits at once, and nothing is lost when it is killed": quits_and_is_killed,
+    "only what the app itself asked for is the user's": only_the_app_is_the_user,
     "without an app it ends by itself": ends_alone,
 }
 

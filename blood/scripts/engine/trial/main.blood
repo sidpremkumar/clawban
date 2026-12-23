@@ -35,9 +35,11 @@ layer NoLinear: outside.Linear {
     fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { outside.Failed } { fail nothing() }
     fn who() -> str fails { outside.Failed } { fail nothing() }
 }
-layer NothingDone: monitor.Carries, engine.Outside {
+layer NothingDone: monitor.Carries, engine.Outside needs { std.sys.Stdio } {
     fn carry(command: data.Command) fails { data.Refused, outside.Failed } { fail nothing() }
-    fn after(errands: Vec<engine.Errand>) {}
+    fn after(errands: Vec<engine.Errand>) {
+        for e in errands { std.sys.Stdio.eprintln("errand by ${if e.by_user { "the user" } else { "somebody else" }}: ${std.json.encode<data.Command>(e.command)}") }
+    }
     fn send(messages: Vec<engine.Message>) {}
 }
 layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
