@@ -124,7 +124,8 @@ pub fn TextPage.update(mut p: TextPage, move msg: TextMsg, mut asks: Vec<shell.A
             .Open { link } => p.say("Opened ${p.talk[id - 1].laid.links[link.to_u64() - 1]}")
         }
         .Press { on } => match on {
-            .Send => p.send()
+            // The button is off while a picture is coming, but only from the next frame on.
+            .Send => if p.draft.coming == 0 { p.send() }
             .Stop => {}
             .Focus => p.draft.focus()
         }
