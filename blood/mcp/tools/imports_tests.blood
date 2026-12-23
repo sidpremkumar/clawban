@@ -3,16 +3,19 @@ namespace mcp.tools
 fn brought(card: u64, notes: Vec<str> = []) -> data.Pretend { data.Pretend { answers: [data.Answer { made: [.Card(n<base.of.Card>(card))], notes: notes.clone() }] } }
 fn brings(w: World, tool: str, args: str, by: data.Caller = .Agent) -> Did { with_engine(w, a_call(tool, args, by, false), brought(12)) }
 
+fn a_pane(session: str, window: str, block: str) -> data.RexPane {
+    data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "" }, block_id: base.TextId<base.of.RexBlock> { text: block.clone() }, cli: .Codex, worktree_kind: .None
+        session_id: base.TextId<base.of.RexSession> { text: session.clone() }, window_id: base.TextId<base.of.RexWindow> { text: window.clone() }
+    }
+}
+
 /// Two windows of one session, and one of another.
 fn with_panes() -> World {
     let w: World = equipped()
     let panes: Vec<data.Thread> = []
     for (session, window, block) in [("session:a", "window:1", "block:1"), ("session:a", "window:2", "block:2"), ("session:b", "window:3", "block:3")] {
-        let pane: data.RexPane = data.RexPane {
-            agent_id: base.TextId<base.of.Agent> { text: "" }, block_id: base.TextId<base.of.RexBlock> { text: block.clone() }, cli: .Codex, worktree_kind: .None
-            session_id: base.TextId<base.of.RexSession> { text: session.clone() }, window_id: base.TextId<base.of.RexWindow> { text: window.clone() }
-        }
-        panes.push(data.Thread { id: a_thread("rex:$block"), pane: .Some(pane), runtime: .Rex, status: .Running, title: "Paths" })
+        panes.push(data.Thread { id: a_thread("rex:$block"), pane: .Some(a_pane(session, window, block)), runtime: .Rex, status: .Running, title: "Paths" })
     }
     w.more = [(.Sources(.Panes), .Threads(panes))]
     w
@@ -22,18 +25,14 @@ test "an issue becomes a card, or the one that is there is shown" {
     let w: World = world()
     w.open = .Some(GARDEN)
     w.cards[1].imported_from = .Some(json.keep(an_issue("GAR-42")))
-    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let did: Did = brings(w, "import_linear_issue", r#"{"issue":"https://linear.app/example/issue/gar-42/a-title","column":"doing"}"#)
-    assert did.commands() == [.Card(.ImportIssue { board, issue: "GAR-42", column: .Some(in_garden(1)) })]
+    assert did.commands() == [.Card(.ImportIssue { board: garden(), issue: "GAR-42", column: .Some(in_garden(1)) })]
     assert did.words() == "Imported GAR-42 to \"Garden\" · Doing. [Open in Clawban](clawban://card/${card_id(12)})\nIt stays local: edits don't sync and deleting it doesn't touch Linear."
     assert did.at("added") == "true" && did.at("board") == "Garden" && did.at("card.imported_from.identifier") == "GAR-42" && did.at("card.column") == "Doing" && did.at("card.linear") == ""
     let again: Did = with_engine(w, a_call("import_linear_issue", r#"{"issue":"gar-42"}"#, .Agent, false), brought(12, ["That issue is on this board already."]))
-    assert again.commands() == [.Card(.ImportIssue { board, issue: "GAR-42", column: .None })] && again.at("added") == "false"
+    assert again.commands() == [.Card(.ImportIssue { board: garden(), issue: "GAR-42", column: .None })] && again.at("added") == "false"
     assert again.words() == "GAR-42 is already on \"Garden\"; nothing added. [Open in Clawban](clawban://card/${card_id(12)})"
-    for (args, why) in [("{}", "Missing `issue`."), (r#"{"issue":"that one"}"#, "\"that one\" isn't a Linear issue identifier"), (r#"{"issue":"GAR-41","column":"nowhere"}"#, "No column \"nowhere\"")] {
-        let no: Did = brings(w, "import_linear_issue", args)
-        assert no.why.starts_with(why) && no.asks.is_empty()
-    }
+    for (args, why) in [("{}", "Missing `issue`."), (r#"{"issue":"that one"}"#, "\"that one\" isn't a Linear issue identifier"), (r#"{"issue":"GAR-41","column":"nowhere"}"#, "No column \"nowhere\"")] { assert brings(w, "import_linear_issue", args).is_no(why) }
     // Nothing is made yet, so nobody should try again.
     assert does(w, "import_linear_issue", r#"{"issue":"GAR-42"}"#).words().contains("don't import it again")
     w.boards[0] = linear_board(w)
@@ -60,10 +59,7 @@ test "a thread becomes a card the user keeps, or one left to the captain" {
     assert brings(w, "import_t3_thread", r#"{"thread":"t-agent","board":"garden","create_linear_issue":false}"#).words().contains("It's local-only: no Linear issue.")
     for (args, why) in [
         (r#"{"board":"garden"}"#, "Missing `thread`."), (r#"{"board":"garden","thread":"rex:block:1"}"#, "That is a pane in Rex."), (r#"{"board":"garden","thread":"t","create_linear_issue":"no"}"#, "clawban_import_t3_thread: `create_linear_issue` must be")
-    ] {
-        let no: Did = brings(w, "import_t3_thread", args)
-        assert no.why.starts_with(why) && no.asks.is_empty()
-    }
+    ] { assert brings(w, "import_t3_thread", args).is_no(why) }
 }
 
 // The rules know who has it; a tool asks once, for a new card, and passes their word on.
@@ -92,10 +88,7 @@ test "a pane of a session becomes a card when Rex is on" {
     for (args, why) in [
         ("", "Missing `session_id`"), (r#","session_id":"session:0""#, "Rex has no session \"session:0\""), (r#","session_id":"session:a","block_id":"block:3""#, "Block block:3 was not found")
         (r#","session_id":"session:a","window_id":"window:3""#, "Window window:3 was not found"), (r#","session_id":"session:a","cli":"vim""#, "Unknown `cli` \"vim\".")
-    ] {
-        let no: Did = asks(w, args)
-        assert no.why.starts_with(why) && no.asks.is_empty()
-    }
+    ] { assert asks(w, args).is_no(why) }
     w.settings.rex.value.enabled = false
     assert asks(w, r#","session_id":"session:a""#).why.starts_with("Rex runtime is not enabled.")
 }
@@ -124,14 +117,12 @@ test "nobody who is held to a board imports to another one" {
     let w: World = with_panes()
     for by in roles(GARDEN) {
         for (tool, args) in [("import_linear_issue", r#""issue":"GAR-1""#), ("import_t3_thread", r#""thread":"t""#), ("import_rex_session", r#""session_id":"session:a""#)] {
-            let did: Did = held(w, tool, "{\"board\":\"${board_id(HOUSE)}\",$args}", by)
-            assert did.why.starts_with("Access denied") && did.asks.is_empty()
+            assert held(w, tool, "{\"board\":\"${board_id(HOUSE)}\",$args}", by).is_no("Access denied")
             // Without a board it is their own, whatever is open in the app.
             w.open = .Some(HOUSE)
             let own: Did = held(w, tool, "{$args}", by)
-            assert own.asks.len() == 1 && own.asks[0].by == by
             let to: Option<base.Id<base.of.Board>> = match own.asks[0].command { .Card(.ImportIssue { board, .. }) => .Some(board), .Agent(.Import { board, .. }) => .Some(board), _ => .None }
-            assert to == .Some(n<base.of.Board>(GARDEN))
+            assert to == .Some(n<base.of.Board>(GARDEN)) && own.asks.len() == 1 && own.asks[0].by == by
         }
     }
 }

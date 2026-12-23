@@ -125,6 +125,7 @@ priv fn heard_items(mut board: data.Board, items: Vec<base.TextId<base.of.InboxI
                 // By itself Clawban does it once.
                 if mark == .SentAgain { board.inbox[i].value.auto_resent_at = .Some(at) }
             }
+            .UserSpoke => { if board.inbox[i].value.resolved_at.is_none() { board.inbox[i].value.user_spoke_at = .Some(at) } }
             .Presented => { if board.inbox[i].value.presented_at.is_none() { board.inbox[i].value.presented_at = .Some(at) } }
         }
     }
