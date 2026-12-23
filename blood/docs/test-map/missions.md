@@ -243,7 +243,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_failed_start_keeps_the_captain_and_tells_the_user` | `missions/seats_tests.blood` "without a mate the captain keeps the mission, and the Inbox says so once" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_closed_mission_gets_no_mate` | `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `only_started_missions_without_a_mate_are_handed_off` | later: step 6: `engine`, when an older mission gets a mate |
-| `clawban-domain/src/mission/tests/mate_routing.rs` `a_handoff_respects_the_retry_delay` | later: step 6: `engine`, when a start is tried again |
+| `clawban-domain/src/mission/tests/mate_routing.rs` `a_handoff_respects_the_retry_delay` | `engine/seats_tests.blood` "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `no_handoff_for_proposals_or_finished_missions` | later: step 6: `engine`, when an older mission gets a mate |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `starting_planning_starts_the_missions_mate_and_tells_both` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate", `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `starting_planning_falls_back_to_the_captain_without_the_note` | `missions/seats_tests.blood` "without a mate the captain keeps the mission, and the Inbox says so once" |

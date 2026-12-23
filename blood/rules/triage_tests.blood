@@ -6,11 +6,9 @@ priv fn over(seconds: i64, cleanly: bool) -> Option<data.Run> { .Some(.Over { at
 
 /// What a look `seconds` after NOW brings, as lines, and the notes that go with it.
 priv fn looks(mut w: data.Workspace, look: data.InboxLook, seconds: i64) -> (Vec<str>, Vec<data.Owed>) {
-    let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    let out: data.Outcome = nothing()
     if (try triage(mut w, 0, look, data.Now { seen: data.Seen { at: NOW.plus(base.Span.seconds(seconds)), zone_minutes: 0 }, ids: now().ids }, mut out)) is .Err(_) { return (["REFUSED"], []) }
-    let all: Vec<data.Owed> = []
-    for next in out.next { if next is .Crew(.Tell { notes, .. }) { for note in notes { all.push(note.clone()) } } }
-    (lines_of(out), all)
+    (lines_of(out), notes_of(out))
 }
 /// The same when the message gets through.
 priv fn arrives(mut w: data.Workspace, look: data.InboxLook, seconds: i64) -> str {
@@ -40,7 +38,7 @@ test "a quiet captain is sent what is new, once, and the user hears of what it l
 test "a captain at work, a board without a minion or that is done, and a digest on its way get none" {
     for (like, sent) in [
         ("", true), ("at work", false), ("just stopped", false), ("not known", false), ("never ran", true), ("no minion", false), ("no captain", false), ("done", false)
-        ("settled", false), ("on its way", false), ("given up", true), ("something else on its way", true), ("sent a moment ago", false), ("sent a minute ago", true)
+        ("settled", false), ("on its way", false), ("given up", true), ("something else on its way", true), ("sent a moment ago", false), ("sent a minute ago", true), ("sent later than now", true)
     ] {
         let w: data.Workspace = crewed([an_item("ib-1", .Decision), an_item("ib-2", .Fyi)])
         let run: Option<data.Run> = match like { "at work" => .Some(.Active), "just stopped" => over(-7, true), "not known" => .None, "never ran" => .Some(.Over { at: .None, cleanly: false }), _ => over(-600, true) }
@@ -48,7 +46,8 @@ test "a captain at work, a board without a minion or that is done, and a digest 
         if like == "no captain" { w.boards[0].value.captain = .None }
         if like == "done" { w.boards[0].value.completed_at = .Some(NOW) }
         if like == "settled" { for i in 0..2 { w.boards[0].value.inbox[i].value.resolved_at = .Some(NOW) } }
-        if like.starts_with("sent a") { w.boards[0].value.inbox[1].value.digested_at = at(if like.ends_with("minute ago") { -60 } else { -59 }) }
+        if like == "sent later than now" { w.boards[0].value.inbox[1].value.digested_at = at(3600) }
+        if like.starts_with("sent a ") { w.boards[0].value.inbox[1].value.digested_at = at(if like.ends_with("minute ago") { -60 } else { -59 }) }
         if like.ends_with("on its way") || like == "given up" {
             let notes: Vec<data.Owed> = if like.starts_with("something") { [] } else { [.Inbox { items: [item_id("ib-2")], mark: .Digested }] }
             w.outbox = [json.keep(data.Letter {
@@ -60,14 +59,9 @@ test "a captain at work, a board without a minion or that is done, and a digest 
 }
 
 test "what the captain's run failed on is sent again once, and what the minion took back is said" {
-    let w: data.Workspace = crewed([an_item("ib-1", .Decision), an_item("ib-2", .Decision)])
-    w.boards[0].value.inbox[0].value.digested_at = .Some(NOW)
-    w.boards[0].value.inbox[1].value.digested_at = .Some(NOW)
-    w.boards[0].value.inbox[1].value.resolved_at = at(10)
-    w.boards[0].value.inbox[1].value.resolution = .Some("Sam\nqueued it")
-    w.boards[0].value.inbox[1].value.withdrawn_unheard_at = at(10)
+    let withdrawn: data.InboxItem = data.InboxItem { digested_at: at(0), resolution: .Some("Sam\nqueued it"), resolved_at: at(10), withdrawn_unheard_at: at(10), ..an_item("ib-2", .Decision) }
     // A new one goes along.
-    w.boards[0].value.inbox.push(json.keep(an_item("ib-3", .Fyi)))
+    let w: data.Workspace = crewed([data.InboxItem { digested_at: at(0), ..an_item("ib-1", .Decision) }, withdrawn, an_item("ib-3", .Fyi)])
     let (lines, notes) = looks(mut w.clone(), a_look(over(5, false)), 60)
     assert notes == [data.Owed.Inbox { items: [item_id("ib-1")], mark: .SentAgain }, .Inbox { items: [item_id("ib-3"), item_id("ib-2")], mark: .Digested }]
     assert lines.len() == 1 && lines[0].contains("1 item still waits for your triage") && lines[0].contains("1 new item from the minion") && lines[0].contains("the minion withdrew an item") && lines[0].contains("Sam queued it")

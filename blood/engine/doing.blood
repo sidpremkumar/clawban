@@ -46,6 +46,12 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
         .Agent(.Settle { card, settled, remove_worktree }) => settle(card, settled, remove_worktree, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
         .Agent(.Send { thread, text, reset_loop, .. }) => send_on(errand, thread, text, reset_loop)?
+        .Crew(.Settle { board, seat, settled }) => {
+            // With nobody there by now there is nothing to do. The board shows nothing of it.
+            let .Some(boards) = boards_now()? else { return .Ok(()) }
+            let .Some(who) = seated(boards, board, seat).0 else { return .Ok(()) }
+            try outside.Agents.act(who.thread_id, .Settle(settled), errand.by_user)
+        }
         _ => try simply(errand)
     }
 }
@@ -69,7 +75,7 @@ priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, 
 priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
     let by: bool = errand.by_user
     match errand.command {
-        .Agent(.Send { thread, text, deliver }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
+        .Agent(.Send { thread, text, deliver, .. }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
         .Agent(.Unsend { thread, message }) => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
         .Agent(.Push { thread, message, deliver }) => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
         .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?

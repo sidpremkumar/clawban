@@ -18,11 +18,14 @@ priv fn remind_all(mut boards: data.Workspace, settings: data.Settings, now: dat
     }
 }
 
+/// Less than `within` ago. One in the future isn't: the clock was set back since.
+priv fn is_recent(then: base.Moment, at: base.Moment, within: base.Span) -> bool { then.ms <= at.ms && at.ms < then.plus(within).ms }
+
 /// `.None` while it is too soon, or when that wait had its three.
 priv fn next_time(last: Option<json.Kept<data.Reminder>>, since: base.Moment, at: base.Moment, every: base.Span) -> Option<data.Reminder> {
     let count: u32 = 0
     if last is .Some(sent) && sent.value.since == since {
-        if sent.value.count >= NUDGES || at.ms < sent.value.last_at.plus(every).ms { return .None }
+        if sent.value.count >= NUDGES || is_recent(sent.value.last_at, at, every) { return .None }
         count = sent.value.count
     }
     .Some(data.Reminder { count: count + 1, last_at: at, since })
@@ -46,7 +49,7 @@ priv fn nudge(mut boards: data.Workspace, b: u64, i: u64, at: base.Moment, mut o
     boards.cards[i].value.agent = .Some(kept)
     let again: str = if next.count > 1 { " (reminder ${next.count} of $NUDGES)" } else { "" }
     let bring: str = if boards.boards[b].value.minion.is_some() { "put it in the user's Inbox (`clawban_tell_mate`), with its questions as options and your pick" } else { "tell the user (`clawban_notify_user`) and ask them with options" }
-    let waited: str = lasted(since, at)
+    let waited: str = at.since(since).compact()
     let words: str = if failed {
         "still waiting on the user$again: its agent failed $waited ago and nothing in the Inbox is about it. Read the agent (`clawban_read_agent`). If the failure is one you can fix (retry, a fresh agent, a clearer brief), fix it; if it's the user's to sort out, $bring"
     } else {
@@ -62,20 +65,14 @@ priv fn remind(mut boards: data.Workspace, b: u64, i: u64, hours: i64, at: base.
     let card: data.Card = boards.cards[i].value.clone()
     let board: data.Board = boards.boards[b].value.clone()
     let since: base.Moment = turn.since ?? { return }
-    if at.ms < since.plus(base.Span.seconds(std.num.max<i64>(hours, 1) * 3600)).ms || at.ms > since.plus(TOO_OLD).ms { return }
+    if at.ms < since.plus(base.Span.hours(std.num.max<i64>(hours, 1))).ms || at.ms > since.plus(TOO_OLD).ms { return }
     if turn.held_until is .Some(until) && at.ms <= until.ms { return }
     if board.inbox.any({ item => is_ask(item.value) && card_of(item.value) == .Some(card.id) && (item.value.discussed_at.is_some() || item.value.user_spoke_at.is_some()) }) { return }
     let .Some(kept) = card.agent.clone() else { return }
     let .Some(next) = next_time(kept.value.reminder, since, at, REMIND_AGAIN) else { return }
     reminded(mut boards, i, at)
-    let waited: str = lasted(since, at)
+    let waited: str = at.since(since).compact()
     let text: str = cap(one_line(card.title), 60)
     if ask_about(board, card.id) is .Some(item) { text.push(" — ${cap(one_line(item.summary), 90)}") }
     out.next.push(.Crew(.NotifyUser { board: card.board_id, card: .Some(card.id), mission: .None, title: if next.count > 1 { "Still waiting on you ($waited)" } else { "Waiting on you for $waited" }, text, action: .None }))
-}
-
-/// "11m", "3h", "2d".
-priv fn lasted(from: base.Moment, to: base.Moment) -> str {
-    let minutes: i64 = std.num.max<i64>(to.ms - from.ms, 0) / 60_000
-    if minutes < 60 { "${minutes}m" } else if minutes < 1440 { "${minutes / 60}h" } else { "${minutes / 1440}d" }
 }

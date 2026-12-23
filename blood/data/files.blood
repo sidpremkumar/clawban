@@ -144,3 +144,18 @@ pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Optio
 
 /// `session-restarts.json`, by the thread's id. Another `version` is refused, and nothing is written over it.
 @derive(std.Json, Eq) pub struct SessionRestarts { pub threads: Map<str, json.Kept<Restarted>> = Map.new(), pub version: u32 }
+
+/// The pull request's card is the user's own: the one that the watch names, else any card that has it.
+pub fn Workspace.is_left_alone(w: Workspace, watch: PrWatch) -> bool {
+    let key: str = pull_key(watch.url)
+    w.cards.any({ card => (card.value.hands_off ?? false) && (if watch.card_id is .Some(id) { card.value.id == id }
+        else if card.value.agent is .Some(agent) { agent.value.pull_requests.any({ pull => pull_key(pull.value.url) == key }) } else { false }) })
+}
+
+/// A message to that seat about the pull request hasn't got through yet. One that was given up is on its way no more.
+pub fn Workspace.is_on_its_way(w: Workspace, board: base.Id<base.of.Board>, seat: Seat, url: str) -> bool {
+    let key: str = pull_key(url)
+    w.outbox.any({ l => l.value.board == board && l.value.seat == seat && l.value.given_up.is_none() && l.value.lines.any({ line =>
+        line.value.notes.any({ note => if note is .Pull { url: told, .. } { pull_key(told) == key } else { false } })
+    }) })
+}

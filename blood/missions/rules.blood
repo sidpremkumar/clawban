@@ -177,7 +177,7 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                 if note == .AllMerged { step.poll(mut kept.value) }
             } else {
                 match what {
-                    .Crew { now: mate, was, .. } => step.seat(mut kept.value, mate, was)?
+                    .Crew { now: mate, was, handoff, .. } => step.seat(mut kept.value, mate, was, handoff)?
                     .MateFailed { why, .. } => step.mate_failed(kept.value, why)
                     .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, linear, step.board.name.clone()) { out.log.push(line.clone()) } }
                     .MilestoneGone { milestone, project, .. } => milestone_gone(mut kept.value, step.board, milestone, project)

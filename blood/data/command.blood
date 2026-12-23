@@ -349,8 +349,9 @@ pub struct CardDraft {
     SetSecret { name: str, value: Option<str> }
     /// Opens the browser to sign in to Linear, and answers when that is done or given up.
     SignIn
-    /// What the user looks at, so that nobody is told of what they see already. `.None` when the app isn't in front.
-    Look { at: Option<Place> }
+    /// What the user looks at, so that nobody is told of what they see already: `chat` is the coordinator's chat in view beside `at`.
+    /// `.None` when the app isn't in front. It is saved and logged nowhere.
+    Look { at: Option<Place>, chat: Option<base.TextId<base.of.Thread>> = .None }
     /// Brings the app to the front there.
     Open { at: Place }
     /// Registers Clawban's tools with an agent's command line, or takes them out.

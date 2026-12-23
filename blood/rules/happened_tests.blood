@@ -68,7 +68,7 @@ test "what a look, a read of a pull request or the user's own words say reaches 
         let w: data.Workspace = with_work(agent)
         let lines: Vec<str> = lines_of(says_at(mut w, 1, what)?)
         assert lines.len() == want.len()
-        for i in 0..want.len() { assert lines[i].starts_with(want[i]) }
+        for i in 0..want.len() { assert lines[i].starts_with(want[i]) && lines[i].contains("Watered.") == want[i].ends_with("— ") }
         assert lines_of(says_at(mut w, 2, what)?).is_empty()
     }
     // What their words settle isn't asked any more when the crew hears of them. A picture alone tells nobody anything.
