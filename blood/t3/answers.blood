@@ -101,7 +101,7 @@ fn is_session_gone(why: outside.Failed) -> bool {
 }
 
 priv fn Errand.connected(e: Errand) needs { outside.Programs, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
-    if outside.Secrets.get(TOKEN)?.is_none() { connect_by(e.due)? }
+    if outside.Secrets.get(outside.T3_TOKEN)?.is_none() { connect_by(e.due)? }
 }
 
 /// T3 writes the secret to a file for the agent. Clawban doesn't keep it, and takes it out of what T3 says. An empty one declines.

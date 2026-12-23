@@ -2,8 +2,6 @@
 /// sign in with PKCE through a redirect to this Mac. The hash is Apple's, and so is the connection.
 namespace linear
 
-/// What the sign-in is called where secrets are kept; `keys` has the same name for it.
-const SIGN_IN: str = "linear-oauth"
 const ISSUER: str = "https://mcp.linear.app"
 /// What the tokens are for.
 const RESOURCE: str = "https://mcp.linear.app/mcp"
@@ -35,7 +33,7 @@ priv fn expired() -> outside.Failed { failed(.NotReady, "Your Linear sign-in exp
 pub fn sign_in(goes_on: || -> bool) -> (outside.Secret, str)
     needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, std.sys.Net, std.sys.Random, std.sys.Clock } fails { outside.Failed } {
     // Secrets that can't be read couldn't take the sign-in, so that is said before the user goes through it.
-    let _ = outside.Secrets.get(SIGN_IN)?
+    let _ = outside.Secrets.get(outside.LINEAR_SIGN_IN)?
     let (tokens, name): (Tokens, str) = agreed_to(goes_on)?
     (outside.Secret.new(std.json.encode<Tokens>(tokens)), name)
 }
@@ -152,12 +150,12 @@ priv fn access(state: Shared<std.sync.Mutex<SignedIn>>, rejected: str) -> str ne
         s.tokens = .Some(new.clone())
         let text: str = std.json.encode<Tokens>(new)
         // Not over a sign-in that was taken away or made anew meanwhile. If it can't be saved, it goes on with this one.
-        if (saved_sign_in() ?? "") == saved && (try outside.Secrets.set(SIGN_IN, .Some(outside.Secret.new(text)))).is_ok() { s.saved = text }
+        if (saved_sign_in() ?? "") == saved && (try outside.Secrets.set(outside.LINEAR_SIGN_IN, .Some(outside.Secret.new(text)))).is_ok() { s.saved = text }
         new.access_token
     }
 }
 
 /// Empty when there is none.
 priv fn saved_sign_in() -> str needs { outside.Secrets } fails { outside.Failed } {
-    if outside.Secrets.get(SIGN_IN)? is .Some(secret) { secret.expose().trim() } else { "" }
+    if outside.Secrets.get(outside.LINEAR_SIGN_IN)? is .Some(secret) { secret.expose().trim() } else { "" }
 }

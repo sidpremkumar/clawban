@@ -1,13 +1,10 @@
 /// `outside.Linear` for real: through the sign-in if there is one, else with the user's key.
 namespace linear
 
-/// What the key is called where secrets are kept; `keys` has the same name for it.
-const KEY: str = "linear-api-key"
-
 /// The user's key, or a failure that says what to do. `.None` when there is a sign-in, which goes first.
 priv fn key_now() -> Option<outside.Secret> needs { outside.Secrets } fails { outside.Failed } {
     if !saved_sign_in()?.is_empty() { return .None }
-    let key: str = if outside.Secrets.get(KEY)? is .Some(secret) { secret.expose().trim() } else { "" }
+    let key: str = if outside.Secrets.get(outside.LINEAR_KEY)? is .Some(secret) { secret.expose().trim() } else { "" }
     if key.is_empty() { fail not_connected() }
     .Some(outside.Secret.new(key))
 }
