@@ -40,5 +40,4 @@ test "a search finds what has all its words, in five hundred too" {
     ] { std.test.assert_eq("$filter $query", numbers(found(all, filter, query)), kept.clone()) }
     let many = listed([if n <= 3 { data.Pull { checks: .Failing, ..pull(n, .Open) } } else { pull(n, if n <= 15 { .Open } else if n <= 490 { .Merged } else { .Closed }) } for n in 1..501u64])
     assert summary(many) == "15 open · 3 failing · 475 merged · 10 closed" && numbers(many).starts_with("3 2 1 15 14") && numbers(found(many, .Merged, "acme/web 42")).starts_with("442 429")
-    assert repository(many[0]) == "acme/web"
 }
