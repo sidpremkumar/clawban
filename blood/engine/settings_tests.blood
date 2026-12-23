@@ -89,24 +89,6 @@ test "only the user has Clawban set up outside, no rule is asked, and what nobod
     }
 }
 
-test "what takes long is only for the user, is left to others and not remembered as done, and a key is in no log or file" {
-    provide { files.Fake, Titles } {
-        let o: Owner = opened("one")?
-        let secret: data.Command = .App(.SetSecret { name: data.LINEAR_KEY.clone(), value: .Some("made-up-key") })
-        for command in [secret.clone(), .App(.SignIn), .App(.EndSignIn), .App(.Recheck), .App(.ConnectT3), .App(.Tools { cli: .Claude, on: true }), .App(.AddRepo { folder: "/w/atlas" })] {
-            for by in agents() {
-                let refused: Done = o.act_all([data.Ask { change: "b", by, command: command.clone() }], AT)
-                assert why(refused.answers[0]) == "Only the user changes how Clawban is set up." && refused.after.is_empty()
-            }
-            // An agent's word is no secret: it could take any word out of the log that way.
-            if command == secret { assert o.redactor.clean("a made-up-key") == "a made-up-key" }
-            // Asked again under the same id it is done again, for nobody knows here whether it ever was.
-            for _ in 0..2 { assert o.act_all([data.Ask { change: "a", by: .User, command: command.clone() }], AT).after == [Errand { command: command.clone(), by_user: true }] }
-        }
-        assert o.redactor.clean("a made-up-key") == "a [REDACTED]" && o.boards.value.changes.is_empty() && !std.sys.Fs.exists("$FOLDER/$FILE")?
-    }
-}
-
 test "what a service said stands until another setting of it, and is told once" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?

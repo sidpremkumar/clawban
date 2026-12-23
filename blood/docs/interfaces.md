@@ -130,12 +130,15 @@ where its packages' rows add up to more.
   threads, pull requests, the states of the issues' teams, the cards being started, and the repo's file names when a plan is submitted.
   - `CardCommand.MoveIssue` follows from a move and changes Linear. It comes only from `Outcome.next`, `by: .Clawban`; no
     agent has it, and it goes through the gate for dry runs.
-  - The engine fills it in from what it has. For a command that names something, such as `LinkIssue` or `Import`, it looks
-    that up before it asks the rules. It never does so for a page.
+  - The engine fills it in from what it has. For a command that names something, such as `LinkIssue` or `Import`, it has that
+    read before it asks the rules: `engine.lookups` says what, one of its workers reads it, and the engine goes on meanwhile. What was
+    read counts for that command alone. If it can't be read, the command is refused and nothing was changed. It never does so for a
+    page, nor for a command from inside its own process or one that follows from a rule.
   - What isn't in it wasn't looked up, so a command takes it with `Seen.issue`, `.all_due`, `.thread`, `.pull` or
     `.repo_files`. These refuse in Clawban's words, and nothing is changed.
   - `files` is the repo's when a plan is submitted (`Submit`). For a board without a repo the engine passes `.Some([])`: with
-    `.None` every plan is refused, as nobody can tell whether two stages would write the same file.
+    `.None` every plan is refused, as nobody can tell whether two stages would write the same file. A folder that is no git repository
+    counts as none.
   - A page says the same for any `seen.at`. Each rules package has a test for that.
 - **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues` and
   `Noticed.IssuePushed`; `Noticed.Synced` is `BoardRules`'. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
@@ -194,10 +197,41 @@ where its packages' rows add up to more.
   the app's connections have ended. `board` is the board that place is on, and
   `crew.Keeps.shown()` is answered with it. `Topic.Looking` says that the place or the chat is another one than before, or
   none, as when the app goes to the back or ends. The same `Look` again says nothing, and over the socket nobody hears of it.
+- **A thread gets one thing at a time**, whether from the outbox, from somebody's `Agent.Send` or from `crew`. The rest waits in its order, in
+  memory, and other threads wait for none of it. `crew` gets at a thread only through `crew.Keeps`, which `engine.InKeeps` fills in: it fails
+  as `NotFound` when the thread has lost its seat, and as `Busy` while something else is done with it. `carry_out` says with
+  `Chairs.sent` that an `Agent.Send` is over; without that the thread is free again after three minutes. A mate that was let go of gets
+  nothing more until `crew` has reported it as settled.
+- **A coordinator starts** from the boards as they are when it is its turn: whoever carries out a `Crew.Start` or a `Crew.Replace` asks
+  `Chairs` for the start, and says there when it is over. Nobody else is started for the seat meanwhile. Whoever sits there keeps the seat
+  until the new one runs; then its token ends, and its pane goes on
+  without Clawban, or its thread is put aside when it left a handoff. A minion that
+  starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
+- **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
+  ticket it starts only when the issue that was read is still the card's.
+- **What the engine gives out is done by `engine.work_off`**, twelve things at once, until its process ends. What is for the same thread, card, board
+  or pull request goes in its order, and so does all that goes to Linear; nothing else waits for it. How long a call may take is for the live
+  services to say: nobody can call one off, and one without an answer keeps its worker. Whoever carries out errands never lets an
+  `Agent.Send` wait for a start, and never lets a later message to the same thread pass it: the thread is held for three minutes at most. What couldn't be done is in `Read.Health` for an
+  hour. A message that surely didn't get there is tried again each minute and doesn't count as a try. `engine.carry` is for
+  `monitor.Carries`: the engine does the command as Clawban, and what is outside is done on the caller's thread. When the rules made
+  something else of it, that is a failure. Each command has a lane by name in `lane_of`, so a sign-in or a canvas that is drawn holds
+  up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
-  read it. So whoever carries out the pushes has to report each of them, also after a trap.
+  read it. So whoever carries out the pushes has to report each of them.
+  The page also has `refused`, why Linear didn't take a change, in Linear's own words, which go into no log; and `unsure`, when something
+  wasn't sent, may have arrived, or was answered and couldn't be taken. Both are there in the same step as the last answer, and begin
+  anew when the board's next `Noticed.Issues` is taken.
+- **What only the loops in the engine's process hear** `Event.is_inside` lists; over the socket it is never said. `Event.SyncNow { board }`
+  comes once for each `Board.Sync` that was accepted. `Topic.LookAtPull(url)` and `Topic.LookAtThread(thread)` come once after each act of
+  Clawban's that shows only at a look: a merge, labels, a comment, an answered or resolved review thread; a message taken back or
+  pushed, an answer, a stop. They come also after a time-out or an answer nobody can read, and after no other failure. If `missed` is
+  true one of these may be lost, and the next look at its usual time finds it.
+- `Noticed.Suggested { projects }` are all of the user's projects in Linear. The engine keeps them in memory, and `BoardsPage.suggested` has
+  those with a team and without a board. The app leaves out those that the user doesn't want to see: only it knows them.
+- **The time zone** is asked anew for each command with `engine.MacZone`, so that a journey or the change to summer time counts at once.
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
   `news` itself fails, only the agents whose turn it is are looked at.
@@ -339,7 +373,10 @@ A `workspace.json` of an older schema than 3 is refused in the same way.
 
 What a command starts outside, such as an agent or an issue in Linear, comes after the save. How that ended is a command of
 its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
-The three commands that must tell the caller how it went (`Start`, `Draw`, `CreateTicket`) answer when it is done.
+What has to tell the caller how it went answers only when it is done or surely isn't: `engine.answers_late` names those commands, such as a
+start, a message and a board that needs something from outside. A message says in `notes` what became of the turn that ran, and isn't taken
+from a tool while the agent asks the user something. `CreateTicket` is done with its save: the sync with Linear makes the ticket, and the
+card shows it.
 
 **From inside.** What runs beside the engine in its process, such as `monitor`, has `data.Engine` too: `engine.Inside`. It asks from
 its own thread and gets the answer without JSON. Only `by: .Clawban` comes this way. When the engine ends it hears `Gone`.
@@ -360,10 +397,11 @@ with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` w
 `Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
 other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`. Every call through it comes back: after 30 seconds,
-or five and a half minutes for a start, a picture, a new ticket and what `engine.takes_long` names. A connection that breaks is tried once more, a command with the
+or five and a half minutes for what `engine.answers_late` names. A connection that breaks is tried once more, a command with the
 same `change`, and an engine that isn't there is waited for up to 10 seconds. After a time limit nothing is asked again: `Gone` says
-that it may have happened. None of those with the longer time is asked again either: they are
-answered only once something outside is done, and the next engine wouldn't know them. Tests of screens, tools and watchers take `data.FakeEngine`.
+that it may have happened. Those that may take longer aren't asked again either: they are
+answered only once something outside is done, and the next engine wouldn't know them. The same
+`change` from another connection meanwhile waits for the same answer, which comes through `engine.Lates` (`engine/late.blood`). Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
@@ -496,9 +534,11 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 
-- **Keys and sign-ins take minutes, so `engine.takes_long` names their commands.** Whoever runs the errands gives those to `engine.set_up`,
-  on a thread of their own, then its result to `Owner.has_set_up`, and only then the answer to the caller: a refusal when that fails. All share one `SignIns`:
-  the live `Accounts.sign_in` goes on only while its number is the last. A key goes nowhere before `may_set` passed, and is
+- **Keys and sign-ins take minutes, and go past the owner.** `Server.came` gives what `engine.is_set_up` names straight to the workers,
+  through `Outside.set_up`, and only from the user. So neither such a command nor its answer is in a file, and `Bearers.hide` has the key out of every log
+  before anything is tried. `engine.InSettingUp` does it, `Owner.has_set_up` takes what came of it, and only then the caller hears: a refusal
+  when that fails. All of one call has to end within the five and a half minutes. All share one `SignIns`:
+  the live `Accounts.sign_in` goes on only while its number is the last, so a new sign-in and `EndSignIn` wait for none. A key goes nowhere before `may_set` passed, and is
   taken out of every failure.
 - **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
   after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine

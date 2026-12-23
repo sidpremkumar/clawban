@@ -109,7 +109,7 @@ priv fn board_row(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Tu
     row
 }
 
-/// By the column's place, then by the card's: only cards that aren't on their way out.
+/// By the column's place, then by the card's: only cards that aren't on their way out. The engine adds the seats.
 priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -> data.BoardPage {
     let bare: data.Board = board.clone()
     bare.inbox = []
@@ -120,14 +120,7 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, known)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
-    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), seats: seat_rows(boards, board), starting, stuck: stuck_on(boards, board) }
-}
-
-/// Who has a seat. How their thread is and who is on the way only the engine sees, and it adds that.
-priv fn seat_rows(boards: data.Workspace, board: data.Board) -> Vec<data.SeatRow> {
-    let seats: Vec<data.Seat> = [.Captain, .Minion]
-    for mission in boards.missions.lookup(board.id.text()) ?? [] { seats.push(.MissionMate(mission.value.id)) }
-    [data.SeatRow { seat } for seat in seats if sits(boards, board.id, seat).is_some()]
+    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), starting, stuck: stuck_on(boards, board) }
 }
 
 /// In the order of the board's page. Of a card the user handles nobody hears what its agent does.
