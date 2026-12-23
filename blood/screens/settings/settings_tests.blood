@@ -306,3 +306,31 @@ test "every control has a name and is reached with Tab" {
         for name in names { assert seen.contains(name) }
     }
 }
+
+test "Claude is asked at the button alone, and what it names can be pressed" {
+    let r = rig()
+    assert !r.says().contains("Claude Code")
+    r.input(.Focus { id: r.a.s.search_id() })
+    r.types("make it dark")
+    r.waits()
+    assert r.outs() == "" && r.says().contains("Your words and the names of the settings go to Claude Code.")
+    r.press("Ask Claude")
+    assert r.outs() == "{\"FindSetting\":{\"words\":\"make it dark\"}} " && r.says().contains("Asking Claude")
+    r.press("Asking Claude")
+    assert r.outs() == ""
+    r.a.s.told(.Find, "links made-up", false)
+    r.settle()
+    r.press("Links")
+    assert r.a.s.lit == .Some("links")
+    for (words, failed, says) in [("", false, "Claude found no setting for that."), ("Claude Code gave no answer.", true, "Claude Code gave no answer.")] {
+        r.press("Ask Claude")
+        r.a.s.told(.Find, words, failed)
+        r.settle()
+        assert r.says().contains(says)
+    }
+    // Other words, and the answer to those before says nothing.
+    r.press("Ask Claude")
+    r.tell(.ClearSearch)
+    r.a.s.told(.Find, "links", false)
+    assert r.a.s.asked == Asked {} && !r.a.s.is_busy(.Find)
+}
