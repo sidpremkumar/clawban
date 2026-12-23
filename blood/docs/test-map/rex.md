@@ -136,6 +136,6 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `removing_takes_one_comma_along` | `json/edit_tests.blood` "what is added follows the layout, and taking it out restores the text" |
 | `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `anything_doubtful_is_refused` | `json/edit_tests.blood` "a file with anything doubtful in it isn't touched" |
 | `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `whatever_is_added_can_be_taken_out_again` | `json/edit_tests.blood` "whatever is added can be taken out again, in any layout", made in turn instead of at random |
-| `clawban-integrations/src/rex/private_files.rs` `the_file_is_synced_before_the_rename_and_its_folder_after` | later: step 6: `work`: `outside.Others` for real |
+| `clawban-integrations/src/rex/private_files.rs` `the_file_is_synced_before_the_rename_and_its_folder_after` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
 | `clawban-integrations/src/rex/private_files.rs` `a_file_that_cannot_be_synced_leaves_the_old_one_and_nothing_else` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
 | `clawban-integrations/src/rex/private_files.rs` `a_folder_that_cannot_be_synced_is_no_failed_save` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |

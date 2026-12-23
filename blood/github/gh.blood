@@ -58,9 +58,9 @@ fn ask(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, str)>, 
     let ran = run_gh(held, gh(["api", "graphql", "-X", "POST", "--input", "-"], reads, timeout_ms, input))?
     // `gh` fails when any part of it did, and prints the rest all the same.
     let answer = std.json.Value.parse(ran.output) ?? std.json.Value.Null
-    let errors = objects_in(answer, "errors")
+    let errors = json.objects_in(answer, "errors") ?? []
     // What isn't there says the least of all that went wrong.
-    let first = errors.find({ e => text_in(e, "type") != .Some("NOT_FOUND") }) ?? if errors.is_empty() { std.json.Value.Null } else { errors[0].clone() }
+    let first = errors.find({ e => json.text_in(e, "type") != .Some("NOT_FOUND") }) ?? if errors.is_empty() { std.json.Value.Null } else { errors[0].clone() }
     let refused: Option<outside.Failed> = if errors.is_empty() { .None } else { .Some(meant(held, first)) }
     if answer.get_view("data") is .Some(data) {
         if data.is_object() {
@@ -85,7 +85,7 @@ fn Answer.missing(a: Answer) -> outside.Failed { a.refused.clone() ?? not_there(
 
 priv fn note_budget(held: Shared<std.sync.Mutex<Held>>, data: std.json.Value) needs { std.sys.Clock } {
     let .Some(limit) = data.get_view("rateLimit") else { return }
-    let .Some(left) = number_in(limit, "remaining") else { return }
+    let .Some(left) = json.number_in(limit, "remaining") else { return }
     let .Some(reset) = time_in(limit, "resetAt") else { return }
     let soonest = now().plus(base.Span.minutes(1))
     let until = if reset.ms > soonest.ms { reset } else { soonest }
@@ -93,7 +93,7 @@ priv fn note_budget(held: Shared<std.sync.Mutex<Held>>, data: std.json.Value) ne
 }
 
 priv fn meant(held: Shared<std.sync.Mutex<Held>>, error: std.json.Value) -> outside.Failed needs { std.sys.Clock } {
-    let (kind, said) = (text_in(error, "type") ?? "", text_in(error, "message") ?? "")
+    let (kind, said) = (json.text_in(error, "type") ?? "", json.text_in(error, "message") ?? "")
     if kind == "NOT_FOUND" { return not_there() }
     if kind == "RATE_LIMITED" || kind == "RATE_LIMIT" || says_used_up(said) { return hold_for_limit(held) }
     failed(said)
@@ -141,25 +141,13 @@ fn gh(args: Vec<str>, reads: bool, timeout_ms: u64, input: str = "", folder: Opt
     outside.Run { tool: "gh", args: args.clone(), folder: folder.clone(), input: input.clone(), timeout_ms, reads }
 }
 
-// Reading JSON a field at a time: one that is missing or of another type is `.None`, so an odd field never loses the rest.
+// Reading JSON, beside what `json` has for it.
 
-fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
-fn number_in(from: std.json.Value, key: str) -> Option<u64> { from.get_view(key)?.as_u64() }
-fn time_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(text_in(from, key)?) }
+fn time_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(json.text_in(from, key)?) }
 fn is_true(from: std.json.Value, key: str) -> bool { if from.get_view(key) is .Some(v) { v.as_bool() == .Some(true) } else { false } }
 
-/// The objects of a list; anything else in it is left out, such as the gaps GitHub leaves for what the user can't see.
-fn objects_of(list: std.json.Value) -> Vec<std.json.Value> {
-    let out: Vec<std.json.Value> = []
-    if !list.is_array() { return out }
-    for i in 0..list.len() { if list.at_view(i) is .Some(item) { if item.is_object() { out.push(item.to_owned()) } } }
-    out
-}
-
-fn objects_in(from: std.json.Value, key: str) -> Vec<std.json.Value> { if from.get_view(key) is .Some(list) { objects_of(list) } else { [] } }
-
-/// What GitHub calls the nodes of a connection.
-fn nodes(from: std.json.Value, key: str) -> Vec<std.json.Value> { if from.get_view(key) is .Some(c) { objects_in(c, "nodes") } else { [] } }
+/// What GitHub calls the nodes of a connection, without the gaps it leaves for what the user can't see.
+fn nodes(from: std.json.Value, key: str) -> Vec<std.json.Value> { if from.get_view(key) is .Some(c) { json.objects_in(c, "nodes") ?? [] } else { [] } }
 
 // Writing it: the parts of an object are JSON already.
 

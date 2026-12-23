@@ -1,0 +1,46 @@
+/// The watcher and the boards' real rules together: what it says goes onto the card, and its next look is compared with that card.
+namespace monitor
+
+struct Ruled { boards: data.Workspace, failures: u64 = 0 }
+
+/// An engine that puts what was noticed through the rules, and counts the failures that were news on their card before it.
+priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine needs { data.BoardRules, std.sys.Clock } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let boards: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
+        let old: Option<json.Kept<data.Agent>> = boards.cards[0].value.agent.clone()
+        let now: data.Now = data.Now { seen: data.Seen { at: moment(), zone_minutes: 0 }, ids: [std.Uuid { hi: 1, lo: i } for i in 0..64] }
+        let came: data.Outcome = data.BoardRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)?
+        let is_said: bool = ask.command is .Noticed(.Agent { happened, .. }) && happened.contains(.Failed)
+        let is_news: bool = if old is .Some(before) && boards.cards[0].value.agent is .Some(after) { before.value.failed_anew(after.value) } else { false }
+        Shared.with_mutex(there) { mut r =>
+            r.boards = boards.clone()
+            if is_said && is_news { r.failures += 1 }
+        }
+        came.answer
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { data.Page.Everything(Shared.with_mutex(there) { mut r => r.boards.clone() }) }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+
+test "an agent that failed and failed again between two looks is told of once more, through the watcher and the rules" {
+    let runs: data.Agent = an_agent("t-1", .Running)
+    let there: Shared<std.sync.Mutex<Ruled>> = Shared.new_mutex<Ruled>(Ruled { boards: boards([runs.clone()]) })
+    defer Shared.release_mutex<Ruled>(move there)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move known)
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([]), ends_s: 0 })
+    defer Shared.release_mutex<Night>(move night)
+    provide { std.sys.Clock.Test, rules.Rules } { provide { Rules(there), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        let w: Watcher = Watcher.new(true, [.T3])
+        let second: i64 = 0
+        for (seen, failures) in [(runs, 0u64), (fails_at(1), 1), (fails_at(1), 1), (fails_at(2), 2), (fails_at(2), 2)] {
+            second += 1000
+            Shared.with_mutex(known) { mut k => k.agents = [seen.clone()] }
+            let before: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
+            let _ = w.round(before, at(second))?
+            let (told, on_card): (u64, Option<json.Kept<data.Agent>>) = Shared.with_mutex(there) { mut r => (r.failures, r.boards.cards[0].value.agent.clone()) }
+            std.test.assert_eq("told by $second", told, failures)
+            assert on_card is .Some(agent) && agent.value.status == seen.status && agent.value.failed_at == seen.failed_at
+        }
+    } }
+}

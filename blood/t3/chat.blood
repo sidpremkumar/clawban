@@ -22,13 +22,16 @@ const LONGEST_OUTPUT: u64 = 6_000
 /// Once a page has this many bytes, the rest comes with the next one.
 const LONGEST_PAGE: u64 = 4_000_000
 
+/// The model of a row of `ONE`.
+fn model_in(row: Row) -> Option<Selection> { either(selection_in(parsed(row.text(1) ?? "").get("modelSelection") ?? std.json.Value.Null), selection_in(parsed(row.text(3) ?? ""))) }
+
 /// A page of at most `most` entries before the entry `before`, with what waits. `folder` is T3's; `mask` takes secrets out of
 /// everything that is quoted, before it is cut.
 pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<str>, mask: |str| -> str) -> data.ChatPage needs { Sqlite, outside.Others } fails { outside.Failed } {
     db.begin()
     let ones = db.rows(ONE, [thread.clone()])?
     if ones.is_empty() { fail failed(.NotFound, "T3 Code has no such thread any more.") }
-    let has = either(selection_in(parsed(ones[0].text(1) ?? "").get("modelSelection") ?? std.json.Value.Null), selection_in(parsed(ones[0].text(3) ?? "")))
+    let has = model_in(ones[0])
     let runs = db.runs(std.json.encode<Vec<str>>([thread.clone()]))?
     let page = data.ChatPage { thread: thread_of(ones[0], runs.lookup(thread) ?? []) }
     if has is .Some(set) {
@@ -38,13 +41,14 @@ pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<s
     let rows = db.rows(ITEMS, [thread.clone(), before.clone() ?? "", "${most.to_u64() + 1}"])?
     let size: u64 = 0
     let taken: Vec<data.ChatItem> = []
+    let shelf = Shelf { folder: folder.clone() }
     for i in 0..rows.len() {
         size += (rows[i].text(4) ?? "").len()
         if i >= most.to_u64() || i > 0 && size > LONGEST_PAGE {
             page.more = true
             break
         }
-        if item_of(folder, rows[i], mask) is .Some(item) { taken.push(item) }
+        if item_of(mut shelf, rows[i], mask) is .Some(item) { taken.push(item) }
     }
     for i in 0..taken.len() { page.items.push(taken[taken.len() - 1 - i].clone()) }
     for row in db.rows(OPEN, [thread.clone()])? {

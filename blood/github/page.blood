@@ -13,12 +13,12 @@ fn read_page(held: Shared<std.sync.Mutex<Held>>, url: str) -> data.PullPage need
     let pull = pull_of(node, .Some(url.clone())) ?? fail unreadable()
     let (files, is_cut) = files_of(held, id)?
     data.PullPage {
-        as_admin: is_true(node, "viewerCanMergeAsAdmin"), base: text_in(node, "baseRefName") ?? "", changed: small_in(node, "changedFiles") ?? 0
+        as_admin: is_true(node, "viewerCanMergeAsAdmin"), base: json.text_in(node, "baseRefName") ?? "", changed: small_in(node, "changedFiles") ?? 0
         checks: page_checks(node), comments: page_comments(node), files, is_cut
-        merge: match text_in(node, "mergeStateStatus") ?? "" {
+        merge: match json.text_in(node, "mergeStateStatus") ?? "" {
             "BEHIND" => .Behind, "BLOCKED" => .Blocked, "CLEAN" => .Clean, "DIRTY" => .Dirty, "DRAFT" => .Draft, "HAS_HOOKS" => .HasHooks, "UNSTABLE" => .Unstable, _ => .Unknown
         }
-        pull, reviewers: page_reviewers(node), text: with_signed(text_in(node, "body") ?? "", text_in(node, "bodyHTML") ?? "")
+        pull, reviewers: page_reviewers(node), text: with_signed(json.text_in(node, "body") ?? "", json.text_in(node, "bodyHTML") ?? "")
     }
 }
 
@@ -29,10 +29,10 @@ priv fn files_of(held: Shared<std.sync.Mutex<Held>>, id: PullId) -> (Vec<data.Pu
         let path = "repos/${id.repo.text()}/pulls/${id.number}/files?per_page=$FILES&page=$page"
         let list = listed(printed(held, gh(["api", path], true, REVIEWING_MS))?)?
         for file in list {
-            let .Some(path) = text_in(file, "filename") else { continue }
+            let .Some(path) = json.text_in(file, "filename") else { continue }
             out.push(data.PullFile {
-                added: small_in(file, "additions") ?? 0, removed: small_in(file, "deletions") ?? 0, path, patch: text_in(file, "patch"), was: text_in(file, "previous_filename")
-                change: match text_in(file, "status") ?? "" { "added" => .Added, "removed" => .Removed, "renamed" => .Renamed, _ => .Modified }
+                added: small_in(file, "additions") ?? 0, removed: small_in(file, "deletions") ?? 0, path, patch: json.text_in(file, "patch"), was: json.text_in(file, "previous_filename")
+                change: match json.text_in(file, "status") ?? "" { "added" => .Added, "removed" => .Removed, "renamed" => .Renamed, _ => .Modified }
             })
         }
         if list.len() < FILES { return (out, false) }
@@ -41,9 +41,7 @@ priv fn files_of(held: Shared<std.sync.Mutex<Held>>, id: PullId) -> (Vec<data.Pu
 }
 
 priv fn listed(printed: str) -> Vec<std.json.Value> fails { outside.Failed } {
-    let list = std.json.Value.parse(printed) ?? fail unreadable()
-    if !list.is_array() { fail unreadable() }
-    objects_of(list)
+    json.objects_of(std.json.Value.parse(printed) ?? fail unreadable()) ?? fail unreadable()
 }
 
 /// Those who still have to review it, then those who did. Whoever was asked again counts as asked.
@@ -51,9 +49,9 @@ priv fn page_reviewers(node: std.json.Value) -> Vec<data.Reviewer> {
     let out: Vec<data.Reviewer> = []
     for request in nodes(node, "reviewRequests") {
         let .Some(who) = request.get_view("requestedReviewer") else { continue }
-        match text_in(who, "__typename") ?? "" {
-            "User" => { if text_in(who, "login") is .Some(name) { out.push(data.Reviewer { name }) } }
-            "Team" => { if text_in(who, "name") is .Some(name) { out.push(data.Reviewer { name, is_team: true }) } }
+        match json.text_in(who, "__typename") ?? "" {
+            "User" => { if json.text_in(who, "login") is .Some(name) { out.push(data.Reviewer { name }) } }
+            "Team" => { if json.text_in(who, "name") is .Some(name) { out.push(data.Reviewer { name, is_team: true }) } }
             _ => {}
         }
     }
@@ -66,10 +64,10 @@ priv fn page_reviewers(node: std.json.Value) -> Vec<data.Reviewer> {
 }
 
 /// Written, but not sent.
-priv fn is_unsent(review: std.json.Value) -> bool { text_in(review, "state") == .Some("PENDING") }
+priv fn is_unsent(review: std.json.Value) -> bool { json.text_in(review, "state") == .Some("PENDING") }
 
 priv fn verdict_of(review: std.json.Value) -> data.Reviewed {
-    match text_in(review, "state") ?? "" { "APPROVED" => .Approved, "CHANGES_REQUESTED" => .ChangesRequested, "DISMISSED" => .Dismissed, _ => .Commented }
+    match json.text_in(review, "state") ?? "" { "APPROVED" => .Approved, "CHANGES_REQUESTED" => .ChangesRequested, "DISMISSED" => .Dismissed, _ => .Commented }
 }
 
 /// The conversation in order of time, then the threads on the files.
@@ -78,16 +76,16 @@ priv fn page_comments(node: std.json.Value) -> Vec<data.PullComment> {
     for review in nodes(node, "reviews") {
         let verdict = verdict_of(review)
         // One that only holds comments on lines says nothing here.
-        if is_unsent(review) || (verdict is .Commented && (text_in(review, "body") ?? "").trim().is_empty()) { continue }
+        if is_unsent(review) || (verdict is .Commented && (json.text_in(review, "body") ?? "").trim().is_empty()) { continue }
         out.push(comment_of(review, .Some(verdict)))
     }
     out.sort_by { a, b => moment(a).cmp(moment(b)) }
     for thread in nodes(node, "reviewThreads") {
         for c in nodes(thread, "comments") {
             out.push(data.PullComment {
-                line: line_of(thread), outdated: is_true(thread, "isOutdated"), path: text_in(thread, "path")
-                resolved: is_true(thread, "isResolved"), side: if text_in(thread, "diffSide") == .Some("LEFT") { .Left } else { .Right }
-                start_line: small_in(thread, "startLine"), thread: text_in(thread, "id"), ..comment_of(c, .None)
+                line: line_of(thread), outdated: is_true(thread, "isOutdated"), path: json.text_in(thread, "path")
+                resolved: is_true(thread, "isResolved"), side: if json.text_in(thread, "diffSide") == .Some("LEFT") { .Left } else { .Right }
+                start_line: small_in(thread, "startLine"), thread: json.text_in(thread, "id"), ..comment_of(c, .None)
             })
         }
     }
@@ -100,8 +98,8 @@ priv fn line_of(thread: std.json.Value) -> Option<u32> { small_in(thread, if has
 priv fn moment(c: data.PullComment) -> i64 { if c.at is .Some(at) { at.ms } else { 0 } }
 
 priv fn comment_of(c: std.json.Value, verdict: Option<data.Reviewed>) -> data.PullComment {
-    let text = with_signed(text_in(c, "body") ?? "", text_in(c, "bodyHTML") ?? "")
-    data.PullComment { at: time_in(c, if verdict.is_some() { "submittedAt" } else { "createdAt" }), by: login(c), text, url: text_in(c, "url"), verdict }
+    let text = with_signed(json.text_in(c, "body") ?? "", json.text_in(c, "bodyHTML") ?? "")
+    data.PullComment { at: time_in(c, if verdict.is_some() { "submittedAt" } else { "createdAt" }), by: login(c), text, url: json.text_in(c, "url"), verdict }
 }
 
 /// Runs of GitHub's own, and what other services say of the commit.
@@ -109,14 +107,14 @@ priv fn page_checks(node: std.json.Value) -> Vec<data.PullCheck> {
     let out: Vec<data.PullCheck> = []
     let .Some(all) = rollup(node) else { return out }
     for check in nodes(all, "contexts") {
-        let state = text_in(check, "state") ?? ""
+        let state = json.text_in(check, "state") ?? ""
         let required = is_true(check, "isRequired")
-        if text_in(check, "name") is .Some(name) {
-            let end: data.CheckEnd = if text_in(check, "status") != .Some("COMPLETED") { .Pending } else { match text_in(check, "conclusion") ?? "" { "SUCCESS" => .Passed, "SKIPPED" | "NEUTRAL" => .Skipped, _ => .Failed } }
-            out.push(data.PullCheck { end, name, required, took_ms: took(check), url: text_in(check, "detailsUrl") })
-        } else if text_in(check, "context") is .Some(name) {
+        if json.text_in(check, "name") is .Some(name) {
+            let end: data.CheckEnd = if json.text_in(check, "status") != .Some("COMPLETED") { .Pending } else { match json.text_in(check, "conclusion") ?? "" { "SUCCESS" => .Passed, "SKIPPED" | "NEUTRAL" => .Skipped, _ => .Failed } }
+            out.push(data.PullCheck { end, name, required, took_ms: took(check), url: json.text_in(check, "detailsUrl") })
+        } else if json.text_in(check, "context") is .Some(name) {
             let end: data.CheckEnd = match state { "SUCCESS" => .Passed, "PENDING" | "EXPECTED" => .Pending, _ => .Failed }
-            out.push(data.PullCheck { end, name, note: text_in(check, "description"), required, url: text_in(check, "targetUrl") })
+            out.push(data.PullCheck { end, name, note: json.text_in(check, "description"), required, url: json.text_in(check, "targetUrl") })
         }
     }
     out
@@ -134,8 +132,8 @@ fn read_names(held: Shared<std.sync.Mutex<Held>>, what: data.Source) -> Vec<data
         .Labels { folder } => {
             let list = printed(held, gh(["label", "list", "--json", "name,color,description", "--limit", "500"], true, LABELS_MS, "", .Some(folder.clone())))?
             for label in listed(list)? {
-                let name = text_in(label, "name") ?? ""
-                if !name.is_empty() { out.push(data.Named { id: name.clone(), name, color: color_of(label), more: text_in(label, "description") ?? "" }) }
+                let name = json.text_in(label, "name") ?? ""
+                if !name.is_empty() { out.push(data.Named { id: name.clone(), name, color: color_of(label), more: json.text_in(label, "description") ?? "" }) }
             }
             out.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
         }
@@ -144,7 +142,7 @@ fn read_names(held: Shared<std.sync.Mutex<Held>>, what: data.Source) -> Vec<data
             let answer = ask(held, REVIEWERS, [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name))], true, REVIEWING_MS)?
             let .Some(repo) = answer.data.get_view("repository") else { fail answer.missing() }
             if repo.is_null() { fail answer.missing() }
-            for user in nodes(repo, "assignableUsers") { if text_in(user, "login") is .Some(name) { out.push(data.Named { id: name.clone(), name }) } }
+            for user in nodes(repo, "assignableUsers") { if json.text_in(user, "login") is .Some(name) { out.push(data.Named { id: name.clone(), name }) } }
         }
         _ => fail refused("GitHub has no such list.")
     }

@@ -4,8 +4,7 @@ test "a look says what each thread waits for, how it failed and what it said las
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        write_once(home.join("s.db")?, sample(true)?)?
-        let db = Db.at(home.join("s.db")?)
+        let db = Db.at(made(home.path(), sample(true)?)?)
         let maps = agent(mut db, "thread-maps")?
         assert maps.waiting_kind == .Some(.Question) && maps.waiting_request == .Some("Storage limit") && maps.background_work.is_none()
         assert maps.last_message == .Some("The cache works for one map. Before I build the download screen I need to know how much it may keep.")
@@ -31,13 +30,11 @@ test "of several requests the newest open one is shown, and secrets are masked" 
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        write_once(home.join("s.db")?, sample(false)?)?
-        write_once(home.join("s.db")?, "INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t', '{}');
+        let db = Db.at(made(home.path(), "${sample(false)?}INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t', '{}');
             INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json) VALUES
             ('a', 't', 1, 'approval_request', 'waiting', '', '{\"prompt\":\"rm a\"}'), ('b', 't', 2, 'approval_request', 'waiting', '', '{\"prompt\":\"curl -u hunter2hunter2\"}'),
             ('c', 't', 3, 'approval_request', 'completed', '', '{\"prompt\":\"rm c\"}'), ('d', 't', 4, 'secret_request', 'waiting', '', '{\"secretStatus\":\"saved\"}'),
-            ('e', 't', 5, 'user_input_request', 'waiting', '', 'not json'), ('f', 't', 6, 'assistant_message', 'completed', '', '{\"text\":\"The key is hunter2hunter2.\"}')")?
-        let db = Db.at(home.join("s.db")?)
+            ('e', 't', 5, 'user_input_request', 'waiting', '', 'not json'), ('f', 't', 6, 'assistant_message', 'completed', '', '{\"text\":\"The key is hunter2hunter2.\"}')")?)
         let agent = agent(mut db, "t")?
         assert agent.waiting_kind == .Some(.Approval) && agent.waiting_request == .Some("Approve: curl -u [REDACTED]")
         assert agent.last_message == .Some("The key is [REDACTED].")
@@ -49,9 +46,7 @@ test "only the active provider's tasks count, and a subagent that stopped moving
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        let path = home.join("s.db")?
-        write_once(path, sample(false)?)?
-        write_once(path, "INSERT INTO orchestration_v2_projection_threads (thread_id, active_provider_thread_id, payload_json) VALUES ('t', 'new', '{}'), ('u', NULL, '{}');
+        let path = made(home.path(), "${sample(false)?}INSERT INTO orchestration_v2_projection_threads (thread_id, active_provider_thread_id, payload_json) VALUES ('t', 'new', '{}'), ('u', NULL, '{}');
             INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json) VALUES
             ('old', 't', '{\"pendingBackgroundTasks\":[{\"taskId\":\"1\",\"awaited\":true,\"description\":\"old\"}]}'),
             ('new', 't', '{\"pendingBackgroundTasks\":[{\"taskId\":\"1\",\"awaited\":true,\"description\":\"new\"}]}');
@@ -78,8 +73,7 @@ test "a look costs one query until T3 writes, a minute has passed or the databas
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        let path = home.join("s.db")?
-        write_once(path, sample(true)?)?
+        let path = made(home.path(), sample(true)?)?
         let t3 = writer(path)?
         for mode in ["delete", "wal"] {
             write(t3, "PRAGMA journal_mode = $mode; UPDATE projection_projects SET title = title")?
@@ -109,8 +103,7 @@ test "threads are listed as T3 lists them" {
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        write_once(home.join("s.db")?, sample(true)?)?
-        let db = Db.at(home.join("s.db")?)
+        let db = Db.at(made(home.path(), sample(true)?)?)
         let all = db.threads(.None)?
         let want: Vec<(str, str, data.AgentStatus)> = [
             ("thread-elevation", "[🦞 Trailhead] Draw the elevation profile", .Running), ("thread-maps", "[🦞 Trailhead] Add offline maps", .Waiting),
@@ -137,8 +130,7 @@ test "news is nothing only while nothing was written: with a mark too old or aft
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        let path = home.join("s.db")?
-        write_once(path, sample(true)?)?
+        let path = made(home.path(), sample(true)?)?
         let t3 = writer(path)?
         write(t3, "PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'a'")?
         let db = Db.at(path)

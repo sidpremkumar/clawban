@@ -148,7 +148,7 @@ priv fn open(secrets: Shared<std.sync.Mutex<keys.Redactor>>, label: str, window:
 /// there, so that nothing is ever typed into a shell. What the user didn't type waits until the agent asks nothing.
 fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, text: str, by_user: bool)
     needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
-    let message = printable(text).trim().clone()
+    let message = base.printable(text).trim().clone()
     if message.is_empty() { fail refused("There is nothing to send.") }
     let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
     if !by_user {

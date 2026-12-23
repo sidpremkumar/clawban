@@ -1,0 +1,17 @@
+/// What counts as a section of a handoff.
+namespace prompts
+
+test "a handoff's sections go by many names, and one with nothing under it is missing" {
+    let cases: Vec<(str, Vec<str>)> = [
+        ("## Goal\nShip it.\n\n## Current state\nIn progress on a branch.\n\n## Open items\n- Finish the tests\n\n## Next action\nRun them.\n\n## Blockers\nNone.\n", []), ("**Objective**: ship\n- Status — fine\n### Remaining\nTwo cards\n**Next step:** merge\nBlocked: no", [])
+        // Said in passing, "in progress" is no heading.
+        ("## Goal\n## Current state\nIn progress\n## Next action\n\n# Notes\nmore", ["Goal", "Open items", "Next action", "Blockers"])
+        // The Kelvin sign is longer than the "k" it is lowered to, so cutting at a heading's length would land inside it.
+        ("Bloc\u{212A}ers: none\nRis\u{212A}s: none", ["Goal", "Current state", "Open items", "Next action", "Blockers"])
+        ("", ["Goal", "Current state", "Open items", "Next action", "Blockers"])
+    ]
+    for (text, missing) in cases { assert missing_sections(text) == missing }
+    let lines: Vec<str> = []
+    for line in page_text("<h3>Goal</h3><p class=\"a\">Ship &amp; <b>rest</b></p><br/>a < b").split("\n") { if !line.trim().is_empty() { lines.push(line.trim().clone()) } }
+    assert lines == ["Goal", "Ship &  rest", "a < b"]
+}

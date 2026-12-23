@@ -9,26 +9,9 @@ fn launch(kind: data.WorktreeKind) -> outside.Launch {
     }
 }
 
-/// `outside.FakeAgents`, but it writes down where the agent is to work and with which token.
-layer Panes(state: Shared<std.sync.Mutex<outside.Known>>): outside.Agents {
-    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } { [] }
-    fn news(since: str) -> outside.AgentNews fails { outside.Failed } { outside.AgentNews { stamp: "", threads: .None } }
-    fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } {
-        if launch.works_in is .Rex { folder, owner, .. } { note_down(state, "agents.start $folder ${launch.branch ?? "-"} ${owner.agent.text} ${owner.token_file}")? } else { note_down(state, "agents.start in T3")? }
-        Shared.with_mutex(state) { mut k => k.started[0].clone() }
-    }
-    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } { note_down(state, "agents.act ${thread.text} ${std.json.encode<outside.AgentAct>(what)}")? }
-    fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } { fail outside.Failed { fault: .NotFound, why: "None." } }
-    fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { outside.Failed } { [] }
-    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
-    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } { [] }
-    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } { [] }
-    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } { [] }
-}
-
 /// What was asked outside, and what came of the start. The pane it gives says nothing of a worktree.
 fn starts(what: outside.Launch, steps: bool, fails: Vec<(str, outside.Fault)>) -> (Vec<str>, Result<data.Agent, outside.Failed>) fails { std.json.Bad } {
-    let known: outside.Known = outside.Known {}
+    let known: outside.Known = outside.Known { made: [outside.Made { path: MADE, branch: "pond-2", kind: .Git }] }
     if with_agent(true, .None)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
         let bare: data.Agent = agent.value.clone()
         bare.worktree_path = .None
@@ -38,7 +21,7 @@ fn starts(what: outside.Launch, steps: bool, fails: Vec<(str, outside.Fault)>) -
     for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
-    provide { Panes(state), Trees(state), Passed(state) } {
+    provide { outside.FakeAgents(state), outside.FakeRepos(state), Passed(state) } {
         let came: Result<data.Agent, outside.Failed> = try start(what, steps)
         (Shared.with_mutex(state) { mut k => k.asked.clone() }, came)
     }

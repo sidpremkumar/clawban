@@ -19,7 +19,7 @@ pub struct Known {
 }
 
 /// Notes the call, fails if it should, and gives what the fake knows.
-priv fn told(state: Shared<std.sync.Mutex<Known>>, line: str) -> Known fails { Failed } {
+pub fn told(state: Shared<std.sync.Mutex<Known>>, line: str) -> Known fails { Failed } {
     Shared.with_mutex(state) { mut k =>
         k.asked.push(line.clone())
         for (start, why) in k.fails { if line.starts_with(start) { fail why.clone() } }
@@ -54,7 +54,7 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
         Shared.with_mutex(state) { mut k => k.news.try_remove(0) ?? AgentNews { stamp: "", threads: .None } }
     }
     fn start(launch: Launch) -> data.Agent fails { Failed } {
-        let _ = told(state, "agents.start ${launch.title}")?
+        let _ = told(state, "agents.start ${if launch.works_in is .Rex { folder, owner, .. } { "$folder ${launch.branch ?? "-"} ${owner.agent.text} ${owner.token_file}" } else { "in T3" }}")?
         Shared.with_mutex(state) { mut k => first(mut k.started, "a start")? }
     }
     fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed } {
@@ -135,16 +135,18 @@ pub layer FakeGrafana(state: Shared<std.sync.Mutex<Known>>): Grafana {
     }
 }
 
+priv fn going(why: Going) -> str { match why { .GivenUp => "given up", .Merged(pulls) => "merged ${std.text.join([p.url.clone() for p in pulls], " ")}" } }
+
 pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "repos", what)? }
     fn repo(folder: str) -> Repo fails { Failed } { told(state, "repos.repo $folder")?.repos.find({ r => r.path == folder }) ?? fail lacks("repository") }
     fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<Worktree> fails { Failed } { told(state, "repos.worktrees $folder")?.worktrees }
-    fn can_remove(worktree: str, why: Going) fails { Failed } { let _ = told(state, "repos.can_remove $worktree")? }
+    fn can_remove(worktree: str, why: Going) fails { Failed } { let _ = told(state, "repos.can_remove $worktree ${going(why)}")? }
     fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> Made fails { Failed } {
-        let _ = told(state, "repos.make $folder $branch $base_branch")?
+        let _ = told(state, "repos.make $folder $branch $base_branch${if steps { " with steps" } else { "" }}")?
         Shared.with_mutex(state) { mut k => first(mut k.made, "a worktree")? }
     }
-    fn remove(worktree: str, why: Going, steps: bool) fails { Failed } { let _ = told(state, "repos.remove $worktree")? }
+    fn remove(worktree: str, why: Going, steps: bool) fails { Failed } { let _ = told(state, "repos.remove $worktree ${going(why)}${if steps { " with steps" } else { "" }}")? }
     fn set_clove(folder: str, on: bool) fails { Failed } { let _ = told(state, "repos.clove $folder $on")? }
 }
 

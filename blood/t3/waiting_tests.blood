@@ -25,7 +25,7 @@ test "a request that was answered no longer waits" {
 }
 
 priv fn work(pulls: str, subagents: Vec<str>, tasks: str) -> str {
-    background_work(parsed("{\"pullRequests\":[$pulls]}"), subagents, objects_in(parsed("{\"tasks\":[$tasks]}"), "tasks")) ?? ""
+    background_work(parsed("{\"pullRequests\":[$pulls]}"), subagents, (json.objects_in(parsed("{\"tasks\":[$tasks]}"), "tasks") ?? [])) ?? ""
 }
 
 priv fn pull(number: u64, more: str) -> str { "{\"number\":$number,$more}" }

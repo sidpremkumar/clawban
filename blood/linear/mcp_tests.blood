@@ -190,7 +190,7 @@ test "by the tools: milestones and new projects, bare or wrapped, and looked up 
             assert std.text.join(["${m.id}/${m.name}/${m.more}/${m.url ?? "-"}" for m in found], " ") == "m1/A/d/https://example.com/p m2/B//https://example.com/p"
         }
         // None at all may not have been understood: it never says that they are gone.
-        for (list, wanted) in [(r#"{"milestones":[]}"#, "NotFound: "), ("\"nope\"", "Unreadable: "), (r#"[{"id":"m1"}]"#, "Unreadable: ")] {
+        for (list, wanted) in [(r#"{"milestones":[]}"#, "NotFound: "), ("\"nope\"", "Unreadable: "), (r#"[{"id":"m1"}]"#, "Unreadable: "), ("{\"milestones\":$rows,\"hasNextPage\":true,\"cursor\":\"c\"}", "Refused: The project has more milestones")] {
             says(state, "list_milestones", list)
             assert told_names(try outside.Linear.names(.LinearMilestones { project: "p" })).starts_with(wanted)
         }
