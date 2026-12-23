@@ -2,11 +2,11 @@
 namespace rules
 
 /// Asked right before it happens, as a card may have gone hands-off, or left Done, or its thread may have become a
-/// coordinator's, since somebody decided on it. The labels an agent's
-/// pull requests get are the board's, so those go on a hands-off card's too.
+/// coordinator's, since somebody decided on it. The labels of an agent's pull requests and the mark on its thread are the board's,
+/// so those go on a hands-off card's too.
 priv fn check_itself(boards: data.Workspace, command: data.Command) fails { data.Refused } {
-    let is_label: bool = if command is .Pull(.Act { act: .Labels { remove, .. }, .. }) { remove.is_empty() } else { false }
-    if !(command is .Agent(_) | .Pull(.Act { .. })) || is_label { return }
+    let is_mark: bool = if command is .Pull(.Act { act: .Labels { remove, .. }, .. }) { remove.is_empty() } else { command is .Agent(.Rename { .. }) }
+    if !(command is .Agent(_) | .Pull(.Act { .. })) || is_mark { return }
     for card in boards.cards[..] {
         if (card.value.hands_off ?? false) && is_about(card.value, command) { fail no_for("The user handles this card themselves, so Clawban leaves it alone.", card.value.title) }
     }

@@ -142,21 +142,14 @@ priv fn title_of(card: data.Card, board: data.Board, in_t3: bool, can_ask: bool)
     if !in_t3 { return card.title.clone() }
     let follows: bool = card.title_follows_thread ?? false
     if follows && can_ask { return "" }
-    if issue_of(card) is .Some(issue) { if !follows { return marked("${issue.identifier} ${card.title}", board.name) } }
-    marked(card.title, board.name)
+    if issue_of(card) is .Some(issue) { if !follows { return data.with_mark("${issue.identifier} ${card.title}", board.name) } }
+    data.with_mark(card.title, board.name)
 }
 
 /// The issue the card is about: the one it syncs with, else the one it was copied from.
 pub fn issue_of(card: data.Card) -> Option<data.IssueLink> {
     if card.linear is .Some(link) { return .Some(link.value.clone()) }
     if card.imported_from is .Some(link) { .Some(link.value.clone()) } else { .None }
-}
-
-/// The title with the board's name before it, in the place of any such mark it has. The name can't end the mark itself.
-fn marked(title: str, board: str) -> str {
-    let words: Vec<str> = []
-    for word in board.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\t", " ").split(" ") { if !word.trim().is_empty() { words.push(word.trim().clone()) } }
-    "${data.CARD_MARK} ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] ${data.without_mark(title)}"
 }
 
 /// The card's own branch. Linear links a branch to its issue when the name has the issue's id in it.
