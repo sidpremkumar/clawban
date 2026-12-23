@@ -223,7 +223,7 @@ test "a lifted card goes home when the focus leaves the board" {
     r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 0 }) })
     r.keys([.Space, .Right])
     assert r.a.b.drag is .Lifted { .. }
-    r.input(.Focus { id: r.a.b.list_id(1).child("rows").child("strip").child(FOOT).child("add").child("press") })
+    r.input(.Focus { id: r.a.b.list_id(1).child("rows").child("strip").child(FOOT).child("new").child("add").child("press") })
     r.land()
     assert r.a.b.drag is .Idle && r.ids(0) == "a0 a1 a2 " && r.outs().len() == 0
 }
@@ -527,7 +527,7 @@ test "a double click on its header renames a column" {
 
 test "new cards are typed one after another" {
     let r = rig(cols([0]))
-    r.click(r.a.b.list_id(0).child("rows").child("strip").child(FOOT).child("add").child("press"))
+    r.click(r.a.b.list_id(0).child("rows").child("strip").child(FOOT).child("new").child("add").child("press"))
     assert r.a.b.editing == .Some(.NewCard { col: 0 })
     r.types("One")
     r.key(.Enter)
@@ -611,9 +611,32 @@ test "long titles and larger text stay inside their card, and nothing runs over 
     }
 }
 
-test "an agent at work has a spinner, and a board without one draws no frame by itself" {
+/// How many places for a thing that moves are on screen.
+priv fn Rig.movers(r: Rig, motion: kit.Motion) -> u64 {
+    let n: u64 = 0
+    for s in r.w.surfaces() { if s.slot_id == kit.moving_slot(motion, .Purple) { n += 1 } }
+    n
+}
+
+priv fn one_card(move card: Card) -> Rig { rig([Column { id: "a", title: "A", color: kit.white(0.5), cards: [move card] }, Column { id: "b", title: "B", color: kit.white(0.5) }]) }
+
+test "a card at work has a claw and a light on its edge, and a board without one draws no frame by itself" {
+    for (agent, works) in [(Agent.Starting, 1u64), (.Working { since: "4m" }, 1), (.Holding { says: "Waiting for a build" }, 0), (.Quiet { says: "" }, 0)] {
+        let r = one_card(Card { id: "x", title: "X", agent: agent.clone() })
+        assert r.movers(.Claw) == works && r.movers(.Comet) == works
+        let light = r.rect(r.a.b.card_id(Slot { col: 0, ix: 0 }).child("light"))
+        assert works == 0 || light == r.card(0, 0)
+        if works == 1 {
+            // In a hand its edge gives way, so only the claw goes on.
+            r.carry(0, 0, 326.0, 300.0)
+            assert r.movers(.Claw) == 1 && r.movers(.Comet) == 0
+            r.key(.Escape)
+            r.land()
+            r.click(r.a.b.card_id(Slot { col: 0, ix: 0 }))
+            assert r.a.b.selected == "x" && r.movers(.Comet) == 0
+        }
+    }
     let r = rig(everything())
-    assert r.w.surfaces().len() > 0
     let calm = rig(cols([3, 3]))
     assert calm.w.surfaces().len() == 0 && !calm.w.wants_frame_now() && calm.a.b.next_due() is .None
     assert !r.w.wants_frame_now()
@@ -631,7 +654,7 @@ test "what a screen reader hears of columns, cards and their buttons" {
     let heard = r.all_says()
     for words in [
         "6 cards, column 1 of 2", "Empty, 0 cards", "1 of 6, HRB-1, Urgent priority, Loop paused, Review #31", "Agent working", "Start", "No cards", "Add card"
-        "Open the agent's chat here", "Open in T3", "Answer", "Collapse Empty"
+        "Open the agent's chat here", "Open in T3", "Answer", "Collapse Empty", "Import from Linear", "Unassigned in Linear"
     ] { if !heard.contains(words) { let _ = dbg(words.clone()); assert false } }
 }
 
@@ -926,6 +949,48 @@ test "a card's buttons are pressed by pointer and by keyboard" {
         r.key(.Enter)
         let outs = r.outs()
         assert outs.len() == 1 && outs[0] == want
+    }
+}
+
+test "Linear is asked for by the button after Add card" {
+    let r = rig(cols([1, 0]))
+    let new = strip(r.a.b.list_id(1)).child(FOOT).child("new")
+    let (add, import) = (r.rect(new.child("add")), r.rect(new.child("import")))
+    assert import.w > 0.0 && import.x > add.x + add.w && import.x + import.w <= r.rect(r.a.b.column_id(1)).x + COLUMN - INSET
+    r.click(new.child("import").child("press"))
+    let outs = r.outs()
+    assert outs.len() == 1 && outs[0] == .Imports { column: "b" }
+}
+
+test "who an issue is assigned to" {
+    let ada: Option<Person> = .Some(Person { name: "ada king lovelace" })
+    for (who, issue, says) in [(ada, "HRB-1", "Assigned to ada king lovelace in Linear"), (.Some(Person { name: "Bo", you: true }), "HRB-1", "Assigned to you in Linear"), (.None, "HRB-1", "Unassigned in Linear"), (.None, "", "")] {
+        let r = one_card(Card { id: "x", title: "X", labels: ["pier"], issue: issue.clone(), who: who.clone() })
+        let id = r.a.b.card_id(Slot { col: 0, ix: 0 }).child("face").child("body").child("meta").child("who")
+        assert (r.rect(id).w > 0.0) == (says != "") && r.all_says().contains(says)
+    }
+}
+
+priv fn Rig.edge_fits(r: Rig, id: ui.Id) {
+    let (edge, all) = (r.rect(id.child("edge")), r.rect(id))
+    assert edge.w > 20.0 && edge.h > 20.0 && (edge.x - all.x).abs() < 0.6 && (edge.w - all.w).abs() < 0.6 && (edge.h - all.h).abs() < 0.6
+}
+
+test "the dashed edges are as large as what they are round" {
+    for zoom in [0.7f64, 1.0, 1.8] {
+        let r = rig(cols([2, 0]))
+        r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(zoom))
+        r.settle()
+        r.edge_fits(strip(r.a.b.list_id(1)).child(FOOT).child("empty"))
+        for on in [Part.Card { at: Slot { col: 0, ix: 0 } }, .Header { col: 0 }] {
+            let gap = match on { .Card { .. } => strip(r.a.b.list_id(0)).child("a1"), .Header { .. } => strip(r.a.b.at.child(ACROSS)).child("b") }.child(GAP).child("place")
+            r.input(.Focus { id: match on { .Card { at } => r.a.b.card_id(at), .Header { col } => r.a.b.header_id(col) } })
+            r.key(.Space)
+            r.frames(60)
+            r.edge_fits(gap)
+            r.key(.Escape)
+            r.land()
+        }
     }
 }
 

@@ -44,8 +44,6 @@ priv fn words(of: Vec<outside.Sight>) -> Vec<str> {
 }
 priv fn asked_t3(b: Both) -> Vec<str> { Shared.with_mutex(b.t3) { mut k => { let all = k.asked.clone(); k.asked = []; all } } }
 
-const NO_REX: str = "The fake has no answer for rex."
-
 test "each app is asked about its own threads, and the answers come in the order of the question" {
     provide { files.Fake, std.sys.Clock.Test } {
         let known = outside.Known { agents: [agent("t-1"), agent("t-2")] }
@@ -63,7 +61,6 @@ test "each app is asked about its own threads, and the answers come in the order
             assert outside.Agents.filled(all)? == [.None, .None, .None, .Some(data.Filled { tokens: 9, limit: 10, exact: true })]
             assert outside.asked(b.system).is_empty()
             let _ = asked_t3(b)
-
             // T3 isn't asked when nobody asks about one of its threads.
             assert words(outside.Agents.look([id("rex:block:unknown")])?).len() == 1 && outside.Agents.said([id(PANE)])? == [.None]
             assert outside.Agents.runs([id(PANE)])? == [.None] && outside.Agents.filled([id(PANE)])? == [.None] && outside.Agents.look([])?.is_empty()
@@ -79,10 +76,9 @@ test "an app that isn't there says nothing about the other's agents, and only wi
             defer Both.close(move b)
             provide { outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
                 // Rex answers about a pane it was never told of, and isn't there for the other.
-                let unknown = outside.Agents.look([id("rex:block:unknown"), id("t-1")])?
-                assert words(unknown) == ["Clawban hasn't read that pane.", if is_down { "T3 is down." } else { "t-1" }]
+                assert words(outside.Agents.look([id("rex:block:unknown"), id("t-1")])?) == ["Clawban hasn't read that pane.", if is_down { "T3 is down." } else { "t-1" }]
                 let both = try outside.Agents.look([id(PANE), id("t-1")])
-                if is_down { assert both == .Err(down(.TimedOut)) } else { assert words(given(both)) == [NO_REX, "t-1"] }
+                if is_down { assert both == .Err(down(.TimedOut)) } else { assert words(given(both)) == ["The fake has no answer for rex.", "t-1"] }
                 assert (try outside.Agents.look([id(PANE)])).is_err() && (try outside.Agents.look([id("t-1")])).is_err() == is_down
                 assert (try outside.Agents.said([id("t-1")])).is_err() == is_down && (try outside.Agents.filled([id("t-1")])).is_err() == is_down
                 assert outside.Agents.runs([id("t-1"), id(PANE)])? == [.None, .None]
@@ -134,8 +130,7 @@ test "all threads are both apps', an app that isn't set up is left out, and any 
             let b = Both.new(outside.Known { threads: [one.clone()], fails: if t3 is .Some(fault) { [("agents.threads", down(fault))] } else { [] } }, outside.System { ran: ran.clone() })?
             defer Both.close(move b)
             provide { outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
-                let found = try outside.Agents.threads(.None)
-                let come: Option<u64> = if found is .Ok(all) { .Some(all.len()) } else { .None }
+                let come: Option<u64> = if (try outside.Agents.threads(.None)) is .Ok(all) { .Some(all.len()) } else { .None }
                 assert come == count
                 let before = outside.asked(b.system).len()
                 assert (try outside.Agents.threads(one.project)).is_ok() == t3.is_none() && outside.asked(b.system).len() == before

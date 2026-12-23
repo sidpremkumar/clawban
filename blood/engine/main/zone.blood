@@ -1,5 +1,0 @@
-namespace engine.main
-
-/// How far the time on this Mac is ahead of UTC at that moment. It changes with a journey, and in spring and autumn. Blood asks
-/// macOS's `localtime_r` each time, and that one looks whether the user changed the zone, as Apple's Libc has it.
-pub fn zone_minutes(at: base.Moment) -> i64 needs { std.sys.Clock } { (std.sys.Clock.zone_offset(std.time.Timestamp { ns: at.ms * 1_000_000 }) ?? 0) / 60 }
