@@ -1,24 +1,24 @@
 /// The Bridge worked as someone does with a pointer, a keyboard or a screen reader, without a window.
 namespace screens.bridge
 
-priv struct Shown { s: Bridge, t: kit.Theme }
-priv struct Rig { a: Shown, w: ui.Scene<In>, rows: Vec<data.BridgeRow> }
+struct Shown { s: Bridge, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In>, rows: Vec<data.BridgeRow> }
 
 priv const NOW: i64 = 1_800_000_000_000
 priv const HOUR: i64 = 3_600_000
 
-priv fn draw_shown(a: Shown, mut v: ui.View<In>) { v.row("window", ui.Box.fill()) { mut v => draw(mut v, "bridge", a.s, a.t) } }
+fn draw_shown(a: Shown, mut v: ui.View<In>) { v.row("window", ui.Box.fill()) { mut v => draw(mut v, "bridge", a.s, a.t) } }
 
-priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
-priv fn waits(board: u64, blocking: bool, hours: i64, what: data.Waits) -> data.BridgeRow {
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn waits(board: u64, blocking: bool, hours: i64, what: data.Waits) -> data.BridgeRow {
     data.BridgeRow { blocking, board: id(board), board_name: if board == 1 { "Harbour" } else { "Garden" }, since: if hours == 0 { .None } else { .Some(base.Moment { ms: NOW - hours * HOUR }) }, what: what.clone() }
 }
-priv fn card(n: u64, title: str, needs: data.Needs) -> data.CardRow {
+fn card(n: u64, title: str, needs: data.Needs) -> data.CardRow {
     data.CardRow { agent: .Some(if needs is .Failed { .Failed } else { .Completed }), can_chat: true, board: id(1), column: id(50), id: id(n), needs: .Some(needs), order: json.Order { value: 1.0 }, says: .Some("Finished"), thread: .Some(base.TextId { text: "t-$n" }), title: title.clone() }
 }
 
 /// One of each, in the engine's order: a request, a decision, a Continue, an inbox item, a failure and finished work.
-priv fn one_of_each() -> Vec<data.BridgeRow> {
+fn one_of_each() -> Vec<data.BridgeRow> {
     let ask = data.InboxItem { created_at: base.Moment { ms: NOW }, detail: "", id: base.TextId { text: "ib-1" }, kind: .Action, summary: "[action] Renew the permit" }
     [
         waits(1, true, 3, .Card { row: data.CardRow { issue: .Some("HRB-4"), says: .Some("Which rope?"), ..card(4, "Moor the ferry", .Answer) }, requests: [] })
@@ -30,7 +30,7 @@ priv fn one_of_each() -> Vec<data.BridgeRow> {
     ]
 }
 
-priv fn rig(move rows: Vec<data.BridgeRow>, width: f32) -> Rig {
+fn rig(move rows: Vec<data.BridgeRow>, width: f32) -> Rig {
     let r = Rig { a: Shown { s: Bridge { width, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge")) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, width, 700.0), rows: move rows }
     r.w.prefer(.Instant)
     r.news()
@@ -39,7 +39,7 @@ priv fn rig(move rows: Vec<data.BridgeRow>, width: f32) -> Rig {
 }
 
 /// Lays out until nothing changes, as the main loop does.
-priv fn Rig.settle(mut r: Rig) {
+fn Rig.settle(mut r: Rig) {
     let shell = ui.FakeShell {}
     for _ in 0..5 {
         r.w.invalidate()
@@ -50,43 +50,43 @@ priv fn Rig.settle(mut r: Rig) {
 }
 
 /// What the window does to the screen, and then to the keyboard.
-priv fn Rig.does(mut r: Rig, act: |mut Bridge, mut ui.Cmds<In>|) {
+fn Rig.does(mut r: Rig, act: |mut Bridge, mut ui.Cmds<In>|) {
     let cmds = ui.Cmds.new<In>()
     act(mut r.a.s, mut cmds)
     r.settle()
     while cmds.pop() is .Some(effect) { if effect is .Focus { key } { r.input(.Focus { id: key }) } }
 }
-priv fn Rig.takes(mut r: Rig, page: data.Page) { r.does({ mut s, mut cmds => s.take(page, mut cmds) }) }
-priv fn Rig.news(mut r: Rig) { let rows = r.rows.clone(); r.takes(.Bridge(rows)) }
+fn Rig.takes(mut r: Rig, page: data.Page) { r.does({ mut s, mut cmds => s.take(page, mut cmds) }) }
+fn Rig.news(mut r: Rig) { let rows = r.rows.clone(); r.takes(.Bridge(rows)) }
 
-priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     a.s.on(m, mut cmds)
     let rest = ui.Cmds.new<In>()
     while cmds.pop() is .Some(effect) { match move effect { .After { .. } => {}, other => rest.push(move other) } }
     rest
 }
-priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
-priv fn Rig.key(mut r: Rig, key: ui.KeyIn, cmd: bool = false) { r.input(.Key { key, mods: ui.Mods { cmd } }) }
-priv fn Rig.click(mut r: Rig, at: ui.Id) {
+fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
+fn Rig.key(mut r: Rig, key: ui.KeyIn, cmd: bool = false) { r.input(.Key { key, mods: ui.Mods { cmd } }) }
+fn Rig.click(mut r: Rig, at: ui.Id) {
     let q = r.w.rect_of(at) ?? ui.Rect.zero()
     assert q.w > 0.0
     let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
     for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
 }
 /// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
-priv fn plain(words: str) -> str { words.replace("·", "??") }
-priv fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
-priv fn Rig.focused(r: Rig) -> str { r.w.a11y.speak(r.w.focused()) }
+fn plain(words: str) -> str { words.replace("·", "??") }
+fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
+fn Rig.focused(r: Rig) -> str { r.w.a11y.speak(r.w.focused()) }
 /// The titles in their order.
-priv fn Rig.titles(r: Rig) -> str {
+fn Rig.titles(r: Rig) -> str {
     let out: Vec<str> = []
     for key in r.a.s.keys { if r.a.s.item(key) is .Some(row) { out.push(title_of(row)) } }
     std.text.join(out, "; ")
 }
-priv fn Rig.on(r: Rig) -> str { if r.a.s.item(r.a.s.picked) is .Some(row) { title_of(row) } else { "nothing" } }
-priv fn Rig.button(r: Rig, name: str) -> ui.Id { r.a.s.whole_id(r.a.s.picked).child("form").child("buttons").child(name).child("press") }
+fn Rig.on(r: Rig) -> str { if r.a.s.item(r.a.s.picked) is .Some(row) { title_of(row) } else { "nothing" } }
+fn Rig.button(r: Rig, name: str) -> ui.Id { r.a.s.whole_id(r.a.s.picked).child("form").child("buttons").child(name).child("press") }
 /// The one thing it asked for since the last time, in short.
-priv fn Rig.asked(mut r: Rig) -> str {
+fn Rig.asked(mut r: Rig) -> str {
     std.text.join([match one {
         .Do { n, command } => if command is .Card(.DismissTurn { dismissed: true, .. }) { "dismiss $n" } else { "?" }
         .Show(.Chat(card)) => if card == id(6) { "chat 6" } else { "chat" }, .Show(.Card(card)) => if card == id(6) { "card 6" } else { "card" }
@@ -128,7 +128,7 @@ test "the arrows stop at the ends, Return goes to what answers, and Escape back 
     r.key(.Down)
     assert r.on() == "How deep?" && r.focused().starts_with("How deep?")
     r.key(.Enter)
-    assert r.focused().starts_with("Open Mission") && r.asked() == ""
+    assert r.focused().starts_with("Your answer") && r.asked() == ""
     r.key(.Escape)
     assert r.focused().starts_with("How deep?")
     for _ in 0..9 { r.key(.Down) }
@@ -194,12 +194,12 @@ test "every kind of item is reached with Tab and has a name, beside the list and
         for i in 0..6 {
             if i > 0 { r.key(.Down) }
             r.key(.Enter)
-            let opens = ["Open Chat", "Open Mission", "Open Mission", "Open Inbox", "Open Chat", "Open Chat"][i]
+            let opens = ["Open in T3 Code", "Your answer", "Open Mission", "Open Inbox", "Open Chat", "Open Chat"][i]
             std.test.assert_eq("$i in $width: ${r.focused()} on ${r.on()}", r.focused().starts_with(opens), true)
             for _ in 0..30 { r.key(.Tab); heard.push(r.focused()) }
             r.key(.Escape)
         }
-        for name in ["Priority", "Board", "Harbour", "Garden", "Open Card", "Dismiss", "#41"] { std.test.assert_eq(name, heard.any({ said => said.starts_with(name) }), true) }
+        for name in ["Priority", "Board", "Harbour", "Garden", "Open Card", "Dismiss", "#41", "Continue to Wave 2 (S2, S3)"] { std.test.assert_eq(name, heard.any({ said => said.starts_with(name) }), true) }
         assert heard.all({ said => said != "" && !said.starts_with(",") })
     }
 }
