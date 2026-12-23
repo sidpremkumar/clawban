@@ -141,8 +141,7 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
 - A name changed on both sides: the mission's title wins.
 - A milestone just like the mission that no mission has is taken instead of a second one: it was made by an earlier try whose answer
   got lost.
-- One that isn't in the list counts as deleted only when the list was whole: read to its end by the tools, and shorter than the 100
-  that come at once by the key.
+- One that isn't in the list counts as deleted only when the list was read to its end, page by page, by the key as by the tools.
 
 ### Which missions, and their cards
 
