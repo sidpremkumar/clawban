@@ -160,7 +160,7 @@ test "states come in Linear's order, and projects and milestones with what they 
         set(state, 200, r##"{"data":{"team":{"states":{"nodes":[{"id":"b","name":"Done","type":"completed","position":2,"color":"#5e6ad2"},{"id":"a","name":"Todo","type":"unstarted","position":1.5,"color":"none"},{"id":"c","name":"Later","type":"brand-new","position":3,"color":null}]}}}}"##)
         assert told_names(try outside.Linear.names(.LinearStates { team: "t" })) == "Todo/unstarted/- Done/completed/#5E6AD2 Later/brand-new/-"
         set(state, 200, r#"{"data":{"team":{"projects":{"nodes":[{"id":"p","name":"Beds","state":"started"}]}}}}"#)
-        assert told_names(try outside.Linear.names(.LinearProjects { team: .Some("t") })) == "Beds//-" && last(state) == r#"{"id":"t"}"#
+        assert told_names(try outside.Linear.names(.LinearProjects { team: .Some("t") })) == "Beds/started/-" && last(state) == r#"{"id":"t"}"#
         set(state, 200, r#"{"data":{"projects":{"nodes":[{"id":"p","name":"Beds","url":"https://example.com/p","teams":{"nodes":[{"id":"t"},{"id":"u"}]}}],"pageInfo":{"hasNextPage":false}}}}"#)
         assert told_names(try outside.Linear.names(.LinearProjects { team: .None })) == "Beds/t,u/-"
         assert last(state) == r#"{"filter":{"or":[{"members":{"some":{"isMe":{"eq":true}}}},{"lead":{"isMe":{"eq":true}}}],"completedAt":{"null":true},"canceledAt":{"null":true}},"after":null}"#

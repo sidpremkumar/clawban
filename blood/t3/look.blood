@@ -88,7 +88,7 @@ priv fn Db.look_up(mut db: Db, ids: str, now: base.Moment, mask: |str| -> str) -
     let providers = db.rows(PROVIDERS, [ids.clone()])?
     for row in db.rows(THREADS, [ids.clone()])? {
         let id = row.text(0) ?? ""
-        let thread = parsed(row.text(1) ?? "")
+        let thread = json.parsed(row.text(1) ?? "")
         if !thread.is_object() {
             broken.push(id)
             continue
@@ -101,7 +101,7 @@ priv fn Db.look_up(mut db: Db, ids: str, now: base.Moment, mask: |str| -> str) -
             let active = row.text(2)
             for provider in providers {
                 if provider.text(0) != .Some(id.clone()) || active.is_some() && provider.text(1) != active { continue }
-                tasks.append_move(json.objects_in(parsed(provider.text(2) ?? ""), "pendingBackgroundTasks") ?? [])
+                tasks.append_move(json.objects_in(json.parsed(provider.text(2) ?? ""), "pendingBackgroundTasks") ?? [])
             }
             if background_work(thread, subagents.lookup(id) ?? [], tasks) is .Some(work) {
                 agent.background_work = .Some(base.first_chars(mask(work), LONGEST))
@@ -118,7 +118,7 @@ priv fn Db.look_up(mut db: Db, ids: str, now: base.Moment, mask: |str| -> str) -
     // The newest comes last, and stays.
     for row in db.rows(REQUESTS, [ids.clone()])? {
         let id = row.text(0) ?? ""
-        let request = parsed(row.text(2) ?? "")
+        let request = json.parsed(row.text(2) ?? "")
         let (.Some(agent), .Some(kind)) = (found.lookup(id), request_kind(row.text(1) ?? "")) else { continue }
         if !still_waits(request) { continue }
         agent.waiting_kind = .Some(kind)
@@ -181,13 +181,13 @@ pub fn Db.threads(mut db: Db, project: Option<base.TextId<base.of.Project>>) -> 
 
 /// From a row with its id, its record and its project.
 fn thread_of(row: Row, runs: Vec<Run>) -> data.Thread {
-    let thread = parsed(row.text(1) ?? "")
+    let thread = json.parsed(row.text(1) ?? "")
     let parent: Option<str> = if thread.get_view("lineage") is .Some(line) { json.text_in(line, "parentThreadId") } else { .None }
     data.Thread {
         created_at: time_in(thread, "createdAt"), parent: if parent is .Some(p) { .Some(base.TextId<base.of.Thread> { text: p }) } else { .None },
         project: if row.text(2) is .Some(p) { .Some(base.TextId<base.of.Project> { text: p }) } else { .None },
         pulls: pulls_of(thread), runtime: .T3, settled: is_settled(thread), status: run_status(runs),
-        title: title_today(filled(thread, "title") ?? "Untitled"), updated_at: time_in(thread, "updatedAt"),
+        title: title_today(json.filled(thread, "title") ?? "Untitled"), updated_at: time_in(thread, "updatedAt"),
         id: base.TextId<base.of.Thread> { text: row.text(0) ?? "" },
     }
 }
