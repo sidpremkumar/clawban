@@ -180,6 +180,84 @@ test "a quick task is a card named after its first line, and its agent starts" {
     }
 }
 
+priv fn a_task(edits: Vec<data.CardEdit>, runtime: Option<data.Runtime>, worktree: Option<bool>) -> data.Command {
+    .Agent(.QuickTask { board: n<base.of.Board>(GARDEN), column: .None, ticket: .None, hands_off: true, how: data.Start { prompt: .Some("Weed"), runtime, worktree }, edits: edits.clone() })
+}
+
+test "a quick task's card has the place and the labels it was given, and the board only remembers the project" {
+    let settings: data.Settings = data.Settings {}
+    settings.rex.value.enabled = true
+    let rex: data.RexWorkspace = a_rex_folder("shed", false)
+    let choice: data.RexChoice = data.RexChoice { cli: .Codex, model: .Some("made-up") }
+    rex.models = .Some(json.keep(data.ByRole<data.RexChoice> { agent: .Some(json.keep(choice)) }))
+    // Whether the board has a place, which it has in the other app.
+    for has in [false, true] {
+        for in_rex in [false, true] {
+            let w: data.Workspace = world()
+            if has && in_rex { w.boards[0].value.t3 = .Some(json.keep(a_place("p-1"))) }
+            if has && !in_rex { w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", false))) }
+            let before: data.Board = w.boards[0].value.clone()
+            let place: data.CardEdit = if in_rex { .Rex(.Some(rex.clone())) } else { .T3(.Some(a_place("p-2"))) }
+            let came: data.Outcome = with_issues(mut w, a_task([place, .PrLabels(.Some(["bug, Bug", "ui"]))], .None, .None), saw([]), settings)?
+            let card: view data.Card = w.cards[0].value
+            assert came.next == [.Agent(.Start { card: card.id, how: data.Start {} })] && card.notes == "Weed" && card.pr_label_override == .Some(["bug", "ui"])
+            assert card.runs_in(w.boards[0].value) == (if in_rex { data.Runtime.Rex } else { .T3 }) && card.title_follows_thread.is_none() == in_rex
+            assert (if card.t3 is .Some(at) { !in_rex && at.value == a_place("p-2") } else { in_rex }) && (if card.rex is .Some(at) { in_rex && at.value == rex } else { !in_rex })
+            before.last_task_project_id = .Some(base.TextId<base.of.Project> { text: if in_rex { rex.repo_path.clone() } else { "p-2" } })
+            assert w.boards[0].value == before
+        }
+    }
+    // Labels are no place.
+    let w: data.Workspace = world()
+    assert why_not(mut w, a_task([.PrLabels(.None)], .None, .None), saw([])) == "Choose where that board's agents work first. [Garden]"
+}
+
+test "with one thing that a quick task doesn't take there is no card, no agent, and the board remembers no project" {
+    let (t3, rex): (data.CardEdit, data.CardEdit) = (.T3(.Some(a_place("p-2"))), .Rex(.Some(a_rex_folder("shed", false))))
+    let others: Vec<data.CardEdit> = [.Title("T"), .Notes("N"), .Priority(1), .Due(.None), .Labels(["a"]), .Mission(.None), .TitleFollowsThread(false), .T3(.None), .Rex(.None), t3.clone(), rex.clone(), .PrLabels(.None)]
+    for other in others {
+        let w: data.Workspace = world()
+        w.boards[0].value.t3 = .Some(json.keep(a_place("p-1")))
+        // `why_not` says so when anything changed.
+        assert why_not(mut w, a_task([.PrLabels(.Some(["bug"])), t3.clone(), other.clone()], .None, .None), saw([])) == "A new session takes one place to work and the labels of its pull requests, and nothing else."
+    }
+    for (place, runtime) in [(t3, data.Runtime.Rex), (rex, .T3)] {
+        let w: data.Workspace = world()
+        assert run(mut w, a_task([place.clone()], .Some(runtime), .None), .Clawban) == "That session is to run in one app and work in a place of the other."
+    }
+}
+
+test "a quick task whose card has an id is done once, however often it is asked for" {
+    let w: data.Workspace = world()
+    w.boards[0].value.t3 = .Some(json.keep(a_place("p-1")))
+    let own: base.Id<base.of.Card> = n<base.of.Card>(77)
+    let task: data.Command = .Agent(.QuickTask { board: n<base.of.Board>(GARDEN), column: .None, ticket: .None, hands_off: true, how: data.Start { prompt: .Some("Weed") }, card: .Some(own) })
+    let came: data.Outcome = with_issues(mut w, task, saw([]), data.Settings {})?
+    assert w.cards[0].value.id == own && came.answer.made == [.Card(own)] && came.next == [.Agent(.Start { card: own, how: data.Start {} })]
+    // A second press while the first agent still starts makes neither a card nor an agent.
+    assert why_not(mut w, task, saw([])) == "That card is there already. [Weed]" && w.cards.len() == 1
+    // Nor is the id of any other card taken: one on another board, on a completed one, or on its way out.
+    for (completed, leaving) in [(false, false), (true, false), (false, true)] {
+        let other: data.Workspace = world()
+        other.boards[0].value.t3 = .Some(json.keep(a_place("p-1")))
+        let i: u64 = with_card(mut other, 77, HOUSE, 0, "Old")
+        other.cards[i].value.pending_archive = leaving
+        if completed { other.boards[1].value.completed_at = .Some(NOW) }
+        assert why_not(mut other, task, saw([])) == "That card is there already. [Weed]"
+    }
+}
+
+test "only the user's app chooses the id of a quick task's card" {
+    let task: data.Command = .Agent(.QuickTask { board: n<base.of.Board>(GARDEN), column: .None, ticket: .None, hands_off: true, how: data.Start { prompt: .Some("Weed") }, card: .Some(n<base.of.Card>(77)) })
+    let callers: Vec<data.Caller> = agents()
+    callers.push(.Clawban)
+    for by in callers {
+        let w: data.Workspace = world()
+        w.boards[0].value.t3 = .Some(json.keep(a_place("p-1")))
+        assert run(mut w, task, by) == "Only the user's app chooses the id of a new card."
+    }
+}
+
 /// A mission with this mate, who may have left.
 priv fn with_mate(number: u64, mate: Option<json.Kept<data.Coordinator>>, left: bool) -> json.Kept<data.Mission> {
     let seat: Option<json.Kept<data.Coordinator>> = .None
