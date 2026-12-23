@@ -139,8 +139,10 @@ test "what the board shows at once stays until a page read after it is there, an
 }
 
 test "each board is synced by itself, and only its own line says so" {
-    let r = rig(few())
-    assert r.does(.Option(.Sync)).len() == 1
+    let p = few()
+    p.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t" }, team_key: "HRB", team_name: "Harbour" }))
+    let r = rig(p)
+    assert r.does(.Option(.Sync)).len() == 1 && r.s.next.syncing
     r.p.board.id = id(2)
     r.news()
     assert !r.s.next.syncing
