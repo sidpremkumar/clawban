@@ -1,0 +1,62 @@
+namespace mcp.server
+
+priv fn opening(path: str) -> str needs { std.sys.Fs } {
+    try {
+        Folder.open(path)?.close()
+        "opened"
+    } catch { NoStart { why } => why }
+}
+
+test "no folder, and never the installed app's" {
+    provide { std.sys.Host } {
+        assert opening("") == "CLAWBAN_HOME has to be set"
+        assert opening("tmp/x") == "CLAWBAN_HOME has to be an absolute path without .."
+        assert opening("/nowhere/Library/Application Support/Clawban") == "CLAWBAN_HOME is the installed Clawban's folder"
+        assert opening("/nowhere/library/application support/CLAWBAN/x") == "CLAWBAN_HOME is the installed Clawban's folder"
+    }
+}
+
+priv fn announces(folder: Folder) -> bool needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    folder.announce(1234, "made-up")?
+    let is_private: bool = std.sys.Fs.stat(folder.config_file())?.mode & 511 == 384
+    let text: str = std.text.from_utf8_lossy(std.sys.Fs.read(folder.config_file())?)
+    folder.withdraw()
+    is_private && text.contains("\"port\": 1234") && !std.sys.Fs.exists(folder.config_file())?
+}
+
+/// What the Rust app would sweep up is swept up here too, and only that.
+test "a crash's leftovers go, and a link isn't read" {
+    provide { std.sys.Host } {
+        let dir: std.r#test.TempDir = std.r#test.TempDir.new()?
+        defer { let _ = try dir.close() }
+        let path: str = dir.path().clone()
+        let left: str = std.path.join(path, ".workspace.json.0011aabb.clawban-tmp")
+        let other: str = std.path.join(path, "notes.clawban-tmp")
+        std.sys.Fs.write_atomic(left, "half")?
+        std.sys.Fs.write_atomic(other, "mine")?
+        std.sys.Fs.write_atomic(std.path.join(path, "real.json"), "{\"boards\":[]}")?
+        std.sys.Fs.symlink(std.path.join(path, "real.json"), std.path.join(path, "workspace.json"))?
+        let folder: Folder = Folder.open(path)?
+        let is_refused: bool = try {
+            let _ = folder.boards()?
+            false
+        } catch { NoStart { .. } => true }
+        let note: str = std.text.from_utf8_lossy(std.sys.Fs.read(std.path.join(path, "store.lock")) ?? [])
+        folder.close()
+        assert is_refused && note == "${std.os.current_pid()}"
+        assert !std.sys.Fs.exists(left)? && std.sys.Fs.exists(other)?
+    }
+}
+
+test "one server a folder, whose files only the user can read" {
+    provide { std.sys.Host } {
+        let dir: std.r#test.TempDir = std.r#test.TempDir.new()?
+        defer { let _ = try dir.close() }
+        let path: str = dir.path().clone()
+        let folder: Folder = Folder.open(path)?
+        let is_alone: bool = opening(path) == "another Clawban uses this folder"
+        let is_fine: bool = announces(folder) ?? false
+        folder.close()
+        assert is_alone && is_fine && opening(path) == "opened"
+    }
+}

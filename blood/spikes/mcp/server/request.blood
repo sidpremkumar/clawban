@@ -1,0 +1,159 @@
+/// Just enough HTTP/1.1 for the bridge: a request line, strict headers, and a body whose length is given. The rules and
+/// words are those of `clawban-mcp/src/server/http.rs`.
+namespace mcp.server
+
+/// Most bytes of request line and headers.
+pub const MOST_HEAD: u64 = 65_536
+/// Most bytes of body.
+pub const MOST_BODY: u64 = 8_388_608
+
+/// An answer, always JSON.
+pub struct Response {
+    pub status: u64
+    pub body: str
+}
+
+/// `{"error": "…"}`
+pub fn refused(status: u64, why: str) -> Response {
+    let out: mcp.Fields = mcp.Fields.new()
+    out.put_text("error", why)
+    Response { status: status, body: mcp.line(out.done()) }
+}
+
+priv fn reason(status: u64) -> str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        413 => "Payload Too Large",
+        _ => "Service Unavailable",
+    }
+}
+
+/// As it goes over the wire.
+pub fn Response.bytes(r: Response) -> std.bytes.Bytes {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(r.body.len() + 160)
+    out.push_str("HTTP/1.1 ${r.status} ${reason(r.status)}\r\nContent-Type: application/json; charset=utf-8\r\n")
+    out.push_str("Content-Length: ${r.body.len()}\r\nConnection: close\r\n\r\n")
+    out.push_str(r.body)
+    out
+}
+
+/// Why a request is refused before anybody looks at what it asks for.
+pub struct Malformed {
+    pub status: u64
+    pub why: str
+}
+
+priv fn bad(why: str) -> Malformed { Malformed { status: 400, why: why.clone() } }
+
+/// The request line and the headers that count.
+pub struct Head {
+    pub method: str
+    /// Without its query.
+    pub path: str
+    pub host: str
+    /// There is an `Origin` header, whatever it says: a web page sent this.
+    pub has_origin: bool
+    pub bearer: str
+    pub body_length: u64
+    /// Where the body starts.
+    pub length: u64
+}
+
+/// Reads the head of a request from what has arrived so far, whose first `seen` bytes hold no end of it. `.None` when it
+/// isn't all there yet.
+pub fn Head.parse(bytes: [u8], seen: u64) -> Option<Head> fails { Malformed } {
+    let found: Option<u64> = mcp.head_end(bytes[0..std.num.min<u64>(bytes.len(), MOST_HEAD + 4)], seen)
+    let .Some(end) = found else {
+        if bytes.len() > MOST_HEAD { fail bad("Request headers exceed limit.") }
+        return .None
+    }
+    let text: str = std.text.from_utf8_lossy(bytes[0..end])
+    let lines: Vec<str> = text.split("\r\n")
+    let words: Vec<str> = words_of(lines[0])
+    if words.len() < 2 { fail bad("Malformed HTTP request line.") }
+    let head: Head = Head {
+        method: ascii_upper(words[0])
+        path: before(words[1], "?")
+        host: ""
+        has_origin: false
+        bearer: ""
+        body_length: 0
+        length: end + 4
+    }
+    let length: Option<str> = .None
+    let has_host: bool = false
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { continue }
+        let parts: std.text.Pair = lines[i].split_once(":") catch { _ => fail bad("Malformed HTTP header line.") }
+        let value: str = parts.after.trim()
+        let name: str = parts.before.trim()
+        if is_named(name, "transfer-encoding") { fail bad("Transfer-Encoding is not supported.") }
+        if is_named(name, "content-length") {
+            if length.is_some() { fail bad("Duplicate Content-Length header.") }
+            length = .Some(value)
+        } else if is_named(name, "host") {
+            if has_host { fail bad("Duplicate Host header.") }
+            has_host = true
+            head.host = std.text.lower(value)
+        } else if is_named(name, "origin") {
+            head.has_origin = true
+        } else if is_named(name, "authorization") {
+            head.bearer = if value.starts_with("Bearer ") { value[7..value.len()].clone() } else { "" }
+        }
+    }
+    if length is .Some(given) { head.body_length = body_length(given)? }
+    .Some(head)
+}
+
+priv fn is_named(name: str, wanted: str) -> bool { std.text.eq_ignore_ascii_case(name, wanted) }
+
+priv fn before(text: str, mark: str) -> str {
+    let at: u64 = text.find(mark) catch { std.NotFound { .. } => return text.clone() }
+    text[0..at].clone()
+}
+
+/// The words between ASCII white space.
+priv fn words_of(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..=line.len() {
+        let is_gap: bool = i == line.len() || is_space(line.byte(i))
+        if is_gap {
+            if i > from { out.push(line[from..i].clone()) }
+            from = i + 1
+        }
+    }
+    out
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12 }
+
+priv fn ascii_upper(text: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        out.push_byte(if c >= 'a' && c <= 'z' { c - 32 } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+/// Digits only: no sign, no space, no list.
+priv fn body_length(text: str) -> u64 fails { Malformed } {
+    if text.is_empty() { fail bad("Invalid Content-Length header.") }
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        if c < '0' || c > '9' { fail bad("Invalid Content-Length header.") }
+        // One too long for a number is too long for a body, once all of it is known to be digits.
+        n = std.num.min<u64>(n * 10 + (c - '0').to_u64(), MOST_BODY + 1)
+    }
+    if n > MOST_BODY { fail Malformed { status: 413, why: "Request body exceeds $MOST_BODY byte limit." } }
+    n
+}
+
+/// It was sent to this server by a loopback name. A page that got its own name to lead here has another `Host`.
+pub fn Head.is_for(h: Head, port: u16) -> bool { h.host == "127.0.0.1:$port" || h.host == "localhost:$port" }

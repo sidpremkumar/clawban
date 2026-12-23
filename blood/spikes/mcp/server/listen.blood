@@ -1,0 +1,311 @@
+/// The local HTTP server. It listens on 127.0.0.1 only and answers one request per connection:
+///
+/// - `GET /tools`: the MCP tool definitions
+/// - `POST /call` `{name, arguments, context}`: runs a tool
+/// - `GET /health`: whether it runs
+///
+/// Every request needs the token, a loopback `Host`, and no `Origin`, so no web page can use it. One thread does it all:
+/// no socket blocks, and a tool answers from memory.
+namespace mcp.server
+
+const LOOPBACK: u32 = 2_130_706_433
+const FIRST_PORT: u16 = 47822
+const MOST_CONNECTIONS: u64 = 64
+/// Connections over the limit that are told so. Any more are just closed.
+const MOST_REFUSING: u64 = 16
+const SECOND_NS: u64 = 1_000_000_000
+/// How long a request may stand still before all of it is there, and an answer before all of it is gone.
+const IDLE_NS: u64 = 15 * SECOND_NS
+/// How long the rest of a refused request is waited for, and how much of it is read.
+const DRAIN_NS: u64 = SECOND_NS / 10
+const MOST_DRAINED: u64 = 1024
+const READ_AT_ONCE: u64 = 65_536
+const LISTENER: u64 = 9_223_372_036_854_775_808
+const SIGNALS: u64 = LISTENER + 1
+
+@derive(Copy, Eq)
+priv enum Phase {
+    Reading
+    /// `is_early`: not all of the request was read, so what still comes has to be read before the connection closes.
+    /// Closing over it would take the answer away from the other side.
+    Writing { is_early: bool }
+    Draining { reads: u64 }
+}
+
+priv struct Conn {
+    phase: Phase
+    head: Option<Head>
+    input: std.bytes.Bytes
+    out: std.bytes.Bytes
+    sent: u64
+    /// When it is closed unless something happens.
+    until: u64
+    /// Over the limit: only told so.
+    is_extra: bool
+}
+
+pub struct Server {
+    pub port: u16
+    priv token: Token
+    priv config_file: str
+    priv watch: Watch
+    priv boards: Boards
+    /// By descriptor.
+    priv conns: Map<i32, Conn>
+}
+
+pub fn Server.new(port: u16, token: Token, config_file: str, watch: Watch, boards: Boards) -> Server {
+    Server {
+        port: port
+        token: Token { text: token.text.clone() }
+        config_file: config_file.clone()
+        watch: watch.clone()
+        boards: Boards { boards: boards.boards.clone(), cards: boards.cards.clone(), rest: boards.rest.clone() }
+        conns: Map.new()
+    }
+}
+
+/// The usual port, else any that is free. Never the installed app's, and nobody outside this Mac gets in.
+pub fn listen() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let options: std.sys.ListenOptions = std.sys.ListenOptions {}
+    let fd: std.os.Fd = std.sys.Net.listen(here(FIRST_PORT), options) catch { _ => std.sys.Net.listen(here(0), options)? }
+    let failed: Option<std.sys.IoError> = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        if std.sys.Net.local_port(fd)? == mcp.SHIPPED_PORT { fail std.sys.io(.Exists, "port") }
+        .None
+    } catch { e => .Some(e) }
+    if failed is .Some(e) {
+        std.sys.Net.close_quiet(move fd)
+        fail e
+    }
+    move fd
+}
+
+priv fn here(port: u16) -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(LOOPBACK), port) }
+
+/// Answers until a signal says to stop.
+pub fn Server.run(mut s: Server, listener: std.os.Fd, stop: std.sys.SignalWatcher, folder: Folder)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, Same }
+    fails { std.sys.IoError } {
+    let poll: std.sys.Poller = std.sys.Poll.open()?
+    let result: std.Result<(), std.sys.IoError> = try s.serve(mut poll, listener, stop, folder)
+    for fd in s.conns.keys() { s.hang_up(mut poll, fd) }
+    let _ = try std.sys.Poll.close(mut poll)
+    result?
+}
+
+priv fn Server.serve(mut s: Server, mut poll: std.sys.Poller, listener: std.os.Fd, stop: std.sys.SignalWatcher, folder: Folder)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, Same }
+    fails { std.sys.IoError } {
+    let read: std.sys.Interest = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register_fd(mut poll, listener.borrow(), std.sys.Token { raw: LISTENER }, read)?
+    if std.sys.Signals.poll_fd(stop) is .Some(fd) {
+        std.sys.Poll.register_fd(mut poll, fd, std.sys.Token { raw: SIGNALS }, read)?
+    }
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    loop {
+        let _ = std.sys.Poll.wait(mut poll, mut ready, s.next_deadline())?
+        for i in 0..ready.len() {
+            let event: std.sys.PollEvent = ready[i]
+            if event.token.raw == LISTENER {
+                s.accept_all(mut poll, listener)
+            } else if event.token.raw == SIGNALS {
+                if std.sys.Signals.try_recv(stop)?.is_some() { return }
+            } else {
+                s.go_on(mut poll, event.token.raw.to_i32(), folder)
+            }
+        }
+        s.close_idle(mut poll)
+    }
+}
+
+/// How long until some connection has waited too long.
+priv fn Server.next_deadline(s: Server) -> Option<u64> needs { std.sys.Clock } {
+    let first: Option<u64> = .None
+    for fd in s.conns.keys() {
+        let .Some(c) = s.conns.get_view(fd) else { continue }
+        first = .Some(std.num.min<u64>(c.until, first ?? c.until))
+    }
+    let now: u64 = std.sys.Clock.now()
+    .Some(first?.saturating_sub(now))
+}
+
+priv fn Server.close_idle(mut s: Server, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    for fd in s.conns.keys() {
+        let is_over: bool = if s.conns.get_view(fd) is .Some(c) { c.until <= now } else { false }
+        if is_over { s.hang_up(mut poll, fd) }
+    }
+}
+
+priv fn Server.hang_up(mut s: Server, mut poll: std.sys.Poller, fd: i32) needs { std.sys.Net, std.sys.Poll } {
+    let _ = s.conns.remove(fd)
+    let _ = try std.sys.Poll.deregister(mut poll, fd)
+    std.sys.Net.close_quiet(std.os.from_raw(fd))
+}
+
+priv fn Server.accept_all(mut s: Server, mut poll: std.sys.Poller, listener: std.os.Fd)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    loop {
+        let client: std.os.Fd = std.sys.Net.accept_nonblocking(listener) catch { std.sys.IoError { .. } => return }
+        let extra: u64 = 0
+        for other in s.conns.keys() {
+            if s.conns.get_view(other) is .Some(c) && c.is_extra { extra += 1 }
+        }
+        let is_extra: bool = s.conns.len() - extra >= MOST_CONNECTIONS
+        if is_extra && extra >= MOST_REFUSING {
+            std.sys.Net.close_quiet(move client)
+            continue
+        }
+        let fd: i32 = std.os.into_raw(move client)
+        let c: Conn = Conn {
+            phase: .Reading
+            head: .None
+            input: std.bytes.Bytes.new()
+            out: std.bytes.Bytes.new()
+            sent: 0
+            until: std.sys.Clock.now() + IDLE_NS
+            is_extra: is_extra
+        }
+        if is_extra { c.answer(refused(503, "Too many concurrent connections."), true) }
+        let what: std.sys.InterestFlag = if is_extra { .Writable } else { .Readable }
+        s.conns.insert(fd, move c)
+        if !watch_for(mut poll, fd, what) { s.hang_up(mut poll, fd) }
+    }
+}
+
+priv fn watch_for(mut poll: std.sys.Poller, fd: i32, what: std.sys.InterestFlag) -> bool needs { std.sys.Poll } {
+    let token: std.sys.Token = std.sys.Token { raw: fd.to_u64() }
+    let interest: std.sys.Interest = std.sys.Interest.of(what)
+    try {
+        std.sys.Poll.modify(mut poll, fd, token, interest)?
+        true
+    } catch {
+        _ => try {
+            std.sys.Poll.register(mut poll, fd, token, interest)?
+            true
+        } catch { std.sys.IoError { .. } => false },
+    }
+}
+
+priv fn Conn.answer(mut c: Conn, r: Response, is_early: bool) {
+    c.out = r.bytes()
+    c.sent = 0
+    c.phase = .Writing { is_early: is_early }
+}
+
+/// Goes on with a connection that something arrived on or that takes more.
+priv fn Server.go_on(mut s: Server, mut poll: std.sys.Poller, fd: i32, folder: Folder)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, Same } {
+    let .Some(c) = s.conns.remove(fd) else { return }
+    let socket: std.os.Fd = std.os.from_raw(fd)
+    let is_open: bool = s.step(mut poll, socket, mut c, folder)
+    let raw: i32 = std.os.into_raw(move socket)
+    s.conns.insert(raw, move c)
+    if !is_open { s.hang_up(mut poll, raw) }
+}
+
+/// Whether the connection stays open.
+priv fn Server.step(mut s: Server, mut poll: std.sys.Poller, fd: std.os.Fd, mut c: Conn, folder: Folder) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, Same } {
+    match c.phase {
+        .Reading => {
+            let before: u64 = c.input.len()
+            let n: Option<u64> = receive(fd, mut c.input)
+            let .Some(count) = n else { return true }
+            if count == 0 { return false }
+            c.until = std.sys.Clock.now() + IDLE_NS
+            if !s.take(mut c, before.saturating_sub(3), folder) { return true }
+            c.write(mut poll, fd)
+        },
+        .Writing { .. } => c.write(mut poll, fd),
+        .Draining { reads } => {
+            let rest: std.bytes.Bytes = std.bytes.Bytes.new()
+            let n: Option<u64> = receive(fd, mut rest)
+            if n == .Some(0) || reads >= MOST_DRAINED { return false }
+            c.phase = .Draining { reads: reads + 1 }
+            c.until = std.sys.Clock.now() + DRAIN_NS
+            true
+        },
+    }
+}
+
+/// How many bytes came: 0 at the end, or when the connection broke. `.None` when there was nothing yet.
+priv fn receive(fd: std.os.Fd, mut into: std.bytes.Bytes) -> Option<u64> needs { std.sys.Net } {
+    try { .Some(std.sys.Net.recv_upto(fd, mut into, READ_AT_ONCE)?) } catch {
+        e => if (e.kind is .WouldBlock) || e.is_interrupted() { .None } else { .Some(0) },
+    }
+}
+
+/// Looks at what has arrived, whose first `seen` bytes hold no end of the head. Whether there is an answer now.
+priv fn Server.take(mut s: Server, mut c: Conn, seen: u64, folder: Folder) -> bool
+    needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, Same } {
+    if c.head.is_none() {
+        c.head = Head.parse(c.input, seen) catch {
+            Malformed { status, why } => {
+                c.answer(refused(status, why), true)
+                return true
+            },
+        }
+    }
+    let .Some(head) = c.head else { return false }
+    if c.input.len() - head.length < head.body_length { return false }
+    let bytes: [u8] = c.input
+    let r: Response = s.respond(head, bytes[head.length..head.length + head.body_length], folder)
+    c.answer(r, false)
+    true
+}
+
+/// Sends what the socket takes, and goes on when all of it is gone.
+priv fn Conn.write(mut c: Conn, mut poll: std.sys.Poller, fd: std.os.Fd) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let raw: i32 = fd.borrow().raw_fd()
+    c.until = std.sys.Clock.now() + IDLE_NS
+    while c.sent < c.out.len() {
+        let n: std.Result<u64, std.sys.IoError> = try std.sys.Net.send_from(fd, c.out, c.sent)
+        match n {
+            .Ok(count) => { c.sent += count },
+            .Err(e) => {
+                if e.is_interrupted() { continue }
+                return (e.kind is .WouldBlock) && watch_for(mut poll, raw, .Writable)
+            },
+        }
+    }
+    let .Writing { is_early } = c.phase else { return false }
+    if !is_early { return false }
+    let is_shut: bool = try {
+        std.sys.Net.shutdown_write(fd)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    c.phase = .Draining { reads: 0 }
+    c.input = std.bytes.Bytes.new()
+    c.until = std.sys.Clock.now() + DRAIN_NS
+    is_shut && watch_for(mut poll, raw, .Readable)
+}
+
+priv fn Server.respond(mut s: Server, head: Head, body: [u8], folder: Folder) -> Response
+    needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, Same } {
+    if head.has_origin { return refused(403, "Cross-origin requests are not allowed.") }
+    if !head.is_for(s.port) { return refused(403, "Invalid Host header.") }
+    if !s.token.is(head.bearer) {
+        return refused(401, "Missing or wrong bearer token. Read it from ${s.config_file}.")
+    }
+    match "${head.method} ${head.path}" {
+        "GET /tools" => Response { status: 200, body: definitions() },
+        "GET /health" => Response { status: 200, body: "{\"ok\":true,\"pid\":${std.os.current_pid()}}" },
+        "POST /call" => {
+            let done: Called = call(s.boards, s.watch, body)
+            if done.data is .Some(boards) {
+                // As in the Rust app, a change counts at once and its file follows.
+                let failed: Option<std.sys.IoError> = try {
+                    folder.save(boards)?
+                    .None
+                } catch { e => .Some(e) }
+                if failed is .Some(e) { std.sys.Stdio.eprintln("workspace.json wasn't saved: ${e.kind.message()}") }
+                s.boards = boards
+            }
+            done.response
+        },
+        asked => refused(404, "Unknown endpoint $asked"),
+    }
+}

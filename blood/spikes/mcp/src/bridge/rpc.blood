@@ -1,0 +1,154 @@
+/// MCP over JSON-RPC 2.0, a message a line. Blood's `jsonrpc` package refuses messages the Rust bridge takes (no
+/// `jsonrpc` field, an empty batch), so this reads them with `std.json` alone.
+namespace mcp.bridge
+
+pub const VERSION: str = "0.1.0"
+const PROTOCOL: str = "2025-06-18"
+
+const INSTRUCTIONS: str = "Clawban is the user's kanban app. Use these tools to plan work as boards and cards, link Linear projects, start coding agents (T3 Code or Rex) on cards, and report progress. Include the clawban:// links from tool results in replies so the user can open the board. Cards are handed to agents that see only the card, so write every card's notes as a complete, explicit brief: Goal, Context, numbered Steps with exact files and commands, Done when (checklist), Verify, Out of scope."
+
+const PARSE_ERROR: i64 = -32700
+const INVALID_REQUEST: i64 = -32600
+const NO_SUCH_METHOD: i64 = -32601
+const INVALID_PARAMS: i64 = -32602
+const INTERNAL: i64 = -32603
+
+/// A refusal in JSON-RPC's words.
+pub struct Refused {
+    pub code: i64
+    pub why: str
+}
+
+pub struct Bridge {
+    pub app: App
+    /// Where the agent runs, as the app wants to know it.
+    pub context: std.json.Value
+}
+
+/// What the environment says about where the agent runs.
+pub fn context(env: Environment) -> std.json.Value {
+    let out: mcp.Fields = mcp.Fields.new()
+    put_said(mut out, "t3ThreadId", env.thread)
+    put_said(mut out, "clawbanAgentId", env.agent)
+    put_said(mut out, "rexBlockId", env.block)
+    out.done()
+}
+
+priv fn put_said(mut out: mcp.Fields, key: str, value: Option<str>) {
+    if value is .Some(v) && !v.is_empty() { out.put_text(key, v) }
+}
+
+priv fn refusal(id: std.json.Value, why: Refused) -> str {
+    let error: mcp.Fields = mcp.Fields.new()
+    error.put("code", mcp.number(why.code))
+    error.put_text("message", why.why)
+    let out: mcp.Fields = mcp.Fields.new()
+    out.put_text("jsonrpc", "2.0")
+    out.put("id", id.clone())
+    out.put("error", error.done())
+    mcp.line(out.done())
+}
+
+/// The answers to one line, none for a notification.
+pub fn Bridge.answers(mut b: Bridge, line: [u8]) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if is_blank(line) { return [] }
+    let .Some(message) = mcp.parsed(line) else {
+        return [refusal(.Null, Refused { code: PARSE_ERROR, why: "Parse error" })]
+    }
+    let out: Vec<str> = []
+    match message {
+        .Object { .. } => if b.answer(message) is .Some(answer) { out.push(answer) },
+        .List { items } => {
+            for i in 0..items.len() {
+                if !items.get(i).is_object() { return [refusal(.Null, Refused { code: INVALID_REQUEST, why: "Invalid Request" })] }
+            }
+            for i in 0..items.len() {
+                if b.answer(items.get(i)) is .Some(answer) { out.push(answer) }
+            }
+        },
+        _ => out.push(refusal(.Null, Refused { code: INVALID_REQUEST, why: "Invalid Request" })),
+    }
+    out
+}
+
+priv fn is_blank(line: [u8]) -> bool {
+    for i in 0..line.len() {
+        let c: u8 = line[i]
+        if c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != 12 { return false }
+    }
+    true
+}
+
+priv fn Bridge.answer(mut b: Bridge, message: std.json.Value) -> Option<str>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let .Some(id) = mcp.some_at(message, "id") else { return .None }
+    let method: str = mcp.str_at(message, "method") ?? ""
+    let params: std.json.Value = message.get("params") ?? .Null
+    let result: std.json.Value = b.run(method, params) catch {
+        Refused { code, why } => return .Some(refusal(id, Refused { code: code, why: why })),
+    }
+    let out: mcp.Fields = mcp.Fields.new()
+    out.put_text("jsonrpc", "2.0")
+    out.put("id", id.to_owned())
+    out.put("result", move result)
+    .Some(mcp.line(out.done()))
+}
+
+priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refused } {
+    if method == "initialize" { return welcome(params) }
+    if method == "ping" { return mcp.Fields.new().done() }
+    if method == "tools/list" {
+        let answer: std.json.Value = b.app.tools() catch { e => fail Refused { code: INTERNAL, why: e.text() } }
+        let out: mcp.Fields = mcp.Fields.new()
+        out.put("tools", answer.get("tools") ?? mcp.list([]))
+        return out.done()
+    }
+    if method == "tools/call" {
+        let .Some(name) = mcp.str_at(params, "name") else {
+            fail Refused { code: INVALID_PARAMS, why: "tools/call needs params.name" }
+        }
+        return b.call(name, params.get("arguments") ?? .Null)
+    }
+    fail Refused { code: NO_SUCH_METHOD, why: "Method not found: $method" }
+}
+
+priv fn welcome(params: std.json.Value) -> std.json.Value {
+    let asked: str = mcp.str_at(params, "protocolVersion") ?? ""
+    let can: mcp.Fields = mcp.Fields.new()
+    can.put("tools", mcp.Fields.new().done())
+    let server: mcp.Fields = mcp.Fields.new()
+    server.put_text("name", "clawban")
+    server.put_text("version", VERSION)
+    let out: mcp.Fields = mcp.Fields.new()
+    out.put_text("protocolVersion", if asked.is_empty() { PROTOCOL } else { asked })
+    out.put("capabilities", can.done())
+    out.put("serverInfo", server.done())
+    out.put_text("instructions", INSTRUCTIONS)
+    out.done()
+}
+
+priv fn Bridge.call(mut b: Bridge, name: str, arguments: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let body: mcp.Fields = mcp.Fields.new()
+    body.put_text("name", name)
+    body.put("arguments", if arguments.is_object() { arguments.clone() } else { mcp.Fields.new().done() })
+    body.put("context", b.context.clone())
+    let out: mcp.Fields = mcp.Fields.new()
+    try {
+        let answer: std.json.Value = b.app.call(mcp.line(body.done()))?
+        out.put("content", answer.get("content") ?? mcp.list([]))
+        out.put("isError", mcp.flag(mcp.bool_at(answer, "isError") ?? false))
+    } catch {
+        // As a tool's error the agent gets to read it, and can tell the user what to do.
+        e => {
+            let said: mcp.Fields = mcp.Fields.new()
+            said.put_text("type", "text")
+            said.put_text("text", e.text())
+            out.put("content", mcp.list([said.done()]))
+            out.put("isError", mcp.flag(true))
+        },
+    }
+    out.done()
+}
