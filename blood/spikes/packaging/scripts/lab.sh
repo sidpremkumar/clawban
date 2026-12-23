@@ -265,7 +265,10 @@ check_app() { # <version> <build it must be, file by file>
   codesign --verify --deep --strict "$APP" || die "the installed app's signature is broken"
   [ "$(fingerprint "$APP")" = "$(fingerprint "$LAB/stage/$2/Clawban.app")" ] || die "the installed app isn't the build '$2'"
 }
-check_data() { [ "$(shasum <"$DATA/workspace.json")" = "$SEEDED" ] || die "the data file changed"; }
+check_data() { # the boards are all there, and the file is the same to the byte: lab_data_check takes other spacing for no change
+  lab_data_check "$DATA" || die "the boards did not survive"
+  [ "$(shasum <"$DATA/workspace.json")" = "$SEEDED" ] || die "the data file changed"
+}
 
 lab_data_seed "$DATA"
 SEEDED=$(shasum <"$DATA/workspace.json")

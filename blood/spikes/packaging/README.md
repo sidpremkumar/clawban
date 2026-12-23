@@ -60,7 +60,7 @@ The tests pass plain, with `--asan` and with `--ubsan` (12 each). A test made to
 | The Blood program | 1.5 MB, arm64 only; each helper 149 KB |
 | Start to open window | 150 to 220 ms; 370 to 770 ms the first time after installing |
 | Linked libraries | Only macOS's own: AppKit, Foundation, Security, Metal, QuartzCore, CoreText, CoreGraphics, ImageIO, UniformTypeIdentifiers, Carbon, CoreVideo, IOSurface, CoreFoundation, libSystem, libobjc |
-| Code | 348 lines of Blood, 16 for the helpers, 115 of tests; 345 of Objective-C; 647 of lab scripts |
+| Code | 348 lines of Blood, 16 for the helpers, 115 of tests; 345 of Objective-C; 650 of lab scripts |
 | Time taken | About one hour, by an AI agent, including reading Sparkle's and the Rust updater's source |
 
 This is a tiny window, so its size and start time say little about a whole Clawban.
