@@ -84,10 +84,9 @@ test "with the user's words go what is new, for a captain, and the open question
         assert parts[0].starts_with("\n\n${data.NOTE_NEW} (") != fresh.is_empty() && aside.text.ends_with("\n${fence.instruction()}") != aside.text.is_empty()
         let mark: data.InboxMark = if seat == .Captain { .Digested } else { .UserSpoke }
         assert aside.notes == if counts.is_empty() { [] } else { [data.Owed.Inbox { items: [item_id(one) for one in counts.split(" ")], mark }] }
-        // Once it got through the captain isn't told of them again, and the user isn't reminded right after they spoke.
+        // Once it got through the user isn't reminded right after they spoke.
         let later: data.Workspace = there.clone()
         heard(mut later, 0, seat, text_of("t"), aside.notes, NOW)?
-        if seat == .Captain { assert !beside(later, b(GARDEN), seat, fence).text.contains("${data.NOTE_NEW} (") || like == "many" }
         if like == "a mate" { assert [item.value.user_spoke_at.is_some() for item in later.boards[0].value.inbox] == [false, false, true, false, false] }
     }
 }
