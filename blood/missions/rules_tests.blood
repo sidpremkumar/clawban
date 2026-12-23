@@ -254,6 +254,7 @@ test "opening a mission's chat makes it the live one" {
     assert w.does(.User, show(.Some(mission_id()))) == "" && w.told() == "starts a mate\n"
     assert w.does(.User, show(.None)) == "" && w.boards.boards[0].value.live_mission_id == .Some(mission_id())
     assert w.does(.User, show(.Some(nil<base.of.Mission>()))).starts_with("That mission no longer exists.")
+    for phase in [data.Phase.Proposed, .Done, .Cancelled] { w.phase(phase); assert w.does(.User, show(.Some(mission_id()))) == "" && w.told() == "" }
 }
 
 test "keys from a newer build stay through every step" {

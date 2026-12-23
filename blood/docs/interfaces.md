@@ -78,9 +78,9 @@ where its packages' rows add up to more.
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks. `edit.blood` changes one part of somebody else's JSON file and no other byte, for the hooks and `t3.json`; `reading.blood` reads odd JSON a field at a time. Both count in step 6 | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,200 | 590 |
-| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 480 | 555 |
-| `tables` | The settings and the tools, a row each. `tools.blood` counts in step 7, as part of what `mcp.tools` may have | | 5 | 240 | 30 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,817 | 655 |
+| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 501 | 555 |
+| `tables` | The settings and the tools, a row each. `tools.blood` and `tools_tests.blood` count in step 7, as part of what `mcp.tools` may have | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f), a folder that takes no link in its place at any step (`unlinked`), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 285 | 215 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 500 | 805 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,370 | 1,265 |
