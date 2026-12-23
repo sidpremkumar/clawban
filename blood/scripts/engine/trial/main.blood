@@ -90,9 +90,9 @@ layer NoKeys: outside.Secrets {
 }
 layer NoWeb: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail nothing() } }
 /// No Rex, so nothing happens there.
-layer NoRex: outside.RexStirs needs { std.sys.Clock } {
+layer NoRex: outside.RexStirs needs { std.sys.Clock, std.sys.Stdio } {
     fn next(wait_ms: u64) -> outside.Stirs fails { outside.Failed } { std.sys.Clock.sleep(std.time.Duration { ns: (wait_ms * 1_000_000).to_i64() }); outside.Stirs {} }
-    fn rest() {}
+    fn rest() { std.sys.Stdio.eprintln("nobody listens to Rex") }
 }
 layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
 

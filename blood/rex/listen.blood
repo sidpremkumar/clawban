@@ -55,10 +55,18 @@ priv fn Ear.pause(mut ear: Ear) needs { std.sys.Clock } {
 /// `state` is the one that [[Rex]] has, so that it knows how a program ended. The lock isn't held while it waits: there is one listener.
 pub layer Stirring(state: Shared<std.sync.Mutex<Known>>, ear: Shared<std.sync.Mutex<Ear>>): outside.RexStirs needs { outside.Programs, std.sys.Clock } {
     fn next(wait_ms: u64) -> outside.Stirs fails { outside.Failed } {
-        let own: Ear = Shared.with_mutex(ear) { mut e => e }
-        let heard = own.hear(state, wait_ms)
-        Shared.with_mutex(ear) { mut e => e = own }
-        if heard.trouble.clone() is .Some(why) { fail why }
+        let until = std.sys.Clock.now() + wait_ms * MS
+        let heard = Heard {}
+        // Rex also tells what is nobody's business here, such as each new title, and an agent at work has many.
+        loop {
+            let now = std.sys.Clock.now()
+            let left_ms = if until > now { (until - now) / MS } else { 0 }
+            let own: Ear = Shared.with_mutex(ear) { mut e => e }
+            heard = own.hear(state, left_ms)
+            Shared.with_mutex(ear) { mut e => e = own }
+            if heard.trouble.clone() is .Some(why) { fail why }
+            if heard.missed || !heard.events.is_empty() || left_ms == 0 { break }
+        }
         outside.Stirs { missed: heard.missed, all: [match event { .Ended { block, .. } => outside.Stir { block: block.clone(), closed: false }, .Closed { block } => outside.Stir { block: block.clone(), closed: true } } for event in heard.events] }
     }
     /// Ends the stream.
