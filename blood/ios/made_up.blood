@@ -36,7 +36,7 @@ priv struct Reply { at: base.Moment, to: u64, text: str }
 pub struct MadeUp {
     pub boards: Vec<data.BoardPage> = []
     pub missions: Vec<(base.Id<base.of.Board>, data.MissionRow)> = []
-    priv talks: Vec<Talk> = []
+    talks: Vec<Talk> = []
     priv replies: Vec<Reply> = []
     priv replied: u64 = 0
     priv now: base.Moment = NOON
@@ -172,7 +172,7 @@ priv fn MadeUp.talk(m: MadeUp, of: base.TextId<base.of.Thread>) -> Option<u64> {
     .None
 }
 
-priv fn MadeUp.changed(mut m: MadeUp, topic: data.Topic) { m.events.push(.Changed(topic.clone())) }
+fn MadeUp.changed(mut m: MadeUp, topic: data.Topic) { m.events.push(.Changed(topic.clone())) }
 
 priv fn MadeUp.say(mut m: MadeUp, at: u64, by: data.Speaker, text: str) {
     let n = m.talks[at].items.len()
@@ -226,7 +226,7 @@ priv fn MadeUp.move_card(mut m: MadeUp, card: base.Id<base.of.Card>, to: base.Id
     m.touched(b, card)
 }
 
-priv fn MadeUp.touched(mut m: MadeUp, b: u64, card: base.Id<base.of.Card>) {
+fn MadeUp.touched(mut m: MadeUp, b: u64, card: base.Id<base.of.Card>) {
     let board = board_id(b)
     for topic in [data.Topic.Boards, .Board(board), .Card(card), .Missions(board)] { m.changed(topic) }
 }

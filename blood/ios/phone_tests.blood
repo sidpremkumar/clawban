@@ -133,6 +133,66 @@ test "what is typed is kept for each chat, and sent without the spaces around it
     assert r.p.chat.len() == 3 && r.p.body.at_end()
 }
 
+/// An engine that is gone: the ask may have arrived or not.
+layer Lost(): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { let _ = ask; fail data.Gone { may_have_acted: true } }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { let _ = what; fail data.Gone { may_have_acted: false } }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { let _ = (engine, after, wait_ms); fail data.Gone { may_have_acted: false } }
+}
+
+test "words that weren't taken are in the box again, with why, and are only sent by the user" {
+    for gone in [true, false] {
+        let r = rig(.Board, 219)
+        r.p.typed(" Ship it ")
+        let talks = r.made.talks.clone()
+        if gone {
+            r.p.on(.Send, mut ui.Cmds.new<In>())
+            // A second press while they are on their way sends nothing.
+            r.p.on(.Send, mut ui.Cmds.new<In>())
+            assert r.p.todo.len() == 1
+            provide { Lost() } { let _ = r.p.turn() }
+        } else {
+            r.made.talks = []
+            r.tap("Send")
+        }
+        r.made.talks = move talks
+        assert r.p.trouble == if gone { "Clawban didn't answer. Your message may not have arrived." } else { "That chat is gone." }
+        r.settle()
+        assert r.p.draft() == " Ship it " && r.p.chat.len() == 1 && r.p.todo.is_empty()
+        r.tap("Send")
+        assert r.p.draft() == "" && r.p.trouble == "" && r.p.chat.len() == 2
+    }
+}
+
+test "the chat on screen is the one that gets the words, and without a mate nobody does" {
+    let r = rig()
+    r.p.mission = .Some(mission_id(1))
+    for (mate, reads) in [(true, "mate-0"), (false, "")] {
+        if !mate { for i in 0..r.made.missions.len() { r.made.missions[i].1.mission.mate = .None }; r.made.changed(.Missions(board_id(0))) }
+        r.settle()
+        if mate { assert r.p.thread() == .Some(thread(reads)) && r.p.hint() == "Message the mission's mate" } else { assert r.p.thread() is .None }
+        let said = [t.items.len() for t in r.made.talks]
+        r.p.typed("Go on")
+        r.p.on(.Send, mut ui.Cmds.new<In>())
+        r.settle()
+        for i in 0..said.len() { assert r.made.talks[i].items.len() == said[i] + (if mate && r.made.talks[i].of == thread(reads) { 1u64 } else { 0 }) }
+        assert r.p.trouble == if mate { "" } else { "This mission has no mate yet" }
+    }
+}
+
+test "a pull request says only what is known of its checks" {
+    for (checks, want) in [(data.PrChecks.Passing, "checks pass, "), (.Failing, "checks failing, "), (.Pending, "checks running, "), (.None, "")] {
+        let r = rig(.Board, 208)
+        let .Some((b, i)) = r.made.find(card_id(208)) else { assert false; return }
+        r.made.boards[b].cards[i].pulls[0].checks = checks
+        let number = r.made.boards[b].cards[i].pulls[0].number
+        r.made.touched(b, card_id(208))
+        r.settle()
+        let line = r.words().find({ w => w.starts_with("Pull request") }) ?? ""
+        assert line.starts_with("Pull request $number, $want") && line.contains("checks") == (want != "")
+    }
+}
+
 test "a card that is held moves with the finger, and lies where it is let go" {
     let r = rig(.Board, 0, 900.0)
     let .Some(at) = r.spot("Add review step") else { assert false; return }

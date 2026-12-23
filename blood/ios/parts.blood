@@ -64,19 +64,31 @@ fn answers(mut v: ui.View<In>, asked: data.Request, t: kit.Theme) {
     }
 }
 
+/// What is known of a pull request's checks: the words, the symbol and its colour. Of nothing known it says nothing.
+fn checks_of(checks: data.PrChecks) -> Option<(str, str, kit.Tone)> {
+    match checks {
+        .Passing => .Some(("checks pass", "checkmark.circle.fill", .Green))
+        .Failing => .Some(("checks failing", "xmark.circle.fill", .Red))
+        .Pending => .Some(("checks running", "clock", .Amber))
+        .None => .None
+    }
+}
+
 /// "#170 · checks pass · +214 −38".
 fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
-    let (dim, passes) = (t.color(.TextDim), !(pull.checks is .Failing))
-    let says = match pull.checks { .Failing => "checks failing", .Pending => "checks running", _ => "checks pass" }
+    let (dim, known) = (t.color(.TextDim), checks_of(pull.checks))
+    let says = if known is .Some(k) { "${k.0}, " } else { "" }
     let (added, removed) = (pull.added ?? 0, pull.removed ?? 0)
     v.row("pull", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-        v.describe(0, "Pull request ${pull.number}, $says, ${kit.counted(added.to_u64(), "line")} added, $removed removed")
+        v.describe(0, "Pull request ${pull.number}, $says${kit.counted(added.to_u64(), "line")} added, $removed removed")
         kit.symbol(mut v, "icon", "arrow.triangle.pull", t.icon(.Meta), dim)
         small(mut v, "number", "#${pull.number}", dim, ui.FACE_SEMIBOLD, t)
         small(mut v, "dot", "·", dim, ui.FACE_MEDIUM, t)
-        kit.symbol(mut v, "state", if passes { "checkmark.circle.fill" } else { "xmark.circle.fill" }, t.icon(.Meta), t.color(if passes { .Green } else { .Red }))
-        small(mut v, "checks", says, dim, ui.FACE_MEDIUM, t)
-        small(mut v, "dot-2", "·", dim, ui.FACE_MEDIUM, t)
+        if known is .Some(k) {
+            kit.symbol(mut v, "state", k.1, t.icon(.Meta), t.color(k.2))
+            small(mut v, "checks", k.0, dim, ui.FACE_MEDIUM, t)
+            small(mut v, "dot-2", "·", dim, ui.FACE_MEDIUM, t)
+        }
         v.text("lines", "+$added −$removed", t.words(mut v, .Mono, .TextDim))
     }
 }
@@ -95,15 +107,21 @@ fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
                     v.text("words", hint, t.words(mut v, .Body, .TextFaint))
                 }
             }
-            v.surface("text", SLOT_TEXT, .Fill, .Fill)
+            if p.thread().is_some() { v.surface("text", SLOT_TEXT, .Fill, .Fill) }
         }
         kit.icon_button(mut v, "send", "Send", "arrow.up", kit.ButtonLook { kind: .Plain, tint: .Some(t.shade(.Accent)), on: .Some(true), disabled: empty }, t, .Send)
     }
 }
 
-/// What the box is for, which UIKit's text view says to VoiceOver.
+/// What the box is for, or why nobody would read it, which UIKit's text view says to VoiceOver.
 pub fn Phone.hint(p: Phone) -> str {
-    if p.open is .Some(page) { "Message the agent on ${page.row.issue ?? page.row.title}" } else { "Message the captain" }
+    if p.open is .Some(page) { return if p.thread().is_some() { "Message the agent on ${page.row.issue ?? page.row.title}" } else { "No agent works on this card yet" } }
+    match (p.mission, p.thread().is_some()) {
+        (.Some(_), true) => "Message the mission's mate"
+        (.Some(_), false) => "This mission has no mate yet"
+        (.None, true) => "Message the captain"
+        (.None, false) => "This board has no captain yet"
+    }
 }
 
 /// The open card, or else the place the user is at, and the ways to the others.

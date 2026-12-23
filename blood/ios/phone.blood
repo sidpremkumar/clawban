@@ -38,6 +38,8 @@ pub struct Phone {
     /// Whose chat Captain shows: this mission's mate, or the captain.
     pub mission: Option<base.Id<base.of.Mission>> = .None
     pub todo: Vec<data.Command> = []
+    /// The words that are on their way, and to whom. They stay in the box until the engine has them.
+    priv sending: Option<Draft> = .None
     /// Why the engine did something not, in its words.
     pub trouble: str = ""
     pub drafts: Vec<Draft> = []
@@ -107,8 +109,10 @@ pub fn Phone.thread(p: Phone) -> Option<base.TextId<base.of.Thread>> {
         return .None
     }
     if p.place != .Captain { return .None }
+    // A mission without a mate has no chat: the captain's words don't stand under its name, and nothing goes to the captain by mistake.
     if p.mission is .Some(id) {
         for m in p.missions { if m.mission.id == id && m.mission.mate is .Some(mate) { return .Some(mate.value.thread_id.clone()) } }
+        return .None
     }
     if board.board.captain is .Some(captain) { .Some(captain.value.thread_id.clone()) } else { .None }
 }
@@ -119,9 +123,13 @@ pub fn Phone.turn(mut p: Phone) -> bool needs { data.Engine } {
     for command in std.mem.take(mut p.todo) {
         p.asked += 1
         p.trouble = ""
-        try { let _ = data.Engine.act(data.Ask { change: "phone-${p.asked}", by: .User, command: command.clone() })? } catch {
+        let sent: Option<Draft> = if command is .Agent(.Send { .. }) | .Crew(.Tell { .. }) { std.mem.replace(mut p.sending, .None) } else { .None }
+        try {
+            let _ = data.Engine.act(data.Ask { change: "phone-${p.asked}", by: .User, command: command.clone() })?
+            if sent is .Some(d) { p.arrived(d) }
+        } catch {
             data.Refused { why, .. } => p.trouble = why
-            data.Gone { .. } => p.trouble = "Clawban didn't answer."
+            data.Gone { .. } => p.trouble = if sent is .Some(_) { "Clawban didn't answer. Your message may not have arrived." } else { "Clawban didn't answer." }
         }
     }
     let changed = p.trouble != was
@@ -190,6 +198,13 @@ pub fn Phone.typed(mut p: Phone, text: str) {
     if text != "" { p.drafts.push(Draft { of, text: text.clone() }) }
 }
 
+/// The engine has these words, so they leave the box, unless others stand there by now.
+priv fn Phone.arrived(mut p: Phone, d: Draft) {
+    p.drafts.retain({ other => other.of != d.of || other.text != d.text })
+    p.refills += 1
+    p.draft_h = 0.0
+}
+
 /// Another place, card or chat: its own words are in the box, and it begins at its top or, for a chat, at its end.
 priv fn Phone.moved(mut p: Phone) {
     p.refills += 1
@@ -230,14 +245,13 @@ pub fn Phone.on(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             p.wait(mut cmds)
         }
         .Send => {
-            let text = p.draft().trim()
-            if text == "" { return }
-            let .Some(thread) = p.thread() else { return }
+            let .Some(thread) = p.thread() else { p.trouble = p.hint(); return }
+            let written = p.draft()
+            let text = written.trim().clone()
+            if text == "" || p.sending.is_some() { return }
+            p.sending = .Some(Draft { of: thread.clone(), text: written.clone() })
             p.todo.push(if p.card is .Some(_) { .Agent(.Send { thread, text, deliver: .AfterTurn }) }
                 else { .Crew(.Tell { board: p.on, seat: if p.mission is .Some(id) { .MissionMate(id) } else { .Captain }, card: .None, text, notes: [] }) })
-            p.typed("")
-            p.refills += 1
-            p.draft_h = 0.0
             p.wait(mut cmds)
         }
         .Across { what } => p.across.on(what, mut cmds, { w => In.Across { what: w } })
