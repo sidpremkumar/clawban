@@ -288,7 +288,7 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
         .Go { key } => s.go_on(key)
-        .Show(place) => if !(place is .Page { url }) || base.is_web(url) { s.outs.push(.Show(place.clone())) }
+        .Show(place) => if !(place is .Page { url } | .Pull { url }) || base.is_web(url) { s.outs.push(.Show(place.clone())) }
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
