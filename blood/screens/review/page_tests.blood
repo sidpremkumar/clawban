@@ -116,6 +116,16 @@ test "what only gives a text its look is taken out, and what looks like it stays
     ] { std.test.assert_eq(text, clean(text), want) }
 }
 
+test "a line of many < stays as it is, and each byte of it is looked at once" {
+    let line = "<".repeat(60_000)
+    assert clean(line) == line
+    for (text, most) in [(line, 60_000u64), ("<a ".repeat(20_000), 60_000), ("<b>".repeat(20_000), 60_000)] {
+        let looked: u64 = 0
+        for i in 0..text.len() { if text.byte(i) == '<' { looked += mark_end(text, i) - i } }
+        assert looked <= most
+    }
+}
+
 test "branches, times and sums are said short" {
     std.test.assert_eq("branch", cut("main"), "main")
     assert cut("clawban/a-very-long-name-of-a-branch-that-ends-in-42").ends_with("that-ends-in-42") && cut("é".repeat(40)).len() <= 38
