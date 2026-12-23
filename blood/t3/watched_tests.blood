@@ -1,0 +1,101 @@
+namespace t3
+
+/// An item of the thread `t`.
+priv fn item(id: str, ordinal: u64, kind: str, payload: str, status: str = "completed") -> str {
+    "INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json) VALUES ('$id', 't', $ordinal, '$kind', '$status', '2026-12-20T10:00:0${ordinal % 10}Z', '$payload');"
+}
+priv fn words(by: str, text: str) -> str { "{\"createdBy\":\"$by\",\"text\":\"$text\"}" }
+
+/// The sample's tables with the thread `t` and `sql`, or with the sample's rows when `full`.
+priv fn with_thread(folder: str, sql: str, full: bool = false) -> Db needs { std.sys.Fs, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let own = if full { "" } else { "INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t', '{}');" }
+    write_once("$folder/state.sqlite", "${sample(full)?}$own$sql")?
+    Db.at("$folder/state.sqlite")
+}
+
+test "only what the user typed is what they said, also without words" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = with_thread(home.path(), std.text.join([item("a", 1, "user_message", words("user", "Hello hunter2")), item("b", 2, "user_message", words("agent", "[Clawban] A card moved.")),
+            "INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('new', '{}'), ('odd', '{}');", item("o", 1, "user_message", "{\"text\":\"Whose?\"}").replace("'t'", "'odd'")], ""))?
+        for (more, id, text) in [
+            ("", "a", "Hello [REDACTED]"), (item("c", 3, "user_message", words("user", "And one more")), "c", "And one more"),
+            // Only a picture, and only blanks.
+            (item("d", 4, "user_message", "{\"createdBy\":\"user\",\"text\":\"\",\"attachments\":[{\"type\":\"image\"}]}"), "d", ""), (item("e", 5, "user_message", words("user", "  ")), "e", ""),
+            // Answers count too, and are marked. The last one only sounds like one.
+            (item("turn-item:message:async-answer%3Ar-1", 6, "user_message", words("user", "Blue")), "turn-item:message:async-answer%3Ar-1", "Blue"),
+            (item("turn-item:message:approval-feedback%3Ar-2", 7, "user_message", words("user", "Not that")), "turn-item:message:approval-feedback%3Ar-2", "Not that"),
+            (item("turn-item:message:m-async-answer%3A", 8, "user_message", words("user", "Go on")), "turn-item:message:m-async-answer%3A", "Go on"),
+        ] {
+            write_once("${home.path()}/state.sqlite", more)?
+            let got = db.said([thread("t"), thread("new"), thread("odd"), thread("u")]) { text => text.replace("hunter2", "[REDACTED]") }?
+            assert got == [.Some(data.Typed.Last { said: data.Said { id: id.clone(), text: text.clone(), is_answer: text == "Blue" || text == "Not that" } }), .Some(data.Typed.Nothing), .None, .None]
+        }
+        db.close()
+    }
+}
+
+test "a queued or waiting run goes on, and a thread that can't be judged hides no other, nor is one kept that nobody asks about" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = with_thread(home.path(), "UPDATE orchestration_v2_projection_runs SET status = 'dreaming' WHERE thread_id = 'thread-cleanup';
+            INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('new', '{}');", true)?
+        let stands = db.ran([thread(id) for id in ["thread-maps", "thread-elevation", "thread-sharing", "thread-import", "new", "thread-cleanup", "gone"]])?
+        assert stands[0] == .Some(data.Run.Active) && stands[1] == .Some(data.Run.Active)
+        assert stands[2] == .Some(data.Run.Over { at: base.Moment.parse("2026-12-07T16:40:00Z"), cleanly: true })
+        assert if stands[3] is .Some(.Over { at, cleanly }) { !cleanly && at.is_some() } else { false }
+        assert stands[4] == .Some(data.Run.Over { at: .None, cleanly: false }) && stands[5].is_none() && stands[6].is_none()
+        // What was measured is kept only for the chats asked about last.
+        let looks: Vec<Vec<str>> = [["thread-maps", "thread-import"], ["thread-import"], ["gone"]]
+        for asked in looks {
+            let _ = db.filled([thread(id) for id in asked])?
+            assert [id.clone() for id in db.measured.keys_view()] == [id.clone() for id in asked if id != "gone"]
+        }
+        // A table that is missing is "can't say". No T3 at all is a failure.
+        write_once("${home.path()}/state.sqlite", "DROP TABLE orchestration_v2_projection_runs; DROP TABLE orchestration_v2_projection_turn_items;")?
+        assert db.ran([thread("new")])? == [.None] && db.filled([thread("new")])? == [.None] && db.said([thread("new")]) { text => text.clone() }? == [.None]
+        db.close()
+        let none = Db.at("${home.path()}/none.sqlite")
+        for fault in [failure(try none.ran([thread("t")])).fault, failure(try none.filled([thread("t")])).fault, failure(try none.said([thread("t")]) { text => text.clone() }).fault] { assert fault == .NotReady }
+    }
+}
+
+priv fn long(letter: str, count: u64) -> str { "{\"text\":\"${letter.repeat(count)}\"}" }
+priv fn tokens(mut db: Db) -> u64 needs { Sqlite } fails { outside.Failed } { if db.filled([thread("t"), thread("u")])?[0] is .Some(f) { f.tokens } else { 0 } }
+
+test "a chat counts from its last compaction that worked, and an item that grows is counted again" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let sql = std.text.join([item("i1", 1, "assistant_message", long("a", 600_000)), item("i2", 2, "compaction", "{\"summary\":\"${"s".repeat(4_000)}\"}"), item("i3", 3, "assistant_message", long("p", 40_000)),
+            item("i4", 4, "compaction", "{\"failure\":{\"message\":\"compaction timed out\"}}", "failed"), item("i5", 5, "compaction", "{\"failed\":true,\"error\":\"rate limited\"}"), item("i6", 6, "checkpoint", long("c", 9_000))], "")
+        let db = with_thread(home.path(), sql)?
+        assert db.filled([thread("t")])?[0] == .Some(data.Filled { tokens: 11_000, limit: 200_000, exact: false })
+        // Neither its time nor its status changes.
+        write_once("${home.path()}/state.sqlite", item("i7", 7, "assistant_message", long("s", 8)))?
+        assert tokens(mut db)? == 11_002
+        write_once("${home.path()}/state.sqlite", "UPDATE orchestration_v2_projection_turn_items SET payload_json = '${long("x", 600_000)}' WHERE turn_item_id = 'i7';")?
+        assert tokens(mut db)? == 161_000
+        // More items than one page has, and then a new start.
+        write_once("${home.path()}/state.sqlite", std.text.join([item("m$i", i + 10, "assistant_message", long("m", 40)) for i in 0..450], ""))?
+        let fresh = Db.at("${home.path()}/state.sqlite")
+        assert tokens(mut fresh)? == 165_500
+        write_once("${home.path()}/state.sqlite", item("z", 999, "compaction", long("z", 400)))?
+        assert tokens(mut fresh)? == 100
+        // Only what counts is kept, also when T3 touches an old item once more.
+        write_once("${home.path()}/state.sqlite", "UPDATE orchestration_v2_projection_turn_items SET updated_at = '2026-12-21T10:00:00Z' WHERE turn_item_id = 'm1';")?
+        assert tokens(mut fresh)? == 100 && (fresh.measured.lookup("t") ?? Measured {}).items.len() == 1
+        fresh.close()
+        db.close()
+    }
+}
+
+test "how much a model can hold goes by its name and who runs it" {
+    let cases: Vec<(str, str, u64)> = [
+        ("claude-opus-4-6", "claudeAgent", 200_000), ("claude-opus-4-6[1m]", "claudeAgent", 1_000_000), ("claude-sonnet-1m", "", 1_000_000), ("gemini-3-flash", "", 1_000_000),
+        ("gpt-4o", "codex", 128_000), ("gpt-5.6-pro", "codex", 200_000), ("neon", "antigravity", 1_000_000), ("claude-pro", "antigravity", 200_000), ("", "", 200_000),
+    ]
+    for (model, provider, limit) in cases { std.test.assert_eq("$provider $model", limit_of(model, provider), limit) }
+}

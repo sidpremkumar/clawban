@@ -45,6 +45,12 @@ test "what the user types to an agent in T3 is said once, and an answer isn't, b
         defer Shared.release_mutex<outside.Known>(move known)
         provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
             let w: Watcher = Watcher.new(true, [.T3])
+            // The captain's own thread isn't asked for.
+            let seated: data.Workspace = boards([runs.clone()])
+            seated.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: at(0), thread_id: runs.thread_id.clone() }))
+            let another: Watcher = Watcher.new(true, [.T3])
+            let _ = another.round(seated, at(0))?
+            assert Shared.with_mutex(known) { mut k => !(k.asked.any { line => line.starts_with("agents.said") }) }
             for (when, is_asking, typed, want) in rounds {
                 let there: data.Workspace = boards([if is_asking { asks.clone() } else { runs.clone() }])
                 Shared.with_mutex(night) { mut n => n.boards = there.clone() }

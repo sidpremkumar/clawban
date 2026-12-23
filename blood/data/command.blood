@@ -123,6 +123,8 @@ pub struct CardDraft {
     pub base_branch: Option<str>, pub branch: Option<str>, pub worktree: Option<bool>
     /// In the place of an agent that is still at work. Only the user may say so.
     pub replace: bool = false
+    /// The agent hears the card's issue as it is in Linear now, with its latest comments, in place of the card's own words.
+    pub from_ticket: bool = false
     /// What isn't here stays at the model's own default. Only T3 Code takes any.
     pub options: Vec<ModelOption> = []
 }
@@ -350,15 +352,19 @@ pub const INSTRUCTIONS: u32 = 28
 }
 
 /// What happened on a card between two looks, and wasn't so already when Clawban began to look. Who hears of it, and in which
-/// words, is a rule's to say. What the agent said, asks or failed with is on the card's agent. `pull` is an address on the card.
+/// words, is a rule's to say. Nothing is told twice. What the card shows itself (`Asks`, `Answered`, `Finished`, `Stopped`, `Failed`,
+/// `PullMerged`) the rule compares with the card as it was before the look. Of the rest the watcher remembers what it said: it runs in
+/// the engine's process, so no answer gets lost and it asks nothing again. After a crash it begins anew, and how things stand then
+/// is no news. What the agent said, asks or failed with is on the card's agent. `pull` is an address on the card.
 @derive(std.Json, Eq) pub enum Happening {
     Asks
-    /// The user answered in the agent's own app. `text` is what they said, when that could be read.
+    /// The user answered in the agent's own app. `text` is what they said, when the app kept a message of it, with secrets masked. The
+    /// rule that tells of it also settles what the inbox asks about the card, even when nobody hears of the card.
     Answered { text: Option<str> }
     Finished, Stopped, Failed
     /// Said once its agent no longer waits for that pull request's checks.
     PullOpened { pull: str }
-    /// T3 and GitHub may both say so. Only the first counts: by the second the card has it as merged.
+    /// Said by one side only: T3 for its agents' pull requests, and GitHub for those of Rex.
     PullMerged { pull: str }
     /// It stayed ready for a review for two minutes, and its agent stopped working.
     PullReady { pull: str, title: str }
@@ -368,6 +374,8 @@ pub const INSTRUCTIONS: u32 = 28
     UserWrote { text: str, via: Via }
 }
 
+@derive(std.Json, Eq) pub struct Happened { pub card: base.Id<base.of.Card>, pub what: Happening }
+
 /// Where the user wrote.
 @derive(std.Json, Copy, Eq) pub enum Via { T3, Clawban }
 
@@ -376,15 +384,18 @@ pub const INSTRUCTIONS: u32 = 28
 
 /// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
 @derive(std.Json, Eq) pub enum Noticed {
-    /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was.
-    Agent { card: base.Id<base.of.Card>, agent: Option<Agent> }
+    /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was. `happened` is what follows
+    /// from this look. Both are one change: when the look isn't taken, because the card has another agent by now, nobody is told.
+    Agent { card: base.Id<base.of.Card>, agent: Option<Agent>, happened: Vec<Happening> }
     StartFailed { card: base.Id<base.of.Card>, why: str }
     /// Somebody took a seat. `was` is the thread that had it when that began, `.None` for an empty one: when another has it by now,
     /// it is refused.
     Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
     /// The thread that sits there knows its instructions as of this version.
     Instructed { board: base.Id<base.of.Board>, seat: Seat, thread: base.TextId<base.of.Thread>, version: u32 }
-    Pulls(Vec<Pull>)
+    /// Those that were read and are new or changed, with what follows for their cards. `pulls` can be empty: that one is ready for a
+    /// review is said two minutes after it was read.
+    Pulls { pulls: Vec<Pull>, happened: Vec<Happened> }
     /// All of a board's issues and its team's states, never a part: a card whose issue is missing goes. `milestones` are those of
     /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for, and
     /// `team` and `project` are what the board was linked to then: with another link now, or none, it changes nothing.
@@ -394,16 +405,17 @@ pub const INSTRUCTIONS: u32 = 28
     }
     IssuePushed { push: IssuePush, went: Went }
     MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
-    /// It was deleted in Linear.
-    MilestoneGone { mission: base.Id<base.of.Mission> }
+    /// It was deleted in Linear, in the project that was read. A mission with another milestone by now, or whose board is linked to another
+    /// project or to none, stays as it is.
+    MilestoneGone { mission: base.Id<base.of.Mission>, milestone: base.TextId<base.of.LinearMilestone>, project: base.TextId<base.of.LinearProject> }
     /// The mission's mate couldn't start.
     MateFailed { mission: base.Id<base.of.Mission>, why: str }
     /// The message with that note got through.
     NoteTold { mission: base.Id<base.of.Mission>, note: MissionNote }
     /// Something about the board's cards or pull requests is new: `missions` answers with all that is still owed.
     LookAtMissions { board: base.Id<base.of.Board> }
-    /// `.None` when it went well.
-    Synced { board: base.Id<base.of.Board>, trouble: Option<str> }
+    /// How a sync of that team and project ended; `trouble` is `.None` when it went well. A board with another link by now stays as it is.
+    Synced { board: base.Id<base.of.Board>, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>, trouble: Option<str> }
     /// Whether this thread was settled for its card's stay in Done. Off when the card left, so that its next stay counts anew.
     /// On a hands-off card nothing was done, and the log says that.
     SettledInDone { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, on: bool }

@@ -1,17 +1,6 @@
 /// Text that goes into Rex: what sessions and windows are called, and messages.
 namespace rex
 
-/// `text` without anything a terminal acts on or that hides text: control characters except line breaks and tabs, line separators,
-/// and marks that change the direction of writing.
-pub fn printable(text: str) -> str {
-    let out = ""
-    for c in text.chars() {
-        let is_hidden = c < 32 && c != '\n' && c != '\t' || c >= 0x7f && c <= 0x9f || c == 0x61c || c == 0x200e || c == 0x200f || c >= 0x2028 && c <= 0x202e || c >= 0x2066 && c <= 0x2069
-        if !is_hidden { std.text.push_char(mut out, c) }
-    }
-    out
-}
-
 /// The session of a board: the name the user gave it, else `clawban-` and the board's name.
 fn session_label(owner: outside.PaneOwner) -> str {
     let chosen = one_line(owner.session ?? "", 64)
@@ -27,7 +16,7 @@ fn session_label(owner: outside.PaneOwner) -> str {
 
 /// `text` on one line, without what a terminal acts on, and not looking like an option. Empty when nothing is left.
 fn one_line(text: str, longest: u64) -> str {
-    let words = std.text.join([word.clone() for word in printable(text.replace("\r", " ")).split_whitespace()], " ")
+    let words = std.text.join([word.clone() for word in base.printable(text.replace("\r", " ")).split_whitespace()], " ")
     let start = words.skip_bytes(0) { c => c == '-' || c == ' ' }
     let out = ""
     let count: u64 = 0

@@ -31,7 +31,7 @@ fn port_in(runtime: str) -> Option<u64> {
     let known = parsed(runtime)
     let port: u64 = 0
     if known.get_view("port") is .Some(said) { port = said.as_u64()? } else {
-        let origin = std.url.parse(text_in(known, "origin")?) catch { std.Malformed { .. } => return .None }
+        let origin = std.url.parse(json.text_in(known, "origin")?) catch { std.Malformed { .. } => return .None }
         port = origin.port?.to_u64()
     }
     if port == 0 || port > 65_535 { .None } else { .Some(port) }
@@ -107,14 +107,14 @@ fn reply_in(said: std.json.Value) -> Option<Reply> {
 }
 
 priv fn reply(frame: std.json.Value) -> Option<Reply> {
-    let tag = text_in(frame, "_tag")?
+    let tag = json.text_in(frame, "_tag")?
     if tag == "Defect" {
         let why: Option<str> = if frame.get_view("defect") is .Some(defect) { words_of(defect) } else { .None }
         return .Some(.No(why ?? "T3 couldn't run the command."))
     }
-    if tag != "Exit" || text_in(frame, "requestId") != .Some("1") { return .None }
+    if tag != "Exit" || json.text_in(frame, "requestId") != .Some("1") { return .None }
     let exit = frame.get_view("exit")?
-    match text_in(exit, "_tag")? {
+    match json.text_in(exit, "_tag")? {
         "Success" => .Some(.Done),
         "Failure" => {
             let why: Option<str> = if exit.get_view("cause") is .Some(cause) { reason_in(cause) } else { .None }
@@ -130,11 +130,11 @@ priv fn reason_in(cause: std.json.Value) -> Option<str> {
         for i in 0..cause.len() { if reason_in(cause.at_view(i)?) is .Some(why) { return .Some(why) } }
         return .None
     }
-    if cause.get_view("error") is .Some(error) { if text_in(error, "message") is .Some(why) { return .Some(why) } }
+    if cause.get_view("error") is .Some(error) { if json.text_in(error, "message") is .Some(why) { return .Some(why) } }
     words_of(cause.get_view("defect")?)
 }
 
-priv fn words_of(defect: std.json.Value) -> Option<str> { if defect.as_str() is .Some(text) { .Some(text) } else { text_in(defect, "message") } }
+priv fn words_of(defect: std.json.Value) -> Option<str> { if defect.as_str() is .Some(text) { .Some(text) } else { json.text_in(defect, "message") } }
 
 /// Whether Clawban can change threads.
 @derive(Copy, Eq) pub enum Link { NotConnected, NotRunning, Connected, TokenRejected, ReadOnly, Unreadable }

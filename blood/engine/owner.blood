@@ -164,6 +164,7 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
         }
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
+        if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
         if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
         if command is .Crew(.SendAgain { board }) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
@@ -191,8 +192,7 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
             put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, note, at)
             continue
         }
-        // What a rule made of the user's word isn't the user's word.
-        let by_user: bool = ask.by == .User && command == ask.command
+        let by_user: bool = ask.by == .User && is_the_ask(ask.command, answer, command)
         after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command) } else { move command }, by_user })
     }
     if is_kept {
@@ -201,6 +201,16 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
         if count > data.CHANGES_KEPT { kept.value.changes = kept.value.changes.slice(count - data.CHANGES_KEPT, count) }
     }
     answer
+}
+
+/// Whether what follows is the very thing that was asked for. The rules put a start in another form, of the card they made for it or
+/// for the same seat. Whatever else a rule makes of the user's word isn't the user's word.
+priv fn is_the_ask(asked: data.Command, answer: data.Answer, command: data.Command) -> bool {
+    asked == command || match (asked, command) {
+        (.Agent(.QuickTask { .. }), .Agent(.Start { card, .. })) => answer.made == [data.Place.Card(card)]
+        (.Crew(.Start { board, seat, .. }), .Crew(.Start { board: there, seat: other, .. })) => board == there && seat == other
+        _ => false
+    }
 }
 
 priv fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome needs { Rules } fails { data.Refused } {

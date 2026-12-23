@@ -548,6 +548,11 @@ priv fn mission_side() -> Side {
     s
 }
 
+fn Side.missions(mut s: Side, change: |mut data.Mission|) {
+    let all: Vec<json.Kept<data.Mission>> = s.w.missions.get_cloned_str(uid<base.of.Board>(1).text()) ?? []
+    change(mut all[0].value); s.w.missions.insert(uid<base.of.Board>(1).text(), all)
+}
+
 test "a card and its issue go into a mission's milestone together, from either side" {
     let mission: Option<base.Id<base.of.Mission>> = .Some(uid<base.of.Mission>(5))
     let s: Side = mission_side()
@@ -565,6 +570,18 @@ test "a card and its issue go into a mission's milestone together, from either s
     assert s.pass() == [] && s.card(0).mission_id.is_none() && s.writes.len() == 1
     s.edit(0, { mut i => i.link.milestone_id = milestone_id("ms-1") })
     assert s.pass() == [] && s.card(0).mission_id == mission
+    // Into one that no mission has, which counts also when it is the first that is known of the issue.
+    for is_known in [true, false] {
+        let away: Side = s.clone()
+        if !is_known && away.w.cards[0].value.linear.clone() is .Some(link) { link.value.milestone_id = .None; away.w.cards[0].value.linear = .Some(link) }
+        away.edit(0, { mut i => i.link.milestone_id = milestone_id("ms-9") })
+        assert away.pass() == [] && away.card(0).mission_id.is_none()
+    }
+    // Of a mission that doesn't sync its cards know nothing of milestones.
+    let own: Side = s.clone()
+    own.missions({ mut m => m.sync_to_linear = false })
+    own.edit(0, { mut i => i.link.milestone_id = .None })
+    assert own.pass() == [] && own.card(0).mission_id == mission
     // Out of it here, in one request with an edit.
     s.user(0, { mut c => { c.mission_id = .None; c.title = "C" } })
     assert s.plan() == "title milestone" && s.pass() == [] && milestone_text(s, 0) == ""
@@ -581,9 +598,7 @@ test "a refused milestone is told without undoing the card, and a cancelled miss
     refused.mood = .No("no")
     assert refused.pass() == ["ENG-1: couldn't move it to its mission's Linear milestone (no)."] && refused.card(0).mission_id.is_some()
     let _ = s.pass()
-    let missions: Vec<json.Kept<data.Mission>> = s.w.missions.get_cloned_str(uid<base.of.Board>(1).text()) ?? []
-    missions[0].value.phase = .Cancelled
-    s.w.missions.insert(uid<base.of.Board>(1).text(), missions)
+    s.missions({ mut m => m.phase = .Cancelled })
     s.w.cards[0].value.mission_id = .None
     let new: data.Issue = an_issue(2, "New", "s-todo", s.at)
     new.link.milestone_id = milestone_id("ms-1")

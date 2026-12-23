@@ -33,7 +33,7 @@ fn Desk.close(move d: Desk) {
 fn Desk.says(d: Desk, says: Vec<outside.Ran>) { Shared.with_mutex(d.wire) { mut w => w.says = says.clone() } }
 fn Desk.runs(d: Desk) -> Vec<outside.Run> { Shared.with_mutex(d.wire) { mut w => w.runs.clone() } }
 /// The question of a call, and one of its variables as JSON.
-fn Desk.query(d: Desk, call: u64) -> str { text_in(input(d.runs()[call]), "query") ?? "" }
+fn Desk.query(d: Desk, call: u64) -> str { json.text_in(input(d.runs()[call]), "query") ?? "" }
 fn Desk.value(d: Desk, call: u64, name: str) -> str { if input(d.runs()[call]).get_view("variables") is .Some(all) { if all.get_view(name) is .Some(v) { std.json.encode<std.json.Value>(v.to_owned()) } else { "" } } else { "" } }
 priv fn input(run: outside.Run) -> std.json.Value { parsed(run.input) }
 
@@ -56,15 +56,15 @@ priv fn numbers(pulls: Vec<data.Pull>) -> Vec<u64> { [p.number for p in pulls] }
 const NOWHERE: str = r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository with the name 'demo/nowhere'."}]}"#
 
 test "links and remotes are read, and none that could break a question" {
-    for (text, name, number) in [("https://github.com/acme/web/pull/42", "acme/web", Option<u64>.Some(42)), ("https://www.github.com/acme/web/pull/42/files?x=1#y", "acme/web", .Some(42)), ("acme/web#7", "acme/web", .Some(7))] {
+    for (text, name, number) in [("https://github.com/acme/web/pull/42", "acme/web", Option<u64>.Some(42)), ("https://www.github.com/acme/web/pull/42/files?x=1#y", "acme/web", .Some(42)), ("github.com/acme/web/pull/42", "acme/web", .Some(42)), ("acme/web#7", "acme/web", .Some(7))] {
         let id = PullId.parse(text) ?? PullId { repo: Repo { owner: "", name: "" }, number: 0 }
         assert id.repo.text() == name && number == Option<u64>.Some(id.number) && id.url() == "https://github.com/$name/pull/${id.number}"
     }
-    for bad in ["web#7", "https://github.com/acme/web/tree/main", "https://github.com/acme/web", "https://example.com/a/b/pull/1", "o/\"; evil#2", "https://github.com/evil/x\"){}/pull/4", "a/b#", "a/b#-1", "a/b#1x", ""] { assert PullId.parse(bad).is_none() }
+    for bad in ["web#7", "https://github.com/acme/web/tree/main", "https://github.com/acme/web", "https://example.com/a/b/pull/1", "o/\"; evil#2", "https://github.com/evil/x\"){}/pull/4", "a/b#", "a/b#-1", "a/b#1x", "a/...#1", "https://github.com/a/.../pull/1", ""] { assert PullId.parse(bad).is_none() }
     for (address, name) in [("https://github.com/demo/trailhead.git", "demo/trailhead"), ("git@github.com:acme/web-app.git", "acme/web-app"), ("ssh://git@github.com:22/acme/web-app.git", "acme/web-app"), ("https://github.com/demo/trailhead\n", "demo/trailhead")] {
         assert Repo.of_remote(address).map({ move r => r.text() }) == .Some(name.clone())
     }
-    for bad in ["https://github.com/evil/repo\"){mutation}.git", "ssh://evil.com/github.com:owner/repo.git", "git@github.com:bad owner/repo.git", "https://gitlab.com/owner/repo.git", "https://github.com/owner/repo/extra", "https://github.com/owner/..", ""] { assert Repo.of_remote(bad).is_none() }
+    for bad in ["https://github.com/evil/repo\"){mutation}.git", "ssh://evil.com/github.com:owner/repo.git", "git@github.com:bad owner/repo.git", "https://gitlab.com/owner/repo.git", "https://github.com/owner/repo/extra", "https://github.com/owner/..", "https://github.com/owner/...", ""] { assert Repo.of_remote(bad).is_none() }
 }
 
 test "every word GitHub has for a pull request is read, and one it adds later loses nothing" {

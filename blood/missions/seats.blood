@@ -90,7 +90,11 @@ fn milestone_saved(mut m: data.Mission, linear: data.MissionLinear, board: str) 
     lost
 }
 
-fn milestone_gone(mut m: data.Mission) {
+/// `project` is the one that was read. The user may have linked the board to another meanwhile, and the milestone isn't missed there.
+fn milestone_gone(mut m: data.Mission, board: data.Board, milestone: base.TextId<base.of.LinearMilestone>, project: base.TextId<base.of.LinearProject>) {
+    let is_linked: bool = if board.linear is .Some(link) { link.value.project_id == .Some(project.clone()) } else { false }
+    let is_its_own: bool = if m.linear is .Some(to) { to.value.milestone_id == milestone } else { false }
+    if !is_linked || !is_its_own { return }
     m.linear = .None
     m.sync_to_linear = false
     m.linear_note = .Some("The Linear milestone was deleted, so sync was turned off.")

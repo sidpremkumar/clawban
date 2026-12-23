@@ -113,7 +113,7 @@ In all of these the script starts the engine again, as the app would.
   the engine then says "File name too long" and ends.
 - **The last 200 changes are remembered.** An older one that is asked for again would be made again.
 - **`std.sys.AtomicFile.commit_durable_staged`** says whether a save failed before or after the rename, which decides whether
-  the change was made. Its leftovers have `.blood-tmp-` in their names, which the Rust app doesn't clear.
+  the change was made. Its leftovers have `.blood-tmp-` in their names.
 
 ## Not tried
 

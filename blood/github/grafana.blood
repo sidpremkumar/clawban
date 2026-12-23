@@ -21,7 +21,7 @@ priv fn typed(address: Shared<std.sync.Mutex<str>>) -> str { Shared.with_mutex(a
 
 /// The name of the organisation that the token belongs to, which shows that it works.
 pub fn organisation(address: str) -> str needs { outside.Web, outside.Secrets } fails { outside.Failed } {
-    text_in(own(address)?.asks("org", .None)?, "name") ?? "Grafana"
+    json.text_in(own(address)?.asks("org", .None)?, "name") ?? "Grafana"
 }
 
 /// Where the user's Grafana is, without a slash at the end, and the token for it.
@@ -63,7 +63,7 @@ priv fn Own.asks(own: Own, path: str, body: Option<str>) -> std.json.Value needs
     if status == 401 || status == 403 { fail outside.Failed { fault: .NotReady, why: "Grafana refused the token (HTTP $status). Check the service-account token in Settings." } }
     if status == 429 { fail outside.Failed { fault: .Busy { until: .None }, why: "Grafana is getting too many requests. Try again later." } }
     // A query that fails has its reason where the frames would be.
-    let words = text_in(said, "message") ?? error_in(said) ?? ""
+    let words = json.text_in(said, "message") ?? error_in(said) ?? ""
     fail outside.Failed { fault: if status >= 500 { .Unreachable } else { .Refused }, why: "Grafana answered HTTP $status.", quoted: own.quotable(words) }
 }
 
@@ -76,9 +76,9 @@ priv fn Own.quotable(own: Own, words: str) -> str {
 /// Also those a canvas may not read; `more` is the kind of each.
 priv fn sources(own: Own) -> Vec<data.Named> needs { outside.Web } fails { outside.Failed } {
     let out: Vec<data.Named> = []
-    for row in objects_of(own.asks("datasources", .None)?) {
-        let (.Some(id), .Some(name)) = (text_in(row, "uid"), text_in(row, "name")) else { continue }
-        out.push(data.Named { id, name, more: text_in(row, "type") ?? "" })
+    for row in json.objects_of(own.asks("datasources", .None)?) ?? [] {
+        let (.Some(id), .Some(name)) = (json.text_in(row, "uid"), json.text_in(row, "name")) else { continue }
+        out.push(data.Named { id, name, more: json.text_in(row, "type") ?? "" })
     }
     out
 }
@@ -123,7 +123,7 @@ priv fn run_query(own: Own, what: data.CanvasQuery, minutes: u64) -> data.Series
 }
 
 /// The functions of ClickHouse that read a file, start a program or ask another server, and those that begin with one of `FAMILIES`.
-const REACHING: str = " arrowflight bigquery elasticsearch eval executable file filecluster filesystem input jdbc mongodb mssql mysql odbc oracle postgresql redis sqlite url urlcluster ytsaurus "
+const REACHING: str = " arrowflight bigquery catboostevaluate elasticsearch eval executable file filecluster filesystem hive input jdbc mongodb mssql mysql odbc oracle postgresql redis sqlite url urlcluster ytsaurus "
 const FAMILIES: Vec<str> = ["azureblobstorage", "cosn", "deltalake", "gcs", "hdfs", "hudi", "iceberg", "oss", "paimon", "remote", "s3", "sftp"]
 
 /// Canvas queries only read. What the user of Grafana's data source may do is the limit itself, and this one comes before it. It steps
