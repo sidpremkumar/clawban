@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
-each step has, and which Rust tests are covered. facts.py busy [check | measurement] | deps | lines | map [STEP] | lint
+each step has, and which Rust tests are covered. facts.py busy [check | timed | measurement] | deps | lines | map [STEP] | lint
 facts.py alone COMMAND.. runs COMMAND when no other Blood check runs."""
 import fcntl
 import json
@@ -18,6 +18,7 @@ LOCK = pathlib.Path.home() / "Library/Caches/clawban-blood-trials/check.lock"
 KEEPS_OUT = {
     "window": ("a measurement",),
     "check": ("a measurement",),
+    "timed": ("a measurement", "the Rust check"),
     "measurement": ("a measurement", "the Rust check", "a Blood check"),
 }
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
@@ -50,7 +51,8 @@ def running(listed, me, folder_of):
             continue
         path = pathlib.PurePath(script[1]) if script else None
         if not path or path.name == "measure.sh":
-            found.add("a measurement")
+            # A try measures nothing that counts, so nothing has to wait for it.
+            found |= set() if " --try" in command else {"a measurement"}
         elif path.name == "check.sh":
             # Both have the same name, so a path that doesn't tell needs the folder the script works in.
             folder = path.parts[-3] if len(path.parts) > 2 else folder_of(pid)
