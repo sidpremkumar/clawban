@@ -9,14 +9,13 @@ test "a measured scene reads its own file and no other" {
         std.sys.Fs.make_dir_all("/data")?
         std.sys.write_text("/data/board.json", BOARD)?
         let board = open(.Some("board"), .Some("/data"), .None)?
-        assert board.scene is .Some(.Board) && !board.picks && board.rows.len() == 1 && board.chat.len() == 0
-        let cards = board.board.columns[0].cards
-        assert cards.len() == 2 && cards[0].title == "Rename a berth 港" && cards[0].label is .None && cards[1].label == .Some("pier")
+        assert board.scene is .Some(.Board) && !board.picks && board.board.cols.len() == 1 && board.chat.len() == 0
+        assert board.board.cols[0].cards.len() == 2 && board.board.cols[0].cards[0].title == "Rename a berth 港"
         // The board's folder has no chat yet, and then one.
         assert why_not(.Some("spinner"), .Some("/data"), .None) == "can't read /data/chat.json"
         std.sys.write_text("/data/chat.json", CHAT)?
         let chat = open(.Some("spinner"), .Some("/data"), .Some("board"))?
-        assert chat.scene is .Some(.Spinner) && chat.board.columns.len() == 0
+        assert chat.scene is .Some(.Spinner) && chat.board.cols.len() == 0
         assert chat.chat.len() == 1 && chat.chat[0].talks[0].len() == 2 && chat.chat[0].talks[0].running
         std.sys.write_text("/data/chat.json", "{\"messages\": [{}]}")?
         assert why_not(.Some("chat"), .Some("/data"), .None) == "chat.json isn't as data.py writes it"
@@ -68,28 +67,40 @@ priv fn place(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
     scene.slab.laid.target[node.to_u64()]
 }
 
-priv fn column(count: u64) -> Column {
-    let titles: Vec<str> = ["Rename a berth in place" for _ in 0..count]
-    Column { title: "To do", color: "#919196", cards: few_cards(1, titles) }
+priv fn column(name: str, count: u64) -> board.Column {
+    let cards: Vec<board.Card> = [board.Card { id: "$name-$i", title: "Rename a berth in place", issue: "HRB-$i" } for i in 0..count]
+    board.Column { id: name.clone(), title: name.clone(), color: kit.white(0.5), cards: move cards }
 }
 
 test "what the measuring script points at is where the Rust app has it" {
     let sh = ui.Window.headless(.Dark)
     let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
-    let a = Seat { s: Scenes.new(.Some(.Board), BoardData { columns: [column(12), column(1968), column(6)] }, false) }
+    let a = Seat { s: Scenes.new(.Some(.Board), [column("a", 12), column("b", 1968), column("c", 6)], false) }
     assert settle(mut a, mut scene, mut sh)
-    // It scrolls and drags in the second column at x = 400, and drops in the third at 640.
-    let (second, third) = (place(scene, cards_id(1)), place(scene, cards_id(2)))
-    assert second.x == 316.0 && second.w == 292.0 && second.y == 55.0 && third.x == 618.0
+    // It scrolls and drags in the second column at x = 400, and drops in the third at 640. The columns stand 16 points lower
+    // than the Rust app's, clear of the window's buttons.
+    let (second, third) = (place(scene, a.s.board.list_id(1)), place(scene, a.s.board.list_id(2)))
+    assert second.x == 316.0 && second.w == 292.0 && second.y == 71.0 && third.x == 618.0
     // Only what is in sight, or nearly, is drawn of the 2,000.
-    let shown = a.s.rows[1].list.shown()
-    assert shown.first == 0 && shown.end < 40
+    assert scene.slab.v.decl.find(a.s.board.card_id(board.Slot { col: 1, ix: 5 })) is .Some(_)
+    assert scene.slab.v.decl.find(a.s.board.card_id(board.Slot { col: 1, ix: 60 })) is .None
     for _ in 0..10 { scene.input(mut a, .Wheel { x: 400.0, y: 400.0, dy: 300.0 }) }
     assert settle(mut a, mut scene, mut sh)
-    assert a.s.rows[1].list.shown().first > 20 && a.s.rows[0].list.offset() == 0
+    assert scene.slab.v.decl.find(a.s.board.card_id(board.Slot { col: 1, ix: 5 })) is .None
+    assert scene.slab.v.decl.find(a.s.board.card_id(board.Slot { col: 0, ix: 5 })) is .Some(_)
+    // Its drag, from the top of the second column to the third.
+    scene.input(mut a, .Wheel { x: 400.0, y: 400.0, dy: -9000.0 })
+    assert settle(mut a, mut scene, mut sh)
+    scene.input(mut a, .Down { x: 400.0, y: 141.0 })
+    for x in [410.0f32, 500.0, 640.0] {
+        scene.input(mut a, .Move { x, y: 300.0 })
+        assert settle(mut a, mut scene, mut sh)
+    }
+    scene.input(mut a, .Up { x: 640.0, y: 300.0 })
+    assert a.s.board.cols[2].cards.len() == 7 && a.s.board.cols[1].cards.len() == 1967
 
     let words: Vec<chat.Line> = [chat.Line { id: "m$i", who: "captain", text: "Nothing else is waiting on you.", output: .None } for i in 0..2000]
-    a = Seat { s: Scenes.new(.Some(.Spinner), BoardData {}, false) }
+    a = Seat { s: Scenes.new(.Some(.Spinner), [], false) }
     a.s.put_chat(measured_chat(chat.Lines { messages: move words }, true))
     scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
     assert settle(mut a, mut scene, mut sh)

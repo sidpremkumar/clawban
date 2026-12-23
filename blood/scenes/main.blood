@@ -29,7 +29,7 @@ pub enum Msg {
     Show { scene: Option<Scene> }
     Look { is: kit.Look }
     Zoom { to: kit.Zoom }
-    Wheel { rows: u64, dy: f32 }
+    Board { what: board.In }
     Chat { it: chat.In }
     /// The next word of the made-up answer.
     Tell
@@ -37,20 +37,12 @@ pub enum Msg {
     Quit
 }
 
-/// The wheel over the list at this place in `Scenes.rows`.
-pub fn wheel(e: ui.InputEvent, rows: u64) -> ui.Reply<Msg> {
-    match e.kind {
-        .Wheel { dy, .. } => .Send(Msg.Wheel { rows, dy })
-        _ => .Pass
-    }
-}
-
 pub struct Scenes {
     theme: kit.Theme
     scene: Option<Scene>
     /// Whether it may show another scene. A measured one only read its own data.
     picks: bool = true
-    board: BoardData
+    board: board.Board
     /// The chat while it shows, and what its made-up agent is at.
     chat: Vec<chat.Screen> = []
     answer: Option<chat.Answer> = .None
@@ -61,19 +53,16 @@ pub struct Scenes {
     pages: u64 = 0
     bars: kit.Bars = .WhenScrolling
     asks: Vec<shell.Ask<Win, Msg>> = []
-    /// The lists of the board: one a column.
-    rows: Vec<Rows> = []
 }
 
-pub fn Scenes.new(scene: Option<Scene>, move board: BoardData, picks: bool) -> Scenes {
-    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: move board, picks }
+pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), picks }
     s.show(scene)
     s
 }
 
 priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     s.scene = scene
-    s.rows = if scene is .Some(.Board) { board_rows(s.board) } else { [] }
     if s.chat.len() > 0 { for slot in s.chat[0].slots() { s.asks.push(.Box { win: .Main, slot, order: .Close }) } }
     s.chat = []
     s.answer = .None
@@ -129,7 +118,7 @@ impl shell.App<Win, Msg> for Scenes {
         v.col("window", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
             match s.scene {
                 .None => draw_list(s.theme, mut v)
-                .Some(.Board) => draw_board(s.theme, s.board, s.rows, mut v)
+                .Some(.Board) => draw_board(s.theme, s.board, mut v)
                 .Some(_) => v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v) })
             }
         }
@@ -140,7 +129,12 @@ impl shell.App<Win, Msg> for Scenes {
             .Show { scene } => s.show(scene)
             .Look { is } => s.theme = kit.Theme.new(is, .Mac, s.theme.zoom)
             .Zoom { to } => s.theme = kit.Theme.new(s.theme.look, .Mac, to)
-            .Wheel { rows, dy } => if rows < s.rows.len() { s.rows[rows].scroll(false, dy) }
+            .Board { what } => {
+                let asked = ui.Cmds.new<board.In>()
+                s.board.on(what.clone(), mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Board { what: move what } })) })
+                board_outs(mut s.board)
+            }
             // The scene may have been left since.
             .Chat { it } => if s.chat.len() > 0 {
                 let mine = ui.Cmds.new<chat.In>()
@@ -174,19 +168,18 @@ impl shell.App<Win, Msg> for Scenes {
 
     fn asks(mut s: Self) -> Vec<shell.Ask<Win, Msg>> {
         let _ = s.heed()
-        std.mem.replace(mut s.asks, [])
+        let asks = std.mem.replace(mut s.asks, [])
+        asks.append_move(board_asks(mut s.board))
+        asks
     }
 
-    fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
-        let again = false
-        for i in 0..s.rows.len() {
-            if s.rows[i].laid_out(scene, cards_id(i)) { again = true }
-        }
+    fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
+        let again = s.scene is .Some(.Board) && s.board.measured(scene, now_ns)
         if s.chat.len() > 0 && s.chat[0].laid_out(scene) { again = true }
         s.heed() || again
     }
 
-    fn due(_s: Self) -> Option<u64> { .None }
+    fn due(s: Self) -> Option<u64> { s.board.next_due() }
 
     fn prepare(mut s: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         if s.chat.len() > 0 { s.chat[0].prepare(size.w, s.theme, measure, stops) }
@@ -202,7 +195,7 @@ pub fn open(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> 
     if measured is .None { return Scenes.new(scene, few_columns(), true) }
     let .Some(from) = folder else { fail NoData { why: "MEASURE_DATA isn't set" } }
     if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, false) }
-    let s = Scenes.new(scene, BoardData {}, false)
+    let s = Scenes.new(scene, [], false)
     s.put_chat(measured_chat(read_chat(from)?, scene is .Some(.Spinner)))
     s
 }

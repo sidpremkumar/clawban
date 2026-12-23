@@ -119,7 +119,7 @@ priv fn Screen.draw_near(s: Screen, n: Near, left: f32, top: f32, t: kit.Theme, 
             .Asked => (.Amber, 0.04, 0.18)
             .Rail => (.HairlineStrong, 1.0, 0.0)
         }
-        let look = ui.Style { bg: .Some(t.shade(tone).thinned(fill).color()), border: .Some(t.shade(tone).thinned(edge).color()), border_w: if edge > 0.0 { 1.0 } else { 0.0 }, radius: if edge > 0.0 { kit.RADIUS_LG } else { 0.0 } }
+        let look = ui.Style { bg: .Some(t.laid(t.shade(tone), fill)), border: .Some(t.laid(t.shade(tone), edge)), border_w: if edge > 0.0 { 1.0 } else { 0.0 }, radius: if edge > 0.0 { kit.RADIUS_LG } else { 0.0 } }
         v.col_at("plate", i, ui.Box { pad: at(left + p.at.x, p.at.y) }) { mut v =>
             v.rect("fill", ui.Box { w: kit.pt(p.at.w), h: kit.pt(p.at.h), style: v.style(look) })
             v.decorative()
@@ -272,8 +272,8 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     let .Some(ix) = c.waiting() else { return }
     let .Question { text, choices, .. } = c.items[ix].body else { return }
-    let fill = v.style(ui.Style { bg: .Some(t.shade(.Amber).thinned(0.06).color()) })
-    v.rect("edge", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.shade(.Amber).thinned(0.5).color()) }) })
+    let fill = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.06)) })
+    v.rect("edge", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.5)) }) })
     v.decorative()
     v.row("form", ui.Box { w: .Fill, justify: .Center, style: fill, pad: ui.Insets.xy(EDGE, 12.0) }) { mut v =>
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 8.0 }) { mut v =>
