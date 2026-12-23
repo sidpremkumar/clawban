@@ -181,6 +181,13 @@ test "an answer is good for twenty seconds, and a page can't ask without end" {
     r.a.h.now = NOW
     for n in 1..MOST_WAITING + 1 { assert r.asks(n, "traffic", "${n}m") == "ask rate $n\n" }
     assert r.asks(99, "traffic", "99m").contains("This page asks too much at once.")
+    // Another page lets go of the old ones alone.
+    r.a.h.answered(a_query("p95"), 60, .Ok(data.Series {}))
+    for (ms, key, left) in [(19_999i64, "plan", 1u64), (20_000, "status", 0)] {
+        r.a.h.now = NOW.plus(base.Span { ms })
+        r.a.h.wants(key)
+        assert r.a.h.answers.len() == left
+    }
 }
 
 test "the button has the page ask Grafana again, and says so while it waits" {

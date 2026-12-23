@@ -30,7 +30,8 @@ pub enum Got {
     Quote { text: str }
     /// Calls a function of the page in that slot: `shell.Ask.Tell`.
     Tell { slot: u32, name: str, json: str }
-    /// Read `data.Read.Query` with these, and hand what comes of it to `answered`, whatever it is.
+    /// Read `data.Read.Query` with these, and hand what comes of it to `answered`: a refusal and an engine that is gone too, or the button turns
+    /// for good.
     Ask { query: data.CanvasQuery, minutes: u32 }
     /// The user wants a page that couldn't be read once more: give `show` another one.
     Again
@@ -76,12 +77,14 @@ pub struct Holder {
 /// No two pages of a window have the same `slot`.
 pub fn Holder.new(slot: u32) -> Holder { Holder { slot } }
 
-/// Which page is to show, whether or not it is there yet. Another one lets go of the page of the last.
+/// Which page is to show, whether or not it is there yet. Another one lets go of the page of the last, and of answers too old to give again.
 pub fn Holder.wants(mut h: Holder, key: str) {
     if h.key == key { return }
     h.key = key.clone()
     h.got = .None
     h.page = .None
+    let now = h.now
+    h.answers.retain { a => a.is_good(now) }
 }
 
 /// The page that `wants` named, or why there is none. Another version of it loads again.
