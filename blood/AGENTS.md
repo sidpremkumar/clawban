@@ -39,7 +39,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
 | `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes |
-| `engine` | `base`, `data`, `files`, `json` | no | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
+| `engine` | `base`, `data`, `files`, `json`, `store` | no | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
 | `web` | `base`, `outside` | yes | `outside.Web` through Apple's networking |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `store` | `base`, `data`, `files`, `json` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |

@@ -1,6 +1,7 @@
 namespace engine
 
 const FOLDER: str = "/boards"
+const FILE: str = "workspace.json"
 const AT: base.Moment = base.Moment { ms: 1_772_400_000_000 }
 const FIRST: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }
 const SECOND: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 2 } }
@@ -58,7 +59,16 @@ layer NoMissions: data.MissionRules {
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
-bundle Titles = { TitleRules, NoMissions }
+/// Saves without what `store` does besides: that needs a real folder, one for each engine. See `keep_tests`.
+layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
+    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
+        // `Folder.open` would make a folder that is gone again.
+        let _ = std.sys.Fs.stat(home) catch { _ => fail data.Refused { why: "Nothing was changed. The folder is gone." } }
+        try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+    }
+}
+
+bundle Titles = { TitleRules, NoMissions, Plain }
 
 fn titled(card: base.Id<base.of.Card>, title: str) -> data.Command { .Card(.Edit { card, edits: [.Title(title.clone())] }) }
 fn asking(change: str, title: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(FIRST, title) } }
@@ -169,7 +179,7 @@ layer Hears: data.MissionRules {
 }
 
 test "the rules of missions hear who asked just as it came, and their no counts" {
-    provide { files.Fake, TitleRules, Hears } {
+    provide { files.Fake, TitleRules, Hears, Plain } {
         let o: Owner = opened("one")?
         let mission: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }
         for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .MissionMate { board: HOME, mission }, .CardAgent { board: HOME, card: FIRST }] {

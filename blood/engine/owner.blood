@@ -2,7 +2,6 @@
 /// nothing here needs a lock.
 namespace engine
 
-pub const FILE: str = "workspace.json"
 /// How many events are kept for a listener who comes late. Twice as many are held before the older half goes.
 pub const EVENTS_KEPT: u64 = 1_000
 /// A command that brings about more than this goes round in a circle.
@@ -39,7 +38,7 @@ pub struct Owner {
 }
 
 pub bundle Rules = { data.BoardRules, data.MissionRules }
-bundle Saves = { std.sys.Fs, std.sys.Random }
+bundle Saves = { std.sys.Fs, std.sys.Random, Keeper }
 
 /// `boards` are what the file in `home` has.
 pub fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move settings: data.Settings, move seen: data.Seen) -> Owner needs { data.BoardRules, std.sys.Fs } fails { files.Failed } {
@@ -95,7 +94,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
 fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     note_removals(o.boards.value, mut next)
-    if (try o.save(next)) is .Err(why) {
+    if (try Keeper.save(o.home, next)) is .Err(why) {
         o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
         o.tell([.Health])
         return .Some(why)
@@ -224,14 +223,6 @@ pub fn is_outside(command: data.Command) -> bool {
         .Canvas(what) => what is .Draw { .. }
         .Mission(_) | .Inbox(_) | .Noticed(_) => false
     }
-}
-
-priv fn Owner.save(o: Owner, boards: json.Kept<data.Workspace>) needs { Saves } fails { data.Refused } {
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    std.json.format_pretty_into(std.json.encode<json.Kept<data.Workspace>>(boards), std.json.PrettyOptions {}, mut out) catch {
-        _ => fail data.Refused { why: "The boards can't be written as a file, so nothing was changed." }
-    }
-    o.folder.save(FILE, out) catch { why => fail data.Refused { why: "Nothing was changed. ${why.text()}" } }
 }
 
 /// Puts events where `news` finds them.
