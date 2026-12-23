@@ -16,7 +16,7 @@ fn update_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused
     let all: Vec<data.MissionCommand> = []
     // It goes first: an answer or a new card doesn't change which wave the user said to go on to.
     let goes_on: Option<str> = call.words("continue")?
-    if goes_on.is_some() { all.push(.Continue { mission: id, stage: goes_on }) }
+    if goes_on.is_some() { all.push(.Continue { mission: id, stage: goes_on.clone() }) }
     let edits: Vec<data.MissionEdit> = call.edits()?
     if !edits.is_empty() { all.push(.Edit { mission: id, edits }) }
     // The rules say of each of these two what came of it.
@@ -24,7 +24,7 @@ fn update_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused
     if call.record("pending_amendment")? is .Some(given) { all.push(.Amend { mission: id, amendment: given.amendment()? }); told += 1 }
     let escapes: Vec<data.EscapeDraft> = call.escapes()?
     if !escapes.is_empty() { all.push(.Escaped { mission: id, escapes }); told += 1 }
-    for (question, answer) in call.decided(row.mission)? { all.push(.Answer { mission: id, question, answer }) }
+    for (question, answer) in call.decided(row.mission)? { all.push(.Answer { mission: id, question, answer: answer.clone() }) }
     let (add, remove): (Vec<base.Id<base.of.Card>>, Vec<base.Id<base.of.Card>>) = (call.cards_in("add_cards", page)?, call.cards_in("remove_cards", page)?)
     if !add.is_empty() || !remove.is_empty() { all.push(.Cards { mission: id, add, remove }) }
     if all.is_empty() { return with_mission("Mission \"${row.mission.title}\".", page.board.id, row)? }
@@ -46,7 +46,7 @@ fn update_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused
     let who: str = if hears == .Mate { "the mission's mate" } else { "the board's captain" }
     if !made.is_empty() && !is_dry && hears != .Caller { words.push(" Passed on to $who.") }
     if goes_on is .Some(asked) {
-        let label: str = asked
+        let label: str = asked.clone()
         for press in row.next { if press.starts_with("Continue ") { label = press["Continue ".len()..].clone() } }
         words.push(" Pressed Continue to $label")
         words.push(if hears == .Caller { ". ${answer.notes.get_cloned(0) ?? ""}" } else if is_dry { "." } else { "; $who has been told to start it." })
@@ -58,7 +58,7 @@ fn update_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused
 /// Who hears what the user decided: whoever recorded it needs no message.
 @derive(Copy, Eq) enum Hears { Caller, Mate, Captain }
 
-priv fn Call.who_hears(call: Call, m: data.Mission) -> Hears {
+fn Call.who_hears(call: Call, m: data.Mission) -> Hears {
     let has_mate: bool = if m.mate is .Some(mate) { !(mate.value.settled ?? false) } else { false }
     match call.by {
         .MissionMate { .. } if has_mate => .Caller
@@ -68,7 +68,7 @@ priv fn Call.who_hears(call: Call, m: data.Mission) -> Hears {
 }
 
 /// Its own words, and before the approval what was looked at and the criteria.
-priv fn Call.edits(call: Call) -> Vec<data.MissionEdit> fails { data.Refused } {
+fn Call.edits(call: Call) -> Vec<data.MissionEdit> fails { data.Refused } {
     let out: Vec<data.MissionEdit> = []
     if call.text("title")? is .Some(text) { out.push(.Title(text)) }
     if call.text("goal")? is .Some(text) { out.push(.Goal(text)) }
@@ -80,7 +80,7 @@ priv fn Call.edits(call: Call) -> Vec<data.MissionEdit> fails { data.Refused } {
     out
 }
 
-priv fn Call.amendment(call: Call) -> data.AmendmentDraft fails { data.Refused } {
+fn Call.amendment(call: Call) -> data.AmendmentDraft fails { data.Refused } {
     let out: data.AmendmentDraft = data.AmendmentDraft { reason: call.or_blank("reason")?, summary: call.or_blank("summary")?, affected_stages: call.texts("affected_stages")? ?? [] }
     for one in call.records("supersedes_ac")? ?? [] {
         out.supersedes.push(data.Supersession {
@@ -92,7 +92,7 @@ priv fn Call.amendment(call: Call) -> data.AmendmentDraft fails { data.Refused }
     out
 }
 
-priv fn Call.escapes(call: Call) -> Vec<data.EscapeDraft> fails { data.Refused } {
+fn Call.escapes(call: Call) -> Vec<data.EscapeDraft> fails { data.Refused } {
     let out: Vec<data.EscapeDraft> = []
     for one in call.records("escapes")? ?? [] {
         out.push(data.EscapeDraft { kind: one.chosen("kind", [data.EscapeKind.Scope, .Design, .Plan])?, stage_tag: one.or_blank("stage")?, description: one.or_blank("description")? })
@@ -102,7 +102,7 @@ priv fn Call.escapes(call: Call) -> Vec<data.EscapeDraft> fails { data.Refused }
 
 /// The questions the user answered in the chat. Each names one that waits: by its place, "Q2" or 2, its id or its text. Of two
 /// answers to one question the first counts.
-priv fn Call.decided(call: Call, m: data.Mission) -> Vec<(base.Id<base.of.Question>, str)> fails { data.Refused } {
+fn Call.decided(call: Call, m: data.Mission) -> Vec<(base.Id<base.of.Question>, str)> fails { data.Refused } {
     let out: Vec<(base.Id<base.of.Question>, str)> = []
     for one in call.records("decided")? ?? [] {
         let number: Option<i64> = if one.given("question") is .Some(value) { value.as_i64() } else { .None }
@@ -126,8 +126,8 @@ priv fn question_named(name: str, m: data.Mission) -> Option<base.Id<base.of.Que
 }
 
 /// The cards on the board that an argument names.
-priv fn Call.cards_in(call: Call, name: str, page: data.BoardPage) -> Vec<base.Id<base.of.Card>> needs { data.Engine } fails { data.Refused, data.Gone } {
+fn Call.cards_in(call: Call, name: str, page: data.BoardPage) -> Vec<base.Id<base.of.Card>> needs { data.Engine } fails { data.Refused, data.Gone } {
     let out: Vec<base.Id<base.of.Card>> = []
-    for one in call.texts(name)? ?? [] { if !one.trim().is_empty() { out.push(find_card(one.trim(), .Some(page))?.id) } }
+    for one in call.texts(name)? ?? [] { if !one.trim().is_empty() { out.push(find_card(one.trim(), .Some(page.clone()))?.id) } }
     out
 }

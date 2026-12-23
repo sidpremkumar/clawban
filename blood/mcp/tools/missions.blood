@@ -3,7 +3,7 @@
 namespace mcp.tools
 
 /// The board whose missions the caller runs: its captain, the mate of one of them, or a chat that no board knows.
-priv fn Call.runs_missions_on(call: Call) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+fn Call.runs_missions_on(call: Call) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
     let page: data.BoardPage = call.board_or_own()?
     let board: base.Id<base.of.Board> = page.board.id
     if call.by is .MissionMate { board: own, .. } && own == board { return page }
@@ -20,7 +20,7 @@ priv fn mission_row(board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>)
     page.missions.find({ row => row.mission.id == id }) ?? { fail refused("That mission no longer exists.") }
 }
 
-priv fn Call.picked(call: Call, board: data.Board) -> data.MissionRow needs { data.Engine } fails { data.Refused, data.Gone } {
+fn Call.picked(call: Call, board: data.Board) -> data.MissionRow needs { data.Engine } fails { data.Refused, data.Gone } {
     mission_row(board.id, call.mission(call.words("mission")?, board)?.id)?
 }
 
@@ -30,10 +30,10 @@ priv fn with_mission(words: str, board: base.Id<base.of.Board>, row: data.Missio
 }
 
 /// `""` for one that isn't there, so that the rules say what is wrong with it.
-priv fn Call.or_blank(call: Call, name: str) -> str fails { data.Refused } { call.text(name)? ?? "" }
+fn Call.or_blank(call: Call, name: str) -> str fails { data.Refused } { call.text(name)? ?? "" }
 
 /// One of a few words, whatever its case.
-priv fn Call.choice<T: std.Json>(call: Call, name: str, among: [T]) -> Option<T> fails { data.Refused } {
+fn Call.choice<T: std.Json + std.Clone>(call: Call, name: str, among: [T]) -> Option<T> fails { data.Refused } {
     let .Some(word) = call.words(name)? else { return .None }
     let names: Vec<str> = []
     for one in among {
@@ -45,7 +45,7 @@ priv fn Call.choice<T: std.Json>(call: Call, name: str, among: [T]) -> Option<T>
 }
 
 /// The same for one that has to be there.
-priv fn Call.chosen<T: std.Json>(call: Call, name: str, among: [T]) -> T fails { data.Refused } {
+fn Call.chosen<T: std.Json + std.Clone>(call: Call, name: str, among: [T]) -> T fails { data.Refused } {
     call.choice(name, among)? ?? { fail data.Refused { why: "Missing `$name`." } }
 }
 
@@ -80,7 +80,7 @@ fn mission_ask(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
 }
 
 /// What the planning looked at, as an agent sends it.
-priv fn Call.scoping(call: Call) -> Option<data.MissionEdit> fails { data.Refused } {
+fn Call.scoping(call: Call) -> Option<data.MissionEdit> fails { data.Refused } {
     let .Some(all) = call.records("scoping")? else { return .None }
     let out: Vec<data.Scoping> = []
     for one in all {
@@ -94,7 +94,7 @@ priv fn Call.scoping(call: Call) -> Option<data.MissionEdit> fails { data.Refuse
 }
 
 /// The criteria. One can't begin as met: only a proof shows that.
-priv fn Call.acceptance(call: Call) -> Option<data.MissionEdit> fails { data.Refused } {
+fn Call.acceptance(call: Call) -> Option<data.MissionEdit> fails { data.Refused } {
     let .Some(all) = call.records("acceptance")? else { return .None }
     let out: Vec<data.AcceptanceDraft> = []
     for one in all {
@@ -110,6 +110,7 @@ fn submit_plan(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
     let row: data.MissionRow = call.picked(page.board)?
     let given: Vec<Call> = call.records("stages")? ?? []
     let ids: Vec<base.Id<base.of.Stage>> = [base.Id<base.of.Stage> { uuid: call.made_id("stage-$i") } for i in 0..given.len()]
+    let names: Vec<str> = [stage_tag(i) for i in 0..given.len()]
     let stages: Vec<data.StageDraft> = []
     for i in 0..given.len() {
         let one: view Call = given[i]
@@ -117,7 +118,7 @@ fn submit_plan(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
         if one.texts("deps")? is .Some(tags) {
             let before: Vec<base.Id<base.of.Stage>> = []
             for tag in tags {
-                let at: u64 = (0..ids.len()).find({ k => is_same(stage_tag(k), tag.trim()) }) ?? {
+                let at: u64 = names.find_index({ name => is_same(name, tag.trim()) }) ?? {
                     fail refused("PKT-GRAPH-001: Stage ${stage_tag(i)} depends on unknown stage \"$tag\" (valid stages: S1..S${ids.len()}).")
                 }
                 before.push(ids[at])

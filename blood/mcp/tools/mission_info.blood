@@ -147,7 +147,7 @@ priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> Stag
     }
     if !(row.mission.phase is .Build | .Checks) { return info }
     let proof: str = stage.proof ?? ""
-    info.proof = .Some(if proof.is_empty() { "missing" } else { proof })
+    info.proof = .Some(if proof.is_empty() { "missing" } else { proof.clone() })
     if !proof.is_empty() && stage.proof_source == .Some(.Pr) { info.proof_source = .Some("pr") }
     info.proof_head_sha = stage.proof_head_sha
     info.proof_pr_url = stage.proof_pr_url
