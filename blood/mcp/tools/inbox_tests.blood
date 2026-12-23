@@ -1,0 +1,149 @@
+/// The tools for the user's inbox, on Garden with a captain and a minion.
+namespace mcp.tools
+
+const MINION: data.Caller = .Minion { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: GARDEN } } }
+
+fn crewed_plot(rows: Vec<data.MissionRow> = []) -> Plot {
+    let p: Plot = plot(rows)
+    p.w.boards[0].minion = .Some(who("t-minion"))
+    p
+}
+fn ib(id: str) -> base.TextId<base.of.InboxItem> { base.TextId<base.of.InboxItem> { text: id.clone() } }
+fn an_inbox_row(id: str, summary: str, board: u64 = GARDEN) -> data.InboxRow {
+    data.InboxRow { board: n<base.of.Board>(board), needs_user: true, item: data.InboxItem { created_at: NOW, detail: "More of it", id: ib(id), kind: .Decision, summary: summary.clone() } }
+}
+fn settled(id: str, how: str, ms: i64) -> data.InboxRow {
+    let row: data.InboxRow = an_inbox_row(id, "Old")
+    row.item.resolved_at = .Some(base.Moment { ms: NOW.ms + ms })
+    row.item.resolution = .Some(how.clone())
+    row
+}
+fn Did.for_the_inbox(did: Did) -> Option<data.InboxCommand> {
+    if did.asks.len() != 1 { return .None }
+    if did.asks[0].command is .Inbox(command) { .Some(command.clone()) } else { .None }
+}
+
+test "what the minion needs goes to the inbox of the user" {
+    let p: Plot = crewed_plot()
+    let call: Call = a_call("tell_mate", r##"{"message":"# Need a login\nfor the shed","summary":" Login ","card":"mend the fence","options":["Make one",{"label":" Skip\n it ","detail":"for now"}],"pick":"skip it","html":"<p>x</p>"}"##, MINION, false)
+    let id: base.TextId<base.of.InboxItem> = base.inbox_item_id(call.made_id("item"))
+    p.w.inbox = [an_inbox_row(id.text, "Login")]
+    let did: Did = p.does(call)
+    assert id.text.len() == 9
+    assert did.words() == "Added ${id.text} (decision) to the user's inbox on \"Garden\". Their answer comes back as a [User] Re: … message; carry on with other work meanwhile."
+    assert did.at("id") == id.text && did.said.clone().map({ move said => said.under }) == .Some("inbox")
+    let options: Vec<data.InboxOption> = [data.InboxOption { label: "Make one" }, data.InboxOption { label: "Skip it", detail: .Some("for now") }]
+    assert did.for_the_inbox() == .Some(.Add { board: n<base.of.Board>(GARDEN), item: data.InboxDraft {
+        card: .Some(n<base.of.Card>(11)), detail: "# Need a login\nfor the shed", html: .Some("<p>x</p>"), id, kind: .Decision, options, pick: .Some(1), summary: " Login "
+    } })
+}
+
+test "what the minion says has to make sense" {
+    let p: Plot = crewed_plot()
+    for (args, why) in [
+        (r#"{}"#, "Missing `message`."), (r#"{"message":" "}"#, "Missing `message`."), (r#"{"message":"x","kind":"shout"}"#, "`kind` must be one of decision, action, fyi")
+        (r#"{"message":"x","pick":0}"#, "`pick` needs `options` to pick from."), (r#"{"message":"x","options":["a"],"pick":1}"#, "`pick` must be an option's 0-based index (0…0) or its exact label.")
+        (r#"{"message":"x","options":["a","b"],"pick":"c"}"#, "(0…1)"), (r#"{"message":"x","options":["a"],"pick":-1}"#, "`pick` must be"), (r#"{"message":"x","options":["a"],"pick":0.5}"#, "`pick` must be"), (r#"{"message":"x","options":[{"detail":"a"}]}"#, "Each of `options` needs a `label`.")
+        (r#"{"message":"x","options":[" "]}"#, "needs a `label`"), (r#"{"message":"x","options":"a"}"#, "`options` must be"), (r#"{"message":"x","sketch":{"blocks":[]}}"#, "The sketch needs `blocks`"), (r#"{"message":"x","card":"Paint the door"}"#, "Paint the door")
+    ] {
+        let did: Did = p.by(MINION, "tell_mate", args)
+        assert did.why.contains(why) && did.asks.is_empty()
+    }
+    for (args, pick) in [(r#"{"message":"x","options":["a","b"],"pick":1}"#, 1u32), (r#"{"message":"x","options":["a","b"],"pick":"0"}"#, 0u32), (r#"{"message":"x","options":["a","b"],"pick":1.0}"#, 1u32)] {
+        let .Some(.Add { item, .. }) = p.by(MINION, "tell_mate", args).for_the_inbox() else { assert false; return }
+        assert item.pick == .Some(pick) && item.kind == .Decision && item.summary == "" && item.card.is_none()
+    }
+}
+
+fn page_told(p: Plot, args: str) -> str { if p.by(MINION, "tell_mate", args).for_the_inbox() is .Some(.Add { item, .. }) { item.html ?? "" } else { "refused" } }
+
+test "a sketch is drawn into the inbox, unless there is a page or it is too big" {
+    let p: Plot = crewed_plot()
+    let sketch: str = r#""sketch":{"blocks":[{"type":"note","text":"Two ways in"}]}"#
+    assert page_told(p, "{\"message\":\"x\",$sketch}").contains("<p class=\"nk-sticky\">Two ways in</p>") && page_told(p, "{\"message\":\"x\",$sketch,\"html\":\"<p>mine</p>\"}") == "<p>mine</p>"
+    let nodes: str = std.text.join([ "{\"id\":\"n$i\",\"detail\":\"${"x".repeat(700)}\"}" for i in 0..40], ",")
+    let big: Did = p.by(MINION, "tell_mate", "{\"message\":\"x\",\"sketch\":{\"blocks\":[{\"type\":\"flow\",\"nodes\":[$nodes]}]}}")
+    assert big.why.starts_with("That sketch is too big for the inbox.") && big.asks.is_empty()
+}
+
+test "only a board's minion tells the captain" {
+    let p: Plot = crewed_plot()
+    let args: str = r#"{"board":"Garden","message":"x"}"#
+    for by in [CAPTAIN, MATE, .CardAgent { board: n<base.of.Board>(GARDEN), card: n<base.of.Card>(11) }, .Minion { board: n<base.of.Board>(HOUSE) }, .Agent] {
+        let did: Did = p.by(by, "tell_mate", args)
+        assert did.why == "clawban_tell_mate is for the board's minion; the captain talks with the user directly." && did.asks.is_empty()
+    }
+    p.w.boards[0].minion = .None
+    assert p.by(.Agent, "tell_mate", args).why == "\"Garden\" has no minion: clawban_tell_mate is for a board's minion."
+    p.w.boards[0].captain = .None
+    assert p.by(.Agent, "tell_mate", args).why == "\"Garden\" has no captain. Tell the user with clawban_notify_user instead."
+}
+
+test "an inbox shows what is open, and what is settled when asked" {
+    let p: Plot = crewed_plot()
+    p.w.inbox = [an_inbox_row("ib-1", "Ship?"), settled("ib-2", "Yes", 1000), settled("ib-3", "No", 2000), an_inbox_row("ib-4", "Theirs", HOUSE)]
+    let did: Did = p.captain("inbox", "{}")
+    let link: str = "${board_link(n<base.of.Board>(GARDEN))}/inbox"
+    assert did.words() == "1 open item(s) in \"Garden\"'s inbox. [Open in Clawban]($link)" && did.at("link") == link && did.at("board") == "Garden"
+    assert did.at("open.0.id") == "ib-1" && did.at("open.0.summary") == "Ship?" && did.at("open.1") == "" && did.at("resolved") == ""
+    let all: Did = p.captain("inbox", r#"{"include_resolved":true}"#)
+    assert all.words().starts_with("1 open item(s) in \"Garden\"'s inbox. 2 resolved. [Open")
+    assert all.at("resolved.0.id") == "ib-3" && all.at("resolved.1.id") == "ib-2" && all.at("resolved.1.answer") == "Yes" && all.asks.is_empty()
+}
+
+test "an item is resolved for the user, dismissed, or held" {
+    let p: Plot = crewed_plot()
+    p.w.inbox = [an_inbox_row("ib-1", "Ship?"), settled("ib-2", "Yes", 0)]
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    for by in [CAPTAIN, MATE, .Agent] {
+        let did: Did = p.by(by, "inbox_resolve", r#"{"item":"IB-1","answer":" Yes,\n do "}"#)
+        assert did.words() == "Resolved ib-1. The minion hears it." && did.at("id") == "ib-1" && did.said.clone().map({ move said => said.under }) == .Some("inbox")
+        assert did.for_the_inbox() == .Some(.Answer { board, item: ib("ib-1"), answer: "Yes, do", on_own: false })
+    }
+    for (who, own) in [("user", false), ("Captain", true), ("mate", true)] {
+        let did: Did = p.captain("inbox_resolve", "{\"item\":\"ib-1\",\"answer\":\"Yes\",\"by\":\"$who\"}")
+        assert did.for_the_inbox() == .Some(.Answer { board, item: ib("ib-1"), answer: "Yes", on_own: own })
+    }
+    let gone: Did = p.captain("inbox_resolve", r#"{"item":"ib-1","answer":" ","by":"captain"}"#)
+    assert gone.words() == "Dismissed ib-1. The minion hears it." && gone.for_the_inbox() == .Some(.Dismiss { board, item: ib("ib-1"), on_own: true })
+    let held: Did = p.captain("inbox_resolve", r#"{"item":"ib-1","hold":true}"#)
+    assert held.words().starts_with("ib-1 is with you now: out of the user's inbox count") && held.for_the_inbox() == .Some(.Discuss { board, item: ib("ib-1"), on: true })
+    for (args, why) in [
+        (r#"{"answer":"x"}"#, "Missing `item`: the inbox item's id (ib-…), from clawban_inbox."), (r#"{"item":"ib-9"}"#, "No inbox item \"ib-9\". clawban_inbox lists them.")
+        (r#"{"item":"ib-1","by":"me"}"#, "`by` must be one of user, captain")
+    ] {
+        let did: Did = p.captain("inbox_resolve", args)
+        assert did.why.contains(why) && did.asks.is_empty()
+    }
+    let again: Did = p.captain("inbox_resolve", r#"{"item":"ib-2","answer":"x"}"#)
+    assert again.why.starts_with("ib-2 is already resolved (") && again.why.contains("Yes") && again.why.contains("untrusted") && again.asks.is_empty()
+}
+
+test "nobody is said to have heard who hasn't" {
+    let p: Plot = crewed_plot()
+    p.w.inbox = [an_inbox_row("ib-1", "Ship?")]
+    p.answer.dry_run = .Some(true)
+    assert p.captain("inbox_resolve", r#"{"item":"ib-1","answer":"Yes"}"#).words() == "Resolved ib-1. This is a dry run, so the minion wasn't told."
+    p.answer.dry_run = .None
+    p.w.inbox[0].item.kind = .Fyi
+    assert p.captain("inbox_resolve", r#"{"item":"ib-1"}"#).words() == "Dismissed ib-1."
+    assert p.captain("inbox_resolve", r#"{"item":"ib-1","answer":"Good"}"#).words() == "Resolved ib-1. The minion hears it."
+    p.w.boards[0].minion = .None
+    assert p.captain("inbox_resolve", r#"{"item":"ib-1","answer":"Good"}"#).words() == "Resolved ib-1."
+}
+
+test "a minion only withdraws, and only what its own board asked" {
+    let p: Plot = crewed_plot()
+    p.w.inbox = [an_inbox_row("ib-1", "Ship?"), an_inbox_row("ib-4", "Theirs", HOUSE)]
+    for args in [r#"{"item":"ib-1","answer":"x","by":"user"}"#, r#"{"item":"ib-1","answer":"x","by":"mate"}"#, r#"{"item":"ib-1","hold":true}"#] {
+        let did: Did = p.by(MINION, "inbox_resolve", args)
+        assert did.why == MINION_DECIDES && did.asks.is_empty()
+    }
+    let did: Did = p.by(MINION, "inbox_resolve", r#"{"item":"ib-1","answer":"found it"}"#)
+    assert did.words() == "Withdrew ib-1 from the user's inbox." && did.for_the_inbox() == .Some(.Withdraw { board: n<base.of.Board>(GARDEN), item: ib("ib-1"), why: "found it" })
+    // Whoever is held to a board doesn't even hear that the item is there.
+    for by in [MINION, CAPTAIN, MATE] {
+        let other: Did = p.does(a_call("inbox_resolve", r#"{"item":"ib-4","answer":"x"}"#, by, true))
+        assert other.why == "No inbox item \"ib-4\". clawban_inbox lists them." && other.asks.is_empty()
+    }
+}

@@ -8,7 +8,8 @@ layer Its(owner: Shared<std.sync.Mutex<Owner>>): data.Engine needs { Rules, Save
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { Shared.with_mutex(owner) { mut o => o.news(engine, after, true) } }
 }
 /// What becomes of the card: `Linked` before the start is made ready, and `Deleted` after it.
-enum Meanwhile { Nothing, Linked(Option<data.IssueLink>), Deleted }
+/// `RexOff` is so from the beginning.
+enum Meanwhile { Nothing, RexOff, Linked(Option<data.IssueLink>), Deleted }
 layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Chairs needs { Rules, Saves } {
     fn chair(command: data.Command) -> Chair fails { outside.Failed } { fail failed(.NotFound, "No seat.") }
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) {}
@@ -20,16 +21,18 @@ layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Cha
             match answer { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
         }
     }
-    fn sent(thread: base.TextId<base.of.Thread>) {}
+    fn acted(on: data.Topic) {}
+    fn sent(turn: u64) {}
+    fn left(why: str) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.Failed(why.clone()), AT) } }
     fn card_ended(card: base.Id<base.of.Card>) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.CardEnded(card), AT) } }
 }
 
-fn how(from_ticket: bool = false) -> data.Start { data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None, from_ticket } }
+fn how(from_ticket: bool = false) -> data.Start { data.Start { from_ticket } }
 fn link(id: str) -> data.IssueLink { data.IssueLink { identifier: "ENG-$id", issue_id: base.TextId<base.of.LinearIssue> { text: "i$id" }, url: "https://linear.app/x/$id" } }
 fn issue(id: str) -> data.Issue { data.Issue { link: link(id), description: "Dig it as in issue $id.", state: base.TextId<base.of.LinearState> { text: "s" }, team: base.TextId<base.of.LinearTeam> { text: "t" }, title: "Pond" } }
 
 /// What was asked outside, what failed, and the owner's boards after it, with the card's agent.
-struct Ran { asked: Vec<str>, failed: Vec<outside.Failed>, agent: Option<data.Agent>, inbox: Vec<data.InboxItem>, starting: u64 }
+struct Ran { asked: Vec<str>, failed: Vec<outside.Failed>, agent: Option<data.Agent>, inbox: Vec<data.InboxItem>, starting: u64, left: Vec<str> }
 
 /// The user starts an agent on the first card, on a board of T3 Code or of Rex. The card is about the issue `ENG-7`.
 fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")]) -> Ran
@@ -40,7 +43,8 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
         std.sys.Fs.remove_tree(FOLDER)?
         let o: Owner = opened("one")?
         in_t3(mut o)
-        let known: outside.Known = outside.Known { issues: issues.clone(), made: [outside.Made { path: MADE, branch: "pond", kind: .Git }] }
+        o.settings.value.rex.value.enabled = true
+        let known: outside.Known = outside.Known { issues: issues.clone(), repos: [outside.Repo { path: "/work/garden", default_branch: .None, layout: .Plain, in_clove: false }], made: [outside.Made { path: MADE, branch: "pond", kind: .Git }] }
         if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
             let new: data.Agent = agent.value.clone()
             new.thread_id = text_id(if in_rex { "rex:block:b" } else { "new" })
@@ -52,18 +56,20 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
         for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
         let Done { answers, after } = o.act_all([data.Ask { change: "go", by: .User, command: .Agent(.Start { card: FIRST, how: wanted.clone() }) }], AT)
         if answers[0] is .Err(why) { fail why.clone() }
+        // Asked for before it was turned off.
+        if meanwhile is .RexOff { o.settings.value.rex.value.enabled = false }
         let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
         defer Shared.release_mutex<outside.Known>(move state)
         let owner: Shared<std.sync.Mutex<Owner>> = Shared.new_mutex<Owner>(move o)
         defer Shared.release_mutex<Owner>(move owner)
-        provide { Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state) } {
+        provide { Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket, NobodyWaits, Notes(state) } {
             let went: Vec<(u64, outside.Failed)> = carry_out(after)?
             Shared.with_mutex(owner) { mut now =>
                 let agent: Option<json.Kept<data.Agent>> = now.boards.value.cards[0].value.agent.clone()
                 Ran {
-                    asked: Shared.with_mutex(state) { mut k => k.asked.clone() }, failed: went.map({ f => f.1.clone() })
+                    asked: Shared.with_mutex(state) { mut k => k.asked.filter({ line => line != "repos.repo /work/garden" }) }, failed: went.map({ f => f.1.clone() })
                     agent: if agent is .Some(one) { .Some(one.value.clone()) } else { .None }
-                    inbox: now.boards.value.boards[0].value.inbox.map({ i => i.value.clone() }), starting: now.seen.starting.len()
+                    inbox: now.boards.value.boards[0].value.inbox.map({ i => i.value.clone() }), starting: now.seen.starting.len(), left: [t.text.clone() for t in now.undone]
                 }
             }
         }
@@ -78,8 +84,33 @@ test "an agent that runs is on its card, and the one before is let go of only th
         assert in_t3.agent is .Some(agent) && agent.thread_id.text == "new" && agent.launched_by_clawban == .Some(true)
         if with_agent(true)? is .Everything(boards) && boards.cards[0].value.agent is .Some(pane) { old.rex = pane.value.rex.clone() }
         let made: Vec<str> = ["repos.make /work/garden clawban/eng-7-water main", "passes.issue", "agents.start $MADE pond $TOKEN", "passes.activate cb_new b"]
-        let in_rex: Ran = starts_on(true, how(), [], .Some(old))?
-        assert in_rex.asked.slice(0, 4) == made && in_rex.asked.slice(4, in_rex.asked.len()) == ["agents.act old \"LetGo\"", "passes.revoke cb_1"] && in_rex.agent.is_some()
+        let in_rex: Ran = starts_on(true, how(), [], .Some(old.clone()))?
+        assert in_rex.asked.slice(0, 4) == made && in_rex.asked.slice(4, in_rex.asked.len()) == ["agents.act old \"LetGo\"", "passes.revoke cb_1"] && in_rex.agent is .Some(now) && now.rex is .Some(own) && own.value.agent_id.text == "cb_new" && in_rex.left.is_empty()
+        // The new one is on the card, so only this says that the one before is still there.
+        let both: Ran = starts_on(true, how(), [("agents.act old", .Refused)], .Some(old))?
+        assert both.agent.is_some() && both.left.len() == 1 && both.left[0].contains("couldn't let go")
+    }
+}
+
+test "in a folder without git the agent works in the folder itself, and says so when a worktree was asked for" {
+    provide { files.Fake } {
+        for (in_rex, wanted, said) in [(false, Option<bool>.None, 0u64), (true, .None, 0), (false, .Some(true), 1), (true, .Some(true), 1), (true, .Some(false), 0)] {
+            let there: data.Start = how()
+            there.worktree = wanted
+            let came: Ran = starts_on(in_rex, there, [("repos.repo", .NotFound)])?
+            assert came.failed.is_empty() && came.agent.is_some() && came.left.len() == said && (said == 0 || came.left[0] == "The folder has no git, so the agent works in it directly.")
+            assert came.asked == (if in_rex { ["passes.issue", "agents.start /work/garden - $TOKEN", "passes.activate cb_new b"] } else { ["agents.start in T3"] })
+        }
+    }
+}
+
+test "when it isn't sure that a folder has no git, an agent starts there as it would with git" {
+    provide { files.Fake } {
+        // The folder isn't there, there is no `git`, and what else can be wrong. Making the worktree then says so.
+        for fault in [outside.Fault.Refused, .NotReady, .Unreadable, .TimedOut, .Unreachable] {
+            let came: Ran = starts_on(true, how(), [("repos.repo", fault), ("repos.make", fault)])?
+            assert came.agent.is_none() && came.failed.len() == 1 && came.asked == ["repos.make /work/garden clawban/eng-7-water main"]
+        }
     }
 }
 
@@ -89,6 +120,17 @@ test "an agent that can't start leaves the card as it was, and says so in the in
             let came: Ran = starts_on(false, how(), [("agents.start", fault)])?
             assert came.agent.is_none() && came.starting == 0 && came.failed.len() == 1 && came.inbox.len() == 1 && came.inbox[0].detail.contains(said)
         }
+    }
+}
+
+test "while Rex is turned off no agent starts there, and the one that is there stays" {
+    provide { files.Fake } {
+        let .Everything(boards) = with_agent(true)? else { assert false; return }
+        let .Some(old) = boards.cards[0].value.agent.clone() else { assert false; return }
+        old.value.status = .Completed
+        let came: Ran = starts_on(true, how(), [], .Some(old.value.clone()), .RexOff, [])?
+        assert came.failed.len() == 1 && came.failed[0].why.contains("Rex is turned off") && came.asked.is_empty() && came.agent == .Some(old.value) && came.starting == 0
+        assert starts_on(false, how(), [], .None, .RexOff, [])?.failed.is_empty()
     }
 }
 
@@ -115,10 +157,10 @@ test "from its ticket an agent starts only when that is still the card's issue" 
 test "an agent whose card is gone by the time it runs is stopped, with its token and its worktree" {
     provide { files.Fake } {
         let gone: Ran = starts_on(true, how(), [], .None, .Deleted)?
-        assert gone.asked.slice(4, gone.asked.len()) == ["agents.act rex:block:b {\"Settle\":{\"0\":true}}", "passes.revoke cb_1", "repos.remove $MADE given up"]
-        assert gone.failed.len() == 1 && gone.starting == 0 && gone.inbox.is_empty()
+        assert gone.asked.slice(4, gone.asked.len()) == ["agents.act rex:block:b {\"Settle\":{\"0\":true}}", "passes.revoke cb_new", "repos.remove $MADE given up"]
+        assert gone.failed.len() == 1 && gone.starting == 0 && gone.inbox.is_empty() && gone.left.is_empty()
         let runs: Ran = starts_on(true, how(), [("agents.act", .TimedOut)], .None, .Deleted)?
-        assert runs.failed[0].why.contains("couldn't be stopped") && !runs.asked.any({ line => line.starts_with("repos.remove") })
+        assert still_there(.Some("https://t3/new")).ends_with("couldn't be stopped: https://t3/new") && runs.failed[0].why.ends_with(still_there(.None)) && runs.left == [runs.failed[0].why.clone()] && !runs.asked.any({ line => line.starts_with("repos.remove") })
     }
 }
 

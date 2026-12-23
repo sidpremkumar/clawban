@@ -18,7 +18,7 @@ priv fn tell(
         title = there.title.clone()
         if !is_open(there) { fail no_for("That mission is over.", title) }
     }
-    if sits(boards, id, seat).is_none() { fail no_for("There is no ${seat_name(seat)} to tell.", if title.is_empty() { boards.boards[b].value.name } else { title }) }
+    if sits(boards, id, seat).is_none() { fail no_for("There is no ${seat.name()} to tell.", if title.is_empty() { boards.boards[b].value.name } else { title }) }
     let said: str = words.clone()
     if by != .User {
         match seat {
@@ -91,7 +91,7 @@ priv fn notify_user(boards: data.Workspace, asked: data.CrewCommand, by: data.Ca
     if by is .MissionMate { board: on, mission: its } { if board == .Some(on) && mission_of(boards, on, its).is_some() { own = .Some(its) } }
     if card is .Some(id) {
         let about: view data.Card = boards.cards[card_at(boards, id)?].value
-        words = "${if issue_of(about) is .Some(link) { "${link.value.identifier} " } else { "" }}${about.title} — $words"
+        words = "${if data.issue_of(about) is .Some(link) { "${link.value.identifier} " } else { "" }}${about.title} — $words"
     }
     let named: str = title.trim().clone()
     if named.is_empty() {

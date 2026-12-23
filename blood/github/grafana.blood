@@ -1,5 +1,5 @@
 /// `outside.Grafana` for real: Grafana's own API with the user's service-account token, which goes to the
-/// address they typed and nowhere else: no redirect is followed. It only reads, and only what `Named.canvas_may_read` allows.
+/// server they entered it for and nowhere else: no redirect is followed. It only reads, and only what `Named.canvas_may_read` allows.
 namespace github
 
 const HOUR: u64 = 60
@@ -7,6 +7,8 @@ const LONGEST: u64 = 90 * 24 * 60
 /// Most characters of Grafana's own words to pass on.
 const GRAFANA_QUOTE: u64 = 300
 const PROMETHEUS: str = "prometheus"
+/// The user waits for these two while they enter a token.
+const TRYING_MS: u64 = 15_000
 
 /// `address` is as the user typed it, and the engine changes it with the setting.
 pub layer OwnGrafana(address: Shared<std.sync.Mutex<str>>): outside.Grafana needs { outside.Web, outside.Secrets, std.sys.Clock } {
@@ -23,44 +25,49 @@ priv fn typed(address: Shared<std.sync.Mutex<str>>) -> str { Shared.with_mutex(a
 pub fn organisation(address: str) -> str needs { outside.Web, outside.Secrets } fails { outside.Failed } { organisation_by(address, own(address)?.token)? }
 
 /// The same by a token that isn't kept yet, so that it can be tried first. Over `http` anybody on the way can read it,
-/// which whoever asks for the token has to say.
+/// which whoever asks for the token has to say. After 15 seconds it is `TimedOut`.
 pub fn organisation_by(address: str, token: outside.Secret) -> str needs { outside.Web } fails { outside.Failed } {
-    json.text_in(owned(address, token)?.asks("org", .None)?, "name") ?? "Grafana"
+    json.text_in(owned(address, token, TRYING_MS)?.asks("org", .None)?, "name") ?? "Grafana"
+}
+
+/// How many sources a canvas may read by such a token, within the same 15 seconds.
+pub fn sources_by(address: str, token: outside.Secret) -> u32 needs { outside.Web } fails { outside.Failed } {
+    sources(owned(address, token, TRYING_MS)?)?.count({ source => source.canvas_may_read() }).to_u32()
 }
 
 /// Where the user's Grafana is, without a slash at the end, and the token for it.
-priv struct Own { address: str, token: outside.Secret }
+priv struct Own { address: str, token: outside.Secret, within_ms: u64 }
 
 priv fn own(typed: str) -> Own needs { outside.Secrets } fails { outside.Failed } {
     // Without an address nobody has to be asked for the token.
-    if address_of(typed).is_none() { fail not_set_up() }
-    owned(typed, outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail not_set_up())?
+    if base.web_address(typed).is_none() { fail not_set_up() }
+    // Asked before and after: the user may be entering another token meanwhile.
+    let was: bool = is_token_for(typed)?
+    let token = outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail not_set_up()
+    if !was || !is_token_for(typed)? { fail outside.Failed { fault: .NotReady, why: "${data.GRAFANA_UNSET} Its token was entered for another address. Enter it again in Clawban → Settings → Grafana." } }
+    owned(typed, token)?
 }
 
-priv fn owned(typed: str, token: outside.Secret) -> Own fails { outside.Failed } {
+priv fn is_token_for(typed: str) -> bool needs { outside.Secrets } fails { outside.Failed } {
+    outside.Secrets.get(outside.GRAFANA_ADDRESS)? is .Some(kept) && base.is_same_server(kept.expose(), typed)
+}
+
+priv fn owned(typed: str, token: outside.Secret, within_ms: u64 = 30_000) -> Own fails { outside.Failed } {
     let key = token.expose().trim().clone()
     if key.is_empty() { fail not_set_up() }
-    Own { address: address_of(typed) ?? fail not_set_up(), token: outside.Secret.new(key) }
-}
-
-priv fn not_set_up() -> outside.Failed { outside.Failed { fault: .NotReady, why: "Grafana isn't set up. Add its URL and a service-account token in Clawban → Settings → Grafana." } }
-
-/// With `https://` when the user left that out. `.None` when it isn't a web address, or has a name or password in it.
-fn address_of(typed: str) -> Option<str> {
-    let bare = typed.trim()
-    if bare.is_empty() { return .None }
-    let url = (try std.url.parse(if bare.contains("://") { bare.clone() } else { "https://$bare" })).ok()?
-    if (url.scheme != "https" && url.scheme != "http") || url.host.is_empty() || !url.userinfo.is_empty() { return .None }
+    let url = base.web_address(typed) ?? fail not_set_up()
     let port = if url.port is .Some(p) { ":$p" } else { "" }
     let end = url.path.len()
     while end > 0 && url.path[..end].ends_with("/") { end -= 1 }
-    .Some("${url.scheme}://${url.host}$port${url.path[..end]}")
+    Own { address: "${url.scheme}://${url.host}$port${url.path[..end]}", token: outside.Secret.new(key), within_ms }
 }
+
+priv fn not_set_up() -> outside.Failed { outside.Failed { fault: .NotReady, why: "${data.GRAFANA_UNSET} Add its URL and a service-account token in Clawban → Settings → Grafana." } }
 
 /// What Grafana answers at `api/<path>`; a `body` is a question too, and changes nothing. All that goes to Grafana goes through here, and
 /// the token to the address alone: `redirects` is 0, so one is a failure.
 priv fn Own.asks(own: Own, path: str, body: Option<str>) -> std.json.Value needs { outside.Web } fails { outside.Failed } {
-    let request = outside.Request { url: "${own.address}/api/$path", user_typed: true, headers: [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer ${own.token.expose()}") }] }
+    let request = outside.Request { url: "${own.address}/api/$path", user_typed: true, timeout_ms: own.within_ms, headers: [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer ${own.token.expose()}") }] }
     if body is .Some(json) {
         request.method = "POST"
         request.reads = true

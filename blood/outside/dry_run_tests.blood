@@ -73,6 +73,22 @@ test "in a dry run another program's file is read and not written" {
     assert asked(state) == ["write /work/garden/t3.json", "delete /work/garden/t3.json"]
 }
 
+test "in a dry run no key is tried, kept or taken away and nobody signs in, but what there is still says how it stands" {
+    let state: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move state)
+    provide { FakeSystem(state) } {
+        Secrets.may_set()?
+        Secrets.set(GRAFANA_TOKEN, .Some(Secret.new("made-up")))?
+        provide { DryRun } {
+            assert is_held(try Secrets.may_set()) && is_held(try Accounts.sign_in()) && is_held(try Accounts.connect_t3())
+            for value in ["another", ""] { assert is_held(try Secrets.set(GRAFANA_TOKEN, if value.is_empty() { .None } else { .Some(Secret.new(value)) })) }
+            assert Secrets.get(GRAFANA_TOKEN)?.map({ move key => key.expose() }) == .Some("made-up")
+            assert Accounts.stands(.Linear).state == .Works && Accounts.whose(LINEAR_KEY, "", Secret.new("made-up"))? == "Ada" && Accounts.is_here(.T3)
+        }
+    }
+    assert asked(state) == ["keep $GRAFANA_TOKEN", "look at \"linear\"", "try $LINEAR_KEY"]
+}
+
 test "a part is taken of a growing file, and only of one below its folder and behind no link" {
     let one = "/c/garden/1.jsonl"
     let state: Shared<std.sync.Mutex<System>> = Shared.new_mutex<System>(System { links: ["/c", "/c/sub"] })

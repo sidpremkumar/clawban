@@ -1,0 +1,31 @@
+/// A folding text worked without a window.
+namespace kit
+
+priv struct Folded { text: str, look: LongLook = LongLook {} }
+
+priv fn draw_folded(a: Folded, mut v: ui.View<bool>) { long_text(mut v, "fold", a.text, a.look, Theme.new(.Dark), true) }
+
+test "a long text begins with whole words, and a short one isn't cut" {
+    let word: str = "harbour "
+    for (text, head) in [
+        ("Short.", ""), ("One\nTwo", ""), ("é".repeat(150), ""), ("One\nTwo\nThree", "One\nTwo…"), ("é".repeat(151), "${"é".repeat(150)}…")
+        (word.repeat(40), "${word.repeat(18).trim()}…"), ("${"a".repeat(150)} b", "${"a".repeat(150)}…")
+    ] { std.test.assert_eq(text, beginning(text) ?? "", head.clone()) }
+}
+
+test "the button shows the rest and hides it again, and a short text has none" {
+    let more: ui.Id = ui.key("fold").child("more").child("press")
+    for (text, folds) in [("One\nTwo\nThree", true), (" One\nTwo\n", false)] {
+        let a = Folded { text: text.clone() }
+        let (w, shell) = (ui.Scene.open<bool>(256, 400.0, 500.0), ui.FakeShell {})
+        for open in [false, true, false] {
+            w.invalidate()
+            let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_folded)
+            assert w.rect_of(more).is_some() == folds
+            if !folds { continue }
+            assert w.a11y.speak(more).starts_with(if open { "Show less" } else { "Show more" })
+            assert w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).contains("Three") }) == open
+            for ev in [ui.Input.Focus { id: more }, .Key { key: .Enter }] { w.input_with(mut a, ev, draw_folded, { a, move _m, move cmds => { a.look.open = !a.look.open; cmds } }) }
+        }
+    }
+}

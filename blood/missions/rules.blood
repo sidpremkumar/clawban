@@ -375,7 +375,7 @@ priv fn show_live(mut boards: data.Workspace, settings: data.Settings, board: ba
 
 /// What it runs on comes from the board and the settings.
 priv fn mate_start(told: str) -> data.Start {
-    data.Start { prompt: .Some(told.clone()), runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+    data.Start { prompt: .Some(told.clone()) }
 }
 
 /// Its own mate has it. Until then, or once that one is settled, the captain does.
@@ -398,7 +398,7 @@ priv fn Step.notify(mut step: Step, m: data.Mission, title: str, text: str) {
 }
 
 priv fn need(m: data.Mission, phase: data.Phase) fails { data.Refused } {
-    if m.phase != phase { fail no("This mission is in the ${phase_name(m.phase)} phase; this can't happen there.", m.title) }
+    if m.phase != phase { fail no("This mission is in the ${m.phase.label()} phase; this can't happen there.", m.title) }
 }
 
 /// The user's word is about the plan they had on screen, not about one handed in just before they pressed.
@@ -456,8 +456,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             else { step.answer.notes.push("That question already waits on the user.") }
         }
         .Submit { plan, stages, edits, .. } => {
-            // Empty for a board without a repo. Then globs are compared as patterns.
-            submit(mut m, plan, stages, edits, step.now.seen.repo_files()?, step.now.seen.at)?
+            submit(mut m, plan, stages, edits, step.now.seen)?
             step.ask_review(m)
             step.answer.notes.push(submitted(m, step.board.minion.is_some()))
         }

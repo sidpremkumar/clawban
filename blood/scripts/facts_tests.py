@@ -37,6 +37,10 @@ class Beside(unittest.TestCase):
             ("/tmp/bin/usage try /tmp/app", "", set()),
             ("/tmp/bin/usage may", "", set()),
             ("python3 blood/scripts/measure/usage_tests.py", "", set()),
+            ("/made/up/bin/blood --db build/db/asan test --asan shell", "", {"a sanitizer run"}),
+            ("blood test mac --ubsan", "", {"a sanitizer run"}),
+            ("blood --db build/db/test test asan", "", set()),
+            ("vim blood test --asan", "", set()),
             (MENTIONS, "rust", set()),
             ("vim rust/scripts/check.sh", "rust", set()),
             ("/bin/bash scripts/check.sh", "another", set()),
@@ -51,6 +55,7 @@ class Beside(unittest.TestCase):
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["check"])
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["window"])
         self.assertIn("the Rust check", facts.KEEPS_OUT["timed"])
+        self.assertEqual([work for work, jobs in facts.KEEPS_OUT.items() if "a sanitizer run" in jobs], ["play", "measurement"])
         self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
         self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
 

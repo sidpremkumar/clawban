@@ -12,13 +12,11 @@ namespace sidebar
     Review { url: str, on_github: bool }
 }
 
-/// The groups that have agents, in the order of `data.AgentGroup`, each with the places of its cards in `page.agents`.
-priv const GROUPS: [data.AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
-
+/// The groups that have agents, each with the places of its cards in `page.agents`.
 fn agent_rows(page: data.BoardsPage, folded: bool, now: base.Moment, mut out: Vec<Row>) {
     let start = out.len()
     let count: u64 = 0
-    for group in GROUPS {
+    for group in data.AGENT_GROUPS {
         let title = out.len()
         let n: u64 = 0
         for at in 0..page.agents.len() {
@@ -39,7 +37,7 @@ priv fn put_first(mut rows: Vec<Row>, at: u64, row: Row) {
     while i > at { rows.swap(i, i - 1); i -= 1 }
 }
 
-fn group_words(group: data.AgentGroup) -> str {
+pub fn group_words(group: data.AgentGroup) -> str {
     match group {
         .Failed => "Failed", .NeedsInput => "Needs Input", .YourTurn => "Your Turn", .ToReview => "To Review", .WithCaptain => "With the Captain"
         .Running => "Running", .Background => "Waiting in Background", .RecentlyFinished => "Recently Finished"
@@ -104,12 +102,12 @@ priv fn agent_symbol(group: data.AgentGroup, c: data.CardRow) -> str {
 priv fn app_words(c: data.CardRow) -> str { if c.runtime is .Some(.Rex) { "Open in Rex" } else { "Open in T3" } }
 
 /// Its thread or pane is still there.
-priv fn has_app(c: data.CardRow) -> bool { c.runtime is .Some(_) && !(c.agent is .Some(.Missing)) }
+pub fn has_app(c: data.CardRow) -> bool { c.runtime is .Some(_) && !(c.agent is .Some(.Missing)) }
 
 /// What a press on the row does: the pull request that waits for a review, the chat, or else the card. Of several the user picks one.
 fn press_of(c: data.CardRow) -> Option<AgentDo> {
     let open = reviews(c)
-    if open.len() > 1 { .None } else if open.len() == 1 { .Some(.Review { url: open[0].url.clone(), on_github: false }) } else if c.thread is .Some(_) { .Some(.Chat) } else { .Some(.Card) }
+    if open.len() > 1 { .None } else if open.len() == 1 { .Some(.Review { url: open[0].url.clone(), on_github: false }) } else if c.can_chat { .Some(.Chat) } else { .Some(.Card) }
 }
 
 fn agent_menu<Msg>(c: data.CardRow, now: base.Moment, mut m: shell.Menu<Msg>, send: |In| -> Msg) {
@@ -118,7 +116,7 @@ fn agent_menu<Msg>(c: data.CardRow, now: base.Moment, mut m: shell.Menu<Msg>, se
         m.item("Open PR in Linear", send(.Agent { card: c.id, what: .Review { url: open[0].url.clone(), on_github: false } }))
         m.item("Open PR on GitHub", send(.Agent { card: c.id, what: .Review { url: open[0].url.clone(), on_github: true } }))
     }
-    if c.thread is .Some(_) { m.item("Open Chat", send(.Agent { card: c.id, what: .Chat })) }
+    if c.can_chat { m.item("Open Chat", send(.Agent { card: c.id, what: .Chat })) }
     if has_app(c) { m.item(app_words(c), send(.Agent { card: c.id, what: .OpenApp })) }
     m.item("Show on Board in Clawban", send(.Agent { card: c.id, what: .Card }))
     if c.has_news(now) {
@@ -171,7 +169,7 @@ priv fn draw_agent(mut v: ui.View<In>, s: Sidebar, c: data.CardRow, group: data.
             }
         }
         // The chat where a press opens a pull request, else the app the agent runs in.
-        let chat = open.len() > 0 && c.thread is .Some(_)
+        let chat = open.len() > 0 && c.can_chat
         if chat || has_app(c) {
             v.row("tools", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 5.0 }, style: v.style(ui.Style { opacity: if s.focus == end { 1.0 } else { UNSEEN }, hover_opacity: .Some(1.0), inherit_hover: true }) }) { mut v =>
                 kit.icon_button(mut v, "open", if chat { "Open Chat" } else { app_words(c) }, if chat { "bubble.left" } else { "arrow.up.right.square" }, kit.ButtonLook {}, t, .Agent { card: c.id, what: if chat { .Chat } else { .OpenApp } })

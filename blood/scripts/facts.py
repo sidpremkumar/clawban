@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
-each step has, and which Rust tests are covered. facts.py busy [check | timed | measurement] | deps | lines | map [STEP] | lint
+each step has, and which Rust tests are covered. facts.py busy [check | timed | play | measurement] | deps | lines | map [STEP] | lint
 facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --base REF] is what check.sh runs."""
 import fcntl
 import json
@@ -17,9 +17,11 @@ LOCK = pathlib.Path.home() / "Library/Caches/clawban-blood-trials/check.lock"
 # What each kind of work can't have beside it. "window" is also for release builds and simulators.
 KEEPS_OUT = {
     "window": ("a measurement",),
+    # A window that has to answer in time. Next to a sanitizer run it doesn't.
+    "play": ("a measurement", "a sanitizer run"),
     "check": ("a measurement",),
     "timed": ("a measurement", "the Rust check"),
-    "measurement": ("a measurement", "the Rust check", "a Blood check"),
+    "measurement": ("a measurement", "the Rust check", "a Blood check", "a sanitizer run"),
 }
 # The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame and box build
 # parts of `shell`.
@@ -31,7 +33,7 @@ ABOUT = {
     "box": ("scripts/drive", "shell"),
 }
 # The steps that run scripts/STEP/check.sh, and the programs that each of them starts.
-PROGRAMS = {"engine": ("engine.rounds",), "mcp": ("engine.rounds", "mcp.server")}
+PROGRAMS = {"engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge")}
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 
@@ -57,6 +59,8 @@ def running(listed, me, folder_of):
         me = processes[me][0]
     found = set()
     for pid, (_, command) in processes.items():
+        if pid not in ours and re.match(r"(?:\S*/)?blood (?:\S+ )*?test (?:\S+ )*?--(?:asan|ubsan)(?: |$)", command):
+            found.add("a sanitizer run")
         script = re.match(r"(?:\S*/)?(?:ba|z)?sh (?:-(?!\S*c)\S+ )*(\S+\.sh)(?: |$)", command)
         if pid in ours or not script and not re.match(r"\S*/usage run ", command):
             continue

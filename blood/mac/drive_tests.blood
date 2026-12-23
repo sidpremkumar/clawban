@@ -1,0 +1,37 @@
+/// The made-up engine of the cases in `scripts/drive/cases/mac`.
+namespace mac
+
+test "the engine that the window cases play with speaks the app's words" {
+    provide { std.sys.Host, engine.Codes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let socket = dir.join(engine.SOCKET)?
+        let own = Shared.new_mutex<Own>(Own {})
+        defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+        let starts = Shared.new_mutex<Starts>(Starts {})
+        defer Shared.release_mutex<Starts>(move starts)
+        provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, Waits {}) } {
+            data.EngineHost.start()?
+            let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
+            let .Board(first) = data.Engine.read(.Board(page.boards[0].id))? else { assert false; return }
+            let thread = chat_of("captain-1")
+            assert first.board.captain is .Some(who) && who.value.thread_id == thread
+            let read: data.Read = .Chat { thread: thread.clone(), most: 10, before: .None }
+            let .Chat(before) = data.Engine.read(read)? else { assert false; return }
+            assert page.boards.len() == 2 && data.Engine.read(.Bridge)? is .Bridge(_) && data.Engine.read(.Inbox(.Some(page.boards[0].id)))? is .Inbox(_) && before.more && before.items.len() == 10
+            let .Chat(older) = data.Engine.read(.Chat { thread: thread.clone(), most: 100, before: .Some(before.items[0].id.clone()) })? else { assert false; return }
+            assert !older.more && older.items.len() == 51
+            let last = data.Engine.news("", 0, 0)?
+            let ask = data.Ask { change: "one", by: .User, command: .Agent(.Send { thread: thread.clone(), text: "Light the lamp", deliver: .AfterTurn }) }
+            let _ = data.Engine.act(ask)?
+            let _ = data.Engine.act(ask)?
+            let news = data.Engine.news(last.engine, last.last, 5_000)?
+            assert !news.missed && news.events[0] == .Changed(.Chat(thread.clone()))
+            let _ = data.Engine.news(last.engine, last.last + 1, 5_000)?
+            let .Chat(after) = data.Engine.read(read)? else { assert false; return }
+            assert [i.text.clone() for i in after.items[8..]] == ["Light the lamp", "I read 3 words."]
+            data.EngineHost.end()?
+            assert data.EngineHost.hello(data.BUILD) is .None
+        }
+    }
+}

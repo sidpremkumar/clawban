@@ -5,16 +5,22 @@ namespace engine
 /// What one of them asks, and where the answer goes. Closed without one, the engine is gone.
 pub linear struct Question { what: Within, back: std.sync.Sink<Told> }
 
-/// `Wish` is only for `InKeeps`.
-pub enum Within { Call(data.Call), Wish(Wish) }
-pub enum Told { Reply(data.Reply), Granted(Granted) }
+/// `Wish` is only for `InKeeps`, `Late` and `Found` for `InLates`, `App` for `InApp`, `Went` and `Carry` for `InPosts`, and `SetUp` for `InSettingUp`.
+pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply }, Found { change: str, seen: data.Seen }, App(data.Wish), Went { id: str, how: Sent }, Carry(data.Command), SetUp { change: str, came: Result<SetUp, data.Refused> } }
+/// `Carries` is what whoever asked does itself now.
+pub enum Told { Reply(data.Reply), Granted(Granted), App(Result<bool, outside.Failed>), Carries(Vec<Errand>) }
 
 /// Where they ask. The engine looks at it whenever `bell` wakes it.
 /// `door` and `bell` are for `Inside`.
 pub linear struct Desk { priv questions: std.sync.Channel<Question>, pub door: std.sync.Sink<Question>, pub bell: std.sys.Waker }
 
-/// It waits for news.
-linear struct Waiting { back: std.sync.Sink<Told>, after: u64, until: u64 }
+/// It waits for what comes after this event, or for what the app says to the wish of this number.
+@derive(Copy) enum Awaits { News(u64), App(u64) }
+linear struct Waiting { back: std.sync.Sink<Told>, what: Awaits, until: u64 }
+/// How long the app may take. Drawing a canvas it gives up by itself after a minute, and says why.
+const WISH_MS: u64 = 30_000
+const DRAW_MS: u64 = 75_000
+fn patience(wish: data.Wish) -> u64 { if wish is .Draw { .. } { DRAW_MS } else { WISH_MS } }
 
 pub fn Desk.open(mut hub: Hub) -> Desk fails { std.sys.IoError } {
     let bell: std.sys.Waker = hub.bell()?
@@ -62,6 +68,19 @@ pub layer Inside(desk: std.sync.Sink<Question>, bell: std.sys.Waker): data.Engin
     }
 }
 
+/// `outside.Desktop` for real: the app that is connected does it, and says how it went. When it quits before that, or takes too long, it may
+/// have happened.
+pub layer InApp(desk: std.sync.Sink<Question>, bell: std.sys.Waker): outside.Desktop {
+    fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
+        match (try asked_of(desk, bell, .App(wish.clone()))) {
+            .Ok(.App(.Ok(granted))) => granted
+            .Ok(.App(.Err(why))) => fail why
+            .Err(data.Gone { may_have_acted: false }) => fail gone_now()
+            _ => fail failed(.TimedOut, "Clawban's engine went away before the app answered.")
+        }
+    }
+}
+
 fn asked(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move call: data.Call) -> data.Reply fails { data.Gone } {
     match asked_of(desk, bell, .Call(call))? { .Reply(reply) => reply, _ => fail data.Gone { may_have_acted: true } }
 }
@@ -88,7 +107,49 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
         let call: data.Call = match move what {
             .Call(call) => call
             .Wish(wish) => {
-                give(move back, .Granted(s.owner.grant(wish, today())))
+                give(move back, .Granted(s.owner.grant(wish, s.now())))
+                continue
+            }
+            .App(wish) => {
+                if s.has_app() {
+                    s.wishes += 1
+                    let until: u64 = std.sys.Clock.now() + patience(wish) * MS
+                    s.owner.say(.Wished { number: s.wishes, wish })
+                    waits.push(Waiting { back: move back, what: .App(s.wishes), until })
+                } else { give(move back, .App(.Ok(false))) }
+                continue
+            }
+            .Late { change, reply } => {
+                s.over(mut hub, change, reply)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Found { change, seen } => {
+                s.found(mut hub, change, seen)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .SetUp { change, came } => {
+                let reply: data.Reply = try {
+                    let done: SetUp = came?
+                    s.owner.has_set_up(done, s.now())?
+                    .Did(done.answer.clone())
+                } catch { why => .Refused(why) }
+                s.over(mut hub, change, reply)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Went { id, how } => {
+                let next: Vec<Errand> = s.owner.sent(id, how, s.now())
+                if !next.is_empty() { Outside.after(next) }
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Carry(command) => {
+                let Done { answers, after } = s.owner.act_all([data.Ask { change: "", by: .Clawban, command: command.clone() }], s.now())
+                let follows: Vec<Errand> = after.filter({ e => e.command != command })
+                if !follows.is_empty() { Outside.after(follows) }
+                give(move back, match answers[0] { .Ok(_) => .Carries(after.filter({ e => e.command == command })), .Err(why) => .Reply(.Refused(why.clone())) })
                 continue
             }
         }
@@ -105,13 +166,13 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
             .News { engine, after, wait_ms } => {
                 let news: data.News = s.owner.news(engine, after, true)
                 if news.missed || !news.events.is_empty() || wait_ms == 0 { answer(move back, .News(news)) } else {
-                    waits.push(Waiting { back: move back, after, until: std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS })
+                    waits.push(Waiting { back: move back, what: .News(after), until: std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS })
                 }
             }
             _ => answer(move back, .Refused(data.Refused { why: "Not from inside." }))
         }
     }
-    let Done { answers, after } = if asks.is_empty() { Done { answers: [], after: [] } } else { s.owner.act_all(asks, today()) }
+    let Done { answers, after } = if asks.is_empty() { Done { answers: [], after: [] } } else { s.owner.act_all(asks, s.now()) }
     let n: u64 = 0
     for back in move backs {
         answer(move back, match answers[n] { .Ok(said) => .Did(said.clone()), .Err(why) => .Refused(why.clone()) })
@@ -123,15 +184,23 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
     let (now, last): (u64, u64) = (std.sys.Clock.now(), s.owner.last())
     let i: u64 = 0
     while i < waits.len() {
-        if waits[i].after >= last && waits[i].until > now {
+        let is_over: bool = waits[i].until <= now
+        let told: Option<Told> = match waits[i].what {
+            .News(after) => if after < last || is_over { .Some(.Reply(.News(s.owner.news(s.owner.name, after, true)))) } else { .None }
+            .App(number) => if s.granted.find({ g => g.0 == number }) is .Some(said) { .Some(.App(said.1.clone())) } else if is_over || !s.has_app() {
+                .Some(.App(.Err(failed(.TimedOut, "Clawban's app didn't say whether it did that."))))
+            } else { .None }
+        }
+        let .Some(said) = move told else {
             i += 1
             continue
         }
         if move (try waits.swap_remove(i)) is .Ok(w) {
-            let Waiting { back, after, .. } = move w
-            answer(move back, .News(s.owner.news(s.owner.name, after, true)))
+            let Waiting { back, .. } = move w
+            give(move back, move said)
         }
     }
+    s.granted.clear()
 }
 
 /// Once nobody asks any more.

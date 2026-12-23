@@ -33,7 +33,11 @@ const MOST_TOKEN: u64 = 4096
 }
 
 /// `folder` is `tokens` in the data folder.
-pub struct Tokens { priv folder: files.Folder, priv panes: Vec<json.Kept<PaneToken>> }
+pub struct Tokens {
+    priv folder: files.Folder, priv panes: Vec<json.Kept<PaneToken>> = []
+    /// Why the list couldn't be read. It is never written then, no token is made and none works.
+    priv broken: Option<data.Refused> = .None
+}
 
 priv fn refused(e: files.Failed) -> data.Refused { data.Refused { why: "Clawban couldn't keep an agent's token. ${e.text()}" } }
 
@@ -46,11 +50,17 @@ priv fn token_file(agent: base.TextId<base.of.Agent>) -> str fails { data.Refuse
     "$id.token"
 }
 
-/// Reads what is there. Tokens whose pane never started end. A list that can't be read is left alone, and then no token works.
-pub fn Tokens.open(folder: files.Folder, mut redactor: keys.Redactor) -> Tokens needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
-    let bytes: Option<Vec<u8>> = folder.load(LIST, MOST_BYTES) catch { e => fail refused(e) }
-    let text: str = std.text.from_utf8_lossy(bytes ?? std.bytes.of_str("[]"))
-    let panes: Vec<json.Kept<PaneToken>> = std.json.decode<Vec<json.Kept<PaneToken>>>(text) catch { _ => fail data.Refused { why: "The list of the agents' tokens can't be read, so agents in Rex can't use Clawban's tools." } }
+priv fn listed(folder: files.Folder) -> Vec<json.Kept<PaneToken>> needs { std.sys.Fs } fails { data.Refused } {
+    let bytes: Vec<u8> = (folder.load(LIST, MOST_BYTES) catch { e => fail refused(e) }) ?? return []
+    std.json.decode<Vec<json.Kept<PaneToken>>>(std.text.from_utf8_lossy(bytes)) catch {
+        _ => fail data.Refused { why: "The list of the agents' tokens can't be read, so agents in Rex can't use Clawban's tools." }
+    }
+}
+
+/// Reads what is there. Tokens whose pane never started end. A list that can't be read is left alone, and then no token works until
+/// the engine is started again with a good one. `troubles` says so.
+pub fn Tokens.open(folder: files.Folder, mut redactor: keys.Redactor) -> Tokens needs { std.sys.Fs, std.sys.Random } {
+    let panes: Vec<json.Kept<PaneToken>> = listed(folder) catch { why => return Tokens { folder: folder.clone(), broken: .Some(why) } }
     let t: Tokens = Tokens { folder: folder.clone(), panes }
     let ended: Vec<base.TextId<base.of.Agent>> = []
     for one in t.panes {
@@ -72,13 +82,14 @@ priv fn Tokens.token_of(t: Tokens, agent: base.TextId<base.of.Agent>) -> Option<
 
 /// What is wrong with the files now. They are left as they are, and the other tokens work.
 pub fn Tokens.troubles(t: Tokens) -> Vec<data.Refused> needs { std.sys.Fs } {
-    let out: Vec<data.Refused> = []
+    let out: Vec<data.Refused> = if t.broken is .Some(why) { [why.clone()] } else { [] }
     for one in t.panes { if (try t.read(one.value.agent)) is .Err(why) { out.push(why.clone()) } }
     out
 }
 
 /// The disk first: what isn't in the file isn't in memory either.
 priv fn Tokens.put(mut t: Tokens, move panes: Vec<json.Kept<PaneToken>>) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    if t.broken is .Some(why) { fail why.clone() }
     t.folder.save(LIST, std.bytes.of_str(std.json.encode<Vec<json.Kept<PaneToken>>>(panes))) catch { e => fail refused(e) }
     t.panes = panes
 }
@@ -86,6 +97,7 @@ priv fn Tokens.put(mut t: Tokens, move panes: Vec<json.Kept<PaneToken>>) needs {
 /// Makes the id and the token for a pane that is about to start, and gives the id and the path of the token's file. The token
 /// does nothing before `activate`.
 pub fn Tokens.issue(mut t: Tokens, board: base.Id<base.of.Board>, seat: outside.PaneRole, at: base.Moment, mut redactor: keys.Redactor) -> (base.TextId<base.of.Agent>, str) needs { std.sys.Fs, std.sys.Random, outside.Hashes } fails { data.Refused } {
+    if t.broken is .Some(why) { fail why.clone() }
     let random: Vec<u8> = std.sys.Random.bytes(48) catch { _ => fail data.Refused { why: "macOS gave no random numbers for an agent's token." } }
     let agent: base.TextId<base.of.Agent> = base.TextId<base.of.Agent> { text: "cb_${std.text.to_hex(random.slice(0, 16))}" }
     let (token, name): (str, str) = (std.text.to_hex(random.slice(16, 48)), token_file(agent)?)
@@ -125,7 +137,7 @@ priv fn Tokens.forget(t: Tokens, agent: base.TextId<base.of.Agent>, mut redactor
 }
 
 /// Ends the tokens of these agents. In memory they are gone in any case. A list that couldn't be written names panes that are
-/// gone, which `keep_only` finds after the next start.
+/// gone, which `end_gone` finds after the next start.
 pub fn Tokens.revoke(mut t: Tokens, agents: Vec<base.TextId<base.of.Agent>>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random } {
     if agents.is_empty() { return }
     for agent in agents { t.forget(agent, mut redactor) }
@@ -133,10 +145,18 @@ pub fn Tokens.revoke(mut t: Tokens, agents: Vec<base.TextId<base.of.Agent>>, mut
     let _ = (try t.put(t.panes.clone())).is_ok()
 }
 
-/// Ends those of panes that are gone. `live` are all that Rex has.
-pub fn Tokens.keep_only(mut t: Tokens, live: Vec<base.TextId<base.of.RexBlock>>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random } {
+/// The panes that have one.
+pub fn Tokens.blocks(t: Tokens) -> Vec<base.TextId<base.of.RexBlock>> {
+    let out: Vec<base.TextId<base.of.RexBlock>> = []
+    for one in t.panes { if one.value.block is .Some(block) { out.push(block.clone()) } }
+    out
+}
+
+/// Ends those of panes that are gone for sure, as `outside.Sight.Gone` says it. Rex's list of its panes says less: it leaves out a session
+/// that doesn't answer.
+pub fn Tokens.end_gone(mut t: Tokens, blocks: Vec<base.TextId<base.of.RexBlock>>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random } {
     let gone: Vec<base.TextId<base.of.Agent>> = []
-    for one in t.panes { if one.value.block is .Some(block) && !live.contains(block) { gone.push(one.value.agent.clone()) } }
+    for one in t.panes { if one.value.block is .Some(block) && blocks.contains(block) { gone.push(one.value.agent.clone()) } }
     t.revoke(gone, mut redactor)
 }
 
@@ -149,8 +169,9 @@ pub fn Tokens.end_on(mut t: Tokens, board: base.Id<base.of.Board>, mut redactor:
 
 /// Whose token has this hash. Hashes are compared, which gives away nothing about a token.
 ///
-/// A mission's mate from the Rust app, or whose list that app has written since, stands there as a captain. The pane says
-/// which mission it is, and without that look the mate could do what only the captain may.
+/// An entry with neither card, minion nor mission may be a captain's or a mission mate's: the list tells them apart only by the mission.
+/// So without a mission in its entry a token is the captain's only while the captain sits in that pane. Before anybody sits there
+/// it opens nothing yet, and in a pane that is somebody else's it opens nothing at all.
 pub fn Tokens.whose(t: Tokens, hash: str, boards: data.Workspace) -> Bearer {
     for one in t.panes {
         let p: view PaneToken = one.value
@@ -159,16 +180,16 @@ pub fn Tokens.whose(t: Tokens, hash: str, boards: data.Workspace) -> Bearer {
         let seat: outside.PaneRole = match p.role {
             .Card => if p.card is .Some(card) { .Card(card) } else { return .Nobody }
             .Minion => .Seat(.Minion)
-            .Mate => if (if p.mission.is_some() { p.mission } else { mission_in(boards, p.board, block) }) is .Some(mission) { .Seat(.MissionMate(mission)) } else { .Seat(.Captain) }
+            .Mate => if p.mission is .Some(mission) { .Seat(.MissionMate(mission)) } else {
+                match in_pane_of(boards, block) {
+                    .Some((.MissionMate { board, mission }, _)) if board == p.board => .Seat(.MissionMate(mission))
+                    .Some((.Captain { board }, _)) if board == p.board => .Seat(.Captain)
+                    .Some(_) => return .Nobody
+                    .None => return .NotYet
+                }
+            }
         }
         return .Pane { agent: p.agent.clone(), block, board: p.board, seat }
     }
     .Nobody
-}
-
-priv fn mission_in(boards: data.Workspace, board: base.Id<base.of.Board>, block: base.TextId<base.of.RexBlock>) -> Option<base.Id<base.of.Mission>> {
-    for mission in boards.missions.lookup(board.text()) ?? [] {
-        if mission.value.mate is .Some(mate) && mate.value.rex is .Some(pane) && pane.value.block_id == block { return .Some(mission.value.id) }
-    }
-    .None
 }

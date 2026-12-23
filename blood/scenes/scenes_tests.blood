@@ -34,7 +34,7 @@ test "without a scene it lists them, and a wrong one is never measured as someth
     provide { std.sys.MemFs } {
         assert open(.None, .None, .None)?.scene is .None
         assert open(.None, .None, .Some("chat"))?.scene is .Some(.Chat)
-        let unknown = "there are board, chat, spinner, sidebar, both, settings and missions"
+        let unknown = "there are board, chat, spinner, sidebar, both, bridge, settings, board-settings, missions and canvases"
         assert why_not(.Some("bord"), .Some("/data"), .None) == "no scene bord; $unknown"
         assert why_not(.Some(""), .Some("/data"), .None) == "no scene ; $unknown"
         assert why_not(.None, .None, .Some("bord")) == "no scene bord; $unknown"
@@ -160,6 +160,29 @@ test "the scene of Settings has the text it was given, and its boxes go with it"
     assert closed == 2
 }
 
+test "the scene of the canvases does what its commands say, and its menus come after a layout" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Canvases), [], true) }
+    let scene = ui.Scene.open<Msg>(4096, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    let more = place(scene, a.s.canvases.s.options_id())
+    let (x, y) = (more.x + 5.0, more.y + 5.0)
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { scene.input(mut a, ev) }
+    assert settle(mut a, mut scene, mut sh)
+    let asks = shell.App.asks(mut a.s)
+    assert asks.len() == 1 && asks[0] is .Menu { y: at, menu, .. } && at > y && menu.lines().contains("Roadmap")
+    let cmds = ui.Cmds.new<Msg>()
+    let nets = base.TextId<base.of.Canvas> { text: "nets" }
+    for what in [screens.canvases.In.Favorite { canvas: nets.clone(), on: true }, .Link { address: "roadmap-1", title: "Chart" }, .Confirm, .Delete(base.TextId<base.of.Canvas> { text: "status" }), .Confirm] {
+        shell.App.update(mut a.s, Msg.Canvases { what: what.clone() }, mut cmds)
+    }
+    let _ = shell.App.asks(mut a.s)
+    assert settle(mut a, mut scene, mut sh) && a.s.canvases.s.on_show() == .Some(nets)
+    assert a.s.canvases.page.canvases.len() == 3 && a.s.canvases.page.canvases[0].canvas.favorite == .Some(true)
+    let linked = a.s.canvases.board.board.linked_canvases
+    assert linked.len() == 1 && linked[0].value.title == "Chart"
+}
+
 test "the scene of the missions takes what is pressed, and a plan that goes back comes again reviewed" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Missions), [], true) }
@@ -214,4 +237,16 @@ test "a picture that was sent is removed once the agent is done, stopped or left
         }
         assert removes(mut a.s, "/tmp/one.png") && !removes(mut a.s, "/tmp/one.png")
     }
+}
+
+test "the scene of the Bridge has each kind of item, and one that is dismissed goes" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Bridge), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
+    for words in ["4 blocking", "2 review", "How long is the pier open?", "Harbour lights", "Pick the paint", "Save crossings to a wish list", "Close the chart on Escape"] { std.test.assert_eq(words, says.contains(words), true) }
+    let done = a.s.bridge.rows.len()
+    shell.App.update(mut a.s, Msg.Bridge { what: .Dismiss { key: "", card: id(34) } }, mut ui.Cmds.new<Msg>())
+    assert settle(mut a, mut scene, mut sh) && a.s.bridge.rows.len() == done - 1
 }

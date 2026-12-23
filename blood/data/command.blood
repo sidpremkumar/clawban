@@ -33,18 +33,31 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
-/// Whether it is answered only when something outside is done, which can take minutes. Whoever asks gives it a thread of its own.
+/// Whether it is answered only once something outside is done, or surely isn't, which can take minutes. The engine keeps no word of how that
+/// went, so one that ended meanwhile can't say, and nobody asks a second time. By name, so that a new one is decided on.
 pub fn Command.takes_long(command: Command) -> bool {
     match command {
-        .Agent(what) => what is .Start { .. } | .QuickTask { .. }
-        .Crew(what) => what is .Start { .. } | .Replace { .. }
-        .Canvas(what) => what is .Draw { .. }
-        .Card(what) => what is .CreateTicket { .. }
-        // The user signs in, in the browser.
-        .App(what) => what is .SignIn
+        .Agent(what) => match what {
+            .Start { .. } | .QuickTask { .. } | .Send { .. } => true
+            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
+        }
+        .Crew(what) => match what {
+            .Start { .. } | .Replace { .. } => true
+            .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .SendInbox { .. } | .Post { .. } | .NotifyUser { .. } => false
+        }
+        .Canvas(what) => match what {
+            .Draw { .. } => true
+            .Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } => false
+        }
+        // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
+        .App(what) => match what {
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
+            .Set { .. } | .Look { .. } | .Open { .. } => false
+        }
         // A project in Linear, or an icon from the web.
         .Board(what) => what.asks_first()
-        .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
+        // The sync makes a ticket later, and the card shows it.
+        .Card(_) | .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
     }
 }
 
@@ -63,11 +76,14 @@ pub fn Command.takes_long(command: Command) -> bool {
     /// Before that board, or last; in that section, or in none.
     Place { board: base.Id<base.of.Board>, before: Option<base.Id<base.of.Board>>, section: Option<base.Id<base.of.Section>> }
     SetColumns { board: base.Id<base.of.Board>, columns: Vec<ColumnDraft> }
+    /// Save in a board's settings: all of them, in this order, or none. Only of one board, at most one `Edit` and one `SetColumns`, and
+    /// else `EditColumn` and `MoveColumn`. The user's alone.
+    Together(Vec<BoardCommand>)
     EditColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, edit: ColumnEdit }
     MoveColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Column>> }
     Review { board: base.Id<base.of.Board>, edit: ReviewEdit }
-    /// Reads Linear now instead of at the next turn.
-    Sync { board: base.Id<base.of.Board> }
+    /// Reads Linear now instead of at the next turn, or puts the board's labels on all its open pull requests, also on those that had them.
+    Sync { board: base.Id<base.of.Board> }, LabelPulls { board: base.Id<base.of.Board> }
     AddSection { name: str }, RenameSection { section: base.Id<base.of.Section>, name: str }
     MoveSection { section: base.Id<base.of.Section>, before: Option<base.Id<base.of.Section>> }, DeleteSection { section: base.Id<base.of.Section> }
 }
@@ -80,6 +96,7 @@ pub fn BoardCommand.asks_first(what: BoardCommand) -> bool {
     match what {
         .CreateForProject { .. } => true
         .Create { edits, .. } | .Edit { edits, .. } => icon_from(edits) is .Some(path) && is_web(path)
+        .Together(parts) => parts.any({ part => part.asks_first() })
         _ => false
     }
 }
@@ -94,7 +111,8 @@ pub fn icon_from(edits: Vec<BoardEdit>) -> Option<str> {
 /// Whether an icon comes from the web, and not from this Mac.
 pub fn is_web(path: str) -> bool { path.starts_with("https://") }
 
-@derive(std.Json, Eq) pub struct ColumnDraft { pub id: Option<base.Id<base.of.Column>>, pub name: str, pub role: ColumnRole }
+/// What is `.None` stays as it is in a column that is there, and else is no colour and on show.
+@derive(std.Json, Eq) pub struct ColumnDraft { pub id: Option<base.Id<base.of.Column>>, pub name: str, pub role: ColumnRole, pub color: Option<str> = .None, pub hidden: Option<bool> = .None }
 
 /// `.None` takes away what is there, also in the other enums called `…Edit`.
 @derive(std.Json, Eq) pub enum BoardEdit {
@@ -104,6 +122,9 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
     Linear(Option<LinearLink>), T3(Option<T3Workspace>)
     Rex(Option<RexWorkspace>), Models(Option<ByRole<T3Model>>), RexModels(Option<ByRole<RexChoice>>), CaptainInstructions(Option<str>)
     NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>)
+    /// Whether it is a review board, the user's alone. `false` also takes away its queries, its buddies and which chats it has, so whoever
+    /// sends it asks the user before.
+    Review(bool)
 }
 
 @derive(std.Json, Eq) pub enum ColumnEdit { Name(str), Color(Option<str>), Hidden(bool), Collapsed(bool) }
@@ -162,9 +183,9 @@ pub struct CardDraft {
 
 /// Where a new agent works. What is `.None` comes from the card, else its board, else the settings.
 @derive(std.Json, Eq) pub struct Start {
-    pub prompt: Option<str>, pub runtime: Option<Runtime>, pub model: Option<T3Model>, pub rex: Option<RexChoice>
-    pub base_branch: Option<str>, pub branch: Option<str>, pub worktree: Option<bool>
-    /// In the place of an agent that is still at work. Only the user may say so.
+    pub prompt: Option<str> = .None, pub runtime: Option<Runtime> = .None, pub model: Option<T3Model> = .None, pub rex: Option<RexChoice> = .None
+    pub base_branch: Option<str> = .None, pub branch: Option<str> = .None, pub worktree: Option<bool> = .None
+    /// In the place of an agent that is still at work, which only the user may say, or of who has the seat. Without it nobody is replaced.
     pub replace: bool = false
     /// The agent hears the card's issue as it is in Linear now, with its latest comments, in place of the card's own words.
     pub from_ticket: bool = false
@@ -191,6 +212,8 @@ pub struct CardDraft {
     Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str> }
     Stop { thread: base.TextId<base.of.Thread> }
     SetModel { thread: base.TextId<base.of.Thread>, model: T3Model, options: Vec<ModelOption> = [] }
+    /// The title of a thread in T3 Code. With `.None` T3 makes one up.
+    Rename { thread: base.TextId<base.of.Thread>, title: Option<str> }
     Settle { card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool }
     Detach { card: base.Id<base.of.Card> }
     /// Puts a thread or a Rex pane on a card: on this one, else on a new one. With `hands_off` Clawban and its coordinators
@@ -204,6 +227,7 @@ pub struct CardDraft {
 }
 
 @derive(std.Json, Copy, Eq) pub enum Seat { Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
+pub fn Seat.name(seat: Seat) -> str { match seat { .Captain => "captain", .Minion => "minion", .MissionMate(_) => "mission mate" } }
 
 /// What a mission's coordinator or the minion has to hear once. It is owed, and asked for again at every look, until it was
 /// told. So the engine sends a mission's note only while the same one isn't on its way, also after a restart.
@@ -307,6 +331,8 @@ pub const INSTRUCTIONS: u32 = 28
     Draw {
         board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: Option<str>, width: u32, scale: u32, pull: Option<str>
         part: Option<str> = .None, theme: DrawTheme = .App, caption: Option<str> = .None, alt: Option<str> = .None, in_text: bool = false
+        /// The folders an agent's may go into. The rules fill this in, whatever was asked. The user's own `path` needs none.
+        into: Vec<str> = []
     }
 }
 
@@ -413,6 +439,13 @@ pub const INSTRUCTIONS: u32 = 28
     SetSecret { name: str, value: Option<str> }
     /// Opens the browser to sign in to Linear, and answers when that is done or given up.
     SignIn
+    /// Gives up the sign-in that waits for the browser: an answer that still comes keeps no key. Without one it does nothing. Like
+    /// `SignIn`, only for the app.
+    EndSignIn
+    /// Looks again how every service stands, which theme T3 Code has and what is in Clawban's file of keys.
+    Recheck
+    /// Gets a token from the T3 Code on this Mac, and keeps it.
+    ConnectT3
     /// What the user looks at, so that nobody is told of what they see already: `chat` is the coordinator's chat in view beside `at`.
     /// `.None` when the app isn't in front. It is saved and logged nowhere.
     Look { at: Option<Place>, chat: Option<base.TextId<base.of.Thread>> = .None }
@@ -423,6 +456,8 @@ pub const INSTRUCTIONS: u32 = 28
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
     RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }
+    /// Has the repository that this folder is in among those a board can use, on every board. Only the app sends it.
+    AddRepo { folder: str }
 }
 
 /// What happened on a card between two looks, and wasn't so already when Clawban began to look. Who hears of it, and in which
@@ -461,6 +496,10 @@ pub const INSTRUCTIONS: u32 = 28
 @derive(std.Json, Eq) pub struct InboxLook {
     pub board: base.Id<base.of.Board>, pub run: Option<Run> = .None, pub in_view: Option<base.Moment> = .None, pub open: Option<base.Id<base.of.Card>> = .None
 }
+
+/// How many pull requests got their labels and how many didn't, on the first try. `why` is one sentence for the user, when GitHub couldn't
+/// be asked or this is a dry run. All is 0 when none is open. A label that GitHub doesn't have is in the board's `pr_label_error`.
+@derive(std.Json, Eq) pub struct LabelsWent { pub labelled: u32 = 0, pub failed: u32 = 0, pub why: Option<str> = .None }
 
 /// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
 @derive(std.Json, Eq) pub enum Noticed {
@@ -510,6 +549,8 @@ pub const INSTRUCTIONS: u32 = 28
     Detached { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread> }
     /// A pull request of the card's agent got its labels, or GitHub has none of the `missing` names and so none were added.
     Labelled { card: base.Id<base.of.Card>, pull: str, missing: Vec<str> }
+    /// What came of the board's `LabelPulls`. Nothing is kept of it.
+    PullsLabelled { board: base.Id<base.of.Board>, went: LabelsWent }
     /// The user was told of these inbox items, or reminded of this card.
     Told { board: base.Id<base.of.Board>, items: Vec<base.TextId<base.of.InboxItem>>, card: Option<base.Id<base.of.Card>> }
     /// A message of the user's own to the card's agent got through. Nothing is said after a dry run or a failure. Without any words, as
@@ -519,10 +560,10 @@ pub const INSTRUCTIONS: u32 = 28
     Asked { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, seat: Seat }
     /// The same for a message of anybody else's that was sent with `reset_loop`.
     LoopReset { card: base.Id<base.of.Card> }
+    /// The user's projects in Linear, all of them, for the sidebar. The engine keeps them in memory, and no rule hears of it.
+    Suggested { projects: Vec<Named> }
     /// These pull requests, which that seat watches, may be told to it now: they stayed like that long enough, and its chat is quiet.
     Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
     /// Time went by, for the reminders and for these boards' Inboxes.
     Clock { looks: Vec<InboxLook> }
-    /// The user's projects in Linear, all of them, for the sidebar. The engine keeps them in memory, and no rule hears of it.
-    Suggested { projects: Vec<Named> }
 }

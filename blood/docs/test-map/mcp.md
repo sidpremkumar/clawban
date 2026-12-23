@@ -145,6 +145,99 @@
 | `clawban-mcp/src/tools/tests/notify.rs` `a_question_about_a_card_opens_the_chat_and_an_update_the_card` | `mcp/tools/crew_tests.blood` "the user is asked or told, in the name of whoever asks" |
 | `clawban-mcp/src/tools/tests/notify.rs` `a_minion_tells_the_captain_and_not_the_user` | `rules/tell_tests.blood` "an agent notifies the user in the name of the captain or of its own mission" |
 
+## The tools for missions
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_captain_proposes_a_mission_once_and_the_user_starts_it` | `mcp/tools/missions_tests.blood` "a mission is proposed once, and the user starts it" |
+| `clawban-mcp/src/tools/tests/missions.rs` `only_the_captain_runs_missions` | `mcp/tools/missions_tests.blood` "only a board's captain, a mission's mate and the user's own chat run missions" |
+| `clawban-mcp/src/tools/tests/missions.rs` `the_user_is_asked_only_while_planning_and_three_things_at_most` | `mcp/tools/missions_tests.blood` "the user is asked one decision, and once", `missions/rules_tests.blood` "questions are asked a few at a time, and only while there is something to decide" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_missions_base_branch_is_set_checked_and_cleared` | `mcp/tools/missions_tests.blood` "everything an update brings goes to the engine as one change, the Continue first", `missions/rules_tests.blood` "a mission's own words change, or none of them" |
+| `clawban-mcp/src/tools/tests/missions.rs` `an_update_keeps_notes_defaults_and_cards` | `mcp/tools/missions_tests.blood` "everything an update brings goes to the engine as one change, the Continue first", `missions/rules_tests.blood` "cards join and leave a mission, together with what else the call says or not at all" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_card_is_in_one_mission_at_most` | `missions/rules_tests.blood` "cards join and leave a mission, together with what else the call says or not at all" |
+| `clawban-mcp/src/tools/tests/missions.rs` `what_only_the_user_decides_is_refused_over_mcp` | `mcp/tools/missions_tests.blood` "what only the user decides, and what Clawban writes itself, no agent sets" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_mate_has_its_own_mission_only` | `mcp/tools/missions_tests.blood` "a mission's mate reaches its own mission and no other", `mcp/tools/missions_tests.blood` "only a board's captain, a mission's mate and the user's own chat run missions" |
+| `clawban-mcp/src/tools/tests/missions.rs` `an_answer_the_user_typed_is_recorded` | `mcp/tools/missions_tests.blood` "a question the user answered in the chat is named by its place, its id or its text", `missions/rules_tests.blood` "an answer becomes the next decision in the user's words" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_missions_mate_hears_what_the_user_told_the_captain` | `mcp/tools/missions_tests.blood` "an update says what was recorded and who hears of it", `missions/rules_tests.blood` "a caller hears of its own step in the answer, and another by a message" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_plan_waits_for_the_user_and_the_minion_is_asked_to_review_it` | `mcp/tools/missions_tests.blood` "a plan goes in with its stages in order, and names what it builds on", `missions/plan_tests.blood` "a minion is asked to vet the plan" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_dry_run_says_that_nobody_was_told` | `mcp/tools/missions_tests.blood` "an update says what was recorded and who hears of it", `mcp/tools/missions_tests.blood` "a plan goes in with its stages in order, and names what it builds on", `mcp/tools/build_tests.blood` "a verdict is recorded with its lenses, and the worst of them counts" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_plan_is_refused_when_it_is_thin_early_late_or_too_long` | `missions/plan_tests.blood` "a plan that isn't ready is refused with what is missing", `missions/plan_tests.blood` "a plan is only taken while it is being planned, and with nothing left to ask" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_plans_waves_and_scopes_are_checked_and_shown` | `mcp/tools/missions_tests.blood` "a plan goes in with its stages in order, and names what it builds on", `mcp/tools/mission_info_tests.blood` "a mission shows where its stages stand, and which proof is out of date", `missions/plan_tests.blood` "an order that doesn't hold is refused by name" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_mission_shows_where_its_stages_stand` | `mcp/tools/mission_info_tests.blood` "a mission shows where its stages stand, and which proof is out of date" |
+| `clawban-mcp/src/tools/tests/missions.rs` `the_captain_presses_continue_when_the_user_says_so` | `mcp/tools/missions_tests.blood` "an update says what was recorded and who hears of it", `missions/build_tests.blood` "Continue lets the next stage go, for the user or whoever they said it to" |
+| `clawban-mcp/src/tools/tests/missions.rs` `who_presses_continue_gets_what_it_means_in_the_answer_and_not_as_a_message` | `mcp/tools/missions_tests.blood` "an update says what was recorded and who hears of it", `missions/rules_tests.blood` "a caller hears of its own step in the answer, and another by a message" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_plans_scopes_are_checked_against_the_repositorys_files` | `missions/plan_tests.blood` "a plan is held against the repo's files, and refused when nobody looked them up" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_frozen_plan_changes_by_amendments_only_and_escapes_are_kept` | `mcp/tools/missions_tests.blood` "everything an update brings goes to the engine as one change, the Continue first", `mcp/tools/mission_info_tests.blood` "a mission shows its record: decisions, review, checks, and what came up in the build", `missions/amendments_tests.blood` "an approved plan changes only through an amendment that the user approves", `missions/amendments_tests.blood` "what planning missed is kept, all of it or none" |
+| `clawban-mcp/src/tools/tests/missions.rs` `the_minion_reads_the_plan_then_its_verdict_is_recorded` | `mcp/tools/build_tests.blood` "the plan is read before it is judged", `mcp/tools/build_tests.blood` "a verdict is recorded with its lenses, and the worst of them counts", `mcp/tools/build_tests.blood` "only a board's minion, captain and mate judge its missions" |
+| `clawban-mcp/src/tools/tests/missions.rs` `five_lenses_roll_up_and_need_the_current_revision` | `mcp/tools/build_tests.blood` "a verdict is recorded with its lenses, and the worst of them counts", `missions/checks_tests.blood` "a review counts only for the plan it read", `missions/checks_tests.blood` "a review with lenses has all five, once each" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_stages_proof_is_the_captains_to_record_and_only_in_build` | `mcp/tools/build_tests.blood` "a minion and a card's agent prove nothing", `mcp/tools/build_tests.blood` "a proof goes to its stage, with what it shows to be met", `missions/proof_tests.blood` "a stage's proof is recorded, by tag or card, only in Build" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_proof_turns_only_the_criteria_it_names_passing` | `mcp/tools/build_tests.blood` "a proof goes to its stage, with what it shows to be met", `missions/proof_tests.blood` "criteria turn passing only on evidence of their own, for their stage and a commit" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_stages_proof_takes_the_commit_from_its_pull_request` | `missions/proof_tests.blood` "recorded proof is of the commit that is given, or else of the pull request's" |
+| `clawban-mcp/src/tools/tests/missions.rs` `the_closing_checks_read_the_build_first` | `mcp/tools/build_tests.blood` "the closing checks read the build first" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_mission_is_done_when_both_checks_pass` | `mcp/tools/build_tests.blood` "a check is recorded, and whoever has to act on it hears what to do", `missions/checks_tests.blood` "both checks have to pass, and the coordinator hears what the minion found" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_captain_without_a_minion_runs_the_checks_itself` | `mcp/tools/build_tests.blood` "a check is recorded, and whoever has to act on it hears what to do", `missions/checks_tests.blood` "a result that says nothing is refused, and one that came early is kept" |
+| `clawban-mcp/src/tools/tests/missions.rs` `a_check_is_refused_from_a_card_and_when_it_says_too_little` | `mcp/tools/build_tests.blood` "only a board's minion, captain and mate judge its missions", `mcp/tools/build_tests.blood` "a check is recorded, and whoever has to act on it hears what to do", `missions/checks_tests.blood` "a result that says nothing is refused, and one that came early is kept" |
+| `clawban-mcp/src/tools/tests/missions.rs` `notes_count_as_a_handoff_and_a_proof_does_not` | later: step 7: `mcp.tools`: `stage_proof`; who keeps a coordinator's handoff is the engine's |
+
+## The tools for the inbox
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-mcp/src/tools/tests/inbox.rs` `what_the_minion_needs_goes_to_the_users_inbox` | `mcp/tools/inbox_tests.blood` "what the minion needs goes to the inbox of the user", `mcp/tools/inbox_tests.blood` "what the minion says has to make sense", `mcp/tools/inbox_tests.blood` "only a board's minion tells the captain" |
+| `clawban-mcp/src/tools/tests/inbox.rs` `a_sketch_is_drawn_unless_there_is_a_page` | `mcp/tools/inbox_tests.blood` "a sketch is drawn into the inbox, unless there is a page or it is too big" |
+| `clawban-mcp/src/tools/tests/inbox.rs` `a_plain_message_is_a_decision_with_a_summary_of_its_own` | `mcp/tools/inbox_tests.blood` "what the minion says has to make sense", `rules/inbox_tests.blood` "a new item is open, from now, and has a short summary" |
+| `clawban-mcp/src/tools/tests/inbox.rs` `a_board_without_a_crew_has_nobody_to_tell` | `mcp/tools/inbox_tests.blood` "only a board's minion tells the captain" |
+| `clawban-mcp/src/tools/tests/inbox.rs` `an_inbox_fences_only_prose` | later: step 7: the MCP server, `mcp`, marks it by its keys. Which key it stands under is in `mcp/tools/inbox_tests.blood` "an inbox shows what is open, and what is settled when asked" |
+| `clawban-mcp/src/tools/tests/inbox.rs` `resolved_items_are_shown_when_asked_for` | `mcp/tools/inbox_tests.blood` "an inbox shows what is open, and what is settled when asked" |
+| `clawban-mcp/src/tools/tests/inbox.rs` `a_mission_mate_resolves_the_boards_item_and_the_minion_hears_it` | `mcp/tools/inbox_tests.blood` "an item is resolved for the user, dismissed, or held", `rules/inbox_tests.blood` "an item is settled in the words of whoever did it, and the minion hears what it waits for" |
+| `clawban-mcp/src/tools/tests/inbox.rs` `an_item_stays_open_when_the_minion_cant_be_told` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again", `mcp/tools/inbox_tests.blood` "nobody is said to have heard who hasn't". The item is settled at once, and the message to the minion stays owed |
+| `clawban-mcp/src/tools/tests/inbox.rs` `a_minion_only_withdraws_what_its_board_asked` | `mcp/tools/inbox_tests.blood` "a minion only withdraws, and only what its own board asked", `rules/inbox_tests.blood` "an agent that only asks can't answer itself, whoever it says it speaks for" |
+| `clawban-mcp/src/tools/tests/inbox.rs` `a_held_item_is_the_captains_and_an_empty_answer_dismisses` | `mcp/tools/inbox_tests.blood` "an item is resolved for the user, dismissed, or held", `rules/inbox_tests.blood` "an item is settled in the words of whoever did it, and the minion hears what it waits for" |
+
+## The tools for canvases and Grafana
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_captain_publishes_reads_lists_and_deletes_a_canvas` | `mcp/tools/canvases_tests.blood` "a page is put up with all that was said of it", `mcp/tools/canvases_tests.blood` "a canvas is read by its id, its link, or as the latest", `mcp/tools/canvases_tests.blood` "several canvases go at once, and what stays says why" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_canvas_keeps_what_it_is_for_and_that_it_is_a_favorite` | `mcp/tools/canvases_tests.blood` "a page is put up with all that was said of it", `mcp/tools/canvases_tests.blood` "the list of canvases says whose each is, and each caller what it should tidy up", `rules/canvases_tests.blood` "the next version of a canvas keeps what isn't given", `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_sketch_is_drawn_and_redrawn_as_one_canvas` | `mcp/tools/sketch_tests.blood` "a sketch is put up as a canvas, and again as the same one", `rules/canvases_tests.blood` "the next version of a canvas keeps what isn't given" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_canvas_published_for_a_mission_becomes_its_canvas` | `mcp/tools/canvases_tests.blood` "a page for a mission becomes its canvas", `rules/canvases_tests.blood` "a mission shows a canvas of its board until that is deleted" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `another_boards_canvas_is_never_written_over` | `rules/canvases_tests.blood` "a refused canvas command says why and changes nothing" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_canvass_queries_are_checked_before_it_is_published` | `mcp/tools/canvases_tests.blood` "a page's queries are checked before it is put up, and tried after" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_captain_deletes_several_and_hears_what_was_kept` | `mcp/tools/canvases_tests.blood` "several canvases go at once, and what stays says why", `rules/tidy_tests.blood` "a mission's mate deletes its canvases, and everyone else the others" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_mission_mate_tidies_only_its_missions_canvases` | `rules/tidy_tests.blood` "a mission's mate deletes its canvases, and everyone else the others" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_captain_leaves_a_missions_canvases_alone_until_it_is_over` | `rules/tidy_tests.blood` "a mission's mate deletes its canvases, and everyone else the others" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_pile_of_canvases_is_to_be_tidied` | `rules/tidy_tests.blood` "a new canvas too many asks an agent to tidy up, and names the oldest first", `mcp/tools/canvases_tests.blood` "a page is put up with all that was said of it", `mcp/tools/canvases_tests.blood` "the list of canvases says whose each is, and each caller what it should tidy up" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_studio_canvas_is_linked_shown_and_unlinked` | `mcp/tools/canvases_tests.blood` "a page elsewhere is linked, shown and unlinked", `rules/canvases_tests.blood` "a page elsewhere is linked once, and takes a new title" |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_card_agents_canvas_goes_to_its_own_board` | `mcp/tools/canvases_tests.blood` "a page elsewhere is linked, shown and unlinked" |
+| `clawban-mcp/src/tools/tests/grafana.rs` `datasources_say_whether_a_canvas_may_read_them` | `mcp/tools/canvases_tests.blood` "Grafana's sources say whether a canvas may read them" |
+| `clawban-mcp/src/tools/tests/grafana.rs` `a_query_shows_its_first_rows_and_how_many_there_are` | `mcp/tools/canvases_tests.blood` "a query shows its first rows, how many there are, and whether there were more" |
+| `clawban-mcp/src/tools/tests/grafana.rs` `without_grafana_both_tools_say_how_to_set_it_up` | `github/grafana_tests.blood` "without an address or a token Grafana isn't asked", `mcp/tools/canvases_tests.blood` "Grafana's sources say whether a canvas may read them" |
+| `clawban-mcp/src/tools/tests/grafana.rs` `a_canvass_queries_are_tried_when_it_is_published` | `mcp/tools/canvases_tests.blood` "a page's queries are checked before it is put up, and tried after" |
+
+## The tools that draw
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-mcp/src/tools/sketch/tests.rs` `a_flow_hands_the_page_its_data_and_keeps_a_plain_list` | `mcp/tools/sketch_tests.blood` "a flow hands the page its data, and keeps a plain list" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `what_an_agent_wrote_cant_end_the_script` | `mcp/tools/sketch_tests.blood` "what an agent wrote can't end the script" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `a_walkthrough_keeps_only_the_steps_that_lead_somewhere` | `mcp/tools/sketch_tests.blood` "a walkthrough keeps only the steps that lead somewhere" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `a_flow_may_have_forty_nodes` | `mcp/tools/sketch_tests.blood` "there is an end to how much is drawn" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `options_checklists_and_notes_are_drawn` | `mcp/tools/sketch_tests.blood` "options, checklists and notes are drawn" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `a_block_that_cant_be_drawn_says_why` | `mcp/tools/sketch_tests.blood` "a block that can't be drawn says why, and slips are passed over" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `slips_are_passed_over` | `mcp/tools/sketch_tests.blood` "a block that can't be drawn says why, and slips are passed over" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_picture_goes_where_it_was_asked_for` | `mcp/tools/picture_tests.blood` "a picture goes where it was asked for", `engine/drawing_tests.blood` "a picture goes to its file and onto the pull request, and nothing stays among ours" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_picture_with_no_path_goes_to_clawbans_own_folder` | `mcp/tools/picture_tests.blood` "a picture goes where it was asked for", `engine/drawing_tests.blood` "a picture goes to its file and onto the pull request, and nothing stays among ours" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_folder_that_is_there_keeps_who_may_read_it` | `work/others_tests.blood` "a file is saved through no link, also when one was put there after the look". No folder is made or changed for a picture: a path into one that isn't there is refused |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_dev_build_writes_pictures_only_outside_the_shipped_apps_folder` | `engine/drawing_tests.blood` "a picture that may not go there isn't drawn, and what is there stays" |
+| `clawban-mcp/src/tools/tests/picture.rs` `the_shipped_app_writes_pictures_wherever_it_is_asked_to` | `mcp/tools/picture_tests.blood` "what can't be drawn is refused before anything is", `engine/drawing_tests.blood` "a picture that may not go there isn't drawn, and what is there stays". A picture never goes into Clawban's own folder by its path, in no build |
+| `clawban-mcp/src/tools/tests/picture.rs` `what_cant_be_drawn_is_refused_before_anything_is` | `mcp/tools/picture_tests.blood` "what can't be drawn is refused before anything is", `rules/canvases_tests.blood` "a refused canvas command says why and changes nothing" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_page_that_cant_be_drawn_or_is_too_long_says_so` | `mcp/tools/picture_tests.blood` "a picture goes where it was asked for", `engine/drawing_tests.blood` "after a drawing that failed nothing is left, and nothing is put anywhere" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_picture_is_put_on_a_pull_request_once` | `mcp/tools/picture_tests.blood` "a picture on a pull request says where it is, or why it isn't there", `engine/drawing_tests.blood` "a picture goes to its file and onto the pull request, and nothing stays among ours" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_dry_run_keeps_the_picture_and_puts_it_nowhere` | `mcp/tools/picture_tests.blood` "a picture on a pull request says where it is, or why it isn't there" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_picture_that_couldnt_be_posted_is_kept` | `mcp/tools/picture_tests.blood` "a picture on a pull request says where it is, or why it isn't there" |
+| `clawban-mcp/src/tools/tests/picture.rs` `every_role_draws_its_own_boards_canvases_only` | `mcp/tools/picture_tests.blood` "every role draws its own board's canvases only", `tables/tools_tests.blood` "each role has the recorded tools" |
+
 ## Requests and tokens
 
 | Rust test | Blood |
@@ -179,6 +272,27 @@
 | `clawban-mcp/src/server/config.rs` `a_link_is_neither_read_nor_written_through` | `files/folder_tests.blood` "on a real disk, a link is replaced and never followed, and a save that fails leaves nothing" |
 | `clawban-mcp/src/server/config.rs` `a_dev_build_removes_the_file_and_the_shipped_app_leaves_its_mark` | `mcp/serve_tests.blood` "a slow tool holds up nobody, and is still answered when the engine ends": each build takes its file away. No mark stays: whether the bridge may open the app is said by where it lies |
 | `clawban-mcp/src/server/config.rs` `somebody_elses_file_is_left_alone` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there" |
+
+## The bridge
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-mcp-bridge/src/config.rs` `the_file_is_the_one_named_else_the_one_in_the_root_else_the_dev_builds` | `mcp/bridge/bridge_tests.blood` "any other bridge keeps away from the installed app's folder" |
+| `clawban-mcp-bridge/src/config.rs` `the_shipped_app_is_never_asked` | `mcp/bridge/bridge_tests.blood` "any other bridge keeps away from the installed app's folder" |
+| `clawban-mcp-bridge/src/config.rs` `the_installed_apps_own_bridge_reads_its_file_and_may_launch_it` | `store/place_tests.blood` "only a program of the installed app's own bundle counts as that app", `mcp/bridge/bridge_tests.blood` "only the installed app's own bridge starts an app, and that one by its full path", `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/config.rs` `the_shipped_app_is_not_asked_through_a_link_before_its_file_is_there` | `store/place_tests.blood` "the installed app's folder is refused however it is written" |
+| `clawban-mcp-bridge/src/config.rs` `a_file_without_a_server_says_whether_the_app_may_be_launched` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice". Only the bridge's own place says whether it may, not the file |
+| `clawban-mcp-bridge/src/config.rs` `a_token_file_is_used_and_nothing_else_ever_is` | `mcp/bridge/bridge_tests.blood` "a pane's token file is an ordinary one, and nothing else is read in its place" |
+| `clawban-mcp-bridge/src/app_tests.rs` `it_speaks_json_rpc` | `mcp/bridge/bridge_tests.blood` "the protocol: what it is, what it doesn't know, and nothing for a notification" |
+| `clawban-mcp-bridge/src/app_tests.rs` `a_list_and_a_call_reach_the_app` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/app_tests.rs` `an_app_that_restarted_is_found_again` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/app_tests.rs` `a_call_that_may_have_been_done_isnt_sent_twice` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/app_tests.rs` `a_token_of_its_own_never_gives_way_to_the_main_one` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice", `mcp/bridge/bridge_tests.blood` "a pane's token file is an ordinary one, and nothing else is read in its place" |
+| `clawban-mcp-bridge/src/app_tests.rs` `a_token_that_isnt_ready_is_waited_for` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/app_tests.rs` `only_the_shipped_app_is_launched` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice", `mcp/bridge/bridge_tests.blood` "only the installed app's own bridge starts an app, and that one by its full path" |
+| `clawban-mcp-bridge/src/app_tests.rs` `the_real_launcher_asks_the_user_instead` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/launch.rs` `it_is_opened_by_its_id_and_else_by_where_the_bridge_is` | not covered: it is opened by where the bridge is, so never another copy |
+| `clawban-mcp-bridge/src/launch.rs` `only_the_shipped_apps_bridge_may_open_it` | `store/place_tests.blood` "only a program of the installed app's own bundle counts as that app", `mcp/bridge/bridge_tests.blood` "only the installed app's own bridge starts an app, and that one by its full path" |
 
 ## Telling the command lines
 
