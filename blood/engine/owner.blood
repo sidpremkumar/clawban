@@ -37,6 +37,10 @@ pub struct Owner {
     starts: Vec<Begun> = []
     /// What is on its way to Linear: a board and a card for each push without an answer.
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
+    /// What came back of it. In memory only.
+    heard: Vec<Heard> = []
+    /// The user's projects in Linear, as its loop said them last. In memory only.
+    projects: Vec<data.Named> = []
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
     /// Threads that something is done with, and the messages of others that wait for one of those.
@@ -47,7 +51,7 @@ pub struct Owner {
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
-    priv sidebar: Option<data.Page> = .None
+    sidebar: Option<data.Page> = .None
     priv events: Vec<data.Event> = []
     /// How many events went before those in `events`.
     priv gone: u64 = 0
@@ -79,6 +83,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     // without it, so this goes round at most once for each ask.
     let refused: Map<u64, data.Refused> = Map.new()
     o.seen.at = at
+    o.suggest(asks)
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
@@ -111,7 +116,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             let _ = moves.drop_pictures(o.home)
             let none: Vec<Result<data.Answer, data.Refused>> = []
             for i in 0..asks.len() { none.push(.Err(refused.lookup(i) ?? why.clone())) }
-            o.follow_pushes(asks, [])
+            o.follow_pushes(asks, none, [])
             return Done { answers: none, after: [] }
         }
         let _ = moves.write(o.home)
@@ -130,9 +135,7 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     o.boards = next
-    let sidebar: Option<data.Page> = data.BoardRules.page(o.boards.value, o.settings, .Boards, o.seen)
-    if sidebar != o.sidebar { topics.push(.Boards) }
-    o.sidebar = sidebar
+    if o.sidebar_changed() { topics.push(.Boards) }
     if o.trouble.take().is_some() || before != now { topics.push(.Health) }
     o.tell(topics)
     remove_noted(mut o.boards, o.home)
@@ -178,6 +181,11 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
+        if command is .Noticed(.Suggested { .. }) {
+            if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what reads Linear for Clawban says that." } }
+            // `Owner.suggest` has them already.
+            return answer
+        }
         if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
         if command is .Crew(.SendAgain { board }) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
@@ -319,7 +327,11 @@ pub fn is_outside(command: data.Command) -> bool {
 
 /// Puts events where `news` finds them.
 pub fn Owner.tell(mut o: Owner, topics: Vec<data.Topic>) {
-    for topic in topics { o.events.push(.Changed(topic.clone())) }
+    for topic in topics { o.say(.Changed(topic.clone())) }
+}
+
+fn Owner.say(mut o: Owner, event: data.Event) {
+    o.events.push(event.clone())
     if o.events.len() <= 2 * EVENTS_KEPT { return }
     let old: u64 = o.events.len() - EVENTS_KEPT
     o.events = o.events.slice(old, o.events.len())
@@ -354,11 +366,11 @@ priv fn board_of(boards: data.Workspace, place: data.Place) -> Option<base.Id<ba
     .None
 }
 
-/// What came after the event `after` of the engine called `engine`. Only `inside` its process anybody hears what the user looks at.
+/// What came after the event `after` of the engine called `engine`. Only `inside` its process anybody hears what is for its loops.
 pub fn Owner.news(o: Owner, engine: str, after: u64, inside: bool = false) -> data.News {
     let last: u64 = o.last()
     let missed: bool = engine != o.name || after < o.gone || after > last
-    data.News { engine: o.name.clone(), last, missed, events: if missed { [] } else { o.events.slice(after - o.gone, o.events.len()).filter({ e => inside || e != .Changed(.Looking) }) } }
+    data.News { engine: o.name.clone(), last, missed, events: if missed { [] } else { o.events.slice(after - o.gone, o.events.len()).filter({ e => inside || !e.is_inside() }) } }
 }
 
 priv fn joined(lists: Vec<Vec<data.BridgeRow>>) -> Vec<data.BridgeRow> {
@@ -399,7 +411,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
             own.seats = o.seats(it.board.id)
             return .Board(own)
         }
-        return page
+        return with_suggested(page, o.boards.value, o.projects)
     }
     if missions is .Some(page) { return page }
     fail data.Refused { why: "That isn't there any more." }

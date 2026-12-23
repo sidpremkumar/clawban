@@ -55,9 +55,18 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
-    Pushes(Vec<base.Id<base.of.Card>>)
+    Pushes(Pushing)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
+}
+
+/// What a board's pass still waits for, and what it came to so far: since Linear's issues were taken for it last.
+@derive(std.Json, Eq) pub struct Pushing {
+    pub cards: Vec<base.Id<base.of.Card>> = []
+    /// Why Linear didn't take a change, for the user. It has Linear's words in it, so it is in no file and no log.
+    pub refused: Vec<str> = []
+    /// Something wasn't sent, nobody knows whether it arrived, or the boards couldn't take the answer. So the two may differ.
+    pub unsure: bool = false
 }
 
 /// Why a card is under "Your Turn".

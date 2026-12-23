@@ -191,6 +191,17 @@ budget in `scripts/budget.txt`.
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
   read it. So whoever carries out the pushes has to report each of them, also after a trap.
+  The page also has `refused`, why Linear didn't take a change, in Linear's own words, which go into no log; and `unsure`, when something
+  wasn't sent, may have arrived, or was answered and couldn't be taken. Both are there in the same step as the last answer, and begin
+  anew when the board's next `Noticed.Issues` is taken.
+- **What only the loops in the engine's process hear** `Event.is_inside` lists; over the socket it is never said. `Event.SyncNow { board }`
+  comes once for each `Board.Sync` that was accepted. `Topic.LookAtPull(url)` and `Topic.LookAtThread(thread)` come once after each act of
+  Clawban's that shows only at a look: a merge, labels, a comment, an answered or resolved review thread; a message taken back or
+  pushed, an answer, a stop. They come also after a time-out or an answer nobody can read, and after no other failure. If `missed` is
+  true one of these may be lost, and the next look at its usual time finds it.
+- `Noticed.Suggested { projects }` are all of the user's projects in Linear. The engine keeps them in memory, and `BoardsPage.suggested` has
+  those with a team and without a board. The app leaves out those that the user doesn't want to see: only it knows them.
+- **The time zone** is asked anew for each command with `engine.MacZone`, so that a journey or the change to summer time counts at once.
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
   `news` itself fails, only the agents whose turn it is are looked at.

@@ -285,7 +285,7 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/notify/tests/watches.rs` `a_hands_off_cards_watch_is_not_told_and_others_are` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `hands_off_ends_only_that_cards_watches` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `a_watch_that_could_not_be_told_is_tried_again_after_a_while` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/sync/suggest.rs` `projects_without_a_board_are_suggested_until_they_are_dismissed` | later: step 6: the pace of Linear, due today and suggestions |
+| `clawban-engine/src/sync/suggest.rs` `projects_without_a_board_are_suggested_until_they_are_dismissed` | `engine/pushes_tests.blood` "the user's projects without a board are suggested, and the sidebar is told only when it shows others". The app keeps which ones the user dismissed, and leaves those out |
 | `clawban-engine/src/sync/suggest.rs` `a_failure_keeps_the_last_ones_and_no_key_clears_them` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/suggest.rs` `a_new_board_takes_the_workspace_of_the_newest_board_on_the_projects_team` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/suggest.rs` `a_repo_for_rex_is_taken_over_only_while_rex_is_turned_on` | later: step 6: the pace of Linear, due today and suggestions |
