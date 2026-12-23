@@ -299,7 +299,7 @@ fn Watcher.take_in(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, rex: boo
 }
 
 /// Rex knows nothing of pull requests. So an agent has those its card has, and at its turn those that GitHub has on its branch too.
-/// Each repository is asked for at most twice a minute.
+/// Each repository is asked for at most twice a minute. Names of branches are used again, so what ended before the agent began isn't its own.
 priv fn Watcher.on_branches(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, turn: Option<base.Moment>) -> Vec<(OnCard, outside.Sight)> needs { outside.GitHub } {
     let (branches, pulls): (Map<str, Vec<str>>, Map<str, Vec<data.Pull>>) = (Map.new(), Map.new())
     if turn is .Some(now) {
@@ -319,12 +319,18 @@ priv fn Watcher.on_branches(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>,
         let .Seen(seen) = sight else { out.push((on.clone(), sight.clone())); continue }
         let agent: data.Agent = data.Agent { pull_requests: on.agent.pull_requests.clone(), ..seen.clone() }
         for pull in pulls.lookup(on.repo) ?? [] {
-            if pull.branch != on.agent.branch || agent.pull_requests.any({ had => data.pull_key(had.value.url) == data.pull_key(pull.url) }) { continue }
+            if !is_from(pull, on.agent) || agent.pull_requests.any({ had => data.pull_key(had.value.url) == data.pull_key(pull.url) }) { continue }
             agent.pull_requests.push(json.keep(data.PullRequest { number: pull.number, state: .Some(pull.state), url: pull.url.clone() }))
         }
         out.push((on.clone(), .Seen(agent)))
     }
     out
+}
+
+/// When one was closed without a merge isn't known, so such a one never counts.
+fn is_from(pull: data.Pull, agent: data.Agent) -> bool {
+    if agent.branch.is_none() || pull.branch != agent.branch { return false }
+    match pull.state { .Open => true, .Merged => if pull.merged_at is .Some(at) { at.ms >= agent.started_at.ms } else { false }, .Closed => false }
 }
 
 /// What the engine says Clawban did something with, if this loop is the one that looks at it.

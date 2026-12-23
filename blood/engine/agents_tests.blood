@@ -100,6 +100,16 @@ test "in a folder without git the agent works in the folder itself, and says so 
     }
 }
 
+test "when it isn't sure that a folder has no git, an agent starts there as it would with git" {
+    provide { files.Fake } {
+        // The folder isn't there, there is no `git`, and what else can be wrong. Making the worktree then says so.
+        for fault in [outside.Fault.Refused, .NotReady, .Unreadable, .TimedOut, .Unreachable] {
+            let came: Ran = starts_on(true, how(), [("repos.repo", fault), ("repos.make", fault)])?
+            assert came.agent.is_none() && came.failed.len() == 1 && came.asked == ["repos.make /work/garden clawban/eng-7-water main"]
+        }
+    }
+}
+
 test "an agent that can't start leaves the card as it was, and says so in the inbox" {
     provide { files.Fake } {
         for (fault, said) in [(outside.Fault.NotReady, "It didn't work."), (.DryRun, "It didn't work."), (.TimedOut, "may have happened")] {

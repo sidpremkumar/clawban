@@ -240,7 +240,7 @@ test "a pull request on the branch of an agent in Rex is found within half a min
     for (when, searches, said, labels) in [(100i64, 1u64, 0u64, 0u64), (110, 1, 0, 0), (130, 2, 1, 0), (160, 3, 1, 1), (165, 3, 1, 1)] {
         h.known.fails = if when == 160 { [("github.find", down.clone()), ("github.find", down.clone())] } else { [] }
         provide { std.sys.Clock.Test } { let _ = h.round(there, when)? }
-        h.known.pulls = [page.clone()]
+        h.known.pulls = [data.PullPage { pull: data.Pull { merged_at: .Some(at(-60)), number: 3, state: .Merged, url: "u/3", ..page.pull.clone() } }, page.clone()]
         for repo in ["/repo sow mow", "/own reap"] { std.test.assert_eq("$repo by $when", h.known.asked.count({ line => line == "github.find $repo" }), searches) }
         let (opened, last): (Vec<data.Agent>, u64) = ([], 0)
         for ask in h.night.asks {
@@ -252,6 +252,15 @@ test "a pull request on the branch of an agent in Rex is found within half a min
         // As the rules put it on the card.
         if when == 130 { there.cards[0].value.agent = .Some(json.keep(opened[0].clone())); h.night.boards = there.clone() }
     }
+}
+
+test "a pull request on the branch of an agent is its own only while it is open, or when it was merged after the agent began" {
+    let agent: data.Agent = data.Agent { branch: .Some("sow"), started_at: at(10), ..an_agent("r-1", .Running) }
+    for (branch, state, merged, is_its) in [
+        (Option<str>.Some("sow"), data.PrState.Open, Option<base.Moment>.None, true), (.Some("reap"), .Open, .None, false), (.None, .Open, .None, false), (.Some("sow"), .Closed, .None, false)
+        (.Some("sow"), .Merged, .Some(at(9)), false), (.Some("sow"), .Merged, .Some(at(10)), true), (.Some("sow"), .Merged, .Some(at(11)), true), (.Some("sow"), .Merged, .None, false)
+    ] { std.test.assert_eq("${branch ?? "no branch"} ${std.json.encode<data.PrState>(state)}", is_from(data.Pull { branch: branch.clone(), merged_at: merged, ..a_pull(7, state, .Passing).pull }, agent), is_its) }
+    assert !is_from(a_pull(7, .Open, .Passing).pull, an_agent("r-1", .Running))
 }
 
 test "T3 is asked once for a better title, which gets the board's mark, and nothing is waited for" {
@@ -273,10 +282,11 @@ test "T3 is asked once for a better title, which gets the board's mark, and noth
         for (when, name, end, wanted) in night {
             let titles: Vec<str> = [ours.clone(), new.clone(), marked.clone(), mine.clone()]
             let agent: data.Agent = data.Agent { launched_by_clawban: .Some(true), thread_title: .Some(titles[name].clone()), ..an_agent("t-1", .Running) }
-            // Beside it one in Rex, one that Clawban didn't start, and one whose card has a name of its own.
-            h.known.agents = [agent.clone(), in_rex(agent), data.Agent { launched_by_clawban: .None, ..agent.clone() }, data.Agent { thread_id: base.TextId<base.of.Thread> { text: "t-4" }, ..agent.clone() }]
+            // Beside it one in Rex, one that Clawban didn't start, one whose card has a name of its own, and one whose card is the user's.
+            h.known.agents = [agent.clone(), in_rex(agent), data.Agent { launched_by_clawban: .None, ..agent.clone() }, data.Agent { thread_id: base.TextId<base.of.Thread> { text: "t-4" }, ..agent.clone() }, data.Agent { thread_id: base.TextId<base.of.Thread> { text: "t-5" }, ..agent.clone() }]
             there.cards = boards(h.known.agents).cards
-            for i in 0..3 { there.cards[i].value.title_follows_thread = .Some(true) }
+            for i in [0u64, 1, 2, 4] { there.cards[i].value.title_follows_thread = .Some(true) }
+            there.cards[4].value.hands_off = .Some(true)
             h.night.carried = []
             h.night.ends = [if end is .Some(fault) { failed(fault, "") } else { .None }]
             provide { std.sys.Clock.Test } { let _ = h.round(there, when)? }
