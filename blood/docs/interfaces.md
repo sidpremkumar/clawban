@@ -437,6 +437,10 @@ under way, and who asks meanwhile gets the next one, so that nobody hears of a t
 review board's for 45 seconds, both in memory: a screen may ask as often as it likes. What GitHub can't say now stays as it was, and `trouble`
 says why.
 
+`Importable` is read that way too: what one board can take in from T3's threads, Rex's panes, or the issues of its day. Only the app gets it. One
+app is asked, and what it fails with is the answer, never an empty list. Then `rules/importable.blood` says what is on a card already and what the
+user deleted from the day's board, and the commands that import go by the same.
+
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
 program's code, and compares that with the two in its own bundle, read at the start. Every signature has the hash, also the
