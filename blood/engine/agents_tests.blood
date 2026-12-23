@@ -119,7 +119,7 @@ test "an agent whose card is gone by the time it runs is stopped, with its token
         assert gone.asked.slice(4, gone.asked.len()) == ["agents.act rex:block:b {\"Settle\":{\"0\":true}}", "passes.revoke cb_1", "repos.remove $MADE given up"]
         assert gone.failed.len() == 1 && gone.starting == 0 && gone.inbox.is_empty()
         let runs: Ran = starts_on(true, how(), [("agents.act", .TimedOut)], .None, .Deleted)?
-        assert runs.failed[0].why.contains("couldn't be stopped") && !runs.asked.any({ line => line.starts_with("repos.remove") })
+        assert still_there(.Some("https://t3/new")).ends_with("couldn't be stopped: https://t3/new") && runs.failed[0].why.ends_with(still_there(.None)) && !runs.asked.any({ line => line.starts_with("repos.remove") })
     }
 }
 
