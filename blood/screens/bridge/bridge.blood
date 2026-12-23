@@ -17,15 +17,17 @@ priv const GUESS: f32 = 48.0
     Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
     /// The app the card's agent runs in, T3 Code or Rex.
     App { card: base.Id<base.of.Card>, is_rex: bool }
-    /// A page that an agent asks the user to open.
+    /// A page that an agent asks the user to open, always an `http` or `https` address.
     Page { url: str }
     /// A pull request, where the user reads them.
     Pull { url: str }
 }
 
 pub enum Out {
-    /// For the engine. `went` hears how it went, by the same number.
-    Do { n: u64, command: data.Command }
+    /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it, as it does
+    /// for the chat.
+    Do { n: u64, command: data.Command, secret: bool = false }
+    /// Only after a press of the user's.
     Show(Place)
     /// `by_board` is another: the window keeps it.
     Keep
@@ -58,7 +60,7 @@ pub enum In {
 @derive(Eq) enum Line { Heading { title: str, count: u64 }, Item { at: u64 } }
 
 /// What was sent about an item. It isn't sent again before the engine has answered and the next page is here.
-struct Sent { n: u64, key: str, is_over: bool = false }
+struct Sent { n: u64, key: str, is_over: bool = false, secret: bool = false }
 
 /// Why something about an item couldn't be done, where its button is.
 struct Trouble { key: str, why: str, quoted: str = "" }
@@ -257,12 +259,12 @@ fn place_of(row: data.BridgeRow) -> Place {
 fn Bridge.is_sent(s: Bridge, key: str) -> bool { s.sent.view_of().any({ one => one.key == key }) }
 
 /// Sends something about an item, once.
-fn Bridge.asks(mut s: Bridge, key: str, command: data.Command) {
+fn Bridge.asks(mut s: Bridge, key: str, command: data.Command, secret: bool = false) {
     if s.is_sent(key) { return }
     s.trouble = .None
     s.count += 1
-    s.sent.push(Sent { n: s.count, key: key.clone() })
-    s.outs.push(.Do { n: s.count, command: command.clone() })
+    s.sent.push(Sent { n: s.count, key: key.clone(), secret })
+    s.outs.push(.Do { n: s.count, command: command.clone(), secret })
 }
 
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
@@ -273,7 +275,8 @@ pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
             s.sent[i].is_over = true
             return false
         }
-        .Refused(it) => (it.why.clone(), it.quoted.clone())
+        // What is quoted may be the secret itself.
+        .Refused(it) => (it.why.clone(), if s.sent[i].secret { "" } else { it.quoted.clone() })
         .Gone(it) => (if it.may_have_acted { "Clawban's engine didn't answer. It may have been done all the same." } else { "Clawban's engine didn't answer." }, "")
     }
     let key = s.sent[i].key.clone()
@@ -309,7 +312,7 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
             s.typed[i].more = !s.typed[i].more
         }
         .Go { key } => s.go_on(key)
-        .Show(place) => s.outs.push(.Show(place.clone()))
+        .Show(place) => if !(place is .Page { url }) || base.is_web(url) { s.outs.push(.Show(place.clone())) }
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
