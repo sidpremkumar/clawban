@@ -63,6 +63,18 @@ class Trial:
                 time.sleep(0.02)
         raise AssertionError(f"no hello, exit {p.poll()}")
 
+    def heard(self, p, begins, count=1):
+        """The first so many lines on its standard error that begin like that, waited for."""
+        late = threading.Timer(20, p.kill)
+        late.start()
+        out = []
+        while len(out) < count:
+            line = p.stderr.readline().decode()
+            assert line, f"only {out}"
+            out += [line.strip()] if line.startswith(begins) else []
+        late.cancel()
+        return out
+
     def refusal(self, words, within=5, **how):
         """It says one line, and there is nothing about this Mac in it."""
         out, _ = self.start(**how).communicate(timeout=within)
@@ -143,11 +155,7 @@ def quits_at_once(t):
     """While somebody outside doesn't answer, and with all that was confirmed."""
     p = t.start()
     t.hello(p)
-    late = threading.Timer(20, p.kill)
-    late.start()
-    while b"waiting for Linear" not in (line := p.stderr.readline()):
-        assert line, "nobody was asked"
-    late.cancel()
+    t.heard(p, "waiting for Linear")
     board = {"Create": {"name": "Last", "columns": [{"id": None, "name": "To Do", "role": "Todo"}], "edits": []}}
     assert "Did" in t.app("say", json.dumps({"Act": {"change": "last", "by": "User", "command": {"Board": board}}}))
     assert "Did" in t.app("say", json.dumps("Quit"))
@@ -164,13 +172,8 @@ def only_the_app_is_the_user(t):
         for by in "User", "Agent":
             what = {"Agent": {"Answer": {"thread": "t-1", "request": f"{name} {by}", "picked": ["Approve once"], "text": None}}}
             replies[name, by] = json.loads(t.app("say", json.dumps({"Act": {"change": f"{name} {by}", "by": by, "command": what}}), name=name))
-    # Quitting, unlike a kill, ends what it is at first.
-    t.app("say", json.dumps("Quit"))
-    told = p.communicate(timeout=5)[1].decode().splitlines()
     assert "Refused" in replies[APP, "Agent"] and "Refused" in replies[SERVER, "User"], replies
-    errands = [line.split(": ", 1) for line in told if line.startswith("errand by ")]
-    assert [(who, json.loads(what)["Agent"]["Answer"]["request"]) for who, what in errands] == [
-        ("errand by the user", f"{APP} User"), ("errand by somebody else", f"{SERVER} Agent")], (told, replies)
+    assert sorted(t.heard(p, "answer by ", 2)) == sorted([f"answer by the user: {APP} User", f"answer by somebody else: {SERVER} Agent"])
 
 
 def ends_alone(t):

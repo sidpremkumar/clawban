@@ -14,6 +14,8 @@ pub bundle Starts = { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, st
 pub linear struct Begun {
     pub place: store.Place, pub held: Shared<std.sync.Mutex<store.Held>>
     pub server: engine.Server, pub hub: engine.Hub, pub listener: std.os.Fd, pub desk: engine.Desk
+    /// What the engine gives out, for `engine.InWorks` and `engine.InJobs`.
+    pub works: engine.Works
 }
 
 /// Whether one of the three descriptors this program was started with leads to an engine. Then it has to end at once and without a word, since
@@ -38,7 +40,7 @@ pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
         errdefer std.sys.Net.close_quiet(move listener)
         let hub: engine.Hub = engine.Hub.open(listener) catch { _ => fail no_room() }
         let desk: engine.Desk = engine.Desk.open(mut hub) catch { _ => fail no_room() }
-        Begun { place, held: move held, server: engine.Server.new(owner, build), hub, listener: move listener, desk: move desk }
+        Begun { place, held: move held, server: engine.Server.new(owner, build), hub, listener: move listener, desk: move desk, works: engine.Works.open() }
     }
 }
 
@@ -58,17 +60,36 @@ fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std
     }
 }
 
-/// Watches and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
-pub fn run(mut b: Begun) needs { engine.Serves, monitor.Watches, outside.Linear, std.tasks.Tasks, std.os.Libc } {
+/// What `run` does beside serving.
+pub bundle Runs = { engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.Jobs }
+
+/// For the watchers, on their own thread.
+pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
+    fn carry(command: data.Command) fails { data.Refused, outside.Failed } { engine.carry(command)? }
+}
+
+/// Watches, does what is given out, looks after the coordinators and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
+pub fn run(mut b: Begun) needs { Runs, std.tasks.Tasks, std.os.Libc } {
     scope {
         let watchers = fork { monitor.watch(true) }
+        let workers = fork { engine.work_off() }
+        let crew = fork { tend() }
         b.server.run(mut b.hub, b.listener, b.desk)
         std.tasks.Task.join_ok(move watchers)
+        std.tasks.Task.join_ok(move workers)
+        std.tasks.Task.join_ok(move crew)
     }
 }
 
+/// Until the engine is gone.
+priv fn tend() needs { crew.Tends, std.sys.Clock } {
+    let all: crew.Upkeep = crew.Upkeep.new(data.BUILD)
+    let _ = (try all.run()).is_err()
+}
+
 pub fn Begun.release(move b: Begun) needs { std.sys.Net, std.sys.Fs } {
-    let Begun { held, listener, desk, .. } = move b
+    let Begun { held, listener, desk, works, .. } = move b
+    works.release()
     desk.release()
     std.sys.Net.close_quiet(move listener)
     let_go(move held)

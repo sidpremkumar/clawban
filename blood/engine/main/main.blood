@@ -1,0 +1,85 @@
+/// `clawban-engine`, the program that the app starts beside its own. Here all that is outside is real; how it begins and ends stands in
+/// `order.blood`. No argument, variable or switch puts anything else in the place of what is real.
+namespace engine.main
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, engine.Codes, engine.Limits, engine.Zones, t3.Sqlite, work.Sys, web.Sys, std.tasks.PoolTasks } { begin() }
+}
+
+bundle Mac = {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.tasks.Tasks, std.os.Libc,
+    outside.CommonCrypto, engine.Codes, engine.Limits, engine.Zones, t3.Sqlite, work.Sys, web.Sys
+}
+
+priv fn begin() -> u8 needs { Mac } {
+    std.sys.Process.ignore_sigpipe()
+    if is_led_astray() { return 1 }
+    provide { outside.AppleHashes, engine.MacZone, engine.OnThisMac } { provide { rules.Rules, missions.Rules, linear.Sync } {
+        let b: Begun = begun(data.BUILD) catch { why => return refused(why) }
+        let own: Own = Own.of(b.place, b.held) catch { why => {
+            b.release()
+            return refused(why)
+        } }
+        serve(mut b, own)
+        own.release()
+        b.release()
+    } }
+    0
+}
+
+priv fn refused(why: data.Refused) -> u8 needs { std.sys.Stdio } {
+    let _ = (try std.sys.Stdio.write_out(said(why))).is_ok()
+    1
+}
+
+/// What the live services keep between two calls, and where they keep files.
+linear struct Own {
+    home: str, folder: files.Folder, logs: files.Folder, places: rex.Places, hook: rex.Setup, mac: work.Mac
+    redactor: Shared<std.sync.Mutex<keys.Redactor>>, tokens: Shared<std.sync.Mutex<engine.Tokens>>, denials: std.sync.Channel<data.Denial>, denied: std.sync.Sink<data.Denial>
+    threads: Shared<std.sync.Mutex<t3.Known>>, panes: Shared<std.sync.Mutex<rex.Known>>, restarts: Shared<std.sync.Mutex<Map<str, data.Restarted>>>
+    followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>>, github: Shared<std.sync.Mutex<github.Held>>
+}
+
+fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own needs { std.sys.Fs, std.sys.Env, std.sys.Random, engine.Codes, work.Sys } fails { data.Refused } {
+    let home: str = std.sys.Env.var("HOME") ?? ""
+    let beside: str = engine.own_folder() ?? { fail data.Refused { why: "macOS doesn't say where Clawban's engine lies." } }
+    let found: Result<Vec<files.Folder>, files.Failed> = Shared.with_mutex(held) { mut h =>
+        try { [h.folder.clone(), h.inner(.Logs)?, h.inner(.States)?, h.inner(.Prompts)?, h.inner(.Tokens)?] }
+    }
+    let .Ok(folders) = found else { fail data.Refused { why: "Clawban can't open a folder in its data folder." } }
+    let redactor: keys.Redactor = keys.Redactor.new()
+    let tokens: engine.Tokens = engine.Tokens.open(folders[4], mut redactor)?
+    let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(64)
+    Own {
+        folder: folders[0].clone(), logs: folders[1].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
+        places: rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[1].clone(), home: home.clone() }
+        redactor: Shared.new_mutex<keys.Redactor>(redactor), tokens: Shared.new_mutex<engine.Tokens>(tokens), denied: denials.sink(), denials: move denials
+        threads: Shared.new_mutex<t3.Known>(t3.Known.new("$home/.t3")), panes: Shared.new_mutex<rex.Known>(rex.Known.new()), restarts: Shared.new_mutex<Map<str, data.Restarted>>(Map.new())
+        followed: Shared.new_mutex<Map<u64, work.Followed>>(Map.new()), github: Shared.new_mutex<github.Held>(github.Held {}), home
+    }
+}
+
+fn Own.release(move o: Own) {
+    let Own { redactor, tokens, denials, denied, threads, panes, restarts, followed, github, .. } = move o
+    denied.release()
+    std.sync.Channel.release(move denials)
+    Shared.release_mutex<keys.Redactor>(move redactor)
+    Shared.release_mutex<engine.Tokens>(move tokens)
+    Shared.release_mutex<t3.Known>(move threads)
+    Shared.release_mutex<rex.Known>(move panes)
+    Shared.release_mutex<Map<str, data.Restarted>>(move restarts)
+    Shared.release_mutex<Map<u64, work.Followed>>(move followed)
+    Shared.release_mutex<github.Held>(move github)
+}
+
+/// Each layer sees those around it.
+priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes } {
+    provide { web.Native.Live, work.OtherFiles, engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InApp(b.desk.door, b.desk.bell), keys.Stored(o.folder, o.redactor), KeptRestarts(o.folder, o.restarts) } {
+    provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell), rex.Hooks(o.hook) } {
+    provide { web.Apple, github.Gh(o.github), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3") } {
+    provide { linear.Live, WithRex(o.panes, o.redactor, o.places) } {
+    provide { engine.InKeeps(b.desk.door, b.desk.bell), InCarries } {
+    provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
+        run(mut b)
+    } } } } } }
+}
