@@ -118,3 +118,21 @@ test "a right click keeps what is selected, and elsewhere takes the word there" 
     s.menu(2, 5.0, l.lines[1].y + 5.0)
     assert s.of == 2 && s.settled(l) == "Second"
 }
+
+test "copying and speaking take what was selected at that moment, also before a frame" {
+    let l = laid("Hello there\n\nSecond one", 400.0)
+    let s = Selection {}
+    s.press(1, 0.0, 5.0, 1, false)
+    s.drag(50.0, 5.0)
+    s.release()
+    s.copy()
+    // The next press is already here when the copy is looked up.
+    s.press(1, 0.0, l.lines[1].y + 5.0, 1, false)
+    assert s.settled(l) == ""
+    assert s.take_copied() == .Some("Hello") && s.take_said() == .Some("Hello, selected")
+    assert s.take_copied() is .None && s.take_said() is .None
+    // Nothing selected leaves the clipboard alone.
+    s.copy()
+    s.release()
+    assert s.settled(l) == "" && s.take_copied() is .None && s.take_said() is .None
+}

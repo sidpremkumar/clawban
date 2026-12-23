@@ -4,7 +4,7 @@ namespace kit.text
 @derive(Copy)
 enum Hand { Down { x: f32, y: f32 }, Move { x: f32, y: f32 }, Up, Copy }
 
-struct Page { laid: Laid, sel: Selection = Selection {}, above: f32 = 200.0, got: str = "" }
+struct Page { laid: Laid, sel: Selection = Selection {}, above: f32 = 200.0 }
 
 priv fn draw_page(a: Page, mut v: ui.View<Hand>) {
     let t = kit.Theme.new(.Dark)
@@ -36,13 +36,13 @@ priv fn input(mut a: Page, mut w: ui.Scene<Hand>, ev: ui.Input) {
             .Down { x, y } => a.sel.press(1, x, y, 1, false)
             .Move { x, y } => if a.sel.dragging { a.sel.drag(x, y) }
             .Up => a.sel.release()
-            .Copy => { a.got = a.sel.copied(a.laid) }
+            .Copy => a.sel.copy()
         }
         cmds
     })
 }
 
-test "every drag selects: one after another, after a scroll, and with no frame between press and release" {
+test "every drag selects: one after another, after a scroll, and with no frame between press, release and copy" {
     let a = Page { laid: laid("Hello there\n\nSecond one", 400.0) }
     let w = ui.Scene.open<Hand>(1024, 600.0, 900.0)
     frame(mut a, mut w)
@@ -56,7 +56,6 @@ test "every drag selects: one after another, after a scroll, and with no frame b
         let slow = n % 2 == 1
         let (x, y): (f32, f32) = (61.0, a.above + 5.0)
         let (to_x, to_y): (f32, f32) = (58.0, a.above + a.laid.lines[1].y + 5.0)
-        a.got = ""
         input(mut a, mut w, .Move { x, y })
         input(mut a, mut w, .Down { x, y })
         if !slow { frame(mut a, mut w) }
@@ -66,8 +65,9 @@ test "every drag selects: one after another, after a scroll, and with no frame b
             if !slow { frame(mut a, mut w) }
         }
         input(mut a, mut w, .Up { x: to_x, y: to_y })
-        frame(mut a, mut w)
+        if !slow { frame(mut a, mut w) }
         input(mut a, mut w, .Key { key: .Char { ch: 99 }, mods: ui.Mods { cmd: true } })
-        std.test.assert_eq("drag $n", a.got, "there\nSecond")
+        frame(mut a, mut w)
+        std.test.assert_eq("drag $n", a.sel.take_copied() ?? "", "there\nSecond")
     }
 }
