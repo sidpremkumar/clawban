@@ -86,7 +86,7 @@ fn with_engine(w: World, call: Call, move engine: data.Pretend = data.Pretend {}
     let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(move engine)
     defer Shared.release_mutex<data.Pretend>(move state)
     let did: Did = Did {}
-    provide { data.FakeEngine(state) } {
+    provide { data.FakeEngine(state), std.sys.Clock.Test } {
         did.said = try { .Some(run(call)?) } catch { data.Refused { why, .. } => { did.why = why; .None }, data.Gone { may_have_acted } => { did.gone = .Some(data.Gone { may_have_acted }); .None } }
     }
     Shared.with_mutex(state) { mut s =>

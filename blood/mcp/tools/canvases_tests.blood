@@ -35,7 +35,7 @@ fn Easel.by(e: Easel, by: data.Caller, tool: str, args: str, is_confined: bool =
     let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend {})
     defer Shared.release_mutex<data.Pretend>(move state)
     let did: Did = Did {}
-    provide { Drawing(state, e.clone()) } {
+    provide { Drawing(state, e.clone()), std.sys.Clock.Test } {
         did.said = try { .Some(run(a_call(tool, args, by, is_confined))?) } catch { data.Refused { why, .. } => { did.why = why; .None }, data.Gone { .. } => .None }
     }
     Shared.with_mutex(state) { mut s =>
@@ -122,6 +122,27 @@ test "a page's queries are checked before it is put up, and tried after" {
     e.unread = [(.Query { query: up("bad"), minutes: 15 }, data.Refused { why: data.GRAFANA_LATE })]
     let last: Did = e.captain("canvas_publish", args)
     assert last.words().contains("- Query \"c\" failed: ${data.GRAFANA_LATE}") && !last.words().contains("Not checked")
+}
+
+/// Every query takes that many seconds.
+layer Slow(takes: i64): data.Engine needs { std.sys.Clock } {
+    fn act(_ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn read(_what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        std.sys.Clock.sleep(std.time.seconds(takes))
+        .Query(data.Series { columns: ["time"], rows: [["1"]], timed: true })
+    }
+    fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+
+test "slow queries are checked for a minute in all, and the rest are named" {
+    let queries: Map<str, data.CanvasQuery> = Map.new()
+    for name in ["a", "b", "c"] { queries.insert(name.clone(), up(name)) }
+    for (takes, rest) in [(29i64, ""), (30, "\"c\""), (60, "\"b\", \"c\""), (20, "")] {
+        provide { std.sys.Clock.Test } { provide { Slow(takes) } {
+            let warnings: Vec<str> = a_call("canvas_publish", "{}", CAPTAIN, false).try_queries(queries)
+            assert warnings == (if rest.is_empty() { [] } else { ["The queries took a minute. Not checked after that: $rest."] })
+        } }
+    }
 }
 
 test "a canvas is read by its id, its link, or as the latest" {
