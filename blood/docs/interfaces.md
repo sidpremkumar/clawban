@@ -292,7 +292,8 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
   `Decision.answered_by` and `Stage.continued_by` say whose word it was, by who asked and never by what they claim. Missing is
   "not known". `Approve`, `SendBack`, `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
-  Until `missions` is plugged in, the engine refuses `Answer` and `Continue` from everybody but the user, in a `Together` too.
+  The engine refuses all of these when they follow from another command, whatever the rules say, and the user's alone from any other
+  caller. It looks inside a `Together` too, however deep. Until `missions` is plugged in, `Answer` and `Continue` are the user's alone.
 - **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a

@@ -147,14 +147,14 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
         if i > MOST_FOLLOW { fail data.Refused { why: "That change brings about others without an end." } }
         // The rules allowed it, else it wouldn't follow.
         let command: data.Command = if i > 0 && wanted(todo[i]) is .Some((board, path)) { moves.picture(board, path)? } else { todo[i].clone() }
-        if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
-        if command is .Mission(what) && speaks_for_user(what) {
-            // Only the rules know who may answer for the user, and here nobody would be left to ask about.
-            if i > 0 { fail data.Refused { why: "Answering for the user can't follow from another change." } }
-            // Goes when `missions` is plugged in, which knows whose captain and whose mate asks. Until then it's the user alone,
-            // whatever stands in for those rules.
-            if ask.by != .User { fail data.Refused { why: "Only the user answers and continues a mission." } }
+        if command is .Mission(what) && is_the_users(what) {
+            // What follows comes from the rules, and here nobody would be left to ask about.
+            if i > 0 { fail data.Refused { why: "What only the user says about a mission can't follow from another change." } }
+            // For `Answer` and `Continue` this goes when `missions` is plugged in, which knows whose captain and whose mate asks.
+            // Until then they are the user's alone, whatever stands in for those rules.
+            if ask.by != .User { fail data.Refused { why: "Only the user says that about a mission." } }
         }
+        if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
         if command is .Crew(.SendAgain { board }) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
             answer = send_again(mut kept.value, board, at)
@@ -204,12 +204,16 @@ priv fn is_of_missions(command: data.Command) -> bool {
     }
 }
 
-/// Also when it is only a part of what is asked.
-priv fn speaks_for_user(what: data.MissionCommand) -> bool {
+/// Whether it says what only the user says, also as a part of a `Together`, however deep. By name, so that a new command is
+/// looked at here.
+priv fn is_the_users(what: data.MissionCommand) -> bool {
     match what {
         .Answer { .. } | .Continue { .. } => true
-        .Together(all) => all.any({ one => speaks_for_user(one) })
-        _ => false
+        .Plan { .. } | .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } => true
+        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } => true
+        .Together(all) => all.any({ one => is_the_users(one) })
+        .Propose { .. } | .ShowLive { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } => false
+        .Prove { .. } | .Amend { .. } | .Escaped { .. } | .RequestChecks { .. } | .Check { .. } => false
     }
 }
 

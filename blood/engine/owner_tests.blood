@@ -145,7 +145,7 @@ test "what follows is in the same save, and what is outside comes after it" {
         // The same change again does nothing outside either.
         assert o.act_all([asking("a", "follow")], AT).after.is_empty()
         assert why(try o.act(asking("b", "round"), AT)).ends_with("without an end.") && titles(o) == ["follow", "followed"]
-        assert why(try o.act(asking("c", "speak"), AT)).starts_with("Answering for the user") && titles(o) == ["follow", "followed"]
+        assert why(try o.act(asking("c", "speak"), AT)).starts_with("What only the user says") && titles(o) == ["follow", "followed"]
     }
 }
 
@@ -202,7 +202,22 @@ layer Hears: data.MissionRules {
 const MISSION: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }
 fn agents() -> Vec<data.Caller> { [.Agent, .Minion { board: HOME }, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, .Clawban] }
 fn asked_by(by: data.Caller, what: data.MissionCommand) -> data.Ask { data.Ask { change: "${std.json.encode<data.Caller>(by)}${std.json.encode<data.MissionCommand>(what)}", by, command: .Mission(what.clone()) } }
-fn speaking() -> Vec<data.MissionCommand> { [.Together([.RequestReview { mission: MISSION }, .Continue { mission: MISSION, stage: .None }]), .Continue { mission: MISSION, stage: .None }, .Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }] }
+/// All that only the user says, each alone, in a `Together` with something else, and in two.
+fn speaking() -> Vec<data.MissionCommand> {
+    let out: Vec<data.MissionCommand> = []
+    for what in [
+        data.MissionCommand.Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }
+        .Continue { mission: MISSION, stage: .None }, .Plan { mission: MISSION, autonomy: .RunToEnd }, .Approve { mission: MISSION, skip_review: true }
+        .SendBack { mission: MISSION, note: .None }, .ResolveAmendment { mission: MISSION, seq: 1, approved: true }, .Rerun { mission: MISSION }
+        .FinishAnyway { mission: MISSION }, .Cancel { mission: MISSION, delete_unstarted: true }, .SyncToLinear { mission: MISSION, on: true }
+    ] {
+        let once: data.MissionCommand = .Together([.RequestReview { mission: MISSION }, what.clone()])
+        out.push(what.clone())
+        out.push(once.clone())
+        out.push(.Together([.RequestReview { mission: MISSION }, once]))
+    }
+    out
+}
 
 test "the rules of missions hear who asked just as it came" {
     provide { files.Fake, TitleRules, Hears, Plain, OnThisMac } {
@@ -213,7 +228,7 @@ test "the rules of missions hear who asked just as it came" {
     }
 }
 
-test "until missions are here, nobody but the user answers or continues one, whatever the rules say" {
+test "what only the user says about a mission is refused to all others, also deep in a Together, whatever the rules say" {
     provide { files.Fake, TitleRules, Hears, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let _ = o.act(asking("a", "Prune"), AT)?
@@ -221,7 +236,7 @@ test "until missions are here, nobody but the user answers or continues one, wha
         for by in agents() {
             for what in speaking() {
                 let done: Done = o.act_all([asked_by(by, what)], AT)
-                assert why(done.answers[0]) == "Only the user answers and continues a mission." && done.after.is_empty()
+                assert why(done.answers[0]) == "Only the user says that about a mission." && done.after.is_empty()
             }
         }
         assert std.sys.Fs.read_text("$FOLDER/$FILE")? == file && o.boards == boards
@@ -235,6 +250,38 @@ test "until missions are here, nobody but the user answers or continues one, wha
             assert why(done.answers[0]) == "No missions here." && done.after.is_empty()
         }
         assert !std.sys.Fs.exists("$FOLDER/$FILE")?
+    }
+}
+
+/// Its rules let anybody do anything, and have `what` follow from a review that is asked for.
+layer Follows(what: data.MissionCommand): data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        boards.boards[0].value.name = "changed"
+        data.Outcome { answer: data.Answer { made: [], notes: [] }, next: if command is .Mission(.RequestReview { .. }) { [titled(FIRST, "Mow"), .Mission(what.clone())] } else { [] } }
+    }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+}
+
+test "nothing that only the user says follows from another change, also deep in a Together, and then none of it is done" {
+    for what in speaking() {
+        provide { files.Fake, TitleRules, Follows(what), Plain, OnThisMac } {
+            let o: Owner = opened("one")?
+            let boards: json.Kept<data.Workspace> = o.boards.clone()
+            // Not even from the user's own.
+            for by in [data.Caller.User, .Captain { board: HOME }] {
+                let done: Done = o.act_all([asked_by(by, .RequestReview { mission: MISSION })], AT)
+                assert why(done.answers[0]).starts_with("What only the user says") && done.after.is_empty()
+            }
+            assert o.boards == boards && !std.sys.Fs.exists("$FOLDER/$FILE")?
+        }
+    }
+    provide { files.Fake, TitleRules, Follows(.Together([.Edit { mission: MISSION, edits: [] }])), Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let _ = o.act(asked_by(.Agent, .RequestReview { mission: MISSION }), AT)?
+        assert titles(o)[0] == "Mow"
     }
 }
 
