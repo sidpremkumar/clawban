@@ -86,7 +86,7 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
                 answer(move back, page)
             }
             .News { engine, after, wait_ms } => {
-                let news: data.News = s.owner.news(engine, after)
+                let news: data.News = s.owner.news(engine, after, true)
                 if news.missed || !news.events.is_empty() || wait_ms == 0 { answer(move back, .News(news)) } else {
                     waits.push(Waiting { back: move back, after, until: std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS })
                 }
@@ -111,7 +111,7 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
         }
         if move (try waits.swap_remove(i)) is .Ok(w) {
             let Waiting { back, after, .. } = move w
-            answer(move back, .News(s.owner.news(s.owner.name, after)))
+            answer(move back, .News(s.owner.news(s.owner.name, after, true)))
         }
     }
 }
