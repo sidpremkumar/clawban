@@ -13,6 +13,8 @@ namespace engine
     pub asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = .None
     /// Who lost their seat in a pane of Rex by a `Crew.Seat`. The boards don't know them any more.
     pub leaver: Option<data.Coordinator> = .None
+    /// Which hold on its thread an `Agent.Send` has.
+    pub turn: u64 = 0
 }
 
 pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes, Chairs }
@@ -51,6 +53,9 @@ priv fn looked_at(command: data.Command) -> Option<data.Topic> {
 /// What the user or an agent is told of it.
 pub fn in_words(why: outside.Failed) -> str { if why.fault == .TimedOut { "${why.why} It may have happened all the same, so look before you try again." } else { why.why.clone() } }
 
+/// The same for Health, a card, the inbox or a file. A service's words have no secret in them. If one has it all the same, it ends here.
+fn safely(why: outside.Failed) -> str needs { Passes } { Passes.clean(in_words(why)) }
+
 /// The rules may refuse to hear it, as when the card is gone by now. That changes nothing about what was done.
 fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
     let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }) catch {
@@ -86,7 +91,7 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
 /// coordinators asked. A coordinator is on no card.
 priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, reset_loop: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let came: Result<(), outside.Failed> = try simply(errand)
-    Chairs.sent(thread)
+    Chairs.sent(errand.turn)
     if came is .Err(why) { return .Err(why.clone()) }
     if (errand.by_user || reset_loop || errand.asked_by.is_some()) && boards_now()? is .Some(boards) {
         for c in boards.cards {

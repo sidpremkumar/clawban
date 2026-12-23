@@ -76,6 +76,11 @@ test "a pane whose token can't be made to work is closed before its worktree goe
 fn sits_down(seat: data.Seat, in_rex: bool, refused: str, fails: Vec<(str, outside.Fault)>) -> (Vec<str>, Result<(), outside.Failed>) fails { data.Gone, std.json.Bad } {
     let who: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "new" } }
     if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) { who.rex = agent.value.rex.clone() }
+    if who.rex is .Some(pane) {
+        let own: json.Kept<data.RexPane> = pane.clone()
+        own.value.agent_id = base.TextId<base.of.Agent> { text: "cb_new" }
+        who.rex = .Some(own)
+    }
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work." }) for (line, fault) in fails] })
     defer Shared.release_mutex<outside.Known>(move state)
     let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: if refused.is_empty() { .None } else { .Some(data.Refused { why: refused.clone() }) } })
@@ -95,7 +100,7 @@ const STOPPED: str = "agents.act new {\"Settle\":{\"0\":true}}"
 test "a board's coordinator that isn't seated is stopped and loses its token, whatever the reason" {
     for (seat, why) in [(data.Seat.Captain, "Somebody else is that board's captain by now."), (.Captain, "Nobody has that seat any more."), (.Minion, "That board is gone."), (.Minion, "Nothing was changed. The disk is full.")] {
         let (asked, came) = sits_down(seat, true, why, [])?
-        assert asked == ["$STOPPED", "passes.revoke cb_1"] && came is .Err(told) && told.why == why
+        assert asked == ["$STOPPED", "passes.revoke cb_new"] && came is .Err(told) && told.why == why
         assert sits_down(seat, false, why, [])?.0 == ["$STOPPED"]
     }
     let (asked, came) = sits_down(.Captain, true, "", [])?
@@ -108,7 +113,7 @@ test "a board's coordinator that isn't seated is stopped and loses its token, wh
 test "a mission's mate that isn't seated is stopped and loses its token, also when the mission is over by then" {
     for why in ["That mission has another mate by now.", "That mission is over.", "That mission is gone."] {
         let (asked, came) = sits_down(.MissionMate(MISSION), true, why, [])?
-        assert asked == ["$STOPPED", "passes.revoke cb_1"] && came is .Err(told) && told.why == why
+        assert asked == ["$STOPPED", "passes.revoke cb_new"] && came is .Err(told) && told.why == why
     }
     assert sits_down(.MissionMate(MISSION), true, "", [])?.0.is_empty()
 }

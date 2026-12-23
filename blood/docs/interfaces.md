@@ -205,7 +205,7 @@ where its packages' rows add up to more.
 - **A thread gets one thing at a time**, whether from the outbox, from somebody's `Agent.Send` or from `crew`. The rest waits in its order, in
   memory, and other threads wait for none of it. `crew` gets at a thread only through `crew.Keeps`, which `engine.InKeeps` fills in: it fails
   as `NotFound` when the thread has lost its seat, and as `Busy` while something else is done with it. `carry_out` says with
-  `Chairs.sent` that an `Agent.Send` is over; without that, as after a trap, the thread is free again after three minutes. A mate that was let go of gets
+  `Chairs.sent` that an `Agent.Send` is over; without that the thread is free again after three minutes. A mate that was let go of gets
   nothing more until `crew` has reported it as settled.
 - **A coordinator starts** from the boards as they are when it is its turn: whoever carries out a `Crew.Start` or a `Crew.Replace` asks
   `Chairs` for the start, and says there when it is over. Nobody else is started for the seat meanwhile. Whoever sits there keeps the seat
@@ -214,10 +214,18 @@ where its packages' rows add up to more.
   starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
 - **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
   ticket it starts only when the issue that was read is still the card's.
+- **What the engine gives out is done by `engine.work_off`**, twelve things at once, until its process ends. What is for the same thread, card, board
+  or pull request goes in its order, and so does all that goes to Linear; nothing else waits for it. How long a call may take is for the live
+  services to say: nobody can call one off, and one without an answer keeps its worker. Whoever carries out errands never lets an
+  `Agent.Send` wait for a start, and never lets a later message to the same thread pass it: the thread is held for three minutes at most. What couldn't be done is in `Read.Health` for an
+  hour. A message that surely didn't get there is tried again each minute and doesn't count as a try. `engine.carry` is for
+  `monitor.Carries`: the engine does the command as Clawban, and what is outside is done on the caller's thread. When the rules made
+  something else of it, that is a failure. Each command has a lane by name in `lane_of`, so a sign-in or a canvas that is drawn holds
+  up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
-  read it. So whoever carries out the pushes has to report each of them, also after a trap.
+  read it. So whoever carries out the pushes has to report each of them.
   The page also has `refused`, why Linear didn't take a change, in Linear's own words, which go into no log; and `unsure`, when something
   wasn't sent, may have arrived, or was answered and couldn't be taken. Both are there in the same step as the last answer, and begin
   anew when the board's next `Noticed.Issues` is taken.
