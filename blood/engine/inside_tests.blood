@@ -36,23 +36,21 @@ fn watched(path: str) -> u64 needs { data.Engine, std.sys.Unix, std.sys.Net } {
 
 test "what runs beside the engine asks it from its own thread, and hears when the engine is gone" {
     provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
         provide { Inside(desk.door, desk.bell) } {
             scope {
                 let path: str = b.path.clone()
                 let watcher = fork { watched(path) }
-                let is_good: bool = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                let is_good: bool = (try b.server.serve(mut b.hub, at.listener, desk)).is_ok()
                 desk.close()
                 assert std.tasks.Task.join_ok(move watcher) == 0 && is_good
             }
         }
-        assert titles(b.server.owner)[0] == "Prune" && std.sys.Fs.read_text(dir.join(FILE)?)?.contains("\"Prune\"")
+        assert titles(b.server.owner)[0] == "Prune" && std.sys.Fs.read_text(at.dir.join(FILE)?)?.contains("\"Prune\"")
     }
 }
 
@@ -78,23 +76,21 @@ const MOVES: u64 = 25
 
 test "whoever asks at once, one thread writes the log: every move has its line, whole and once" {
     provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
         provide { Inside(desk.door, desk.bell) } {
             scope {
                 let path: str = b.path.clone()
                 let all = fork { crowd(path) }
-                let is_good: bool = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                let is_good: bool = (try b.server.serve(mut b.hub, at.listener, desk)).is_ok()
                 desk.close()
                 assert std.tasks.Task.join_ok(move all) && is_good
             }
         }
-        let lines: Vec<str> = [line.clone() for line in std.sys.Fs.read_text(dir.join("logs/moves.log")?)?.split("\n")]
+        let lines: Vec<str> = [line.clone() for line in std.sys.Fs.read_text(at.dir.join("logs/moves.log")?)?.split("\n")]
         assert lines.len() == 4 * MOVES + 1 && lines[4 * MOVES].is_empty()
         for who in ["a", "b", "c", "d"] {
             for n in 0..MOVES { assert lines.filter({ line => line.ends_with(" Garden: “to $who$n” To Do → $who$n by you") }).len() == 1 }
