@@ -2,7 +2,7 @@
 /// engine and its watchers use only these.
 namespace outside
 
-pub enum AgentAct {
+@derive(std.Json, Eq) pub enum AgentAct {
     Send { text: str, deliver: data.Deliver }
     Unsend { message: str }
     Answer { request: str, picked: Vec<str>, text: Option<str> }
@@ -40,7 +40,7 @@ pub shareable service Agents {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
 }
 
-@derive(Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { overdue: bool } }
+@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { overdue: bool } }
 
 pub shareable service Linear {
     /// Teams, projects, states and milestones.
