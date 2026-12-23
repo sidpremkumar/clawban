@@ -86,7 +86,8 @@ test "the checks fold out with those that failed first, and open their page if i
     for words in ["grace", "keepers (team)", "hasn't reviewed yet", "tests, failed, required, 1m 15s", "docs, running, 1m 15s"] { std.test.assert_eq(words, d.says(words), true) }
     assert d.a.s.rows.view_of()[0..5] == [Row.Reviewers, .Check(1), .Check(2), .Check(3), .Check(0)]
     d.press("tests, failed")
-    d.press("docs, running")
+    // One without a page of the web is only words.
+    assert hands.find(d.w, "docs, running").is_none()
     std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web https://ci.example.com/1")
     d.press("Checks: ")
     assert d.a.s.rows.len() == 3
