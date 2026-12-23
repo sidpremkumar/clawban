@@ -2,6 +2,7 @@
 #include <Security/Security.h>
 #include <fcntl.h>
 #include <libproc.h>
+#include <pwd.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,6 +87,17 @@ uint64_t engine_own_path(uint8_t *out, size_t room) {
     if (length <= 0 || (size_t)length > room) { return 0; }
     memcpy(out, path, (size_t)length);
     return (uint64_t)length;
+}
+
+// The user's home folder, as macOS has it and whatever `HOME` says. Its length, 0 for none.
+uint64_t engine_user_home(uint8_t *out, size_t room) {
+    struct passwd user, *found = NULL;
+    char text[4096];
+    if (getpwuid_r(getuid(), &user, text, sizeof(text), &found) != 0 || found == NULL || user.pw_dir == NULL) { return 0; }
+    size_t length = strlen(user.pw_dir);
+    if (length > room) { return 0; }
+    memcpy(out, user.pw_dir, length);
+    return length;
 }
 
 // Closes what this process was started with but 0, 1 and 2. 0 when it can't, or when one of those is a connection to the

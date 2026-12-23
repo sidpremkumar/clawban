@@ -15,7 +15,21 @@ layer Quiet: Outside {
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
 }
 
-/// A server and its socket in a folder of its own. It is in /tmp, for macOS takes no longer path to a socket than 103 letters. Everything is on the test's thread, so each step is done when it returns.
+/// A folder of its own with the engine's socket in it. It is in /tmp, for macOS takes no longer path to a socket than 103 letters.
+linear struct Place { dir: std.r#test.TempDir, listener: std.os.Fd }
+fn place() -> Place needs { std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+    Place { dir: move dir, listener: move listener }
+}
+fn Place.close(move p: Place) needs { std.sys.Fs, std.sys.Net } {
+    let Place { dir, listener } = move p
+    std.sys.Net.close_quiet(move listener)
+    std.r#test.TempDir.close_quiet(move dir)
+}
+
+/// A server and what it hears. Everything is on the test's thread, so each step is done when it returns.
 struct Bench { server: Server, hub: Hub, path: str }
 
 fn bench(dir: str, listener: std.os.Fd) -> Bench needs { Serves } fails { std.sys.IoError, std.json.Bad, data.Refused } {
@@ -61,66 +75,60 @@ fn is_refused(reply: data.Reply, start: str) -> bool { if reply is .Refused(why)
 
 test "an answer is on the disk, and whoever waits hears what changed" {
     provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
-        let app: std.os.Fd = b.joined(listener, .Some(.App))?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move app)
-        let other: std.os.Fd = b.joined(listener, .Some(.App))?
+        let other: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move other)
-        assert b.ask(listener, app, .Hello { build: "6" })? == .Hello { build: "7", engine: "one" }
-        assert b.ask(listener, other, .Hello { build: "7" })? == .Hello { build: "7", engine: "one" }
+        assert b.ask(at.listener, app, .Hello { build: "6" })? == .Hello { build: "7", engine: "one" }
+        assert b.ask(at.listener, other, .Hello { build: "7" })? == .Hello { build: "7", engine: "one" }
         send(other, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .News { engine: "one", after: 0, wait_ms: 60_000 } })}\n")?
-        b.server.turn(mut b.hub, listener)?
-        let .Did(answer) = b.ask(listener, app, .Act(asking("a", "Prune")))? else { assert false; return }
+        b.server.turn(mut b.hub, at.listener)?
+        let .Did(answer) = b.ask(at.listener, app, .Act(asking("a", "Prune")))? else { assert false; return }
         // The rules know the hour on the user's Mac.
         assert b.server.owner.seen.zone_minutes == 125
-        assert answer.notes == ["Prune"] && std.sys.Fs.read_text(dir.join(FILE)?)?.contains("\"Prune\"")
-        let .News(news) = std.json.decode<Says>(b.line(listener, other)?)?.reply else { assert false; return }
+        assert answer.notes == ["Prune"] && std.sys.Fs.read_text(at.dir.join(FILE)?)?.contains("\"Prune\"")
+        let .News(news) = std.json.decode<Says>(b.line(at.listener, other)?)?.reply else { assert false; return }
         assert news.last == 2 && news.events == [.Changed(.Card(FIRST)), .Changed(.Board(HOME))]
         // Both are still open, and the engine ends when the app says so.
-        assert b.ask(listener, other, .Read(.Boards))? is .Page(_) && !b.server.is_over()
-        assert b.ask(listener, app, .Quit)? is .Did(_) && b.server.is_over()
+        assert b.ask(at.listener, other, .Read(.Boards))? is .Page(_) && !b.server.is_over()
+        assert b.ask(at.listener, app, .Quit)? is .Did(_) && b.server.is_over()
     }
 }
 
 test "nobody but the app speaks for the user, whatever it says it is" {
     provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         let no: str = "Clawban's engine doesn't take that from this program."
         for call in [data.Call.Act(asking("a", "Prune")), .Quit, .Act(data.Ask { change: "b", by: .Clawban, command: titled(FIRST, "Prune") })] {
-            let fd: std.os.Fd = b.joined(listener, .Some(.Server))?
+            let fd: std.os.Fd = b.joined(at.listener, .Some(.Server))?
             defer std.sys.Net.close_quiet(move fd)
-            assert b.ask(listener, fd, .Hello { build: "7" })? is .Hello { .. }
+            assert b.ask(at.listener, fd, .Hello { build: "7" })? is .Hello { .. }
             // It is told why, and then hung up on.
-            assert is_refused(b.ask(listener, fd, call.clone())?, no) && b.line(listener, fd)? == ""
+            assert is_refused(b.ask(at.listener, fd, call.clone())?, no) && b.line(at.listener, fd)? == ""
         }
-        let unknown: std.os.Fd = b.joined(listener, .None)?
+        let unknown: std.os.Fd = b.joined(at.listener, .None)?
         defer std.sys.Net.close_quiet(move unknown)
-        assert is_refused(b.ask(listener, unknown, .Hello { build: "7" })?, no)
+        assert is_refused(b.ask(at.listener, unknown, .Hello { build: "7" })?, no)
         assert titles(b.server.owner) == ["Water", "Weed"] && !b.server.is_over()
         // Another user's program gets no word at all.
         let stranger: std.os.Fd = std.sys.Unix.connect(b.path)?
         defer std.sys.Net.close_quiet(move stranger)
-        b.server.turn(mut b.hub, listener)?
+        b.server.turn(mut b.hub, at.listener)?
         let input: std.bytes.Bytes = std.bytes.Bytes.new()
         assert std.sys.Net.recv_upto(stranger, mut input, 64)? == 0
     }
 }
 
 test "the rules hear who asks just as the MCP server says it, and nobody else gets that far" {
-    provide { std.sys.Host, TitleRules, Syncs, Hears, Plain, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+    provide { std.sys.Host, TitleRules, Syncs, Missions(.Hears), Plain, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         let edit: data.MissionCommand = .Edit { mission: MISSION, edits: [] }
         let go_on: data.MissionCommand = .Continue { mission: MISSION, stage: .None }
         // Who connects, as whom, with what, and whether it comes to the rules, which say yes to all.
@@ -130,10 +138,10 @@ test "the rules hear who asks just as the MCP server says it, and nobody else ge
         ]
         for by in agents() { if by != .Clawban { cases.push((.Server, by, edit.clone(), true)) } }
         for (program, by, what, is_heard) in cases {
-            let fd: std.os.Fd = b.joined(listener, .Some(program))?
+            let fd: std.os.Fd = b.joined(at.listener, .Some(program))?
             defer std.sys.Net.close_quiet(move fd)
-            assert b.ask(listener, fd, .Hello { build: "7" })? is .Hello { .. }
-            let reply: data.Reply = b.ask(listener, fd, .Act(asked_by(by, what)))?
+            assert b.ask(at.listener, fd, .Hello { build: "7" })? is .Hello { .. }
+            let reply: data.Reply = b.ask(at.listener, fd, .Act(asked_by(by, what)))?
             if is_heard { assert reply is .Did(answer) && answer.notes == [std.json.encode<data.Caller>(by)] }
             else { assert is_refused(reply, "Clawban's engine doesn't take that from this program.") }
         }
@@ -142,27 +150,23 @@ test "the rules hear who asks just as the MCP server says it, and nobody else ge
 
 test "who speaks before the engine did is hung up on without a word" {
     provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         let fd: std.os.Fd = std.sys.Unix.connect(b.path)?
         defer std.sys.Net.close_quiet(move fd)
         send(fd, "{")?
-        b.server.turn(mut b.hub, listener)?
+        b.server.turn(mut b.hub, at.listener)?
         assert b.end(fd)? == 0
     }
 }
 
 test "garbage, half a line and another version stop nobody else" {
     provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
-        let half: std.os.Fd = b.joined(listener, .Some(.App))?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let half: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move half)
         send(half, "{\"v\":1,")?
         for (line, why) in [
@@ -170,14 +174,14 @@ test "garbage, half a line and another version stop nobody else" {
             ("{\"v\":2,\"call\":\"Later\"}", "Clawban was updated."), ("{\"v\":1,\"call\":${std.json.encode<data.Call>(.Quit)}}", "Say hello first."),
             ("no json\nand more", "One call at a time."),
         ] {
-            let fd: std.os.Fd = b.joined(listener, .Some(.App))?
+            let fd: std.os.Fd = b.joined(at.listener, .Some(.App))?
             defer std.sys.Net.close_quiet(move fd)
             send(fd, "$line\n")?
-            assert is_refused(std.json.decode<Says>(b.line(listener, fd)?)?.reply, why)
+            assert is_refused(std.json.decode<Says>(b.line(at.listener, fd)?)?.reply, why)
         }
         // The other half makes it a call.
         send(half, "\"call\":${std.json.encode<data.Call>(.Hello { build: "7" })}}\n")?
-        assert std.json.decode<Says>(b.line(listener, half)?)?.reply is .Hello { .. }
+        assert std.json.decode<Says>(b.line(at.listener, half)?)?.reply is .Hello { .. }
     }
 }
 
@@ -189,32 +193,30 @@ fn Bench.end(mut b: Bench, fd: std.os.Fd) -> u64 needs { Serves } fails { std.sy
 
 test "one that takes no answers is hung up on, and one that says nothing between two calls is not" {
     provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } { provide { std.sys.Clock.Test } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
-        let slow: std.os.Fd = b.joined(listener, .Some(.App))?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let slow: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move slow)
-        let quiet: std.os.Fd = b.joined(listener, .Some(.App))?
+        let quiet: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move quiet)
-        assert b.ask(listener, slow, .Hello { build: "7" })? is .Hello { .. }
-        assert b.ask(listener, quiet, .Hello { build: "7" })? is .Hello { .. }
+        assert b.ask(at.listener, slow, .Hello { build: "7" })? is .Hello { .. }
+        assert b.ask(at.listener, quiet, .Hello { build: "7" })? is .Hello { .. }
         // More than macOS holds for a reader. The others are answered meanwhile.
         for _ in 0..400u64 {
             send(slow, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(.Boards) })}\n")?
-            b.server.turn(mut b.hub, listener)?
+            b.server.turn(mut b.hub, at.listener)?
         }
-        assert b.ask(listener, quiet, .Read(.Boards))? is .Page(_)
+        assert b.ask(at.listener, quiet, .Read(.Boards))? is .Page(_)
         std.sys.Clock.TestControl.advance(std.time.Duration { ns: IDLE_NS.to_i64() + 1 })
-        b.server.turn(mut b.hub, listener)?
-        assert b.end(slow)? > 0 && b.ask(listener, quiet, .Read(.Boards))? is .Page(_)
+        b.server.turn(mut b.hub, at.listener)?
+        assert b.end(slow)? > 0 && b.ask(at.listener, quiet, .Read(.Boards))? is .Page(_)
         // Nor does it wait for the time to be up when too much is left. This is its third connection.
-        let greedy: std.os.Fd = b.joined(listener, .Some(.App))?
+        let greedy: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move greedy)
         let page: str = std.text.repeat("x", MOST_BYTES)
         for _ in 0..3u64 { b.hub.say(3, page, false) }
-        b.server.turn(mut b.hub, listener)?
+        b.server.turn(mut b.hub, at.listener)?
         assert b.end(greedy)? < MOST_BYTES
     } }
 }
@@ -224,32 +226,30 @@ const LIMIT_NS: u64 = 5 * SECOND_NS
 
 test "with 5,000 cards a page and a saved change are soon there (timed)" {
     provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         for i in 2..5_000u64 {
             let card: json.Kept<data.Card> = b.server.owner.boards.value.cards[1].clone()
             card.value.id = base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: i } }
             card.value.notes = std.text.repeat("Walk the pier and write down which ropes are worn. ", i % 20)
             b.server.owner.boards.value.cards.push(card)
         }
-        let app: std.os.Fd = b.joined(listener, .Some(.App))?
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move app)
-        let _ = b.ask(listener, app, .Hello { build: "7" })?
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
         // The best of three, so that whatever else the Mac does counts less.
         let (read, change): (u64, u64) = (FOREVER, FOREVER)
         for i in 0..3u64 {
             let start: u64 = std.sys.Clock.now()
-            assert b.ask(listener, app, .Read(.Boards))? is .Page(_)
+            assert b.ask(at.listener, app, .Read(.Boards))? is .Page(_)
             let middle: u64 = std.sys.Clock.now()
-            assert b.ask(listener, app, .Act(asking("$i", "Prune $i")))? is .Did(_)
+            assert b.ask(at.listener, app, .Act(asking("$i", "Prune $i")))? is .Did(_)
             read = std.num.min<u64>(read, middle - start)
             change = std.num.min<u64>(change, std.sys.Clock.now() - middle)
         }
         assert read < LIMIT_NS && change < LIMIT_NS
-        assert std.sys.Fs.read_text(dir.join(FILE)?)?.len() > 1_000_000
+        assert std.sys.Fs.read_text(at.dir.join(FILE)?)?.len() > 1_000_000
     }
 }
 
@@ -263,22 +263,20 @@ test "a message goes out right after the change it comes from, and the engine wa
     let state: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move state)
     provide { std.sys.Host, Titles, Stranger, Keeps(state), NoBearers } { provide { std.sys.Clock.Test } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         seat_somebody(mut b.server.owner)
-        let app: std.os.Fd = b.joined(listener, .Some(.App))?
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move app)
-        let _ = b.ask(listener, app, .Hello { build: "7" })?
-        assert b.ask(listener, app, .Act(asking("a", "tell one")))? is .Did(_)
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        assert b.ask(at.listener, app, .Act(asking("a", "tell one")))? is .Did(_)
         assert Shared.with_mutex(state) { mut all => all.clone() } == ["tell one"]
         let id: str = b.server.owner.boards.value.outbox[0].value.id.clone()
         b.server.owner.sent(id, .Failed { why: "" }, base.Moment { ms: 0 })
         // Nobody calls, and it wakes by itself.
         std.sys.Clock.TestControl.advance(std.time.Duration { ns: 30 * SECOND_NS.to_i64() })
-        b.server.turn(mut b.hub, listener)?
+        b.server.turn(mut b.hub, at.listener)?
         assert Shared.with_mutex(state) { mut all => all.clone() } == ["tell one", "tell one"]
     } }
 }
@@ -296,24 +294,22 @@ fn full() -> std.sys.IoError { std.sys.IoError { kind: .Other { code: 24 }, path
 
 test "while there is no room for a connection the engine rests, and lets it in afterwards" {
     provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         let fd: std.os.Fd = std.sys.Unix.connect(b.path)?
         defer std.sys.Net.close_quiet(move fd)
         std.sys.Net.set_nonblocking(fd, true)?
         // For a quarter of a second: it looks three or four times, not all the time.
         let (end, turns): (u64, u64) = (std.sys.Clock.now() + SECOND_NS / 4, 0)
         while std.sys.Clock.now() < end {
-            provide { Full } { b.server.turn(mut b.hub, listener)? }
+            provide { Full } { b.server.turn(mut b.hub, at.listener)? }
             turns += 1
         }
         assert turns >= 2 && turns <= 8
         provide { From(.Some(.App)) } {
-            is_greeted(b.line(listener, fd)?)
-            assert b.ask(listener, fd, .Hello { build: "7" })? is .Hello { .. }
+            is_greeted(b.line(at.listener, fd)?)
+            assert b.ask(at.listener, fd, .Hello { build: "7" })? is .Hello { .. }
         }
     }
 }
