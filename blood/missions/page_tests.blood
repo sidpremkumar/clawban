@@ -93,3 +93,19 @@ test "no Continue is offered while a decision waits" {
     w.boards.boards[0].value.completed_at = .Some(LATER)
     assert w.bridge() == ""
 }
+
+test "a card counts as soon as it joins a mission, and no longer once it leaves" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [])?
+    w.finish(0)
+    for (joined, done, cards) in [(false, 0u32, 1u32), (true, 1, 2)] {
+        w.boards.cards[0].value.mission_id = if joined { .Some(mission_id()) } else { .None }
+        assert w.page(LATER).missions[0].done == done && w.page(LATER).missions[0].cards == cards
+    }
+}
+
+test "the user hears of a question once, with the mission that it opens" {
+    let w: World = World.new()?
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Keep old trails?" } }) == ""
+    let told: Vec<data.Command> = w.last.next.filter({ next => next is .Crew(.NotifyUser { .. }) })
+    assert told.len() == 1 && told[0] is .Crew(.NotifyUser { mission, text, .. }) && mission == .Some(mission_id()) && text.contains("Keep old trails?")
+}

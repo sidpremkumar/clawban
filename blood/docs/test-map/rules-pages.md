@@ -64,8 +64,8 @@
 | `clawban-engine/src/query/tests.rs` `the_bridge_covers_every_open_board` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
 | `clawban-engine/src/query/tests.rs` `boards_are_listed_where_they_belong` | `rules/pages_tests.blood` "the sidebar has the completed boards last, the latest first". Which part of the sidebar a board is in, the screen reads from `BoardRow.section` and `.linear` |
 | `clawban-engine/src/query/tests.rs` `a_board_shows_its_cards_in_columns_and_who_belongs_to_whom` | `rules/pages_tests.blood` "a board's page has its cards by column, with their family and pull requests" |
-| `clawban-engine/src/query/tests.rs` `a_mission_narrows_its_board_and_says_how_far_it_is` | later: step 6: a board narrowed to one mission isn't built. How far it is, is in `missions/page_tests.blood` "a mission's page says where each stage stands" |
-| `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | later: step 6: the page counts it, but no test lets a card join between two looks |
+| `clawban-engine/src/query/tests.rs` `a_mission_narrows_its_board_and_says_how_far_it_is` | later: step 8: a board narrowed to one mission isn't built. How far it is, is in `missions/page_tests.blood` "a mission's page says where each stage stands" |
+| `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | `missions/page_tests.blood` "a card counts as soon as it joins a mission, and no longer once it leaves" |
 | `clawban-engine/src/query/tests.rs` `cards_are_found_by_thread_issue_and_pull_request` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board", `rules/threads_tests.blood` "a thread that somebody has, or that nobody read, is not taken", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
 | `clawban-engine/src/query/tests.rs` `canvases_are_listed_with_the_boards_own_first` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
 | `clawban-engine/src/query/tests.rs` `a_ticket_in_a_prompt_finds_its_session_on_any_board` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
@@ -135,4 +135,4 @@
 | `clawban-domain/src/pr/tests/watches.rs` `a_fenced_reason_brings_its_instruction` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |
 | `clawban-domain/src/pr/tests/watches.rs` `messages_match_swift` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |
 | `clawban-domain/src/pr/tests/watches.rs` `canonical_url` | later: step 6: the names a pull request is known by, tested with #531 |
-| `clawban-domain/src/pr/tests/watches.rs` `the_log_reports_each_role_newest_first` | later: step 6: the log of what coordinators were told isn't built |
+| `clawban-domain/src/pr/tests/watches.rs` `the_log_reports_each_role_newest_first` | later: step 8: the log of what coordinators were told isn't built |
