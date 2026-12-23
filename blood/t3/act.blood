@@ -43,6 +43,7 @@ priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
             if !e.queue()?.holds(message) { fail failed(.NotFound, "That message isn't queued any more: the agent has already picked it up.") }
             e.tell("queued-run.cancel", [("runId", quoted(message))])?
         }
+        .Push { .. } => fail failed(.Refused, "Clawban can't push a waiting message to T3 Code yet. Nothing was changed."),
         .Answer { request, picked, text } => e.answer(request, picked, text)?,
         .Stop => if e.queue()?.active is .Some(run) { e.stop(run, "Stopped by the user", true)? },
         .SetModel(model) => {
@@ -57,6 +58,7 @@ priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
             e.tell("thread.settle", [])?
         }
         .Settle(false) => e.tell("thread.unsettle", [("reason", quoted("user"))])?,
+        .LetGo => {}
         .Rename(.Some(title)) => e.tell("thread.metadata.update", [("title", quoted(title))])?,
         .Rename(.None) => e.tell("thread.metadata.update", [("regenerateTitle", "true")])?,
         .Restart => {
