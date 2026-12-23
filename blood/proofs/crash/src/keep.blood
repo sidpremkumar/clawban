@@ -1,0 +1,142 @@
+/// The folder that brings the work back: `work.json` with what isn't sent yet, `running` while the app is open, and a
+/// report for each fault. Both apps and the Mac's guard use it, and no fault in one of its files stops the app.
+namespace crash
+
+/// What comes back after a fault.
+@derive(std.Json, Eq, Show)
+pub struct Work {
+    /// The open card, 0 for the board.
+    open: u64 = 0
+    draft: str = ""
+}
+
+pub struct Keep { priv folder: str }
+
+@derive(Eq, Show)
+pub struct Start {
+    work: Work
+    /// One sentence for the user, empty after a normal end.
+    notice: str
+}
+
+/// This many faults within `QUICK_MS` and the app doesn't start itself again.
+pub const TOO_MANY: u64 = 3
+priv const QUICK_MS: u64 = 60_000
+priv const MOST_REPORTS: u64 = 10
+/// More than any draft. Nothing bigger is read, so nothing bigger is written either.
+priv const MOST_BYTES: u64 = 4_000_000
+priv const PRIVATE_FILE: u32 = 384 // 0600
+priv const PRIVATE_FOLDER: u32 = 448 // 0700
+
+pub fn Keep.at(folder: str) -> Keep needs { std.sys.Fs } {
+    // Fails when it is there already, which is as good. Otherwise the first save says so.
+    let _ = try std.sys.Fs.create_dir_mode(folder, PRIVATE_FOLDER)
+    Keep { folder: folder.clone() }
+}
+
+priv fn Keep.file(k: Keep, name: str) -> str { std.path.join(k.folder, name) }
+
+/// All of the old file or all of the new, whenever the app stops. It isn't flushed to the disk: a fault of the app can't
+/// lose it, only a power cut can.
+priv fn Keep.put(k: Keep, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.AtomicFile.commit(k.written(name, text)?)?
+}
+
+/// The new file beside the old one, private from its first byte.
+fn Keep.written(k: Keep, name: str, text: str) -> std.sys.AtomicFile needs { std.sys.Fs } fails { std.sys.IoError } {
+    if text.len() > MOST_BYTES { fail std.sys.io(.Invalid, name) }
+    let f = std.sys.AtomicFile.create(k.file(name), PRIVATE_FILE)?
+    f.write_all(std.bytes.of_str(text)) catch {
+        e => {
+            std.sys.AtomicFile.abort(move f)
+            fail e
+        }
+    }
+    f
+}
+
+priv fn Keep.get(k: Keep, name: str) -> str needs { std.sys.Fs } {
+    try {
+        let path = k.file(name)
+        if std.sys.Fs.stat(path)?.len > MOST_BYTES { return "" }
+        std.sys.Fs.read_text(path)?
+    } catch { _ => "" }
+}
+
+/// False when it couldn't be saved.
+pub fn Keep.save(k: Keep, work: Work) -> bool needs { std.sys.Fs } {
+    try {
+        k.put("work.json", std.json.encode(work))?
+        true
+    } catch { _ => false }
+}
+
+/// When each report was written, in milliseconds, the oldest first.
+priv fn Keep.reports(k: Keep) -> Vec<u64> needs { std.sys.Fs } {
+    let times: Vec<u64> = []
+    for entry in std.sys.Fs.list(k.folder) ?? [] {
+        if entry.name.starts_with("crash-") && entry.name.ends_with(".txt") {
+            let t = std.num.parse_u64(entry.name[6..entry.name.len() - 4]) ?? 0
+            if t > 0 { times.push(t) }
+        }
+    }
+    times.sort()
+    times
+}
+
+priv fn Keep.quick(k: Keep, now_ms: u64) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    for t in k.reports() { if t <= now_ms && now_ms - t < QUICK_MS { n += 1 } }
+    n
+}
+
+/// The app opens, or comes to the front again.
+pub fn Keep.begin(k: Keep, now_ms: u64) -> Start needs { std.sys.Fs } {
+    // What a save leaves when the app is killed in the middle of it, with the user's text inside.
+    for entry in std.sys.Fs.list(k.folder) ?? [] {
+        if entry.name.starts_with(".") && entry.name.contains(".blood-tmp-") { let _ = try std.sys.Fs.remove(k.file(entry.name)) }
+    }
+    let work: Work = std.json.decode<Work>(k.get("work.json")) catch {
+        _ => {
+            // Put aside if there is one: the next save would write over whatever can still be read in it.
+            let _ = try std.sys.Fs.rename(k.file("work.json"), k.file("work-broken.json"))
+            Work {}
+        }
+    }
+    let before = k.get("running")
+    let _ = try k.put("running", "$now_ms")
+    if before.is_empty() { return Start { work, notice: "" } }
+    let began = std.num.parse_u64(before) ?? 0
+    let reports = k.reports()
+    if reports.is_empty() || reports[reports.len() - 1] < began {
+        return Start { work, notice: "The app didn't close normally last time; your text and screen are back." }
+    }
+    if k.quick(now_ms) < TOO_MANY {
+        return Start { work, notice: "The app hit a bug and started again; your text and screen are back." }
+    }
+    // The screen itself may be what stops it.
+    work.open = 0
+    let _ = k.save(work)
+    Start { work, notice: "The app hit a bug $TOO_MANY times in a minute, so it opened on the board; your text is still here." }
+}
+
+/// The app closes, or leaves the screen.
+pub fn Keep.end(k: Keep) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(k.file("running")) }
+
+/// The app stopped, and this is all it printed. Writes the report, and says whether it should start itself again: not after
+/// a normal end, not when somebody else ended it, and not after too many faults in a row.
+pub fn Keep.stopped(k: Keep, printed: str, now: std.time.Timestamp) -> bool needs { std.sys.Fs } {
+    let began = std.num.parse_u64(k.get("running")) ?? 0
+    let .Some(fault) = read_fault(printed) else { return false }
+    let now_ms = ms(now)
+    if began == 0 || now_ms < began { began = now_ms }
+    let written = try k.put("crash-$now_ms.txt", fault.text(now, (now_ms - began) / 1000))
+    let reports = k.reports()
+    for i in 0..reports.len() {
+        if i + MOST_REPORTS < reports.len() { let _ = try std.sys.Fs.remove(k.file("crash-${reports[i]}.txt")) }
+    }
+    // Without its report the fault can't be counted, and then it might go round for ever.
+    written.is_ok() && k.quick(now_ms) < TOO_MANY
+}
+
+pub fn ms(t: std.time.Timestamp) -> u64 { if t.ns < 0 { 0 } else { (t.ns / 1_000_000).to_u64() } }

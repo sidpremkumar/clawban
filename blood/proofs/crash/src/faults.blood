@@ -1,0 +1,53 @@
+/// Every way to go wrong that the table in the README lists, one at a time and on purpose.
+namespace crash
+
+shareable extern service Faulty {
+    fn native_read() = "crash_native_read";
+    fn native_throw() = "crash_native_throw";
+    fn native_abort() = "crash_native_abort";
+}
+
+pub const FAULTS: [str; 17] = [
+    "index", "slice", "utf8", "overflow", "below-zero", "divide", "shift", "nothing", "assert", "requires", "ensures"
+    "memory", "stack", "task", "native-read", "native-throw", "native-abort"
+]
+
+priv fn checked(n: u64) -> u64 requires n < 3 { n }
+priv fn promised(n: u64) -> u64 ensures { r => r < 3 } { n }
+priv fn deeper(n: u64) -> u64 { if n == std.u64.MAX { 0 } else { deeper(n + 1) + n % 3 } }
+
+/// `n` is 7. It comes from outside so that the compiler can't see the fault coming.
+@inline(never)
+pub fn fault(name: str, n: u64) -> u64 needs { Faulty, std.tasks.Tasks } {
+    let list: Vec<u64> = [1, 2, 3]
+    match name {
+        "index" => list[n]
+        "slice" => list.view_of()[1..n].len()
+        "utf8" => "né né né"[0..n - 5].len()
+        "overflow" => (n.to_u8() * 100).to_u64()
+        "below-zero" => list.len() - n
+        "divide" => n / (n - 7)
+        "shift" => 1 << (n * 10)
+        // Blood has no unwrap: code that is sure has to say so with an assert.
+        "nothing" => {
+            let .Some(v) = list.get_cloned(n) else { assert false; return 0 }
+            v
+        }
+        "assert" => {
+            assert list.len() == n
+            0
+        }
+        "requires" => checked(n)
+        "ensures" => promised(n)
+        "memory" => Vec.with_capacity<u64>(n << 56).len()
+        "stack" => deeper(n)
+        "task" => {
+            let (a, b) = all { list[n], n + 1 }
+            a + b
+        }
+        "native-read" => { Faulty.native_read(); 0 }
+        "native-throw" => { Faulty.native_throw(); 0 }
+        "native-abort" => { Faulty.native_abort(); 0 }
+        _ => 0
+    }
+}

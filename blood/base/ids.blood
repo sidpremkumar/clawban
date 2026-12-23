@@ -1,0 +1,96 @@
+/// Typed ids: a `base.Id<base.of.Board>` can't be passed for a `base.Id<base.of.Card>`, though both are 16 bytes.
+///
+/// Making a new one takes randomness, which is I/O: whoever has it passes in `std.Uuid.v4()` or the bytes.
+namespace base
+
+/// A UUID, written in capitals as the Swift app did. `K` only tells ids apart.
+@derive(Copy, Eq, Ord, Hash)
+pub struct Id<K> { pub uuid: std.Uuid }
+
+/// Reads it in either case. `.None` when it isn't a hyphenated UUID.
+pub fn Id.parse<K>(text: str) -> Option<Id<K>> {
+    try { .Some(Id<K> { uuid: std.Uuid.parse(text)? }) } catch { std.Malformed { .. } => .None }
+}
+
+pub fn Id.text<K>(id: Id<K>) -> str {
+    let raw: [u8; 16] = [0; 16]
+    std.bytes.store_u64_be_slice(mut raw, 0, id.uuid.hi)
+    std.bytes.store_u64_be_slice(mut raw, 8, id.uuid.lo)
+    let hex: str = std.enc.hex_str_in(raw, .Upper)
+    "${hex[0..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}"
+}
+
+impl<K> std.Json for Id<K> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, x.text()) }
+    fn from_json(bytes: [u8], mut at: u64) -> Id<K> fails { std.json.Bad } {
+        let start: u64 = at
+        let text: str = std.json.get_str(bytes, mut at)?
+        let .Some(id) = Id.parse<K>(text) else { fail std.json.Bad { at: start, expected: "a UUID", found: .Str } }
+        id
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Id<K> fails { std.json.Bad } { std.Json.from_json(bytes, mut at)? }
+    fn absent() -> Id<K> fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a UUID", found: .Missing } }
+}
+
+/// An id someone else gave out, kept as they wrote it.
+@derive(Eq, Ord, Hash)
+pub struct TextId<K> { pub text: str }
+
+/// `ib-1a2b3c`, from three random bytes.
+pub fn inbox_item_id(random: [u8; 3]) -> TextId<of.InboxItem> { TextId<of.InboxItem> { text: "ib-${std.enc.hex_str(random)}" } }
+
+/// Ten hex digits, from five random bytes.
+pub fn canvas_id(random: [u8; 5]) -> TextId<of.Canvas> { TextId<of.Canvas> { text: std.enc.hex_str(random) } }
+
+/// Whether `text` can name a canvas: letters, digits and dashes, 40 characters at most.
+pub fn names_a_canvas(text: str) -> bool {
+    let n: u64 = 0
+    for c in text.chars() {
+        if c != '-' && !std.text.is_alphanumeric(c) { return false }
+        n += 1
+    }
+    n > 0 && n <= 40
+}
+
+/// What an id can be of. Nothing is ever made of these.
+namespace base.of
+
+@derive(Copy, Eq, Ord, Hash) pub struct Board {}
+@derive(Copy, Eq, Ord, Hash) pub struct Card {}
+@derive(Copy, Eq, Ord, Hash) pub struct Column {}
+@derive(Copy, Eq, Ord, Hash) pub struct Mission {}
+/// A decision a mission mate waits on.
+@derive(Copy, Eq, Ord, Hash) pub struct Question {}
+/// A stage of a mission's plan. Its own id, so dependencies survive a stage being moved.
+@derive(Copy, Eq, Ord, Hash) pub struct Stage {}
+/// Something a mission's planning missed.
+@derive(Copy, Eq, Ord, Hash) pub struct Escape {}
+/// A sidebar section.
+@derive(Copy, Eq, Ord, Hash) pub struct Section {}
+/// A review buddy.
+@derive(Copy, Eq, Ord, Hash) pub struct Buddy {}
+/// A note on a board's message board.
+@derive(Copy, Eq, Ord, Hash) pub struct Message {}
+/// A batch of events waiting to reach a coordinator.
+@derive(Copy, Eq, Ord, Hash) pub struct Batch {}
+
+/// An agent's thread: a T3 thread id, or the pane id Rex gave it.
+@derive(Copy, Eq, Ord, Hash) pub struct Thread {}
+/// An agent running in Rex.
+@derive(Copy, Eq, Ord, Hash) pub struct Agent {}
+@derive(Copy, Eq, Ord, Hash) pub struct RexSession {}
+@derive(Copy, Eq, Ord, Hash) pub struct RexWindow {}
+/// A Rex block (pane).
+@derive(Copy, Eq, Ord, Hash) pub struct RexBlock {}
+/// A T3 project.
+@derive(Copy, Eq, Ord, Hash) pub struct Project {}
+@derive(Copy, Eq, Ord, Hash) pub struct InboxItem {}
+/// A canvas, drawn by a coordinator or linked from Studio.
+@derive(Copy, Eq, Ord, Hash) pub struct Canvas {}
+/// An item in a chat transcript.
+@derive(Copy, Eq, Ord, Hash) pub struct TranscriptItem {}
+@derive(Copy, Eq, Ord, Hash) pub struct LinearIssue {}
+@derive(Copy, Eq, Ord, Hash) pub struct LinearTeam {}
+@derive(Copy, Eq, Ord, Hash) pub struct LinearProject {}
+@derive(Copy, Eq, Ord, Hash) pub struct LinearMilestone {}
+@derive(Copy, Eq, Ord, Hash) pub struct LinearState {}

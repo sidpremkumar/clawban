@@ -41,3 +41,31 @@ pub fn Theme.font(t: Theme, role: TextRole) -> ui.Font {
 
 /// A height or width that has to grow with the text in it. Gaps and padding stay as they are.
 pub fn Theme.scaled(t: Theme, points: f32) -> f32 { points * t.zoom.factor() }
+
+/// A colour as it is written, for mixing and measuring. Drawing takes `color`.
+pub fn Theme.shade(t: Theme, tone: Tone) -> Srgb {
+    for s in shades() { if s.tone == tone { return if t.look is .Dark { s.dark } else { s.light } } }
+    Srgb { r: 0.0, g: 0.0, b: 0.0 }
+}
+
+/// Neutral ink for see-through washes: white on dark, black on light.
+pub fn Theme.wash(t: Theme, opacity: f64) -> ui.Color { (if t.look is .Dark { white(opacity) } else { black(opacity) }).color() }
+
+/// Lighter in the light look, where shadows would look muddy.
+pub fn Theme.shadow(t: Theme, opacity_on_dark: f64) -> ui.Color {
+    black(if t.look is .Dark { opacity_on_dark } else { opacity_on_dark * 0.32 }).color()
+}
+
+/// Text of a role at another weight, such as `ui.FACE_SEMIBOLD`.
+pub fn Theme.font_in(t: Theme, role: TextRole, face: u8) -> ui.Font { ui.Font.sized(t.scaled(role.points(t.device)), face) }
+
+/// An icon beside text of this role: a little larger than the letters, as symbols are.
+pub fn Theme.icon(t: Theme, role: TextRole) -> f32 { t.scaled(role.points(t.device) * 1.15) }
+
+/// The least side of anything that is tapped: what a finger needs on an iPhone, and 0 for a pointer.
+pub fn Theme.touch(t: Theme) -> f32 { if t.device is .IPhone { 44.0 } else { 0.0 } }
+
+/// The side of an icon button.
+pub fn Theme.icon_button(t: Theme) -> f32 { std.num.max(t.scaled(24.0), t.touch()) }
+
+pub fn Theme.bar(t: Theme, bar: Bar) -> f32 { t.scaled(bar.points()) }

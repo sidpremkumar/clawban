@@ -8,11 +8,14 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 ```sh
 blood/scripts/check.sh                                       # what every change has to pass, about 15 seconds
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
-blood/scripts/drive/play.sh mac empty /tmp/blood-empty       # the one case so far
+blood/scripts/drive/play.sh mac empty /tmp/blood-empty       # the app's empty window
+blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
 ```
 
-Blood is exactly 0.0.19, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source. CI doesn't run
-any of this: run it yourself and say so in the PR.
+Blood is exactly 0.0.19, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
+
+**GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
+branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.
 
 ## Packages
 
@@ -24,6 +27,8 @@ any of this: run it yourself and say so in the PR.
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
 | `shell` | `base`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
+| `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
+| `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
@@ -37,13 +42,18 @@ any of this: run it yourself and say so in the PR.
 | Name | What |
 | --- | --- |
 | `base.Moment` | UTC to the millisecond, `Moment.parse(text)` and `.text()`, JSON as the Rust app writes it |
+| `base.Span` | The time between two: `t.since(earlier)`, `Span.minutes(5)`, `.compact()` "3h", `.ago()` "3h ago" |
+| `base.Id<base.of.Card>` | A UUID that can only be a card's: `Id.parse`, `.text()`, JSON. `base.of` has every kind |
+| `base.TextId<base.of.Thread>` | An id someone else gave out, as they wrote it |
 | `kit.Theme.new(look, device, zoom)` | Everything to draw with. Make it once per change, pass it by reference |
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
+| `t.icon(.Body)`, `t.icon_button()`, `t.bar(.Header)` | Sizes that follow the zoom |
+| `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows |
 | `t.scaled(32.0)` | A height that has to grow with the text |
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
 | `kit.Look`, `kit.LookMode` | Dark or Light; and what Settings holds: System, Dark, Light |
-| `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()` |
+| `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's |
 
 Put a new colour or size in those tables, never in a screen.
 
@@ -56,6 +66,10 @@ not by dense code or less error handling. If you will go over, say why before yo
 ## Tests
 
 - `foo_tests.blood` beside `foo.blood`. Use a table where cases are alike.
+- Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
+- In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
+  `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
+  tree: use it before a `shot`.
 - `check.sh` runs them plain, with `--asan` and with `--ubsan`. They don't run Objective-C: play a case for that.
 
 ## The user's Mac
@@ -70,9 +84,25 @@ its own. Events go straight into its own queue, and pictures are taken of the wi
 - Don't open the app any other way for a check, and don't write a second harness. Add commands to `scripts/drive/drive.m`.
 - The bundle id is `dev.clawban.blood`. Never use `com.sidpremkumar.clawban`, its preferences, `~/Library/Application
   Support/Clawban` or port 47821. `play.sh` sets `CLAWBAN_HOME` to a folder of its own.
-- No builds or windows while a measurement or the Rust check runs. `blood/scripts/facts.py busy` tells: it prints why and
-  exits 1. `check.sh` and `play.sh` ask it; other scripts should too.
+- Never `pkill`, `killall` or kill by name. End only what you started, by pid, after a look at its command, children first.
 - The repo is public: made-up data only, and no user names, home paths or thread ids in files, pictures or PRs.
+
+## What may run beside what
+
+Every worktree shares this Mac, and a measurement is worthless if anything else works beside it. Ask before you start; the
+answer is exit 0, or exit 1 with the reason:
+
+| Command | Before | Refuses beside |
+| --- | --- | --- |
+| `blood/scripts/facts.py busy check` | Blood's `check.sh` (asks it itself) | a measurement |
+| `blood/scripts/facts.py busy` | a window (`play.sh` asks it itself), a simulator, a release build | a measurement, the Rust check |
+| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check |
+
+- **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 30 minutes and says for
+  whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.
+- **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
+  depends on speed: if only such tests fail beside a Rust check, `check.sh` runs them again alone and shows both results. The
+  one alone counts.
 
 ## Limits of Blood 0.0.19 that cost the trials time
 

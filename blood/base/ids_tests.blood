@@ -1,0 +1,24 @@
+namespace base
+
+test "ids are read in either case, written in capitals, and refuse what isn't one" {
+    let .Some(id) = Id.parse<of.Board>("1f0a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b") else { fail std.NotFound {} }
+    assert id.text() == "1F0A2B3C-4D5E-4F60-8A7B-9C0D1E2F3A4B"
+    assert Id.parse<of.Board>(id.text()) == .Some(id)
+    for bad in ["", "1f0a2b3c4d5e4f608a7b9c0d1e2f3a4b", "1f0a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4g"] {
+        assert Id.parse<of.Board>(bad).is_none()
+    }
+}
+
+test "ids are JSON text" {
+    let .Some(id) = Id.parse<of.Card>("00000000-0000-4000-8000-0000000000ff") else { fail std.NotFound {} }
+    let text = std.json.encode(id)
+    assert text == "\"00000000-0000-4000-8000-0000000000FF\""
+    assert std.json.decode<Id<of.Card>>(text)? == id
+}
+
+test "new ids come from the random bytes passed in" {
+    assert inbox_item_id([1, 0xAB, 9]).text == "ib-01ab09"
+    assert canvas_id([7, 7, 7, 7, 7]).text == "0707070707"
+    assert names_a_canvas(canvas_id([7, 7, 7, 7, 7]).text) && names_a_canvas("plän-2")
+    for bad in ["", "a b", "a/b", "12345678901234567890123456789012345678901"] { assert !names_a_canvas(bad) }
+}

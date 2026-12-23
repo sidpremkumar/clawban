@@ -1,0 +1,31 @@
+# The proof's own Xcode project. scripts/phone.sh makes ../build/libcrash.a and ../build/blood-ui first.
+name: Crash
+options: { bundleIdPrefix: dev.clawban.blood, deploymentTarget: { iOS: "18.0" } }
+settings:
+  base:
+    ARCHS: arm64
+    CLANG_ENABLE_OBJC_ARC: YES
+    CODE_SIGNING_ALLOWED: NO
+    HEADER_SEARCH_PATHS: ["$(SRCROOT)", "$(SRCROOT)/../build/include", "$(SRCROOT)/../build/blood-ui", "$(SRCROOT)/../build/blood-ui/mac"]
+targets:
+  Crash:
+    type: application
+    platform: iOS
+    sources: [main.m, ../native/fault.m, ../build/blood-ui/ios/BloodViewController.m, ../build/blood-ui/mac/metal_mac.m]
+    dependencies: [{ sdk: Metal.framework }, { sdk: QuartzCore.framework }, { sdk: CoreText.framework }, { sdk: CoreVideo.framework }, { sdk: IOSurface.framework }, { sdk: ImageIO.framework }, { sdk: UniformTypeIdentifiers.framework }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: dev.clawban.blood.crash.phone, OTHER_LDFLAGS: ["$(SRCROOT)/../build/libcrash.a"] } }
+    info:
+      path: ../build/Info.plist
+      properties:
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: { UIWindowSceneSessionRoleApplication: [{ UISceneConfigurationName: Main, UISceneDelegateClassName: SceneDelegate }] }
+  CrashUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PhoneTests.swift]
+    dependencies: [{ target: Crash }]
+    settings: { base: { SWIFT_VERSION: "6.0", GENERATE_INFOPLIST_FILE: YES, TEST_TARGET_NAME: Crash, PRODUCT_BUNDLE_IDENTIFIER: dev.clawban.blood.crash.tests } }
+schemes:
+  Crash: { build: { targets: { Crash: all, CrashUITests: [test] } }, test: { targets: [CrashUITests] } }
