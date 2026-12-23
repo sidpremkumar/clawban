@@ -6,8 +6,8 @@ namespace engine.main
 fn recognize(state: Shared<std.sync.Mutex<rex.Known>>, threads: Vec<base.TextId<base.of.Thread>>) needs { data.Engine } {
     let unknown: Vec<base.TextId<base.of.Thread>> = [one.clone() for one in threads if is_pane(one) && rex.pane_of(state, one).is_none()]
     if unknown.is_empty() { return }
-    let page = try data.Engine.read(.Everything)
-    if page is .Ok(.Everything(boards)) {
+    let page: Option<data.Page> = try data.Engine.read(.Everything)
+    if page is .Some(.Everything(boards)) {
         for (pane, folder) in panes_on(boards) { if unknown.any({ one => one == rex.thread_of(pane.block_id) }) { rex.know(state, pane, folder) } }
     }
 }
@@ -19,7 +19,7 @@ fn panes_on(boards: data.Workspace) -> Vec<(data.RexPane, str)> {
         let folder: str = if board.value.rex is .Some(place) { place.value.repo_path.clone() } else if board.value.t3 is .Some(place) { place.value.workspace_root.clone() } else { "" }
         for card in boards.cards {
             if card.value.board_id != board.value.id { continue }
-            if card.value.agent is .Some(agent) && agent.value.rex is .Some(pane) { out.push((pane.value.clone(), agent.value.worktree_path ?? folder)) }
+            if card.value.agent is .Some(agent) && agent.value.rex is .Some(pane) { out.push((pane.value.clone(), agent.value.worktree_path.clone() ?? folder.clone())) }
         }
         for (_, who) in boards.seats_on(board.value.id) { if who.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) } }
     }
