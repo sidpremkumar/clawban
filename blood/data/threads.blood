@@ -23,6 +23,9 @@ namespace data
 /// `Waiting`: for the user.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ChatState { Done, Running, Waiting, Failed, Stopped }
 
+/// A picture in a message. `path` comes from what somebody else wrote, so it may be anything. A web address there is never fetched. Only
+/// a plain file is read, only through `outside.Others`, up to a limit, and shown only when its first bytes are a picture's. For
+/// anything else there is the name alone. The same goes for a Markdown picture in an entry's `text`, which the screen loads itself.
 @derive(std.Json, Eq) pub struct ChatPicture { pub name: str, pub path: str }
 
 /// A page that an agent drew in the chat. `path` is another program's file: it is read only through `outside.Others`, only below the

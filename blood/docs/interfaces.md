@@ -89,8 +89,9 @@ budget in `scripts/budget.txt`.
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,200 | 3,150 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,800 | 1,570 |
 | `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 1,260 | 1,230 |
-| `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 2,960 | 2,030 |
+| `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,960 | 2,030 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,000 | 1,480 |
+| `skills` | The skills and slash commands to choose from after a `/`, the same for T3 Code and Rex: `skills.skills(places, runtime)`, which the engine asks for `Source.Skills`. `Agents.names` doesn't answer for them | `json`, `data`, `outside` | 6 | 220 | 125 |
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 1,900 | 1,860 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,550 | 830 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,520 | 1,100 |
@@ -190,7 +191,7 @@ budget in `scripts/budget.txt`.
   - `crew` says what came of a start as `Noticed.Crew`, and `Noticed.StartFailed` or `MateFailed`. What that means is a rule's to say.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
 - The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
-- `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
+- `t3`, `rex`, `skills`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
   `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.
 - The board screen and the sidebar come from step 3 and read the same pages. `mac` puts all screens together, and holds

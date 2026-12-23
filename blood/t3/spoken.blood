@@ -1,0 +1,170 @@
+/// Who a message is from, and the pictures in it.
+namespace t3
+
+/// How a message that Clawban or an agent sent begins. Anybody can type these too, so they only decide how it looks.
+const OPENINGS: [(str, data.Speaker); 5] = [("[Captain]", .Captain), ("[Mate]", .MissionMate), ("[Minion]", .Minion), ("[Clawban]", .Clawban), ("[Inbox]", .Inbox)]
+const STARTS: [str; 3] = ["You are the **captain**", "You are the **mate**", "You are the **minion**"]
+/// What is added for the thread that gets it, and not for who reads the chat.
+const HINTS: [str; 3] = [
+    " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)",
+    " (Do it; report back with clawban_tell_mate only what the user needs to know.)", " (Do it; put only what the user needs in their inbox with clawban_tell_mate.)",
+]
+const BROUGHT: str = "\n\n(The user brought this from their inbox"
+/// How the notes start that Clawban adds to what the user writes to a coordinator.
+const NOTES: [str; 5] = [
+    "[Clawban] Also new in the Inbox", "[Clawban] Still open in the Inbox", "[Clawban] Question cards still waiting", "[Clawban] Mission decisions waiting", "[Clawban] Missions waiting on Continue",
+]
+
+/// Who `text` is from, and it without its opening and the hint. What didn't come through Clawban or an agent is the user's, however
+/// it begins, and so is what the user typed in Clawban.
+fn spoken(text: str, by_agent: bool) -> (data.Speaker, str) {
+    if !by_agent { return (.User, text.clone()) }
+    let body = text.trim()
+    for (opening, by) in OPENINGS {
+        if after(body, opening) is .Some(rest) {
+            let said = rest.trim().clone()
+            for hint in HINTS { if said.ends_with(hint) { said = said[..said.len() - hint.len()].clone() } }
+            if by == .Inbox { said = said[..said.find(BROUGHT) ?? said.len()].clone() }
+            return (by, said)
+        }
+    }
+    for start in STARTS { if body.starts_with(start) { return (.Instructions, body.clone()) } }
+    (.User, text.clone())
+}
+
+const ATTACHMENTS: str = "userdata/attachments"
+/// The line that sends an image to an agent as a path.
+const IMAGE_PATH: str = "[Attached image, sent as a file path. Open it to view it: "
+/// T3 names an image in the text as `![name](t3-context://v1/image/<id>)`.
+const IMAGE_LINK: str = "](t3-context://v1/image/"
+
+/// The user's own words, and the pictures of the message: attached ones, those T3 names in the text, then those sent as paths.
+fn pictures_of(folder: str, text: str, payload: std.json.Value) -> (str, Vec<data.ChatPicture>) needs { outside.Others } {
+    let (words, sent) = without_paths(without_notes(text))
+    let attached: Vec<str> = []
+    let out: Vec<data.ChatPicture> = []
+    for record in objects_in(payload, "attachments") {
+        let id = text_in(record, "id") ?? ""
+        if text_in(record, "type") != .Some("image") || !is_plain(id) { continue }
+        out.push(stored(folder, id, record))
+        attached.push(id)
+    }
+    let known: Vec<(str, str, std.json.Value)> = []
+    if payload.get_view("context") is .Some(context) {
+        for record in objects_in(context, "records") {
+            let id = text_in(record, "attachmentId") ?? ""
+            if text_in(record, "kind") == .Some("image") && is_plain(id) { known.push((text_in(record, "contextId") ?? "", id, record.clone())) }
+        }
+    }
+    let had_some = !attached.is_empty()
+    let rest = words.clone()
+    let kept = ""
+    let named = false
+    while next_link(rest) is .Some((start, id, end)) {
+        kept.push(rest[..start])
+        named = true
+        let found = false
+        for (context, attachment, record) in known {
+            if context != id { continue }
+            found = true
+            if !attached.contains(attachment) {
+                out.push(stored(folder, attachment, record))
+                attached.push(attachment.clone())
+            }
+        }
+        // Probably one of those attached. Without any, the user should see that something is missing.
+        if !found && !had_some { kept.push(rest[start..end]) }
+        rest = rest[end..].clone()
+    }
+    kept.push(rest)
+    for picture in sent { out.push(picture.clone()) }
+    (if named { tidied(kept) } else { kept }, out)
+}
+
+/// Without the notes Clawban added. The images named after them stay.
+priv fn without_notes(text: str) -> str {
+    let start = text.len()
+    for note in NOTES { start = std.num.min(start, text.find("\n\n$note") ?? start) }
+    let lines: Vec<str> = [text[..start].clone()]
+    let after = text[start..].clone()
+    for line in after.split("\n") { if line.starts_with(IMAGE_PATH) { lines.push(line.clone()) } }
+    std.text.join(lines, "\n")
+}
+
+/// Takes the lines out that name an image's path.
+priv fn without_paths(text: str) -> (str, Vec<data.ChatPicture>) {
+    let out: Vec<data.ChatPicture> = []
+    let kept: Vec<str> = []
+    for line in text.split("\n") {
+        let path = after(line.trim(), IMAGE_PATH) ?? ""
+        if path.ends_with("]") {
+            path = path[..path.len() - 1].clone()
+            out.push(data.ChatPicture { name: last_part(path) ?? path.clone(), path })
+        } else { kept.push(line.clone()) }
+    }
+    if out.is_empty() { (text.clone(), out) } else { (std.text.join(kept, "\n").trim().clone(), out) }
+}
+
+/// The next image T3 names: where it starts, its id, and where it ends.
+priv fn next_link(text: str) -> Option<(u64, str, u64)> {
+    let from: u64 = 0
+    loop {
+        let at = from + (text[from..].find(IMAGE_LINK) catch { std.NotFound { .. } => return .None })
+        let id_at = at + IMAGE_LINK.len()
+        from = id_at
+        let length = text[id_at..].find(")") catch { std.NotFound { .. } => return .None }
+        let id = text[id_at..id_at + length].clone()
+        let start: Option<u64> = .None
+        let looked: u64 = 0
+        loop {
+            let next = text[looked..at].find("![") catch { std.NotFound { .. } => break }
+            start = .Some(looked + next)
+            looked += next + 2
+        }
+        let .Some(start) = start else { continue }
+        if id == "" || id.contains(" ") || id.contains("\n") || text[start + 2..at].contains("]") { continue }
+        return .Some((start, id, id_at + length + 1))
+    }
+}
+
+/// Without the empty lines that taking an image out left.
+priv fn tidied(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in text.lines() {
+        let blank = line.trim() == ""
+        if blank && !lines.is_empty() { if lines[lines.len() - 1] == "" { continue } }
+        lines.push(if blank { "" } else { line.clone() })
+    }
+    std.text.join(lines, "\n").trim().clone()
+}
+
+/// Whether `id` could be one of T3's, and not a way out of its folder.
+fn is_plain(id: str) -> bool {
+    let b: [u8] = id
+    for c in b { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false } }
+    b.len() > 0
+}
+
+/// T3 names a file `<id>.<ext>`. The ending comes from the name or the type, or else from what is in the folder.
+priv fn stored(folder: str, id: str, record: std.json.Value) -> data.ChatPicture needs { outside.Others } {
+    let name = text_in(record, "name") ?? text_in(record, "label") ?? "image"
+    let ending: str = if name.contains(".") { last_of(name, ".") } else { last_of(text_in(record, "mimeType") ?? "", "/") }
+    ending = std.text.ascii_lower_str(ending)
+    if !is_plain(ending) { ending = "png" }
+    if ending == "jpeg" { ending = "jpg" }
+    let all = "$folder/$ATTACHMENTS"
+    let path = "$all/$id.$ending"
+    let there = try outside.Others.part(path, all, 0, 0)
+    if there is .Ok(.None) {
+        for file in (outside.Others.list(all, all, MOST_FILES) catch { outside.Failed { .. } => .None }) ?? [] {
+            if file.name.starts_with("$id.") { path = "$all/${file.name}" }
+        }
+    }
+    data.ChatPicture { name, path }
+}
+const MOST_FILES: u32 = 20_000
+
+priv fn last_of(text: str, sign: str) -> str {
+    let parts = text.split(sign)
+    parts[parts.len() - 1].clone()
+}
