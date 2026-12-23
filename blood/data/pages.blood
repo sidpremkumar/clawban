@@ -250,8 +250,13 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 /// Clawban's hook in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
 @derive(std.Json, Eq) pub struct HookRow { pub cli: RexCli, pub state: Option<HookState> = .None, pub trouble: Option<str> = .None }
 
+/// `NoProgram`: this Mac doesn't have the command line. `Elsewhere`: what it has for Clawban isn't this app's.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ToolsState { NoProgram, Missing, Elsewhere, Installed }
+/// Clawban's tools in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
+@derive(std.Json, Eq) pub struct ToolsRow { pub cli: RexCli, pub state: Option<ToolsState> = .None, pub trouble: Option<str> = .None }
+
 @derive(std.Json, Eq) pub struct SettingsPage {
-    pub hooks: Vec<HookRow> = []
+    pub hooks: Vec<HookRow> = [], pub tools: Vec<ToolsRow> = []
     /// By service, tool or secret: whether it is there. Never a secret's value.
     pub ready: Map<str, bool> = Map.new(), pub settings: Settings
     /// The theme in use, hex colours by the name of the kit's tone.

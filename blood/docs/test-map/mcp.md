@@ -78,3 +78,20 @@
 | `clawban-mcp-bridge/src/app_tests.rs` `the_real_launcher_asks_the_user_instead` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
 | `clawban-mcp-bridge/src/launch.rs` `it_is_opened_by_its_id_and_else_by_where_the_bridge_is` | not covered: it is opened by where the bridge is, so never another copy |
 | `clawban-mcp-bridge/src/launch.rs` `only_the_shipped_apps_bridge_may_open_it` | `mcp/bridge/bridge_tests.blood` "only the installed app's bridge reads that app's folder" |
+
+## Telling the command lines
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-mcp/src/setup/tests.rs` `codex_is_told_once_and_everything_else_in_its_config_stays` | `mcp/setup_tests.blood` "Codex and Antigravity are told once, all else in their settings stays, and taking it out restores every byte", `work/others_tests.blood` "a file is made, replaced with its mode, and removed, and a link stays a link": a file that is there keeps its mode |
+| `clawban-mcp/src/setup/tests.rs` `a_quoted_codex_table_is_changed_in_place` | `mcp/setup_tests.blood` "Codex's settings are read as TOML, whatever the form of our entry" |
+| `clawban-mcp/src/setup/tests.rs` `codex_configs_are_read_as_toml_whatever_their_form` | `mcp/setup_tests.blood` "Codex's settings are read as TOML, whatever the form of our entry", `mcp/setup_tests.blood` "settings that aren't there are made, and those nobody can read stay as they are". `clawban` as a table in one line has to be changed by hand, also to take it out |
+| `clawban-mcp/src/setup/tests.rs` `antigravity_is_told_once_and_everything_else_in_its_config_stays` | `mcp/setup_tests.blood` "Codex and Antigravity are told once, all else in their settings stays, and taking it out restores every byte", `mcp/setup_tests.blood` "settings that aren't there are made, and those nobody can read stay as they are" |
+| `clawban-mcp/src/setup/tests.rs` `a_config_that_isnt_there_is_made_for_the_user_alone` | `mcp/setup_tests.blood` "settings that aren't there are made, and those nobody can read stay as they are", `work/others_tests.blood` "a file is made, replaced with its mode, and removed, and a link stays a link", `work/others_tests.blood` "what is missing of a folder is made for the user alone, below one that is there" |
+| `clawban-mcp/src/setup/tests.rs` `a_config_that_is_a_link_is_refused` | `work/others_tests.blood` "a file is made, replaced with its mode, and removed, and a link stays a link": a link is followed, and the file it leads to changes, as with the hooks |
+| `clawban-mcp/src/setup/tests.rs` `a_config_under_a_linked_folder_is_refused` | `work/others_tests.blood` "what is missing of a folder is made for the user alone, below one that is there": a link that leads to a folder is as good as one, as with the hooks |
+| `clawban-mcp/src/setup/tests.rs` `claude_is_told_in_t3s_config_and_in_the_users_own` | `mcp/setup_tests.blood` "Claude Code is told in T3 Code's settings and in the user's own, and only what isn't so already": it is asked only for what isn't so already |
+| `clawban-mcp/src/setup/tests.rs` `what_claude_says_when_it_fails_is_passed_on` | `mcp/setup_tests.blood` "what Claude Code says when it fails is passed on, and after a time limit it isn't asked again" |
+| `clawban-mcp/src/setup/tests.rs` `asking_how_the_clis_stand_starts_no_process` | `mcp/setup_tests.blood` "Claude Code is told in T3 Code's settings and in the user's own, and only what isn't so already", `mcp/setup_tests.blood` "a development build, a bridge no file can name and a dry run change nothing and start nothing" |
+| `clawban-mcp/src/setup/tests.rs` `a_dev_build_is_never_added_to_a_cli` | `mcp/setup_tests.blood` "a development build, a bridge no file can name and a dry run change nothing and start nothing" |
+| `clawban-mcp/src/setup/tests.rs` `a_bridge_no_config_can_name_is_refused` | `mcp/setup_tests.blood` "a development build, a bridge no file can name and a dry run change nothing and start nothing" |

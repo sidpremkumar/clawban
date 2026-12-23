@@ -7,7 +7,6 @@ namespace rex
 
 /// What our group in Antigravity's file is called, as in the Rust app. The installed app before it takes `clawban:rex` for its own.
 const AGY_GROUP: str = "clawban-rune:rex"
-const BACKUP: str = ".clawban-rune.bak"
 
 /// `program` is the whole path of the hook in this app, `states` that of [[STATES]] in our data folder: the hook writes nothing unless
 /// it is told where.
@@ -38,18 +37,10 @@ fn Setup.command(s: Setup, cli: data.RexCli) -> str { "${quoted(s.program)} --pr
 /// Whether `command` runs our program. Anything but a space after its name would go on with the path.
 fn Setup.is_ours(s: Setup, command: str) -> bool { command == quoted(s.program) || command.starts_with("${quoted(s.program)} ") }
 
-/// The text of a settings file, or `.None` without one. `path` is shown in what went wrong.
-priv fn load_text(path: str) -> Option<str> needs { outside.Others } fails { outside.Failed } {
-    let .Some(bytes) = outside.Others.load(path)? else { return .None }
-    .Some(std.text.from_utf8(bytes) ?? fail unfit(path, "it isn't UTF-8 text"))
-}
-
-priv fn unfit(path: str, why: str) -> outside.Failed { outside.Failed { fault: .Unreadable, why: "$path can't be read: $why. Fix the file, then try again." } }
-
 /// The object a settings file holds.
 priv fn opened_file(path: str, text: str) -> json.Node fails { outside.Failed } {
-    let root = json.located(text) catch { e => fail unfit(path, "line ${e.location(text).line} isn't what belongs there") }
-    if !(root.kind is .Object(_)) { fail unfit(path, "it isn't a JSON object") }
+    let root = json.located(text) catch { e => fail outside.unfit(path, "line ${e.location(text).line} isn't what belongs there") }
+    if !(root.kind is .Object(_)) { fail outside.unfit(path, "it isn't a JSON object") }
     root
 }
 
@@ -165,12 +156,12 @@ priv fn without_empty(text: str, from: json.Node, key: str) -> str {
 
 priv fn Setup.install(s: Setup, cli: data.RexCli) needs { outside.Others } fails { outside.Failed } {
     let path = s.file(cli)
-    let was = load_text(path)?
+    let was = outside.load_text(path)?
     let text: str = was.clone() ?? ""
     let now = s.with_hook(cli, path, filled(text))?
     if was == .Some(now.clone()) { return }
     outside.Others.make_folder(std.path.parent(path) ?? "/", bare(s.home))?
-    write_back(path, was, now)?
+    outside.write_back(path, was, now)?
 }
 
 /// A file with nothing in it counts as an empty object.
@@ -182,39 +173,31 @@ priv fn Setup.before(s: Setup, cli: data.RexCli, path: str, text: str) -> str ne
     let without = s.without_hook(cli, path, text)?
     if without == text { return without }
     try {
-        if load_text("$path$BACKUP")? is .Some(old) { if s.with_hook(cli, path, filled(old))? == text { return old } }
+        if outside.load_text("$path${outside.BACKUP}")? is .Some(old) { if s.with_hook(cli, path, filled(old))? == text { return old } }
         without
     } catch { outside.Failed { .. } => without }
 }
 
 priv fn Setup.uninstall(s: Setup, cli: data.RexCli) needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
     let path = s.file(cli)
-    let .Some(text) = load_text(path)? else { return }
+    let .Some(text) = outside.load_text(path)? else { return }
     if text.trim().is_empty() { return }
     // Codex notes its trust by position, so the positions are read while the hook is still there.
     let keys: Vec<str> = if cli == .Codex { s.trust_keys(opened_file(path, text)?) } else { [] }
-    let config: Option<str> = if keys.is_empty() { .None } else { load_text(s.trust())? }
-    write_back(path, .Some(text.clone()), s.before(cli, path, text)?)?
-    if config is .Some(notes) { write_back(s.trust(), config, without_trust(notes, keys))? }
-}
-
-/// Saves `now` unless it is what was read, after a copy of the file as it was before Clawban first changed it.
-priv fn write_back(path: str, was: Option<str>, now: str) needs { outside.Others } fails { outside.Failed } {
-    if was == .Some(now.clone()) { return }
-    let before: Option<Vec<u8>> = if was is .Some(text) { .Some(std.bytes.of_str(text)) } else { .None }
-    if before is .Some(bytes) { if outside.Others.load("$path$BACKUP")?.is_none() { outside.Others.save("$path$BACKUP", .None, .Some(bytes.clone()))? } }
-    outside.Others.save(path, before, .Some(std.bytes.of_str(now)))?
+    let config: Option<str> = if keys.is_empty() { .None } else { outside.load_text(s.trust())? }
+    outside.write_back(path, .Some(text.clone()), s.before(cli, path, text)?)?
+    if config is .Some(notes) { outside.write_back(s.trust(), config, without_trust(notes, keys))? }
 }
 
 priv fn Setup.state(s: Setup, cli: data.RexCli) -> data.HookState needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
     let path = s.file(cli)
-    let .Some(text) = load_text(path)? else { return .Missing }
+    let .Some(text) = outside.load_text(path)? else { return .Missing }
     if text.trim().is_empty() { return .Missing }
     let root = opened_file(path, text)?
     if s.homes(cli, root).is_empty() { return .Missing }
     if s.with_hook(cli, path, text)? != text { return .Outdated }
     if cli == .Codex {
-        let trusted = trusted_in(load_text(s.trust())? ?? "")
+        let trusted = trusted_in(outside.load_text(s.trust())? ?? "")
         if !s.trust_keys(root).all({ key => trusted.contains(key) }) { return .Untrusted }
     }
     .Installed

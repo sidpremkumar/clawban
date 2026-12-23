@@ -1,0 +1,21 @@
+/// The settings of other programs, which are the user's: Clawban changes only its own entries in them, after a copy of the file as it
+/// was.
+namespace outside
+
+pub const BACKUP: str = ".clawban-rune.bak"
+
+/// The text of such a file, or `.None` without one. `path` is shown in what went wrong.
+pub fn load_text(path: str) -> Option<str> needs { Others } fails { Failed } {
+    let .Some(bytes) = Others.load(path)? else { return .None }
+    .Some(std.text.from_utf8(bytes) ?? fail unfit(path, "it isn't UTF-8 text"))
+}
+
+pub fn unfit(path: str, why: str) -> Failed { Failed { fault: .Unreadable, why: "$path can't be read: $why. Fix the file, then try again." } }
+
+/// Saves `now` unless it is what was read, after a copy of the file as it was before Clawban first changed it.
+pub fn write_back(path: str, was: Option<str>, now: str) needs { Others } fails { Failed } {
+    if was == .Some(now.clone()) { return }
+    let before: Option<Vec<u8>> = if was is .Some(text) { .Some(std.bytes.of_str(text)) } else { .None }
+    if before is .Some(bytes) { if Others.load("$path$BACKUP")?.is_none() { Others.save("$path$BACKUP", .None, .Some(bytes.clone()))? } }
+    Others.save(path, before, .Some(std.bytes.of_str(now)))?
+}

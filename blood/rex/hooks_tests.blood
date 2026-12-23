@@ -51,11 +51,11 @@ test "putting the hook in adds lines, and taking it out restores every byte" {
             let at: u64 = 0
             for line in after.split("\n") { if at < old.len() && (line == old[at] || line == "${old[at]},") { at += 1 } else { assert !line.contains(OTHERS) } }
             assert at == old.len() && count(after, std.json.encode<str>(ours().command(cli))) == events(cli).len() && count(after, OTHERS) == events(cli).len()
-            assert status(system, ours(), cli)? == (if cli == .Codex { data.HookState.Untrusted } else { .Installed }) && read(system, "$path$BACKUP") == before
+            assert status(system, ours(), cli)? == (if cli == .Codex { data.HookState.Untrusted } else { .Installed }) && read(system, "$path${outside.BACKUP}") == before
             set(system, ours(), cli, true)?
             assert read(system, path) == after && ours().without_hook(cli, path, after)? == before
             set(system, ours(), cli, false)?
-            assert read(system, path) == before && read(system, "$path$BACKUP") == before && status(system, ours(), cli)? == .Missing
+            assert read(system, path) == before && read(system, "$path${outside.BACKUP}") == before && status(system, ours(), cli)? == .Missing
         }
         assert read(system, CONFIG) == sample("codex-config.toml")?
     }
@@ -155,11 +155,11 @@ test "a missing file is made, and a broken or a changed one is left alone" {
         let (claude, agy) = (ours().file(.Claude), ours().file(.Agy))
         set(system, ours(), .Agy, true)?
         let new = read(system, agy)
-        assert new.starts_with("{\n  \"clawban-rune:rex\": {\n    \"PreInvocation\": [\n") && read(system, "$agy$BACKUP").is_empty()
+        assert new.starts_with("{\n  \"clawban-rune:rex\": {\n    \"PreInvocation\": [\n") && read(system, "$agy${outside.BACKUP}").is_empty()
         write(system, agy, "\n")
         for _ in 0..2 { set(system, ours(), .Agy, true)? }
         // First the folder, then the copy, then the file; and nothing where the hook is in already.
-        assert read(system, agy) == new && outside.asked(system) == ["make /Users/sam/.gemini/config", "write $agy", "make /Users/sam/.gemini/config", "write $agy$BACKUP", "write $agy"]
+        assert read(system, agy) == new && outside.asked(system) == ["make /Users/sam/.gemini/config", "write $agy", "make /Users/sam/.gemini/config", "write $agy${outside.BACKUP}", "write $agy"]
         for (text, fault) in [("{\"a\": 1,}", outside.Fault.Unreadable), ("[]", .Unreadable), ("{\"hooks\": []}", .Refused), ("{\"hooks\": {\"Stop\": 5}}", .Refused)] {
             write(system, claude, text)
             assert if (try set(system, ours(), .Claude, true)) is .Err(e) { e.fault == fault && read(system, claude) == text } else { false }
@@ -233,7 +233,7 @@ test "on a real disk, off gives the settings back byte for byte, and what can't 
                 std.sys.Fs.make_dir_all(std.path.parent(path)?)?
                 for before in [text.clone(), text.replace("\n", "\r\n"), text.trim().clone(), "{\"hooks\": {$mine}, \"$AGY_GROUP\": {$mine}}", "{\"hooks\": {}}", "{ \"hooks\" : {\"Stop\":[ ]} , \"é\":1.0e3}\n\n", "{}", "\n", ""] {
                     std.sys.write_text(path, before)?
-                    if std.sys.Fs.exists("$path$BACKUP")? { std.sys.Fs.remove("$path$BACKUP")? }
+                    if std.sys.Fs.exists("$path${outside.BACKUP}")? { std.sys.Fs.remove("$path${outside.BACKUP}")? }
                     std.sys.write_text("$home/.codex/config.toml", "${sample("codex-config.toml")?}${trust(1).replace("/Users/sam", home)}")?
                     outside.RexHooks.set_hook(cli, true)?
                     assert std.sys.Fs.read_text(path)?.contains(HOOK) && outside.RexHooks.hook(cli)? != .Missing
