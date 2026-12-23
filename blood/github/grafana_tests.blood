@@ -65,7 +65,7 @@ fn Site.sent(s: Site) -> Vec<Sent> { Shared.with_mutex(s.net) { mut n =>
 
 priv fn metrics(expr: str, datasource: str = "Metrics") -> data.CanvasQuery { data.CanvasQuery { datasource: datasource.clone(), expr: .Some(expr.clone()) } }
 priv fn events(sql: str, datasource: str = "Events") -> data.CanvasQuery { data.CanvasQuery { datasource: datasource.clone(), sql: .Some(sql.clone()) } }
-priv fn read(says: str, legend: str = "") -> data.Series { if (try series_in(parsed(says), legend)) is .Ok(.Some(got)) { got.clone() } else { data.Series { columns: ["unread"] } } }
+priv fn read(says: str, legend: str = "") -> data.Series { if (try series_in(json.parsed(says), legend)) is .Ok(.Some(got)) { got.clone() } else { data.Series { columns: ["unread"] } } }
 priv fn said(why: outside.Failed) -> str { "${why.why} ${why.quoted}" }
 
 test "an address is completed, and what isn't one is none" {
@@ -82,7 +82,7 @@ test "series share one time line, and a table keeps its cells as text" {
     assert read(SERIES, "pods in {{ns}}").columns == ["time", "pods in api", "pods in web"]
     let table = read(TABLE)
     assert table.columns == ["repo", "n", ""] && table.rows == [["a", "3", "1"], ["b", "4.5", ""]] && !table.timed
-    for nothing in ["", "[]", r#"{"results":{}}"#] { assert series_in(parsed(nothing), "")?.is_none() }
+    for nothing in ["", "[]", r#"{"results":{}}"#] { assert series_in(json.parsed(nothing), "")?.is_none() }
 }
 
 priv fn frame(values: str) -> str { "{\"schema\":{\"fields\":[{\"type\":\"time\"},{\"name\":\"Value\",\"type\":\"number\"}]},\"data\":{\"values\":$values}}" }
@@ -101,7 +101,7 @@ test "series of one name are numbered, uneven frames are skipped, and a time lin
     let most: Vec<str> = [frame("[[1],[1]]") for _ in 0..200]
     assert of(most).columns.len() == 201
     most.push(frame("[[1],[1]]"))
-    let why = failure(try series_in(parsed("{\"results\":{\"A\":{\"frames\":${list(most)}}}}"), ""))
+    let why = failure(try series_in(json.parsed("{\"results\":{\"A\":{\"frames\":${list(most)}}}}"), ""))
     assert why == refused("That query gives 201 series; a canvas can show 200. Group them, or ask for the top ones.")
 }
 

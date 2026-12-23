@@ -45,7 +45,7 @@ test "each act is sent once with its words as input, and in a dry run not at all
         } }
         let runs = d.runs()
         assert steps(d) == [line.clone()] && runs[0].tool == "gh" && !runs[0].reads && runs[0].env.contains(("GH_PROMPT_DISABLED", "1")) && runs[0].timeout_ms == (if act is .Labels { .. } { 30_000 } else { 90_000 })
-        if input.is_empty() { assert runs[0].input.is_empty() } else { assert std.json.encode<std.json.Value>(parsed(runs[0].input)) == std.json.encode<std.json.Value>(parsed(input)) }
+        if input.is_empty() { assert runs[0].input.is_empty() } else { assert std.json.encode<std.json.Value>(json.parsed(runs[0].input)) == std.json.encode<std.json.Value>(json.parsed(input)) }
     }
 }
 
