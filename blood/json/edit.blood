@@ -1,0 +1,124 @@
+/// Changing one part of a JSON text and no other byte: the order of the keys, the indentation, and how numbers and strings are written
+/// stay. Settings files are the user's, so they are never written back from what was read.
+namespace json
+
+/// A value, and where it is in the text.
+pub struct Node { pub start: u64, pub end: u64, pub kind: Kind }
+/// `Other`: a number, `true`, `false` or `null`.
+pub enum Kind { Object(Vec<Member>), List(Vec<Node>), Text(str), Other }
+/// From the start of its key to the end of its value.
+pub struct Member { pub key: str, pub start: u64, pub end: u64, pub value: Node }
+
+/// The value under `key`, when this is an object that has it.
+pub fn Node.get(n: Node, key: str) -> Option<Node> {
+    for member in n.members() { if member.key == key { return .Some(member.value.clone()) } }
+    .None
+}
+
+pub fn Node.members(n: Node) -> Vec<Member> { if n.kind is .Object(all) { all.clone() } else { [] } }
+pub fn Node.items(n: Node) -> Option<Vec<Node>> { if n.kind is .List(all) { .Some(all.clone()) } else { .None } }
+pub fn Node.text(n: Node) -> str { if n.kind is .Text(text) { text.clone() } else { "" } }
+
+/// Where its members or items start and end.
+pub fn Node.parts(n: Node) -> Vec<(u64, u64)> {
+    match n.kind {
+        .Object(all) => [(one.start, one.end) for one in all],
+        .List(all) => [(one.start, one.end) for one in all],
+        _ => [],
+    }
+}
+
+/// Reads a whole JSON text. A key that is there twice is refused: programs disagree on which of the two counts.
+pub fn located(text: str) -> Node fails { std.json.Bad } {
+    let pull = std.json.Pull.with_surrogates(text, .Reject)
+    let root = node(mut pull, text)?
+    if !text[pull.offset()..].trim().is_empty() { fail std.json.Bad { at: pull.offset(), expected: "the end", found: .Str } }
+    root
+}
+
+/// The text of a file and the object it holds, unless a key is in it twice.
+pub fn root_of(file: [u8]) -> Option<(str, Node)> {
+    let text = std.text.from_utf8_slice(file) ?? return .None
+    let root = located(text) ?? return .None
+    if root.kind is .Object(_) { .Some((text, root)) } else { .None }
+}
+
+priv fn node(mut pull: std.json.Pull, text: str) -> Node fails { std.json.Bad } {
+    let kind = pull.peek_kind()?
+    let start = pull.offset()
+    let found: Kind = match kind {
+        .Str => .Text(pull.read_str()?),
+        .Object => {
+            let all: Vec<Member> = []
+            pull.enter_object()?
+            loop {
+                let before = pull.offset()
+                let .Some(raw) = pull.next_field_key()? else { break }
+                let key = std.json.key_str(raw)?
+                if all.any({ one => one.key == key }) { fail std.json.Bad { at: before, field: .Some(key), expected: "one", found: .Str } }
+                // Only spaces and a comma lie between the last value and the key.
+                let from = before + (text[before..].find("\"") ?? 0)
+                let value = node(mut pull, text)?
+                all.push(Member { key, start: from, end: value.end, value })
+            }
+            .Object(all)
+        }
+        .Array => {
+            let all: Vec<Node> = []
+            pull.enter_array()?
+            while pull.next_elem_kind()?.is_some() { all.push(node(mut pull, text)?) }
+            .List(all)
+        }
+        _ => { pull.skip_value()?; .Other }
+    }
+    Node { start, end: pull.offset(), kind: found }
+}
+
+pub fn put(text: str, start: u64, end: u64, with: str) -> str { "${text[..start]}$with${text[end..]}" }
+
+/// `text` with the JSON `value` added at the end of the object or list `to`, under `key` in an object, laid out as the rest is.
+pub fn add(text: str, to: Node, key: Option<str>, value: str) -> str {
+    let first: Option<u64> = try { .Some(text.find("\"")?) } catch { std.NotFound { .. } => .None }
+    let unit: Option<str> = if first is .Some(at) { alone(text, at) } else { .None }
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let parts = to.parts()
+    let outer = indentation(text, to.start)
+    // On lines of its own, and how far in, or `.None` for all on one line.
+    let indent: Option<str> = if !parts.is_empty() { alone(text, parts[0].0) } else if unit.is_some() || first.is_none() { .Some("$outer${unit ?? "  "}") } else { .None }
+    let name = if key is .Some(k) { "${std.json.encode<str>(k)}: " } else { "" }
+    let new = if indent is .Some(by) { "$name${spread(value, unit ?? "  ").replace("\n", "$newline$by")}" } else { "$name$value" }
+    if parts.is_empty() {
+        return put(text, to.start + 1, to.end - 1, if indent is .Some(by) { "$newline$by$new$newline$outer" } else { new })
+    }
+    let end = parts[parts.len() - 1].1
+    put(text, end, end, if indent is .Some(by) { ",$newline$by$new" } else { ", $new" })
+}
+
+/// `text` without the part at `index` of the object or list `from`, and without one comma beside it.
+pub fn take_out(text: str, from: Node, index: u64) -> str {
+    let parts = from.parts()
+    if index > 0 { put(text, parts[index - 1].1, parts[index].1, "") }
+    else if parts.len() > 1 { put(text, parts[0].0, parts[1].0, "") }
+    else { put(text, from.start + 1, from.end - 1, "") }
+}
+
+/// JSON over lines, `unit` further in at each depth. `std.json` knows only spaces, so one stands for each unit at first.
+priv fn spread(value: str, unit: str) -> str {
+    let lines = (std.json.format_pretty_with(value, std.json.PrettyOptions { indent: 1 }) ?? value.clone()).split("\n")
+    std.text.join([{ let depth = line.skip_bytes(0) { c => c == ' ' }; "${unit.repeat(depth)}${line[depth..]}" } for line in lines], "\n")
+}
+
+priv fn line_of(text: str, at: u64) -> u64 { try { text[..at].rfind("\n")? + 1 } catch { std.NotFound { .. } => 0 } }
+
+/// The spaces before `at`, when nothing else is before it on its line.
+priv fn alone(text: str, at: u64) -> Option<str> {
+    if !text[..at].contains("\n") { return .None }
+    let before = text[line_of(text, at)..at].clone()
+    if !before.is_empty() && before.trim().is_empty() { .Some(before) } else { .None }
+}
+
+/// The spaces that the line with `at` in it starts with.
+priv fn indentation(text: str, at: u64) -> str {
+    let line = line_of(text, at)
+    text[line..line + text.skip_bytes(line) { c => c == ' ' || c == '\t' } - line].clone()
+}

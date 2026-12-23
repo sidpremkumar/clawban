@@ -121,6 +121,42 @@ test "the threads of a completed board's coordinators are filed away and taken b
     }
 }
 
+test "once a message got through the engine hears that the user wrote, or that somebody else's resets the loop, and never both" {
+    let wrote: Vec<data.Noticed> = [.UserWrote { card: FIRST, text: "Go on.", via: .Clawban }]
+    let resets: Vec<data.Noticed> = [.LoopReset { card: FIRST }]
+    // Whether it is to reset the loop, whether the user sent it, to which thread, and what the engine hears.
+    let cases: Vec<(bool, bool, str, Vec<data.Noticed>)> = [
+        (true, false, "t", resets), (false, false, "t", []), (false, true, "t", wrote.clone()), (true, true, "t", wrote)
+        (true, false, "nobody's", []), (false, true, "nobody's", [])
+    ]
+    for (reset_loop, by_user, thread, heard) in cases {
+        let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go on.", deliver: .Steer, reset_loop })
+        for fault in [Option<outside.Fault>.None, .Some(.Refused), .Some(.TimedOut), .Some(.DryRun)] {
+            let came: Seen = does([Errand { command: send.clone(), by_user }], false, if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })?
+            assert came.asked.len() == 1 && came.failed.is_empty() == fault.is_none()
+            assert if fault.is_none() { came.told == heard } else { came.told.is_empty() }
+        }
+    }
+}
+
+test "a paused loop goes on after the user wrote to the agent, and not when the message didn't get there" {
+    provide { files.Fake, rules.Rules, Syncs, NoMissions, Plain, OnThisMac } {
+        for (known, goes_on) in [(outside.Known {}, true), (failing("agents.act", .TimedOut), false)] {
+            let o: Owner = opened("one")?
+            let .Everything(boards) = with_agent(false)? else { assert false; return }
+            let .Some(agent) = boards.cards[0].value.agent.clone() else { assert false; return }
+            agent.value.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(AT) }))
+            boards.cards[0].value.agent = .Some(agent)
+            o.boards.value = boards.clone()
+            let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: "t" }, text: "Go on.", deliver: .Steer })
+            let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: send }], AT)
+            let came: Seen = does_on(.Everything(o.boards.value.clone()), done.after, known.clone())?
+            for what in came.told { let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, AT)? }
+            assert came.asked.len() == 1 && o.boards.value.cards[0].value.agent is .Some(now) && now.value.loop_guard.is_none() == goes_on
+        }
+    }
+}
+
 test "an act says whether the user did it, and none is done again by itself" {
     let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t" }
     let acts: Vec<data.AgentCommand> = [
@@ -141,29 +177,9 @@ test "an act says whether the user did it, and none is done again by itself" {
     }
 }
 
-test "a message that got through resets the card's loop, the user's own as theirs, and nothing is said of one that didn't" {
-    // Whether the user sent it, whether it says to reset the loop, and what the engine hears once it got through.
-    for (by_user, reset_loop, heard) in [(false, true, "LoopReset"), (false, false, ""), (true, true, "UserWrote"), (true, false, "UserWrote")] {
-        for thread in ["t", "captain"] {
-            let send: Errand = Errand { command: .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go on.", deliver: .Steer, reset_loop }), by_user }
-            let came: Seen = does([send.clone()], true, outside.Known {})?
-            let said: str = if came.told.is_empty() { "" } else { match came.told[0] {
-                .LoopReset { card } if card == FIRST => "LoopReset"
-                .UserWrote { card, text, via: .Clawban } if card == FIRST && text == "Go on." => "UserWrote"
-                _ => "something else"
-            } }
-            assert came.asked.len() == 1 && came.told.len() <= 1 && said == (if thread == "t" { heard } else { "" })
-            for fault in [outside.Fault.DryRun, .Refused, .TimedOut] {
-                let lost: Seen = does([send.clone()], true, failing("agents.act", fault))?
-                assert lost.failed.len() == 1 && lost.told.is_empty()
-            }
-        }
-    }
-}
-
 test "how a push to Linear went is told, and nothing follows one that didn't get there" {
     let issue: base.TextId<base.of.LinearIssue> = base.TextId<base.of.LinearIssue> { text: "i" }
-    let archive: data.IssuePush = data.IssuePush { archive: true, board: HOME, card: FIRST, issue: .Some(issue), sent: data.AgreedIssue { title: "Water" } }
+    let archive: data.IssuePush = data.IssuePush { archive: true, board: HOME, card: FIRST, issue: .Some(issue), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "Water" } }
     let errands: Vec<Errand> = [Errand { command: .Card(.PushIssue(archive.clone())), by_user: false }, Errand { command: .Card(.PushIssue(archive)), by_user: false }]
     let cases: Vec<(outside.Fault, data.Went, u64)> = [
         (.TimedOut, .Unknown, 1), (.Unreadable, .Unknown, 1), (.Unreachable, .NotSent, 1), (.DryRun, .NotSent, 1), (.Busy { until: .None }, .NotSent, 1)

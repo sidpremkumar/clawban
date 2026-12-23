@@ -109,7 +109,7 @@ pub fn CardRow.group(row: CardRow, at: base.Moment) -> Option<AgentGroup> {
     if row.asks(at) is .Some(needs) { return .Some(match needs { .Failed => .Failed, .Answer => .NeedsInput, .Look | .Review => .YourTurn }) }
     if row.to_review { return .Some(.ToReview) }
     if row.is_held(at) { return .Some(.WithCaptain) }
-    if status is .Preparing | .Queued | .Starting | .Running { return .Some(.Running) }
+    if status.is_active() { return .Some(.Running) }
     if row.background { return .Some(.Background) }
     if row.has_news(at) { .Some(.RecentlyFinished) } else { .None }
 }

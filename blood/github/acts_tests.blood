@@ -16,16 +16,17 @@ priv fn every_act() -> Vec<(data.PullAct, str, str)> {
     [
         (data.PullAct.Comment { text: "Nice" }, "${POSTED}issues/4/comments --input -", r#"{"body":"Nice"}"#)
         (.Review { head: HEAD, verdict: .RequestChanges, text: "See below", comments: [on(12, 10)] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"REQUEST_CHANGES\",\"commit_id\":\"$HEAD\",\"body\":\"See below\",\"comments\":[$whole]}")
-        (.Review { head: "", verdict: .Approve, text: "", comments: [] }, "${POSTED}pulls/4/reviews --input -", r#"{"event":"APPROVE"}"#)
+        (.Review { head: HEAD, verdict: .Approve, text: "", comments: [] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"APPROVE\",\"commit_id\":\"$HEAD\"}")
+        (.Review { head: "", verdict: .RequestChanges, text: "No", comments: [] }, "${POSTED}pulls/4/reviews --input -", r#"{"event":"REQUEST_CHANGES","body":"No"}"#)
         // GitHub refuses a range of one line.
-        (.Review { head: "", verdict: .Comment, text: "", comments: [on(3, 3, .Left)] }, "${POSTED}pulls/4/reviews --input -", r#"{"event":"COMMENT","comments":[{"path":"src/map.rs","line":3,"side":"LEFT","body":"why?"}]}"#)
+        (.Review { head: HEAD, verdict: .Comment, text: "", comments: [on(3, 3, .Left)] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"COMMENT\",\"commit_id\":\"$HEAD\",\"comments\":[{\"path\":\"src/map.rs\",\"line\":3,\"side\":\"LEFT\",\"body\":\"why?\"}]}")
         (.Reply { thread: "T1", text: "Done" }, graph.clone(), "{\"query\":${quoted(REPLY)},\"variables\":{\"id\":\"T1\",\"body\":\"Done\"}}")
         (.Resolve { thread: "T1", resolved: true }, graph.clone(), "{\"query\":${quoted(RESOLVE)},\"variables\":{\"id\":\"T1\"}}")
         (.Resolve { thread: "T1", resolved: false }, graph.clone(), "{\"query\":${quoted(UNRESOLVE)},\"variables\":{\"id\":\"T1\"}}")
         (.Reviewers { add: ["ann", "bo"], remove: [] }, "${POSTED}pulls/4/requested_reviewers --input -", r#"{"reviewers":["ann","bo"]}"#)
         (.Reviewers { add: [], remove: ["bo"] }, "api -X DELETE repos/acme/trailhead/pulls/4/requested_reviewers --input -", r#"{"reviewers":["bo"]}"#)
         (.Labels { add: ["a b", "c"], remove: ["d"] }, "pr edit $PULL --add-label a b,c --remove-label d", "")
-        (.RerunFailed { check: "https://github.com/acme/trailhead/actions/runs/77/job/456" }, "run rerun 77 --failed --repo acme/trailhead", "")
+        (.RerunFailed { check: "https://github.com/Acme/Trailhead/actions/runs/77/job/456" }, "run rerun 77 --failed --repo Acme/Trailhead", "")
         (.Merge { head: HEAD, method: .Squash, as_admin: false }, "pr merge $PULL --squash --match-head-commit $HEAD", "")
         (.Merge { head: HEAD, method: .Merge, as_admin: false }, "pr merge $PULL --merge --match-head-commit $HEAD", "")
         (.Merge { head: HEAD, method: .Rebase, as_admin: true }, "pr merge $PULL --rebase --match-head-commit $HEAD --admin", "")
@@ -55,9 +56,13 @@ test "what names nobody, no commit or nothing of GitHub's sends nothing" {
         outside.GitHub.act(PULL, .Reviewers { add: [], remove: [] })?
         outside.GitHub.act(PULL, .Labels { add: [], remove: [] })?
         for head in ["", "a1b2c3", "--admin", "$HEAD "] { assert failure(try outside.GitHub.act(PULL, .Merge { head: head.clone(), method: .Squash, as_admin: true })).why.contains("only merged at the commit") }
-        for check in ["https://ci.example.com/o/r/actions/runs/1", "https://github.com/o/r", "https://github.com/o/r/actions/runs/x", ""] { assert failure(try outside.GitHub.act(PULL, .RerunFailed { check: check.clone() })).fault is .Refused }
+        for check in ["https://github.com/other/trailhead/actions/runs/77", "https://ci.example.com/o/r/actions/runs/1", "https://github.com/o/r", "https://github.com/o/r/actions/runs/x", ""] { assert failure(try outside.GitHub.act(PULL, .RerunFailed { check: check.clone() })).fault is .Refused }
         let nowhere = data.PullComment { by: "", text: "x" }
-        assert failure(try outside.GitHub.act(PULL, .Review { head: "", verdict: .Comment, text: "", comments: [nowhere] })).fault is .Refused
+        for (head, verdict, on_line) in [("", data.PullVerdict.Approve, false), ("a1b2c3", .Approve, false), ("", .Comment, true), ("", .RequestChanges, true), ("a1b2c3", .Comment, false)] {
+            let comments: Vec<data.PullComment> = if on_line { [on(3, 3)] } else { [] }
+            assert failure(try outside.GitHub.act(PULL, .Review { head: head.clone(), verdict, text: "x", comments })).why.contains("only sent for the commit")
+        }
+        assert failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict: .Comment, text: "", comments: [nowhere] })).fault is .Refused
         assert failure(try outside.GitHub.act(PULL, .Run { action: "x" })).fault is .Refused && failure(try outside.GitHub.act("nope", .Comment { text: "x" })).fault is .Refused
     }
     assert d.runs().is_empty()
@@ -71,8 +76,10 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
         (.Merge { head: HEAD, method: .Squash, as_admin: false }, bad("Pull request is not mergeable"), "GitHub refused that.", "Pull request is not mergeable")
         (.Resolve { thread: "T1", resolved: true }, ok(r#"{"data":{"resolveReviewThread":null},"errors":[{"type":"FORBIDDEN","message":"No access."}]}"#), "GitHub refused that.", "No access.")
         (.Comment { text: "x" }, bad("gh: Validation Failed (HTTP 422)", r#"{"message":"Validation Failed"}"#), "GitHub refused that.", "gh: Validation Failed (HTTP 422)")
-        (.Labels { add: ["ai"], remove: [] }, bad("could not add label: 'ai' not found"), "GitHub has no label \"ai\".", "")
-        (.Labels { add: ["rate limit"], remove: [] }, bad("could not add label: 'rate limit' not found"), "GitHub has no label \"rate limit\".", "")
+        (.Labels { add: ["ai"], remove: [] }, bad("could not add label: 'ai' not found"), "GitHub has no such label.", "ai")
+        (.Labels { add: ["rate limit"], remove: [] }, bad("could not add label: 'rate limit' not found"), "GitHub has no such label.", "rate limit")
+        (.Labels { add: ["ai", "help wanted"], remove: [] }, bad("labels not found: ai, help wanted"), "GitHub has no such label.", "ai\nhelp wanted")
+        (.Labels { add: ["ai"], remove: [] }, bad("GraphQL: Could not resolve to a PullRequest with the number of 4."), "GitHub has nothing there, or you can't see it.", "")
         (.Labels { add: ["x"], remove: [] }, bad("error connecting to api.github.com\ncheck your internet connection"), "GitHub refused that.", "error connecting to api.github.com")
         (.Labels { add: ["x"], remove: [] }, bad(""), "GitHub refused that.", "gh ended with status 1.")
     ] {
@@ -80,7 +87,7 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
         defer Desk.close(move d)
         provide { Desks, Hub(d.wire), Gh(d.held) } {
             let said = failure(try outside.GitHub.act(PULL, act))
-            assert said.fault is .Refused && said.why == why && said.quoted == quoted && d.runs().len() == 1
+            assert said.fault == (if why.starts_with("GitHub has no") { outside.Fault.NotFound } else { .Refused }) && said.why == why && said.quoted == quoted && d.runs().len() == 1
             check(d.held)?
             let unsure = outside.Failed { fault: .TimedOut, why: "gh took too long and was ended. Clawban doesn't know whether it did what it was asked to." }
             Shared.with_mutex(d.wire) { mut w => w.fails = .Some(unsure.clone()) }

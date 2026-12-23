@@ -121,6 +121,8 @@ pub struct CardDraft {
 @derive(std.Json, Eq) pub struct Start {
     pub prompt: Option<str>, pub runtime: Option<Runtime>, pub model: Option<T3Model>, pub rex: Option<RexChoice>
     pub base_branch: Option<str>, pub branch: Option<str>, pub worktree: Option<bool>
+    /// In the place of an agent that is still at work. Only the user may say so.
+    pub replace: bool = false
     /// What isn't here stays at the model's own default. Only T3 Code takes any.
     pub options: Vec<ModelOption> = []
 }
@@ -422,7 +424,8 @@ pub struct CardDraft {
     Labelled { card: base.Id<base.of.Card>, pull: str, missing: Vec<str> }
     /// The user was told of these inbox items, or reminded of this card.
     Told { board: base.Id<base.of.Board>, items: Vec<base.TextId<base.of.InboxItem>>, card: Option<base.Id<base.of.Card>> }
-    /// A message of the user's own to the card's agent got through. Nothing is said after a dry run or a failure.
+    /// A message of the user's own to the card's agent got through. Nothing is said after a dry run or a failure. Without any words, as
+    /// when it is only a picture, `text` is empty: they wrote all the same, but nobody is told.
     UserWrote { card: base.Id<base.of.Card>, text: str, via: Via }
     /// The same for a message of anybody else's that was sent with `reset_loop`.
     LoopReset { card: base.Id<base.of.Card> }

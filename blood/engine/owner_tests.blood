@@ -92,7 +92,7 @@ layer Syncs: data.SyncRules {
         match command {
             .Noticed(.Issues { board, .. }) => {
                 boards.cards[0].value.title = "synced"
-                next.push(.Card(.PushIssue(data.IssuePush { board, card: FIRST, sent: data.AgreedIssue { title: "synced" } })))
+                next.push(.Card(.PushIssue(data.IssuePush { board, card: FIRST, team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "synced" } })))
             }
             .Noticed(.IssuePushed { went, .. }) => { boards.cards[0].value.title = std.json.encode<data.Went>(went) }
             _ => fail data.Refused { why: "Not for a sync." }
@@ -244,12 +244,12 @@ layer Hears: data.MissionRules {
 const MISSION: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }
 fn agents() -> Vec<data.Caller> { [.Agent, .Minion { board: HOME }, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, .Clawban] }
 fn asked_by(by: data.Caller, what: data.MissionCommand) -> data.Ask { data.Ask { change: "${std.json.encode<data.Caller>(by)}${std.json.encode<data.MissionCommand>(what)}", by, command: .Mission(what.clone()) } }
+fn passed_on() -> Vec<data.MissionCommand> { [.Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }, .Continue { mission: MISSION, stage: .None }] }
 /// All that only the user says, each alone, in a `Together` with something else, and in two.
 fn speaking() -> Vec<data.MissionCommand> {
     let out: Vec<data.MissionCommand> = []
     for what in [
-        data.MissionCommand.Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }
-        .Continue { mission: MISSION, stage: .None }, .Plan { mission: MISSION, autonomy: .RunToEnd }, .Approve { mission: MISSION, plan_revision: .None, skip_review: true }
+        data.MissionCommand.Plan { mission: MISSION, autonomy: .RunToEnd }, .Approve { mission: MISSION, plan_revision: .None, skip_review: true }
         .SendBack { mission: MISSION, plan_revision: .None, note: .None }, .ResolveAmendment { mission: MISSION, seq: 1, approved: true }, .Rerun { mission: MISSION }
         .FinishAnyway { mission: MISSION }, .Cancel { mission: MISSION, delete_unstarted: true }, .SyncToLinear { mission: MISSION, on: true }
     ] {
@@ -282,6 +282,8 @@ test "what only the user says about a mission is refused to all others, also dee
             }
         }
         assert std.sys.Fs.read_text("$FOLDER/$FILE")? == file && o.boards == boards
+        // Whose captain and whose mate may pass the user's word on is for the rules.
+        for by in agents() { for what in passed_on() { assert o.act(asked_by(by, what), AT)?.notes == [std.json.encode<data.Caller>(by)] } }
         for what in speaking() { assert o.act(asked_by(.User, what), AT)?.notes == [std.json.encode<data.Caller>(.User)] }
     }
     // Without those rules the user is refused too, and nothing is passed on.
@@ -308,7 +310,9 @@ layer Follows(what: data.MissionCommand): data.MissionRules {
 }
 
 test "nothing that only the user says follows from another change, also deep in a Together, and then none of it is done" {
-    for what in speaking() {
+    let all: Vec<data.MissionCommand> = speaking()
+    for what in passed_on() { all.push(what.clone()) }
+    for what in all {
         provide { files.Fake, TitleRules, Syncs, Follows(what), Plain, OnThisMac } {
             let o: Owner = opened("one")?
             let boards: json.Kept<data.Workspace> = o.boards.clone()

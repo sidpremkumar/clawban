@@ -30,8 +30,12 @@ fn World.m(w: World) -> data.Mission { w.boards.missions.values_view()[0][0].val
 fn World.set(mut w: World, m: data.Mission) { w.boards.missions.with_value_mut(0) { mut all => all[0].value = m.clone() } }
 fn World.phase(mut w: World, phase: data.Phase) { let m: data.Mission = w.m(); m.phase = phase; w.set(m) }
 
+/// The board has a minion.
+fn World.gets_minion(mut w: World) { w.boards.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-min" } })) }
+
 /// Does it, or says why not. A refusal that changed something says so instead.
 fn World.does(mut w: World, by: data.Caller, what: data.MissionCommand) -> str { w.runs(by, .Mission(what.clone())) }
+fn World.notices(mut w: World, what: data.Noticed) -> str { w.runs(.Clawban, .Noticed(what.clone())) }
 
 fn World.runs(mut w: World, by: data.Caller, what: data.Command) -> str {
     let before: data.Workspace = w.boards.clone()
@@ -85,10 +89,113 @@ fn World.told(w: World) -> str {
 /// The parts that are missing from a text.
 fn missing(text: str, parts: Vec<str>) -> Vec<str> { parts.filter { p => !text.contains(p) } }
 
+/// A mission in Build with a card for each stage, as after the user's approval.
+fn World.building(stages: Vec<data.StageDraft>, autonomy: data.Autonomy, criteria: Vec<data.AcceptanceDraft>) -> World fails { std.json.Bad } {
+    let w: World = World.new()?
+    let m: data.Mission = w.m()
+    m.autonomy = autonomy
+    w.set(m)
+    assert w.does(mate(), submitting(stages, [.Acceptance(criteria.clone())])) == ""
+    assert w.does(.User, .Approve { mission: mission_id(), plan_revision: .Some(1), skip_review: false }) == ""
+    w.add_cards()
+    w
+}
+
+/// What 6a's rules do with the cards of an approval.
+fn World.add_cards(mut w: World) {
+    for next in w.last.next.clone() {
+        let .Card(.Add { board, cards }) = next else { continue }
+        for draft in cards {
+            let card: data.Card = data.Card {
+                board_id: board, column_id: draft.column ?? nil<base.of.Column>(), created_at: LATER, id: draft.id ?? nil<base.of.Card>()
+                sort_order: w.boards.boards[0].value.sort_order, title: draft.title.clone(), updated_at: LATER
+            }
+            for edit in draft.edits {
+                if edit is .Notes(text) { card.notes = text.clone() }
+                if edit is .Mission(id) { card.mission_id = id }
+            }
+            w.boards.cards.push(json.keep(card))
+        }
+    }
+}
+
 const LATER: base.Moment = base.Moment { ms: 1_772_400_000_000 }
 
-/// Stands in for Apple's SHA-256 where a test only asks whether two plans differ.
-layer Folded: Hashes {
+/// Foundation, then three that can run side by side, then one on all three.
+fn diamond() -> Vec<data.StageDraft> {
+    [
+        staged(0, [], ["Sources/Store/*.swift"]), staged(1, [0], ["Sources/Export/Writer.swift"]), staged(2, [0], ["Sources/UI/ShareSheet.swift"])
+        staged(3, [0], ["Sources/CLI/ExportCmd.swift"]), staged(4, [1, 2, 3], ["Sources/App/Wiring.swift"])
+    ]
+}
+
+fn url(at: u64) -> str { "https://github.com/demo/trailhead/pull/${40 + at}" }
+fn World.card_id(w: World, at: u64) -> base.Id<base.of.Card> { w.boards.cards[at].value.id }
+
+/// The stage's agent, in this state, with no pull request yet.
+fn World.agent(mut w: World, at: u64, status: data.AgentStatus) {
+    w.boards.cards[at].value.agent = .Some(json.keep(data.Agent { started_at: LATER, status, thread_id: base.TextId<base.of.Thread> { text: "t-$at" } }))
+}
+
+/// The stage's agent has stopped with a pull request, `#40` for the first stage.
+fn World.pr(mut w: World, at: u64, state: data.PrState) {
+    w.agent(at, .Idle)
+    if w.boards.cards[at].value.agent.clone() is .Some(agent) {
+        let pull: data.PullRequest = data.PullRequest { number: 40 + at, state: .Some(state), url: url(at) }
+        w.boards.cards[at].value.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(pull)], ..agent.value }))
+    }
+    for pull in mut w.pulls { if pull.url == url(at) { pull.state = state } }
+}
+
+/// What GitHub says about it.
+fn World.read_pr(mut w: World, at: u64, text: str, head: Option<str>) {
+    w.pulls = w.pulls.filter { p => p.url != url(at) }
+    w.pulls.push(data.Pull { checks: .None, head: head.clone(), number: 40 + at, review: .None, state: .Open, text: .Some(text.clone()), title: "Stage ${at + 1}", url: url(at) })
+}
+
+/// The same, but its agent and GitHub each write its address another way. The agent has a newer one, `#99`, which GitHub says is closed.
+fn World.respelt(w: World, state: data.PrState) -> World {
+    let out: World = w.clone()
+    if out.boards.cards[0].value.agent.clone() is .Some(kept) { out.boards.cards[0].value.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(data.PullRequest { number: 40, state: .Some(.Open), url: "${url(0)}/files" }), json.keep(data.PullRequest { number: 99, state: .Some(.Open), url: url(59) })], ..kept.value })) }
+    out.pulls = [data.Pull { state, url: "https://GitHub.com/Demo/Trailhead/pull/40", ..w.pulls[0].clone() }, data.Pull { number: 99, state: .Closed, url: url(59), ..w.pulls[0].clone() }]
+    out
+}
+
+fn World.finish(mut w: World, at: u64) {
+    if w.boards.boards[0].value.columns.find_index({ c => c.value.role == .Done }) is .Some(i) { w.boards.cards[at].value.column_id = w.boards.boards[0].value.columns[i].value.id }
+}
+
+/// The engine lets the missions look, sends what they owe and says that it got through. Returns what was sent.
+fn World.looks(mut w: World) -> str {
+    if w.notices(.LookAtMissions { board: board_id() }) != "" { return "refused" }
+    let out: str = w.told()
+    for next in w.last.next.clone() {
+        if next is .Crew(.Tell { notes, .. }) && !notes.is_empty() && notes[0] is .Mission { mission, note } {
+            if w.notices(.NoteTold { mission, note }) != "" { return "refused" }
+            out.push(w.told())
+        }
+    }
+    out
+}
+
+/// Why a command that isn't about a mission may not happen, or nothing.
+fn World.leaves(w: World, by: data.Caller, command: data.Command) -> str {
+    provide { Folded, Rules } {
+        if (try data.MissionRules.allows(w.boards, w.settings, w.seen(), command, by)) is .Err(refused) { refused.why.clone() } else { "" }
+    }
+}
+
+/// Why no agent may start on a stage's card, or nothing.
+fn World.start(w: World, at: u64, worktree: Option<bool>) -> str {
+    let how: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree }
+    provide { Folded, Rules } {
+        let asked: data.Command = .Agent(.Start { card: w.card_id(at), how })
+        if (try data.MissionRules.allows(w.boards, w.settings, w.seen(), asked, .Captain { board: board_id() })) is .Err(refused) { "${refused.why} [${refused.quoted}]" } else { "" }
+    }
+}
+
+/// Stands in for Apple's SHA-256 where a test only asks whether two plans differ: only a test itself may call Apple's, no helper.
+layer Folded: outside.Hashes {
     fn sha256(bytes: Vec<u8>) -> Vec<u8> {
         let sum: u64 = 7
         for b in bytes { sum = (sum * 257 + b.to_u64() + 1) % 1_000_000_007 }

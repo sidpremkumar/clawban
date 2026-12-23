@@ -125,8 +125,10 @@ priv fn check_spots(asked: Vec<WorkPlace>, chosen: Vec<WorkPlace>) fails { data.
     for spot in asked { if spot.in_folder && !chosen.contains(spot) { fail only_folder() } }
 }
 
-/// The same for an agent that is to start without a worktree. It works where its card says, else its board.
+/// The same for an agent that is to start without a worktree. It works where its card says, else its board. Putting one in the
+/// place of an agent at work is the user's alone.
 priv fn check_start(card: Option<data.Card>, board: data.Board, how: data.Start) fails { data.Refused } {
+    if how.replace { fail no(ONLY_THE_USER) }
     if how.worktree != .Some(false) { return }
     let (t3, rex): (Option<json.Kept<data.T3Workspace>>, Option<json.Kept<data.RexWorkspace>>) = (.None, .None)
     let runtime: Option<data.Runtime> = how.runtime

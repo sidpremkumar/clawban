@@ -66,7 +66,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/outbound/real/tests.rs` `a_secret_is_handed_over` | later: step 6: `t3`: what T3 is told for each `AgentAct` |
 | `clawban-engine/src/outbound/real/tests.rs` `clawban_connects_to_t3_before_its_first_act` | later: step 6: `t3`: what T3 is told for each `AgentAct` |
 | `clawban-engine/src/outbound/real/tests.rs` `an_agent_cant_have_clawban_connect_to_t3` | later: step 6: `t3`: what T3 is told for each `AgentAct` |
-| `clawban-engine/src/outbound/real/tests.rs` `rexs_hooks_are_only_installed_and_removed_with_leave` | later: step 6: `rex`: the hooks; that a dry run doesn't is `engine`'s gate |
+| `clawban-engine/src/outbound/real/tests.rs` `rexs_hooks_are_only_installed_and_removed_with_leave` | later: step 6: `engine`: the line in its log. That a dry run writes nothing is in `rex/hooks_tests.blood` "a missing file is made, and a broken or a changed one is left alone"; putting in and taking out are in `rex/hooks_tests.blood` "putting the hook in adds lines, and taking it out restores every byte" |
 | `clawban-engine/src/outbound/real/tests.rs` `clawbans_tools_are_only_added_to_a_cli_and_taken_out_with_leave` | later: step 7: `mcp.bridge`: registering the tools; that a dry run doesn't is `engine`'s gate |
 | `clawban-engine/src/outbound/real/tests.rs` `a_repo_only_gets_clove_and_loses_worktrees_with_leave` | later: step 6: `work`: Clove and worktrees; that a dry run doesn't is `engine`'s gate |
 | `clawban-engine/src/outbound/real/tests.rs` `a_github_act_goes_through_gh_and_a_review_command_through_the_shell` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all", `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
@@ -124,7 +124,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/ports/this_mac/tests.rs` `what_is_on_a_panes_screen_comes_without_the_users_secrets` | later: step 6: `rex`: a pane without the user's keys, through `keys` |
 | `clawban-engine/src/ports/this_mac/tests.rs` `transcripts_are_read_with_the_one_set_of_clients_and_without_the_users_keys` | later: step 6: `t3`: transcripts without the user's keys, and the same in `rex` |
 | `clawban-engine/src/ports/this_mac/tests.rs` `what_a_thread_asks_is_read_without_the_users_keys` | later: step 6: `t3`: requests without the user's keys |
-| `clawban-engine/src/ports/this_mac/tests.rs` `a_grafana_without_an_address_or_a_token_isnt_asked` | later: step 6: `github`: Grafana that isn't set up |
+| `clawban-engine/src/ports/this_mac/tests.rs` `a_grafana_without_an_address_or_a_token_isnt_asked` | `github/grafana_tests.blood` "without an address or a token Grafana isn't asked" |
 
 ## Starting, and what goes wrong
 

@@ -46,7 +46,7 @@ priv fn about(card: u64) -> Vec<data.Command> {
         .Pull(.Unwatch { board, pull: "HTTPS://GitHub.com/ACME/garden/pull/$card?diff=split", thread: .None }), .Pull(.Act { pull: "https://github.com/acme/garden/pull/$card", act: .RerunFailed { check: "c" } })
         .Canvas(.Draw { board, canvas: canvas_id("plan"), path: .None, width: 800, scale: 1, pull: .Some("https://github.com/acme/garden/pull/$card") })
         .Crew(.Seat { board, seat: .Captain, thread: .Some(base.TextId<base.of.Thread> { text: "mcp:t-$card" }) })
-        .Card(.PushIssue(data.IssuePush { board: n<base.of.Board>(ENG), card: id, sent: data.AgreedIssue { title: "t" } }))
+        .Card(.PushIssue(data.IssuePush { board: n<base.of.Board>(ENG), card: id, team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "t" } }))
     ]
 }
 
@@ -158,16 +158,17 @@ test "an agent starts without a worktree only where the user chose the project's
             how.runtime = runtime
             how.worktree = worktree
             let start: data.Command = .Agent(.Start { card: c(2), how: how.clone() })
-            let quick: data.Command = .Agent(.QuickTask { board: garden, column: .None, ticket: .None, hands_off: false, how })
+            let quick: data.Command = .Agent(.QuickTask { board: garden, column: .None, ticket: .None, hands_off: false, how: how.clone() })
             let is_fine: bool = may || worktree != .Some(false)
+            let instead: data.Command = .Agent(.Start { card: c(2), how: data.Start { replace: true, ..how } })
             for by in agents() {
                 let one: data.Workspace = w.clone()
-                assert (run(mut one, start, by) != ONLY_FOLDER) == is_fine
+                assert (run(mut one, start, by) != ONLY_FOLDER) == is_fine && run(mut one, instead, by) == ONLY_THE_USER
                 // A quick task has no card yet, so its board counts.
                 if card_t3.is_none() && card_rex.is_none() { assert (run(mut one, quick, by) != ONLY_FOLDER) == is_fine }
             }
             let own: data.Workspace = w.clone()
-            assert run(mut own, start, .User) != ONLY_FOLDER && run(mut own, quick, .User) != ONLY_FOLDER
+            assert run(mut own, start, .User) != ONLY_FOLDER && run(mut own, quick, .User) != ONLY_FOLDER && run(mut own, instead, .User) != ONLY_THE_USER
         }
     }
 }
