@@ -317,12 +317,15 @@ static uint32_t reason(NSError *error) {
 
 @end
 
+/// A session for one exchange: whoever starts its task then calls `finishTasksAndInvalidate`. With one session for all,
+/// URLSession uses connections again, and there it often misses that the server hung up in the middle of an answer. The
+/// request then waits for its time limit.
 static NSURLSession *session(void) {
-    static NSURLSession *shared;
+    static NSURLSessionConfiguration *c;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         // Nothing is kept: no cache, cookies or passwords, neither on disk nor in memory.
-        NSURLSessionConfiguration *c = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        c = NSURLSessionConfiguration.ephemeralSessionConfiguration;
         c.URLCache = nil;
         c.HTTPCookieStorage = nil;
         c.HTTPShouldSetCookies = NO;
@@ -342,9 +345,8 @@ static NSURLSession *session(void) {
         c.HTTPAdditionalHeaders = @{
             @"User-Agent" : @"Clawban", @"Accept-Language" : @"en", @"Accept" : @"*/*", @"Accept-Encoding" : @"identity",
         };
-        shared = [NSURLSession sessionWithConfiguration:c];
     });
-    return shared;
+    return [NSURLSession sessionWithConfiguration:c];
 }
 
 // MARK: - The C functions
@@ -425,7 +427,9 @@ uint64_t WEB(ask)(const uint8_t *url, size_t url_len, const uint8_t *headers, si
         if (!exchange) return 0;
         exchange->maxBytes = max_bytes;
         exchange->redirects = redirects;
-        [exchange start:[session() dataTaskWithRequest:request] within:timeout_ms];
+        NSURLSession *own = session();
+        [exchange start:[own dataTaskWithRequest:request] within:timeout_ms];
+        [own finishTasksAndInvalidate];
         return keep(exchange);
     }
 }
