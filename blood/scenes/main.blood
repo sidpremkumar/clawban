@@ -40,6 +40,7 @@ pub enum Msg {
     Sidebar { what: sidebar.In }
     Tools { what: board.ToolIn }
     Next { what: board.NextIn }
+    Panel { what: screens.captain.In }
     Nothing
     /// What the Mac is set to.
     System { bars: kit.Bars, less_motion: bool }
@@ -87,6 +88,7 @@ priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     s.answer = .None
     s.pages = 0
     if scene is .Some(.Both) { s.join() }
+    s.put_panel()
     s.put_bars()
     if s.picks && scene is .Some(.Chat | .Spinner) { s.put_chat(made_up_chat(scene is .Some(.Spinner))) }
 }
@@ -180,6 +182,11 @@ impl shell.App<Win, Msg> for Scenes {
                 asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Next { what: move what } })) })
                 s.board_hears(mut cmds)
             }
+            .Panel { what } => {
+                let asked = ui.Cmds.new<screens.captain.In>()
+                s.both.panel.on(what, mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Panel { what } })) })
+            }
             .Nothing => {}
             .AgentMoves => agent_moves(mut s.board)
             // The scene may have been left since.
@@ -207,6 +214,7 @@ impl shell.App<Win, Msg> for Scenes {
             }
             .Quit => cmds.quit()
         }
+        s.put_panel()
         // Counting 2,000 cards after each message is nothing to measure.
         if s.picks { s.put_bars() }
         let _ = s.heed()
@@ -246,6 +254,7 @@ impl shell.App<Win, Msg> for Scenes {
     fn due(s: Self) -> Option<u64> { s.board.next_due() }
 
     fn prepare(mut s: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+        s.both.panel.room = size.w - s.sidebar.s.wide()
         if s.chat.len() > 0 { s.chat[0].prepare(s.chat_room(size.w), s.theme, measure, stops) }
     }
     fn typed(_s: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
