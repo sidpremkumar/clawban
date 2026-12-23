@@ -115,6 +115,10 @@ def deps():
             bad += [f"{manifest}: {name[1]} may not depend on {d}" for d in used if d not in may]
             if not native and "c_sources" in text:
                 bad.append(f"{manifest}: {name[1]} may not have native code")
+    # Blood mixes in linear light, where a thinned colour comes out far too strong: see `kit.Srgb` in AGENTS.md.
+    own = tuple(f"{name}/" for name in table)
+    bad += [f"{f}: draw see-through colours with Theme.laid, not scale_alpha" for f in files()
+            if f.startswith(own) and f.endswith(".blood") and "scale_alpha(" in (ROOT / f).read_text()]
     return bad
 
 
