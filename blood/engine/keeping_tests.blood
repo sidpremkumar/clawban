@@ -3,7 +3,8 @@ namespace engine
 fn text_id(id: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: id.clone() } }
 fn sits_as(thread: str, seat: data.Seat = .Captain) -> crew.Sitter { crew.Sitter { board: HOME, seat, thread: text_id(thread) } }
 fn wrote(thread: str, text: str) -> data.Ask { data.Ask { change: text.clone(), by: .User, command: .Agent(.Send { thread: text_id(thread), text: text.clone(), deliver: .Steer }) } }
-fn said_in(errands: Vec<Errand>) -> Vec<str> { errands.map({ e => if e.command is .Agent(.Send { text, .. }) { text.clone() } else { "" } }) }
+/// Without what waits for the user, which goes with their words to a captain.
+fn said_in(errands: Vec<Errand>) -> Vec<str> { errands.map({ e => if e.command is .Agent(.Send { text, .. }) { text.replace(" [I1]", "") } else { "" } }) }
 fn is_not(g: Granted, fault: outside.Fault) -> bool { g is .Not(why) && why.fault == fault }
 
 test "a thread gets one thing at a time, in its order, and another thread waits for none of it" {
