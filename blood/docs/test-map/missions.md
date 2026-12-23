@@ -196,7 +196,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | Rust test | Blood |
 | --- | --- |
 | `clawban-domain/src/mission/tests/cancelling.rs` `only_cards_nothing_was_started_on_are_unstarted` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
-| `clawban-domain/src/mission/tests/cancelling.rs` `the_preview_counts_running_agents_and_open_prs` | later: step 8: the sheet that asks before a mission is cancelled |
+| `clawban-domain/src/mission/tests/cancelling.rs` `the_preview_counts_running_agents_and_open_prs` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
 | `clawban-domain/src/mission/tests/cancelling.rs` `the_preview_uses_the_agent_and_pr_predicates` | `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then". The sheet comes with step 8 |
 | `clawban-domain/src/mission/tests/cancelling.rs` `cancelling_drops_the_stages_cards_and_tells_the_coordinator_what_was_deleted` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
 | `clawban-domain/src/mission/tests/cancelling.rs` `the_proposed_path_is_still_not_now` | `missions/rules_tests.blood` "the user says not now to a proposal" |
@@ -242,9 +242,9 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/mate_routing.rs` `starting_a_mate_asks_for_one_and_a_second_is_ignored` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate", `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_failed_start_keeps_the_captain_and_tells_the_user` | `missions/seats_tests.blood` "without a mate the captain keeps the mission, and the Inbox says so once" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_closed_mission_gets_no_mate` | `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
-| `clawban-domain/src/mission/tests/mate_routing.rs` `only_started_missions_without_a_mate_are_handed_off` | later: step 6: `engine`, when an older mission gets a mate |
+| `clawban-domain/src/mission/tests/mate_routing.rs` `only_started_missions_without_a_mate_are_handed_off` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_handoff_respects_the_retry_delay` | `engine/seats_tests.blood` "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before" |
-| `clawban-domain/src/mission/tests/mate_routing.rs` `no_handoff_for_proposals_or_finished_missions` | later: step 6: `engine`, when an older mission gets a mate |
+| `clawban-domain/src/mission/tests/mate_routing.rs` `no_handoff_for_proposals_or_finished_missions` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `starting_planning_starts_the_missions_mate_and_tells_both` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate", `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `starting_planning_falls_back_to_the_captain_without_the_note` | `missions/seats_tests.blood` "without a mate the captain keeps the mission, and the Inbox says so once" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `planning_only_starts_from_a_proposal` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate" |
