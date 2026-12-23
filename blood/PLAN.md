@@ -275,7 +275,7 @@ moved into the real packages.
   and time and half a percentage point of a core for CPU. These numbers go into the tables below by PR before this comparison takes any
   Blood figure.
 - **Then at least three Blood runs a scene**, comparing the middle values. "No worse" is within noise of Rust. "Better" is lower than
-  Rust by more than twice the noise and by at least 10%.
+  Rust by more than twice the noise and by at least 10%. For memory, see also "The window-sized pictures" below.
 - **It passes if** memory at rest, visible and hidden, is better, and no other scene is worse. If the frames drawn differ by more than 5%,
   CPU is compared per frame.
 - **The checkpoint doesn't stop the build.** Each scene that is worse than Rust gets a card with an owner, and the other work goes on. The
@@ -296,6 +296,22 @@ These points differ from the text the user approved, and count in its place:
 - **The runs of a baseline:** five a scene, 60 seconds or less each, one scene after the other, about 30 to 40 minutes in all.
 - **The 30-minute scene isn't in either baseline.** It gets one run on each side, at step 11 or overnight. So what it shows **rests on a
   single run**, with no margin from runs of its own.
+- **The window-sized pictures (2026-12-22, before any Blood figure).** An app holds one to three pictures as large as its window, of 19.6 MB
+  each at 1400 x 900. In the first ten Rust runs the same scene jumped by about that much from one start to the next, 72 or 95 MB for the
+  visible board. As noise, that would ask Blood to stay under about 26 MB instead of 65 there, and would let the long chat grow by 19 MB
+  and still be "no worse". So memory is judged in three parts:
+  1. **Memory without these pictures**, by the rule as it stands: better is lower by more than twice the noise and by at least 10%. The
+     noise is taken from that same figure.
+  2. **Pictures held:** Blood's middle count may not be higher than Rust's.
+  3. **The total still counts:** Blood's middle total must be below Rust's middle total, over at least five runs a side, taken in turn
+     (A B A B). No noise factor, but the range is printed beside it.
+
+  "Better" for a scene needs all three. "No worse" means that 1 is within the noise, 2 holds, and the total is at most 2 MB above Rust's.
+
+  **It applies only if the count of pictures proves that they cause the jumps.** If it doesn't, the old rule stays until the reason is
+  known. There is no second change to the rule once Blood figures exist. All runs stay in the table, the one of 95 MB too. Until the five
+  Rust rounds with the count are complete, these Rust figures are called "partly measured" wherever they are quoted. The verdict comes
+  from the script, not by hand.
 
 ### The margins
 
