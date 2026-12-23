@@ -3,9 +3,10 @@ use std::sync::atomic::Ordering;
 use clawban_domain::bridge::{Item, ItemKind, resolved_selection};
 use clawban_domain::coordinator::{Captain, Minion};
 use clawban_domain::inbox::InboxItem;
-use clawban_engine::command::CoordinatorCommand;
+use clawban_engine::command::{BoardCommand, CoordinatorCommand};
 use clawban_engine::outbound::{Act, Answer};
 use clawban_engine::ports::fakes::HeldBack;
+use clawban_engine::query::scans;
 use clawban_kit::ui::DryRunNotice;
 use rune::{Env, Key, KeyEvent, Mods, PhysicalInput};
 
@@ -97,12 +98,12 @@ fn open() -> Rig {
 }
 
 fn picked(rig: &Rig) -> Item {
-    let items = rig.app().bridge_items();
+    let items = rig.app().bridge_items().to_vec();
     rig.app().picked(&items).unwrap().clone()
 }
 
 fn pick(rig: &mut Rig, is_it: fn(&ItemKind) -> bool) -> Item {
-    let items = rig.app().bridge_items();
+    let items = rig.app().bridge_items().to_vec();
     let item = items.into_iter().find(|item| is_it(&item.kind)).unwrap();
     rig.click(&row_key(&item.id()));
     item
@@ -131,7 +132,7 @@ pub fn type_text(rig: &mut Rig, text: &str) {
 #[test]
 fn the_demos_items_are_listed_by_how_pressing_they_are() {
     let rig = open();
-    let items = rig.app().bridge_items();
+    let items = rig.app().bridge_items().to_vec();
     let listed: Vec<_> = items
         .iter()
         .map(|item| (title(item), what(rig.app(), item)))
@@ -194,7 +195,7 @@ fn it_lays_out_wide_and_narrow() {
 #[test]
 fn it_is_ordered_by_priority_or_by_board() {
     let rig = open();
-    let items = rig.app().bridge_items();
+    let items = rig.app().bridge_items().to_vec();
     let ids = |items: &[Item]| items.iter().map(Item::id).collect::<Vec<_>>();
     assert_eq!(ids(&display_order(items.clone(), false)), ids(&items));
 
@@ -213,7 +214,7 @@ fn it_is_ordered_by_priority_or_by_board() {
 #[test]
 fn the_selection_starts_at_the_first_and_goes_on_when_that_is_answered() {
     let rig = open();
-    let items = rig.app().bridge_items();
+    let items = rig.app().bridge_items().to_vec();
     let ids: Vec<_> = items.iter().map(Item::id).collect();
     let without = |at: usize| {
         let mut left = items.clone();
@@ -270,7 +271,7 @@ fn a_decision_is_answered_with_the_keyboard() {
     let decided = mission.decisions.last().unwrap();
     assert!(format!("{decided:?}").contains("Ask which copy to keep"));
     assert!(has(&rig, DryRunNotice::TITLE), "its captain wasn't told");
-    let items = rig.app().bridge_items();
+    let items = rig.app().bridge_items().to_vec();
     assert_eq!(items.len(), 3);
     assert_eq!(picked(&rig).id(), items[1].id(), "on to the next");
 }
@@ -284,7 +285,7 @@ fn a_decision_in_a_live_app_warns_of_nothing() {
     rig.key(Key::Enter, NONE);
     type_text(&mut rig, "Ask which copy to keep");
     rig.key(Key::Enter, CMD);
-    let items = rig.app().bridge_items();
+    let items = rig.app().bridge_items().to_vec();
     assert!(items.iter().all(|other| other.id() != item.id()));
     assert!(!has(&rig, DryRunNotice::TITLE));
     assert!(!has(&rig, "can't tell the mission"));
@@ -313,7 +314,7 @@ fn seat_a_crew(rig: &mut Rig) {
 }
 
 fn raised(rig: &Rig) -> InboxItem {
-    let items = rig.app().bridge_items();
+    let items = rig.app().bridge_items().to_vec();
     let kinds = items.into_iter().map(|item| item.kind);
     let mut raised = kinds.filter_map(|kind| match kind {
         ItemKind::Inbox(item) => Some(item),
@@ -439,7 +440,7 @@ fn nothing_about_an_inbox_item_is_sent_twice() {
         }
         let all = written.told.lock().unwrap().len();
         assert_eq!(all, 2, "{press}: nobody else was told");
-        let items = rig.app().bridge_items();
+        let items = rig.app().bridge_items().to_vec();
         assert!(items.iter().all(|each| each.id() != item.id()), "{press}");
     }
 }
@@ -691,4 +692,33 @@ fn a_stopped_app_says_that_nothing_was_sent() {
 #[test]
 fn the_demo_has_no_one_to_stop() {
     assert_eq!(sent_after_the_stop(|_| {}), Sent::DryRun);
+}
+
+#[test]
+fn a_redraw_or_an_arrow_key_orders_nothing_again() {
+    let mut rig = Rig::new();
+    rig.run(Command::Show(Route::Bridge));
+    settle(&mut rig);
+    let made = |rig: &Rig| rig.app().bridge().unwrap().count();
+    let was = (scans::so_far().workspace, made(&rig));
+    rig.redraw();
+    rig.rt.key(KeyEvent {
+        key: Key::Down,
+        mods: NONE,
+    });
+    rig.redraw();
+    let now = (scans::so_far().workspace, made(&rig));
+    assert_eq!(now, was);
+
+    let shown = rig.app().bridge_items().to_vec();
+    let is_card = |item: &&Item| matches!(item.kind, ItemKind::Card { .. });
+    let board = shown.iter().find(is_card).unwrap().board_id;
+    rig.update(|app, tx| {
+        let rename = BoardCommand::Rename(board, "Airship".to_owned());
+        app.apply(rename, tx).unwrap();
+    });
+    let named = rig.app().bridge_items();
+    let of = named.iter().filter(|item| item.board_id == board);
+    assert!(of.clone().count() > 0);
+    assert!(of.clone().all(|item| item.board_name == "Airship"));
 }

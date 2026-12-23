@@ -155,8 +155,32 @@ test "Tab goes from the box over its buttons and back" {
     std.test.assert_eq(all, all, "Press.Focus Attach Press.Send")
 }
 
-priv fn page(d: Draft, mut v: ui.View<Got>) {
-    v.col("window", ui.Box {}) { mut v => d.draw("write", Dress { slot: 1, sendable: true }, kit.Theme.new(.Dark), mut v, { on => .Press { on } }) { mut v => v.button("attach", "Attach", .Attach) } }
+priv fn page(d: Draft, mut v: ui.View<Got>) { dressed(d, Dress { slot: 1, sendable: true }, mut v) }
+
+priv fn dressed(d: Draft, dress: Dress, mut v: ui.View<Got>) {
+    v.col("window", ui.Box {}) { mut v => d.draw("write", dress, kit.Theme.new(.Dark), mut v, { on => .Press { on } }) { mut v => v.button("attach", "Attach", .Attach) } }
+}
+
+test "the button in the corner sends or stops, and not while it can't" {
+    let cases: [(SendButton, bool, str, str); 4] = [(.Send, true, "send", "Press.Send"), (.Send, false, "send", ""), (.Stop, false, "stop", "Press.Stop"), (.Stopping, false, "stop", "")]
+    for c in cases {
+        let d = Draft.new("hello")
+        let dress = Dress { slot: 1, button: c.0, sendable: c.1 }
+        let w = ui.Scene.open<Got>(256, 400.0, 300.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(d, mut shell, ui.OutlineText {}, { d, mut v => dressed(d, dress, mut v) })
+        let .Some(at) = w.rect_of(ui.key("window").child("write").child("tools").child(c.2).child("press")) else { assert c.2 == "no such button"; continue }
+        let (x, y) = (at.x + 4.0, at.y + 4.0)
+        let seen: Vec<str> = []
+        for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] {
+            w.input_with(mut seen, ev, { _, mut v => dressed(d, dress, mut v) }, { seen, move m, move cmds =>
+                seen.push(match m { .Press { on } => "$on", .Attach => "Attach" })
+                cmds
+            })
+            let _ = w.step_with(d, mut shell, ui.OutlineText {}, { d, mut v => dressed(d, dress, mut v) })
+        }
+        std.test.assert_eq(c.2, std.text.join(seen, " "), c.3)
+    }
 }
 
 test "signs that mean something to the box don't come in with what is pasted" {

@@ -5,10 +5,13 @@ mod scenes;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
 use clawban_domain::card::threads::{ThreadSummary, candidates, claims, key};
 use clawban_domain::card::title;
 use clawban_domain::ids::{CardId, ThreadId};
 use clawban_engine::outbound::Answer;
+use clawban_engine::query::View;
 use clawban_engine::services::Desk;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, REGULAR, TypeRole};
@@ -21,6 +24,7 @@ use crate::screens::bridge::act::Sent;
 use crate::screens::import::list;
 use crate::screens::settings::form;
 use crate::screens::settings::outside::{Outside, Threads};
+use crate::shell::kept::{Kept, Made, Same};
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -35,11 +39,21 @@ pub const SCREEN: Screen = Screen {
 struct State {
     of: Option<CardId>,
     /// `None` while T3 is asked.
-    threads: Option<Vec<ThreadSummary>>,
+    threads: Option<Arc<Vec<ThreadSummary>>>,
     /// The row that is lit, once the user moved from the first.
     picked: Option<ThreadId>,
     error: Option<String>,
     is_switching: bool,
+    /// Those the card can switch to.
+    rows: Kept<Sources, Vec<ThreadSummary>>,
+}
+
+#[derive(PartialEq)]
+struct Sources {
+    /// The boards and cards as they were.
+    view: Same<View>,
+    card: CardId,
+    threads: Same<Vec<ThreadSummary>>,
 }
 
 fn state(app: &mut AppState) -> &mut State {
@@ -50,14 +64,14 @@ impl State {
     fn take(&mut self, found: Option<Threads>) {
         let Some(found) = found else {
             self.error = Some("T3 Code's CLI isn't installed (~/.t3/bin/t3).".to_owned());
-            self.threads = Some(Vec::new());
+            self.threads = Some(Arc::default());
             return;
         };
         self.error = (!found.errors.is_empty()).then(|| {
             let errors = found.errors.join("; ");
             format!("Couldn't list some projects' sessions: {errors}")
         });
-        self.threads = Some(found.threads);
+        self.threads = Some(Arc::new(found.threads));
     }
 }
 
@@ -83,31 +97,35 @@ fn open(app: &mut AppState, id: CardId, tx: &mut Tx) {
 const LIST: &str = "threads";
 
 /// The threads the card can switch to, and which of them is lit.
-fn shown(app: &AppState) -> (Vec<ThreadSummary>, Option<usize>) {
-    let none = (Vec::new(), None);
-    let state = app.screens.get::<State>();
-    let (Some(view), Some(state)) = (app.view(), state) else {
-        return none;
+fn shown(app: &AppState) -> Option<(Made<Vec<ThreadSummary>>, Option<usize>)> {
+    let (view, state) = app.view().zip(app.screens.get::<State>())?;
+    let card = view.card(state.of?)?;
+    let threads = state.threads.as_ref()?;
+    let from = Sources {
+        view: Same::of(&view),
+        card: card.id,
+        threads: Same::of(threads),
     };
-    let card = state.of.and_then(|id| view.card(id));
-    let (Some(card), Some(threads)) = (card, &state.threads) else {
-        return none;
-    };
-    let claims = claims(view.boards(), &view.workspace().cards);
-    let found = candidates(card, threads, &claims, app.now());
-    let rows: Vec<_> = found.into_iter().cloned().collect();
+    // The time isn't among them: it only stands in for when a thread began, which has no say in the order.
+    let rows = state.rows.get(from, |_| {
+        let claims = claims(view.boards(), &view.workspace().cards);
+        let found = candidates(card, threads, &claims, app.now());
+        found.into_iter().cloned().collect()
+    });
     let at = rows
         .iter()
         .position(|row| Some(&row.id) == state.picked.as_ref());
     let at = at.or((!rows.is_empty()).then_some(0));
-    (rows, at)
+    Some((rows, at))
 }
 
 fn press_key(app: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(by) = list::step(event) else {
         return false;
     };
-    let (rows, at) = shown(app);
+    let Some((rows, at)) = shown(app) else {
+        return true;
+    };
     if let Some(to) = list::moved(rows.len(), at, by) {
         let id = rows[to].id.clone();
         tx.scroll_into_view(row_key(&id));
@@ -117,9 +135,8 @@ fn press_key(app: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn switch_to_lit(app: &mut AppState, tx: &mut Tx) {
-    let (mut rows, at) = shown(app);
-    if let Some(at) = at {
-        switch(app, rows.swap_remove(at), tx);
+    if let Some((rows, Some(at))) = shown(app) {
+        switch(app, rows[at].clone(), tx);
     }
 }
 
@@ -166,7 +183,9 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         .filter(|state| state.of == Some(id));
     let is_loading = state.is_none_or(|state| state.threads.is_none());
     let is_switching = state.is_some_and(|state| state.is_switching);
-    let (rows, at) = shown(app);
+    let (rows, at) = shown(app).unzip();
+    let rows = rows.as_deref().map_or(&[][..], Vec::as_slice);
+    let at = at.flatten();
     let subtitle = card.map_or_else(
         || "Pick which T3 thread this card follows.".to_owned(),
         |card| {

@@ -8,8 +8,11 @@ use clawban_domain::board::{Board, LinearLink};
 use clawban_domain::card::Card;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::secrets::{Redacted, SecretKey};
-use clawban_engine::command::{BoardCommand, BoardField, DueTodayPlan, SettingsCommand};
+use clawban_engine::command::{
+    BoardCommand, BoardField, CardCommand, DueTodayPlan, SettingsCommand,
+};
 use clawban_engine::ports::fakes::FakeLookups;
+use clawban_engine::query::scans;
 use clawban_integrations::linear::due_today::{Due, Request};
 use clawban_store::paths::DataRoot;
 use clawban_store::secrets::SecretFile;
@@ -492,4 +495,89 @@ fn how_each_state_looks() {
 fn the_fixtures_are_from_the_demos_day() {
     let threads = fixtures::threads().threads;
     assert!(threads.iter().all(|t| t.updated_at < Some(DEMO_NOW)));
+}
+
+/// What the rows of the list say, top to bottom.
+fn listed(rig: &Rig) -> Vec<String> {
+    let elements = rig.rt.elements();
+    let rows = elements.iter().filter(|e| e.role == "option");
+    rows.filter_map(|e| e.accessible_name.clone()).collect()
+}
+
+/// How many times every board was gone through while `act` ran and in the redraws after it.
+fn scanned(rig: &mut Rig, act: impl FnOnce(&mut Rig)) -> u64 {
+    let was = scans::so_far().workspace;
+    act(rig);
+    rig.redraw();
+    scans::so_far().workspace - was
+}
+
+#[test]
+fn a_search_for_a_thread_goes_through_no_boards() {
+    let mut rig = rig_at("import/t3");
+    rig.click("import-query");
+    let counts = |rig: &Rig| rig.app().screens.get::<ImportState>().unwrap().t3.counts();
+    let (all, before) = (listed(&rig), counts(&rig));
+    assert!(all.len() > 1);
+    assert_eq!(scanned(&mut rig, |_| {}), 0, "drawn again");
+    assert_eq!(counts(&rig), before);
+    assert_eq!(scanned(&mut rig, |rig| rig.rt.paste("zzz")), 0, "a search");
+    assert_eq!(counts(&rig), [before[0], before[1] + 1]);
+    assert!(listed(&rig).is_empty());
+}
+
+#[test]
+fn a_thread_says_which_board_it_is_on_now() {
+    let mut rig = rig_at("import/t3");
+    let on = |rig: &Rig| {
+        let rows = listed(rig).into_iter();
+        rows.filter(|row| row.contains(", On ")).collect::<Vec<_>>()
+    };
+    let before = on(&rig);
+    let first = {
+        let state = rig.app().screens.get::<ImportState>().unwrap();
+        let t3::Listing::Listed(threads) = &state.t3.listing else {
+            panic!("the scene lists threads");
+        };
+        let taken = |id: &str| {
+            let view = rig.app().view().unwrap();
+            view.cards_with_agents()
+                .any(|c| c.agent.as_ref().unwrap().thread_id.as_str() == id)
+        };
+        let mut free = threads.threads.iter();
+        free.find(|t| t.parent.is_none() && !taken(t.id.as_str()))
+            .unwrap()
+            .clone()
+    };
+    let now = rig.app().now();
+    let board = rig.app().selected.unwrap();
+    let card = cards(&rig, board)
+        .iter()
+        .find(|c| c.agent.is_none())
+        .unwrap()
+        .id;
+    rig.update(|app, tx| {
+        let agent = Some(Box::new(first.agent(now)));
+        app.apply(CardCommand::SetAgent(card, agent), tx).unwrap();
+    });
+    assert_eq!(on(&rig).len(), before.len() + 1);
+}
+
+#[test]
+fn a_search_for_a_pane_goes_through_no_boards() {
+    let mut rig = rig_at("import/rex");
+    rig.click("import-query");
+    let count = |rig: &Rig| rig.app().screens.get::<ImportState>().unwrap().rex.count();
+    let before = count(&rig);
+    let all = listed(&rig).len();
+    assert!(all > 1);
+    assert_eq!(scanned(&mut rig, |rig| rig.rt.paste("zzz")), 0);
+    assert!(listed(&rig).is_empty());
+    assert_eq!(count(&rig), before);
+    let board = rig.app().selected.unwrap();
+    rig.update(|app, tx| {
+        app.apply(BoardCommand::Rename(board, "Airship".to_owned()), tx)
+            .unwrap();
+    });
+    assert_eq!(count(&rig), before + 1, "a board has another name");
 }

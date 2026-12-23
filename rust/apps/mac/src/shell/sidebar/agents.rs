@@ -1,7 +1,6 @@
 //! The agents at work or waiting on the user, over every board.
 
 use clawban_domain::agent_runtime::RuntimeKind;
-use clawban_domain::card::Card;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::needs_you::GENERIC_FAILURE;
 use clawban_domain::ids::CardId;
@@ -15,17 +14,18 @@ use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::Button;
 use clawban_kit::ui::icons;
-use rune::{El, Icon, Key, KeyEvent, PopupItem, PopupMenu, Tx, el, icon, row};
+use rune::{El, Icon, Key, KeyEvent, PopupItem, PopupMenu, Tx, el, icon, memo, row};
 
-use super::{fold, menus, pressable};
+use super::listing::Agent;
+use super::{Boards, fold, menus, pressable};
 use crate::shell::command::{Command, PrSite};
 use crate::shell::open;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
-pub fn rows(app: &AppState, view: &View, theme: &Theme) -> Vec<El> {
-    let groups = view.agent_groups(app.seen());
-    let total: usize = groups.iter().map(|group| group.cards.len()).sum();
+pub fn rows(app: &AppState, (view, listing): Boards<'_>, theme: &Theme) -> Vec<El> {
+    let groups = &listing.agents;
+    let total: usize = groups.iter().map(|group| group.agents.len()).sum();
     if total == 0 {
         return Vec::new();
     }
@@ -42,14 +42,24 @@ pub fn rows(app: &AppState, view: &View, theme: &Theme) -> Vec<El> {
         app.fold(|c| c.active_agents = !c.active_agents, tx);
     });
     let mut rows = vec![title];
+    let (now, look) = (app.now(), app.look().revision);
     for group in groups.iter().filter(|_| !is_folded) {
-        rows.push(group_title(theme, group.group, group.cards.len()));
-        rows.extend(
-            group
-                .cards
-                .iter()
-                .map(|card| agent_row(app, theme, view, (group.group, card))),
-        );
+        rows.push(group_title(theme, group.group, group.agents.len()));
+        rows.extend(group.agents.iter().filter_map(|each| {
+            let agent = view.card(each.card)?.agent.as_ref()?;
+            // The one thing a row says that the time changes.
+            let ran = agent.status.is_active();
+            let ran = ran.then(|| minutes(now.since(agent.started_at)));
+            let version = (listing.revision, look, ran.clone());
+            Some(memo(&each.key, version, || {
+                #[cfg(test)]
+                app.sidebar
+                    .lists
+                    .built
+                    .set(app.sidebar.lists.built.get() + 1);
+                agent_row(theme, view, (group.group, each), ran)
+            }))
+        }));
     }
     rows
 }
@@ -89,6 +99,11 @@ fn group_title(theme: &Theme, group: AgentGroup, count: usize) -> El {
 
 pub fn key(card: CardId) -> String {
     format!("agent-{card}")
+}
+
+/// The whole row's, with the button at its end.
+pub fn row_key(card: CardId) -> String {
+    format!("agent-row-{card}")
 }
 
 /// The open pull requests of an agent that has handed its work over.
@@ -139,15 +154,21 @@ fn minutes(span: Span) -> String {
 }
 
 /// A click opens the agent's chat, or the pull request to review; the card is a right-click away.
-fn agent_row(app: &AppState, theme: &Theme, view: &View, (group, card): (AgentGroup, &Card)) -> El {
-    let Some(agent) = &card.agent else {
+fn agent_row(
+    theme: &Theme,
+    view: &View,
+    (group, of): (AgentGroup, &Agent),
+    time: Option<String>,
+) -> El {
+    let card = view.card(of.card);
+    let Some((card, agent)) = card.and_then(|card| Some((card, card.agent.as_ref()?))) else {
         return el();
     };
     let p = &theme.p;
     let id = card.id;
     let has_failed = group == AgentGroup::Failed;
     let is_your_turn = group == AgentGroup::YourTurn;
-    let urls = to_review(view, id);
+    let urls = of.reviews.clone();
     let color = if has_failed {
         p.red_text
     } else if agent.needs_input() || is_your_turn {
@@ -164,10 +185,6 @@ fn agent_row(app: &AppState, theme: &Theme, view: &View, (group, card): (AgentGr
         )
         .color(color.color())
     };
-    let time = agent
-        .status
-        .is_active()
-        .then(|| minutes(app.now().since(agent.started_at)));
     let state = agent.display_state(is_your_turn);
     let trailing = trailing(agent, !urls.is_empty(), id);
     let time = time.map(|time| {
@@ -209,7 +226,7 @@ fn agent_row(app: &AppState, theme: &Theme, view: &View, (group, card): (AgentGr
             .px(4.0)
             .child(el().group_opacity(0.0, 1.0).child(button.build(theme)))
     });
-    el().key(format!("agent-row-{id}"))
+    el().key(row_key(id))
         .w_full()
         .hover_group()
         .on_secondary_press(move |app: &mut AppState, press, tx| {

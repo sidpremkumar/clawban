@@ -1,5 +1,6 @@
 //! Self-update through Rune's updater: which feed, what it trusts, and the line the window shows.
 
+mod asked;
 mod config;
 mod lab;
 mod leaving_beta;
@@ -27,6 +28,7 @@ pub use lab::LabArgs;
 use crate::identity::Identity;
 use crate::platform;
 use crate::repeat::repeat;
+use asked::Next;
 use leaving_beta::Build;
 
 /// The helper binaries beside the app. An update must not end them: agents talk through the bridge, which is there under
@@ -63,7 +65,10 @@ pub struct Updates {
     /// Whether a ready update installs when the Mac is idle or the app quits.
     installs_by_itself: bool,
     install: Option<Install>,
-    /// Why the last install didn't happen. Cleared by the next request.
+    /// The user asked to restart into an update that isn't ready yet. It happens when it is.
+    is_asked_for: bool,
+    /// Why the last install didn't happen. Cleared by the next request, and when the updater moves on: it would hide
+    /// an update that is ready.
     refused: Option<String>,
     version: String,
     build: Build,
@@ -121,6 +126,7 @@ impl Updates {
             is_automatic: config.auto_check,
             installs_by_itself,
             install: None,
+            is_asked_for: false,
             refused: None,
             version: identity.version.clone(),
             build,
@@ -178,6 +184,9 @@ impl Updates {
     pub fn line(&self) -> String {
         match &self.refused {
             Some(why) => format!("Update refused: {why}"),
+            None if self.is_asked_for => {
+                format!("{}, then restarting", status_line(self.service.snapshot()))
+            }
             None => status_line(self.service.snapshot()),
         }
     }
@@ -187,12 +196,35 @@ impl Updates {
         self.service.check();
     }
 
-    /// Restarts into a ready update, once every window has agreed to quit.
+    /// Restarts into a ready update, once every window has agreed to quit. One that is still on its way is waited for,
+    /// and with none in sight it looks for one first.
     pub fn install(&mut self) {
-        self.start_install(false);
+        self.refused = None;
+        match asked::when_asked(&self.service.snapshot().state) {
+            Next::Install => self.start_install(false),
+            Next::Check => {
+                self.service.check();
+                self.is_asked_for = true;
+            }
+            Next::Wait => self.is_asked_for = true,
+            Next::Stop => {}
+        }
+    }
+
+    /// Does the restart that was asked for early, now that the updater has moved on.
+    fn install_if_asked(&mut self) {
+        if !self.is_asked_for {
+            return;
+        }
+        match asked::while_waiting(&self.service.snapshot().state) {
+            Next::Wait => {}
+            Next::Install => self.start_install(false),
+            Next::Check | Next::Stop => self.is_asked_for = false,
+        }
     }
 
     fn start_install(&mut self, is_automatic: bool) {
+        self.is_asked_for = false;
         self.refused = None;
         self.install = Some(Install {
             ticket: self.service.install(),
@@ -214,7 +246,12 @@ impl Updates {
 
     /// Takes in what the worker did. Call it when the waker fires.
     pub fn poll(&mut self, tx: &mut Tx) {
+        let before = self.service.snapshot().state.clone();
         self.service.poll();
+        if self.service.snapshot().state != before {
+            self.refused = None;
+        }
+        self.install_if_asked();
         if let Some(install) = &self.install
             && let Some(answer) = self.service.take_answer(install.ticket)
         {

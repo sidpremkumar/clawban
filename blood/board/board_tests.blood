@@ -606,6 +606,12 @@ test "what a screen reader hears of columns, cards and their buttons" {
     ] { if !heard.contains(words) { let _ = dbg(words.clone()); assert false } }
 }
 
+priv fn times(text: str, words: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.split(words) { n += 1 }
+    n - 1
+}
+
 test "what is in hand is heard as often as at rest: from its place, and its picture says no name" {
     for on in [Part.Card { at: Slot { col: 0, ix: 0 } }, .Header { col: 0 }] {
         let r = rig(cols([2, 1]))
@@ -615,7 +621,7 @@ test "what is in hand is heard as often as at rest: from its place, and its pict
         assert r.a.b.drag is .Lifted { .. }
         let now = r.all_says()
         for words in ["Card a0, Column a, 1 of 2", "Card a0", "Column a, 2 cards, column 1 of 2"] {
-            assert was.split(words).count() > 1 && was.split(words).count() == now.split(words).count()
+            assert times(was, words) > 0 && times(was, words) == times(now, words)
         }
     }
 }
