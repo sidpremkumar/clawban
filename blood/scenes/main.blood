@@ -108,7 +108,11 @@ priv fn draw_list(t: kit.Theme, mut v: ui.View<Msg>) {
 impl shell.App<Win, Msg> for Scenes {
     fn theme(s: Self) -> view kit.Theme { s.theme }
 
-    fn windows(_s: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win: Win.Main, title: "Clawban scenes", w: WIDTH, h: HEIGHT }] }
+    fn windows(s: Self) -> Vec<shell.Spec<Win>> {
+        // In the middle of the bar over the sidebar, as the Rust app's `TRAFFIC_LIGHTS`.
+        let lights: Option<(f32, f32)> = if s.scene is .Some(.Sidebar | .Both) { .Some((14.0, 15.0)) } else { .None }
+        [shell.Spec { win: Win.Main, title: "Clawban scenes", w: WIDTH, h: HEIGHT, lights }]
+    }
 
     fn menus(s: Self) -> shell.Menu<Msg> {
         let (m, zoom) = (shell.Menu.new<Msg>(), s.theme.zoom)
