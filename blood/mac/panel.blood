@@ -10,6 +10,7 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     if on == w.on { return }
     w.on = on
     w.page = .None
+    w.missions.page = .None
     w.picking = .None
     w.panel.left = if on is .Some(id) { w.panel_left(id).value } else { screens.captain.Left {} }
     w.panel.inbox = 0
@@ -23,6 +24,11 @@ fn Window.show_panel(mut w: Window) {
         if w.panel.talk() is .Some(thread) {
             who = (.Some(thread.clone()), "Captain", "The captain")
             if w.panel.tab() is .Minion { who = (.Some(thread.clone()), "Minion", "The minion") }
+            for (mission, mate) in w.panel.mates {
+                if mate != thread || w.panel.left.mission != .Some(mission) { continue }
+                let title = if w.missions.page is .Some(them) && them.missions.find({ row => row.mission.id == mission }) is .Some(row) { row.mission.title.clone() } else { "" }
+                who = (.Some(thread.clone()), title, "The mission's mate")
+            }
             for c in page.cards { if w.panel.left.agent_card == .Some(c.id) && c.thread == .Some(thread.clone()) { who = (.Some(thread.clone()), c.title.clone(), "The agent") } }
         }
     }
@@ -74,7 +80,7 @@ fn Window.heed_panel(mut w: Window) -> str {
 }
 
 /// What the file has of the board besides, stays there.
-priv fn Window.keep_panel(mut w: Window) {
+fn Window.keep_panel(mut w: Window) {
     let .Some(id) = w.on else { return }
     let kept = w.panel_left(id)
     kept.value = w.panel.left.clone()
@@ -86,7 +92,10 @@ priv fn Window.keep_panel(mut w: Window) {
 /// What is under the panel's bar.
 fn draw_inside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     match w.panel.inside() {
-        .Talk(_) => v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw(t, mut v) }
+        .Talk(_) => {
+            draw_missions(w, t, mut v, false)
+            v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw(t, mut v) }
+        }
         .Inbox => kit.empty_state(mut v, "inbox", .Empty, "tray", "The inbox isn't in this version yet", "", t) { _ => }
         _ => kit.empty_state(mut v, "canvas", .Empty, "rectangle.on.rectangle", "Canvases aren't in this version yet", "", t) { _ => }
     }

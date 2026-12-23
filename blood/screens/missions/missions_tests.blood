@@ -631,6 +631,23 @@ test "it takes no more of the panel than it needs, and half of it at most" {
     assert all.h == 0.0 && r.outs() == ""
 }
 
+test "at the usual size a stage and its words share a row, and in large text the words go under it" {
+    for (text, tight) in [(1.0f32, false), (3.1f32, true)] {
+        for (n, part, words) in [(1u64, "plan", "words"), (2, "build", "title")] {
+            let r = rig(9000.0)
+            r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
+            r.a.s.open(.Some(made_up_id(n)))
+            r.settle()
+            let stage = r.a.s.list_id().child("rows").child("strip").child(part).child(if part == "plan" { "approve" } else { "build" }).child("stages").child("S1")
+            let line = r.w.rect_of(stage.child("line")) ?? ui.Rect.zero()
+            let (beside, under) = (r.w.rect_of(stage.child("line").child(words)), r.w.rect_of(stage.child(words)))
+            assert line.h > 0.0
+            if tight { assert beside.is_none() && under is .Some(at) && at.y >= line.y + line.h && at.w == line.w }
+            else { assert under.is_none() && beside is .Some(at) && at.y == line.y }
+        }
+    }
+}
+
 test "the sentences count what they speak of" {
     let m = data.Mission { id: made_up_id(1), title: "", goal: "" }
     assert details_words(m) == "Details" && how_it_runs(m) == "Pause after each stage · merging stays your call" && m.phase_label() == "Proposed"
