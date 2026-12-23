@@ -75,6 +75,8 @@ test "a message with a picture isn't sent without it, and an answer to a secret 
     assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, hides: true, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .Some("made-up-key") }) }]
     r.came(.Ended { n: r.a.window.count, how: .Refused(data.Refused { why: "It wasn't taken." }) })
     assert r.says("The key?") && !r.says("made-up-key") && !r.a.work().chats.contains("made-up-key")
+    r.chat(1, [data.ChatItem { body: .Question { kind: .Secret, choices: [], answer: "made-up-key" }, ..entry("k", .Agent, "The key?") }])
+    assert r.says("Not shown") && !r.says("made-up-key")
     // Several may be picked, and they go in the order in which they stand.
     let choices = [data.InboxOption { label: l.clone() } for l in ["Red", "Green", "Blue"]]
     r.chat(1, [entry("q", .Agent, "Which?")], [data.Request { id: "q", kind: .Question, text: "Which?", many: true, choices, url: .Some("https://example.com/colours") }])

@@ -127,7 +127,9 @@ priv fn asking(r: data.Request) -> chat.Item {
 priv fn question(id: str, kind: data.RequestKind, text: str, choices: [data.InboxOption], answer: str, state: chat.State) -> chat.Item {
     if kind == .Link && choices.is_empty() { return chat.Item { id: id.clone(), body: .Notice { text: text.clone(), error: false }, state: .Done } }
     let picks = [chat.Choice { label: c.label.clone(), says: if c.detail is .Some(says) { says.clone() } else { "" } } for c in choices]
-    chat.Item { id: id.clone(), state, body: .Question { text: text.clone(), choices: picks, answer: answer.clone(), secret: kind == .Secret } }
+    // No engine gives the answer to a secret. If one did, it would stop here.
+    let said = if kind == .Secret && !answer.is_empty() { "Not shown" } else { answer.clone() }
+    chat.Item { id: id.clone(), state, body: .Question { text: text.clone(), choices: picks, answer: move said, secret: kind == .Secret } }
 }
 
 priv fn tool_of(tool: data.ChatTool) -> chat.Tool {

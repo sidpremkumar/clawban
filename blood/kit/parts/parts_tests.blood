@@ -567,3 +567,15 @@ test "a drag of the bar leaves the focus with the control that had it" {
     r.drag_bar(scene_id("parts"), 10.0)
     assert !r.s.edit.editing() && r.s.name == "New name"
 }
+
+test "after a drag of the long list's bar the arrow still goes to the next scene" {
+    let r = rig()
+    r.input(.Key { key: .Tab })
+    r.key(.Right)
+    let had = r.w.focused()
+    let list = scene_id("bottom").child("long")
+    r.drag_bar(list, 200.0)
+    assert r.s.long.offset() > 1000.0 && r.w.focused() == had
+    r.key(.Right)
+    assert r.s.scene is .Board
+}
