@@ -133,6 +133,8 @@ pub shareable service Chairs {
     fn acted(on: data.Topic);
     /// An `Agent.Send` is over, however it went, so the next message can go to its thread.
     fn sent(thread: base.TextId<base.of.Thread>);
+    /// What the user has to know of a start and neither the seat, the mission nor the card says. It goes to Health.
+    fn left(why: str);
 }
 
 pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
@@ -146,6 +148,7 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
     fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
     fn acted(on: data.Topic) { let _ = (try wished(desk, bell, .Acted(on.clone()))).is_ok() }
     fn sent(thread: base.TextId<base.of.Thread>) { let _ = (try wished(desk, bell, .SendEnded(thread.clone()))).is_ok() }
+    fn left(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
 }
 
 fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair needs { Rules, Saves } fails { data.Refused } {

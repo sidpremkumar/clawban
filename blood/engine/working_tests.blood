@@ -16,6 +16,8 @@ test "what belongs together is done in its order, and nothing else waits for it"
     t.busy.retain({ lane => lane != "a" })
     let last: Option<Job> = t.begin()
     assert last is .Some(job) && job.lane == "a" && t.begin().is_none()
+    // The names that T3 has for one thread are one lane.
+    assert lanes([to_thread("env:Abc"), to_thread("abc")]).len() == 1
     // While a canvas is drawn and the user signs in, all else begins. What goes to Linear stays in its order.
     let draw: data.Command = .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "plan" }, path: .None, width: 800, scale: 2, pull: .None })
     let notify: data.Command = .Crew(.NotifyUser { board: HOME, card: .None, mission: .None, title: "Done", text: "", action: .None })

@@ -107,9 +107,12 @@ pub fn sit_down(board: base.Id<base.of.Board>, seat: data.Seat, was: Option<base
 fn seat_one(command: data.Command, board: base.Id<base.of.Board>, seat: data.Seat) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let came: Result<Option<data.Coordinator>, outside.Failed> = fill(command, board, seat)?
     let trouble: Option<str> = if came is .Err(why) { .Some(safely(why)) } else { .None }
-    if trouble is .Some(why) && seat is .MissionMate(mission) && boards_now()? is .Some(boards) && seated(boards, board, seat).0.is_none() { tell(.MateFailed { mission, why: why.clone() })? }
+    if came is .Err(fault) && trouble is .Some(why) && seat is .MissionMate(mission) && boards_now()? is .Some(boards) {
+        // While the one before still sits there, the mission needs nobody.
+        if seated(boards, board, seat).0.is_none() { tell(.MateFailed { mission, why: why.clone() })? } else if fault.fault != .DryRun { Chairs.left(why) }
+    }
     Chairs.ended(board, seat, trouble)
-    match came { .Ok(.Some(old)) => leave(old.thread_id, old.rex), .Ok(.None) => .Ok(()), .Err(why) => .Err(why) }
+    match came { .Ok(.Some(old)) => leave_after(old.thread_id, old.rex), .Ok(.None) => .Ok(()), .Err(why) => .Err(why) }
 }
 
 /// Who has to go now that somebody else has the seat, if any.
@@ -138,4 +141,11 @@ fn leave(old: base.TextId<base.of.Thread>, rex: Option<json.Kept<data.RexPane>>)
     let came: Result<(), outside.Failed> = try outside.Agents.act(old, if rex.is_some() { .LetGo } else { .Settle(true) }, false)
     if rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
     if came is .Err(why) && why.fault != .NotFound { .Err(outside.Failed { fault: why.fault, why: "The new one is there, but Clawban couldn't let go of the one before: ${why.why}", quoted: why.quoted.clone() }) } else { .Ok(()) }
+}
+
+/// The same after a start, which went well for all who look at the seat or the card.
+fn leave_after(old: base.TextId<base.of.Thread>, rex: Option<json.Kept<data.RexPane>>) -> Result<(), outside.Failed> needs { Reach } {
+    let came: Result<(), outside.Failed> = leave(old, rex)
+    if came is .Err(why) { Chairs.left(safely(why)) }
+    came
 }

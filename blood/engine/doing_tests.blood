@@ -41,6 +41,7 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
     fn card_ended(card: base.Id<base.of.Card>) {}
     fn acted(on: data.Topic) { let _ = (try outside.told(state, "chairs.acted ${std.json.encode<data.Topic>(on)}")).is_ok() }
     fn sent(thread: base.TextId<base.of.Thread>) { let _ = (try outside.told(state, "chairs.sent ${thread.text}")).is_ok() }
+    fn left(why: str) { let _ = (try outside.told(state, "chairs.left $why")).is_ok() }
 }
 
 fn failing(line: str, fault: outside.Fault) -> outside.Known { outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work.", quoted: "no" })] } }

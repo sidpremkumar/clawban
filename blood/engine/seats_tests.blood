@@ -155,7 +155,7 @@ test "the one before goes only once the new one has the seat, and a thread that 
         // One that Clawban can't let go of has lost its token all the same, and the new one stays.
         if in_rex {
             let open: Seen = seats_on(offer, .Captain, [("agents.act old", .TimedOut)])?
-            assert open.asked == came.asked && open.failed.len() == 1 && open.failed[0].1.why.contains("couldn't let go")
+            assert open.asked.slice(0, came.asked.len()) == came.asked && open.asked.len() == came.asked.len() + 1 && open.asked[came.asked.len()].starts_with("chairs.left The new one is there") && open.failed.len() == 1 && open.failed[0].1.why.contains("couldn't let go")
             assert seats_on(offer, .Captain, [("agents.act old", .NotFound)])?.failed.is_empty()
         }
     }
@@ -174,6 +174,12 @@ test "a start that fails leaves whoever sits there, and the mission hears of it 
     }
     let mates: Vec<data.Noticed> = seats_on(offer, .MissionMate(MISSION), [("agents.start", .NotReady)])?.told
     assert mates == [data.Noticed.MateFailed { mission: MISSION, why: "It didn't work." }]
+    // One that still sits there goes on, and only the user hears why there is no new one. A dry run says it in one line of its own.
+    let with_mate: data.Workspace = provide { Real } { with_missions()?.boards.value.clone() }
+    for (fault, told) in [(outside.Fault.NotReady, true), (.DryRun, false)] {
+        let still: Seen = does_on(.Everything(with_mate.clone()), [Errand { command: seating(.MissionMate(MISSION)), by_user: true }], failing("agents.start", fault), offer)?
+        assert still.told.is_empty() && still.failed.len() == 1 && still.asked.contains("chairs.left It didn't work.") == told
+    }
     assert seats_on(offer, .Captain, [("agents.start", .TimedOut)])?.asked.any({ line => line.contains("may have happened") })
     assert seats_on(.NotNeeded, .Captain, [])?.asked == ["chairs.chair", "chairs.ended well"]
     let asked: Seen = seats_on(.Asked("Not yet."), .Captain, [])?
