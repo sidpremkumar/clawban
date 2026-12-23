@@ -27,6 +27,8 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
             // A card can be gone by the time that its reminder was shown.
             if card is .Some(id) { reminded(mut boards, card_at(boards, id) ?? { return out }, now.seen.at) }
         }
+        .UserWrote { card, via, .. } => user_wrote(mut boards, card_at(boards, card)?, via, now.seen.at)?
+        .LoopReset { card } => reset_loop(mut boards, card_at(boards, card)?, "Reset via clawban_send_to_agent (reset_loop: true)", now.seen.at)?
         _ => fail no("The boards don't know that command.")
     }
     out
@@ -45,6 +47,29 @@ priv fn seated(
     } else { was.is_none() }
     if !is_free { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
     take_seat(mut boards.boards[b].value, seat, new, handoff)
+}
+
+/// The agent is at work again, and what failed before counts no more.
+priv fn user_wrote(mut boards: data.Workspace, i: u64, via: data.Via, at: base.Moment) fails { data.Refused } {
+    let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    // T3 says so itself in a moment.
+    if agent.value.runs_in() == .Rex {
+        agent.value.status = .Running
+        stop_waiting(mut agent.value)
+        agent.value.failure = .None
+        agent.value.failed_at = .None
+        agent.value.turn_dismissed = .None
+        agent.value.updated_at = .Some(at)
+        boards.cards[i].value.agent = .Some(agent)
+    }
+    reset_loop(mut boards, i, if via == .T3 { "Human replied in T3" } else { "Human replied in Clawban" }, at)?
+}
+
+priv fn reset_loop(mut boards: data.Workspace, i: u64, why: str, at: base.Moment) fails { data.Refused } {
+    let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    forgive(mut agent.value, mut boards.boards[b].value, why, at)
+    boards.cards[i].value.agent = .Some(agent)
 }
 
 const NOT_STARTED: str = "Couldn't start: "

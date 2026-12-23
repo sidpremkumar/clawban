@@ -403,6 +403,34 @@ test "three failures pause a card and tell the user once" {
     assert asks_open(w) == 1 && w.boards[0].value.inbox.len() == 2 && w.boards[0].value.inbox[1].value.id != item.id
 }
 
+test "a message of the user's frees a paused card, and one sent to reset the loop does only that" {
+    let cases: Vec<(data.Noticed, bool, str)> = [
+        (.UserWrote { card: c(1), text: "Use the old key.", via: .T3 }, true, "Human replied in T3"), (.UserWrote { card: c(1), text: "Go on.", via: .Clawban }, true, "Human replied in Clawban")
+        (.LoopReset { card: c(1) }, false, "Reset via clawban_send_to_agent (reset_loop: true)")
+    ]
+    for (what, by_user, why) in cases {
+        for in_rex in [true, false] {
+            let agent: data.Agent = if in_rex { pane_agent(.Failed) } else { in_t3(.Failed, []) }
+            agent.pull_requests = [a_pull(7, .Some(.Open))]
+            agent.failure = .Some("No key")
+            agent.failed_at = .Some(at_minute(0))
+            let w: data.Workspace = followed(agent, 1)
+            fails_with(mut w, ["111aaaa", "222bbbb", "333cccc"])?
+            assert is_paused(agent_in(w)) && asks_open(w) == 1
+            let before: data.Agent = agent_in(w)
+            assert says_at(mut w, 5, what)?.next.is_empty()
+            assert agent_in(w).loop_guard.is_none() && asks_open(w) == 0 && w.boards[0].value.inbox[0].value.resolution == .Some(why.clone())
+            // T3 says by itself that its agent goes on.
+            let want: data.Agent = data.Agent { loop_guard: .None, ..before }
+            if by_user && in_rex { want = data.Agent { status: .Running, failure: .None, failed_at: .None, updated_at: .Some(at_minute(5)), ..want.clone() } }
+            assert agent_in(w) == want
+            // Nothing is paused now, so nothing happens but that.
+            let _ = says_at(mut w, 5, what)?
+            assert agent_in(w) == want
+        }
+    }
+}
+
 test "passing checks free a card, unless another pull request of it fails" {
     for kind in 0..3 {
         let w: data.Workspace = followed(in_t3(.Completed, [.Open, .Open]), 1)
