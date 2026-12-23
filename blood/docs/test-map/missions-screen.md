@@ -8,7 +8,7 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/tabs.rs` `a_tab_says_that_it_asks_before_how_far_it_is` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
 | `mac/src/screens/missions/header.rs` `it_says_how_many_decisions_wait` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
 | `mac/src/screens/missions/header.rs` `a_folded_mission_goes_on_to_its_wave_or_its_stage` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
-| `mac/src/screens/missions/tray.rs` `the_board_asks_the_first_decision_of_each_mission_under_way` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/tray.rs` `the_board_asks_the_first_decision_of_each_mission_under_way` | `screens/missions/missions_tests.blood` "a question is answered once, by a click, its number or own words, and a refusal is beside it" |
 | `mac/src/screens/missions/tray.rs` `the_tray_leaves_the_chat_most_of_the_panel` | `screens/missions/missions_tests.blood` "it takes no more of the panel than it needs, and half of it at most" |
 | `mac/src/screens/missions/build.rs` `a_wave_says_what_starts_and_what_waits` | `screens/missions/missions_tests.blood` "a Continue says what starts at once, what waits, and what goes on once it is pressed" |
 | `mac/src/screens/missions/plan_facts.rs` `replaced_criteria_dont_count_and_those_met_on_an_older_commit_count_apart` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
@@ -31,22 +31,22 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/tests.rs` `the_closing_checks_run_again_or_are_waived` | `screens/missions/missions_tests.blood` "the closing checks run again, or the user finishes without them after a question" |
 | `mac/src/screens/missions/tests.rs` `a_mission_is_cancelled_from_any_open_phase` | `screens/missions/missions_tests.blood` "a mission is cancelled from its menu, after it said what that touches" |
 | `mac/src/screens/missions/tests.rs` `a_tab_shows_its_mission_and_the_filter_goes_with_it` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
-| `mac/src/screens/missions/tests.rs` `a_question_says_whose_it_is_except_on_its_missions_own_tab` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/tests.rs` `a_question_says_whose_it_is_except_on_its_missions_own_tab` | `screens/missions/missions_tests.blood` "a question is answered once, by a click, its number or own words, and a refusal is beside it" |
 | `mac/src/screens/missions/tests.rs` `a_command_click_on_a_tab_mentions_the_mission` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
 | `mac/src/screens/missions/tests.rs` `a_link_and_the_yard_make_a_mission_the_live_one` | later: step 8: the Shipping Yard |
 | `mac/src/screens/missions/tests.rs` `a_link_to_a_proposal_does_not_make_it_the_live_one` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
 | `mac/src/screens/missions/tests.rs` `the_yard_shows_the_boards_chat_once_a_mission_is_over` | later: step 8: the Shipping Yard |
 | `mac/src/screens/missions/tests.rs` `the_bridge_moves_a_mission_on_as_its_own_tab_does` | later: step 8: `screens.bridge`: a mission's rows |
 | `mac/src/screens/missions/tests.rs` `a_folded_mission_keeps_what_it_waits_for` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
-| `mac/src/screens/missions/tests.rs` `each_question_of_a_mission_keeps_its_own_answer` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/tests.rs` `each_question_of_a_mission_keeps_its_own_answer` | `screens/missions/missions_tests.blood` "a number that is held answers no second question, one out of view has none, and each keeps its own words" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_boards_own_tab` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
-| `mac/src/screens/missions/tests.rs` `tab_reaches_what_a_mission_asks` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_what_a_mission_asks` | `screens/missions/missions_tests.blood` "a question is answered once, by a click, its number or own words, and a refusal is beside it" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_a_folded_mission` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_a_plan_to_approve` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_an_amendment` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_closing_checks` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_message_board` | later: step 8: `screens.inbox`: the message board between the coordinators |
-| `mac/src/screens/missions/tests.rs` `tab_reaches_what_is_asked_first` | later: step 8: `screens.missions`: Tab in a question |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_what_is_asked_first` | `screens/missions/missions_tests.blood` "a question is answered once, by a click, its number or own words, and a refusal is beside it" |
 | `mac/src/screens/missions/tests.rs` `a_popover_opens_and_closes_with_the_keyboard` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |
 | `mac/src/screens/missions/workbench/bay.rs` `the_bay_says_what_the_mate_does_before_what_it_waits_for` | later: step 8: the workbench with the canvas beside the decisions |
 | `mac/src/screens/missions/workbench/blueprint.rs` `criteria_met_on_an_older_commit_are_counted_apart` | later: step 8: the workbench with the canvas beside the decisions |
@@ -69,7 +69,7 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/workbench/tests.rs` `both_ways_back_to_the_board` | later: step 8: the workbench with the canvas beside the decisions |
 | `mac/src/screens/missions/workbench/tests.rs` `the_right_side_stays_between_its_widths` | later: step 8: the workbench with the canvas beside the decisions |
 | `mac/src/screens/missions/goldens.rs` `the_boards_own_tab` | `screens/missions/missions_tests.blood` "a build shows its stages, what was proven, and all that a Continue starts", "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
-| `mac/src/screens/missions/goldens.rs` `a_mission_without_a_plan_yet` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/goldens.rs` `a_mission_without_a_plan_yet` | `screens/missions/missions_tests.blood` "a question is answered once, by a click, its number or own words, and a refusal is beside it" |
 | `mac/src/screens/missions/goldens.rs` `what_was_decided_and_assumed` | `screens/missions/missions_tests.blood` "a plan shows all that the user approves" |
 | `mac/src/screens/missions/goldens.rs` `a_folded_mission` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
 | `mac/src/screens/missions/goldens.rs` `a_plan_to_approve` | `screens/missions/missions_tests.blood` "a plan shows all that the user approves", "only the plan that stood before the user is approved or sent back" |

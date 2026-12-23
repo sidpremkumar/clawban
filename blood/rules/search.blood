@@ -155,6 +155,8 @@ priv fn review_rows(config: data.ReviewConfig, pulls: Vec<data.Pull>) -> Vec<dat
     for pull in pulls {
         if pull.state != .Open { continue }
         let (repo, _) = data.pull_parts(pull.url) ?? { continue }
+        // The user's own only when they want them, or pinned one.
+        if pull.mine && config.shows_own != .Some(true) && !config.pinned.any({ one => one.value.repo == repo && one.value.number == pull.number }) { continue }
         if config.hidden_repos.contains(repo) || config.hidden.any({ one => one.value.repo == repo && one.value.number == pull.number }) { continue }
         let rank: u8 = if pull.draft { 3 } else { match pull.review { .ChangesRequested => 1, .Approved => 2, _ => 0 } }
         rows.push((config.repo_order.find_index({ one => one == repo }) ?? config.repo_order.len(), std.text.lower(repo), rank, data.PullRow { group: repo, pull: pull.clone() }))

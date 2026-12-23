@@ -59,13 +59,13 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 12,450 | 7,985 | | |
+| [2 Window](#2-window) | 12,450 | 8,185 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,450 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,400 | 3,920 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 26,260 | 25,250 | | |
-| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,600 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 15,722 | 5,155 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,400 | 3,930 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 26,260 | 25,340 | | |
+| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 15,722 | 4,955 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 800 | 0 | | |
@@ -144,7 +144,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 12,450 lines, 7,985 of tests.*
+*Budget: 12,450 lines, 8,185 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -191,7 +191,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 6,400 lines, 3,920 of tests.*
+*Budget: 6,400 lines, 3,930 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
@@ -201,7 +201,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 26,260 lines, 25,250 of tests.*
+*Budget: 26,260 lines, 25,340 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -212,7 +212,7 @@ measured again, against the whole Rust app.
 
 ### 7 MCP, bridge and hook
 
-*Budget: 6,150 lines, 4,600 of tests.*
+*Budget: 6,150 lines, 4,500 of tests.*
 
 The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust call by call.
 
@@ -222,7 +222,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 15,722 lines, 5,155 of tests.*
+*Budget: 15,722 lines, 4,955 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
