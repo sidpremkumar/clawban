@@ -4,7 +4,7 @@ namespace work
 /// `native/programs.c`.
 pub shareable extern service Sys {
     fn start(words: [u8], env: [u8], folder: [u8], typed: [u8], is_followed: u32, mut error: i32) -> u64 = "work_start";
-    fn watch(id: u64) -> i32 = "work_watch";
+    fn watch(id: u64, mut error: i32) -> i32 = "work_watch";
     fn unwatch(fd: i32) = "work_unwatch";
     fn take(id: u64, mut buffer: [u8], mut length: u64, mut number: i32) -> i32 = "work_take";
     fn end(id: u64, grace_ms: u64) = "work_end";
@@ -102,7 +102,10 @@ fn wait(id: u64, until: u64) -> bool needs { Sys, std.sys.Poll } fails { outside
     if std.tasks.scope_cancelled() { return false }
     let now = std.perf.now_ns()
     if until <= now { return true }
-    let fd = Sys.watch(id)
+    let error: i32 = 0
+    let fd = Sys.watch(id, mut error)
+    // Without this a Mac that is out of descriptors would be asked again and again until the time is up.
+    if error != 0 { fail unwatched(std.sys.io_of(error, "").kind) }
     // It was stopped: the next look says so.
     if fd < 0 { return true }
     defer Sys.unwatch(fd)
@@ -115,9 +118,11 @@ fn wait(id: u64, until: u64) -> bool needs { Sys, std.sys.Poll } fails { outside
         }
         std.sys.Poll.close(mut poller)?
         let _ = waited?
-    } catch { std.sys.IoError { kind, .. } => fail outside.Failed { fault: .Refused, why: "macOS can't watch the program.", quoted: kind.message() } }
+    } catch { std.sys.IoError { kind, .. } => fail unwatched(kind) }
     !std.tasks.scope_cancelled()
 }
+
+priv fn unwatched(why: std.sys.IoKind) -> outside.Failed { outside.Failed { fault: .Refused, why: "macOS can't watch the program.", quoted: why.message() } }
 
 /// How the reading of a program came to its end.
 @derive(Copy) enum End { Exited { status: i32 }, TimedOut, TooMuch, Stopped }

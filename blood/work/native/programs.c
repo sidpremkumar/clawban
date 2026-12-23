@@ -172,12 +172,14 @@ uint64_t work_start(const uint8_t *words, size_t words_length, const uint8_t *en
     return id;
 }
 
-// A file descriptor that can be read when there is something to take, or -1. It is the caller's to `work_unwatch`, and stays
-// good when somebody else forgets the program.
-int32_t work_watch(uint64_t id) {
+// A file descriptor that can be read when there is something to take. It is the caller's to `work_unwatch`, and stays good when
+// somebody else forgets the program. -1 when there is none: `error` is 0 when the program is gone, else why.
+int32_t work_watch(uint64_t id, int32_t *error) {
     struct program *p = use(id);
+    *error = 0;
     if (!p) return -1;
     int fd = fcntl(p->queue, F_DUPFD_CLOEXEC, 0);
+    if (fd < 0) *error = errno;
     leave(p);
     return fd;
 }
@@ -282,7 +284,7 @@ int32_t work_part(const uint8_t *above, size_t above_length, const uint8_t *belo
     // One that nobody writes to would hold an ordinary `open` for ever, if it is a pipe.
     int fd = open(path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return errno;
-    struct stat file;
+    struct stat file = {0};
     int error = fstat(fd, &file) ? errno : S_ISREG(file.st_mode) && file.st_uid == user ? 0 : EPERM;
     uint64_t length = error ? 0 : (uint64_t)file.st_size, at = 0;
     // What is added from here on belongs to the next look, whose size and time say so.
