@@ -80,3 +80,36 @@ test "it is carried clear of both ends and never off the top, and long ways take
     assert carry_height(300.0, 100.0) == 66.0 && carry_height(50.0, 60.0) == 36.0
     assert seconds(0.0) == 0.24 && seconds(9000.0) == 0.7
 }
+
+test "a shadow is weaker on light, and never darker there than Rust's" {
+    let (dark, light) = (kit.Theme.new(.Dark), kit.Theme.new(.Light))
+    assert shadow_of(CARD_SHADOW, dark) == 0.45 && shadow_of(COLUMN_SHADOW, dark) == 0.5
+    // Where it is darkest: Rust lays black at 0.6 of the dark strength, a third of it on light, over the colour as the screen has it.
+    let ground = light.color(.Column)
+    let seen = ui.linear_to_srgb_u8(ground.r).to_f32()
+    let floor = seen * (1.0 - 0.6 * 0.32)
+    for on_dark in [CARD_SHADOW, COLUMN_SHADOW] {
+        let strength = shadow_of(on_dark, light)
+        assert strength > 0.1 && strength < shadow_of(on_dark, dark)
+        // As macOS lays the layer over the window, and as Blood mixes where there is no such layer.
+        assert seen * (1.0 - strength) >= floor && ui.linear_to_srgb_u8(ground.r * (1.0 - strength)).to_f32() >= floor
+    }
+}
+
+/// A pixel of the edge as it is seen, of 255: `line` covers `part` of it, over `ground`, both as on the screen.
+priv fn edge_seen(line: u8, ground: f32, part: f32, coats: u64) -> f32 {
+    let open = 1.0 - part
+    for _ in 0..coats { open *= 1.0 - part }
+    ui.linear_to_srgb_u8(ui.srgb_u8_to_linear(line) * part).to_f32() + ground * open
+}
+
+test "the edge of a column in hand has no bright rim" {
+    // A light column's line over another column with the shadow on it, and the same on dark.
+    for (line, ground) in [(222u8, 212.0f32), (33, 13.0)] {
+        for part in [0.25f32, 0.5, 0.75] {
+            let seen = edge_seen(line, ground, part, COATS)
+            assert seen < line.to_f32() + 3.0 && seen > ground - 25.0
+        }
+    }
+    assert edge_seen(222, 212.0, 0.5, 0) > 255.0
+}
