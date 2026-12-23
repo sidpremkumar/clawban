@@ -253,24 +253,58 @@ void work_forget(uint64_t id) {
 
 uint32_t work_user(void) { return getuid(); }
 
-// The real path of `path`, which ends with a NUL, when nobody but `user` or root could have put the program there or changed
-// it: a link belongs to one of them, and the file it leads to and that file's folder do too and can be written by no one else.
-// 0 when there is no such program.
-int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t *out, size_t size) {
-    char real[PATH_MAX], folder[PATH_MAX];
-    struct stat link, file, above;
-    if (!length || path[0] != '/' || !realpath((const char *)path, real) || lstat((const char *)path, &link) || lstat(real, &file)) return 0;
-    strcpy(folder, real);
-    char *end = strrchr(folder, '/');
-    end[end == folder] = 0;
-    if (lstat(folder, &above)) return 0;
 #define OWNED(s) ((s).st_uid == user || (s).st_uid == 0)
 #define SAFE(s) (OWNED(s) && !((s).st_mode & (S_IWGRP | S_IWOTH)))
-    if (!OWNED(link) || !S_ISREG(file.st_mode) || !SAFE(file) || !SAFE(above) || access(real, X_OK)) return 0;
-    size_t n = strlen(real);
-    if (n > size) return 0;
-    memcpy(out, real, n);
-    return (int64_t)n;
+
+// Whether no folder above this opened one may be written by everybody: they could put another in the place of the one below. In one
+// like /tmp, whose sticky bit is set, they can't.
+static int is_kept(int folder) {
+    struct stat here, above;
+    int at = openat(folder, ".", O_SEARCH | O_CLOEXEC), kept = at >= 0 && !fstat(at, &here);
+    while (kept) {
+        int up = openat(at, "..", O_SEARCH | O_CLOEXEC);
+        close(at);
+        at = up;
+        kept = at >= 0 && !fstat(at, &above) && (!(above.st_mode & S_IWOTH) || above.st_mode & S_ISVTX);
+        // The top one is its own.
+        if (kept && above.st_ino == here.st_ino && above.st_dev == here.st_dev) break;
+        here = above;
+    }
+    if (at >= 0) close(at);
+    return kept;
+}
+
+// The real path of `path`, which ends with a NUL, when nobody but `user` or root could have put the program there or changed
+// it: each link on the way belongs to one of them, and the file they lead to and that file's folder do too and can be written by no
+// one else, nor any folder above by everybody. 0 when there is no such program. All of it is asked of what was opened, a file only through its opened folder, so
+// nothing can take a place between two questions.
+int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t *out, size_t size) {
+    char next[PATH_MAX], real[PATH_MAX], target[PATH_MAX];
+    if (!length || path[0] != '/' || strlcpy(next, (const char *)path, sizeof next) >= sizeof next) return 0;
+    for (int links = 0; links < 16; links++) {
+        char *name = strrchr(next, '/');
+        *name++ = 0;
+        int folder = realpath(*next ? next : "/", real) ? open(real, O_SEARCH | O_NOFOLLOW_ANY | O_CLOEXEC) : -1;
+        if (folder < 0) return 0;
+        struct stat above, seen;
+        // Opens only what may be run, and no link.
+        int file = openat(folder, name, O_EXEC | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        int link = file < 0 && errno == ELOOP ? openat(folder, name, O_RDONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC) : -1;
+        int is_safe = file >= 0 && !fstat(folder, &above) && !fstat(file, &seen) && S_ISREG(seen.st_mode) && SAFE(seen) && SAFE(above) && is_kept(folder);
+        ssize_t to = link >= 0 && !fstat(link, &seen) && S_ISLNK(seen.st_mode) && OWNED(seen) ? freadlink(link, target, sizeof target - 1) : -1;
+        close(folder);
+        if (file >= 0) close(file);
+        if (link >= 0) close(link);
+        if (is_safe) {
+            int n = snprintf((char *)out, size, "%s/%s", strcmp(real, "/") ? real : "", name);
+            return n < 0 || (size_t)n >= size ? 0 : n;
+        }
+        if (to <= 0) return 0;
+        target[to] = 0;
+        int n = *target == '/' ? snprintf(next, sizeof next, "%s", target) : snprintf(next, sizeof next, "%s/%s", real, target);
+        if (n < 0 || (size_t)n >= sizeof next) return 0;
+    }
+    return 0;
 }
 
 // Opens what lies at `below` in the folder `above`, and looks at it. Links on the way to `above` are followed; a link anywhere after
@@ -313,13 +347,21 @@ int32_t work_part(const uint8_t *above, size_t above_length, const uint8_t *belo
     return error;
 }
 
-// The plain files and folders right in a folder, each as "f12 1700000000000 name" with a NUL after it: `d` or `f`, the size, and when
-// it was changed in milliseconds. Gives `errno`: EFBIG for more than `most`, ERANGE when `buffer` is too small.
+// The plain files and folders right in a folder, each as "f12 1700000000000 name", a NUL, where it leads to, and a NUL: `d` or `f`, the
+// size, and when it was changed in milliseconds. With `links` also those to one of this user's, told as what they lead to, and the folder may be reached
+// over links too; without, the second text is empty. Gives `errno`: EFBIG for more than `most`, ERANGE when `buffer` is too small.
 int32_t work_list(const uint8_t *above, size_t above_length, const uint8_t *below, size_t below_length, uint32_t user, uint32_t most,
-                  uint8_t *buffer, size_t size, uint64_t *length) {
+                  uint32_t links, uint8_t *buffer, size_t size, uint64_t *length) {
     struct stat seen;
     *length = 0;
     if (!above_length || !below_length) return EINVAL;
+    char whole[PATH_MAX], path[PATH_MAX], place[PATH_MAX] = "";
+    if (links) {
+        // From here on it is a place without links, which the system holds it to.
+        if (snprintf(path, sizeof path, "%s/%s", (const char *)above, (const char *)below) >= (int)sizeof path) return ENAMETOOLONG;
+        if (!realpath(path, whole)) return errno;
+        above = (const uint8_t *)"/", below = (const uint8_t *)whole + 1;
+    }
     int fd = open_below(above, below, O_DIRECTORY, user, &seen);
     if (fd < 0) return errno;
     DIR *folder = fdopendir(fd);
@@ -332,11 +374,13 @@ int32_t work_list(const uint8_t *above, size_t above_length, const uint8_t *belo
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
         // One that has gone meanwhile isn't there.
         if (fstatat(dirfd(folder), entry->d_name, &seen, AT_SYMLINK_NOFOLLOW)) continue;
+        int is_link = S_ISLNK(seen.st_mode);
+        if (links && (snprintf(path, sizeof path, "%s/%s", whole, entry->d_name) >= (int)sizeof path || !realpath(path, place) || lstat(place, &seen))) continue;
         int is_folder = S_ISDIR(seen.st_mode);
-        if (!is_folder && !S_ISREG(seen.st_mode)) continue;
+        if ((!is_folder && !S_ISREG(seen.st_mode)) || (is_link && seen.st_uid != user)) continue;
         if (count++ == most) { error = EFBIG; break; }
-        int n = snprintf((char *)buffer + *length, size - *length, "%c%lld %lld %s", is_folder ? 'd' : 'f', is_folder ? 0LL : (long long)seen.st_size,
-                         (long long)seen.st_mtimespec.tv_sec * 1000 + seen.st_mtimespec.tv_nsec / 1000000, entry->d_name);
+        int n = snprintf((char *)buffer + *length, size - *length, "%c%lld %lld %s%c%s", is_folder ? 'd' : 'f', is_folder ? 0LL : (long long)seen.st_size,
+                         (long long)seen.st_mtimespec.tv_sec * 1000 + seen.st_mtimespec.tv_nsec / 1000000, entry->d_name, 0, place);
         if (n < 0 || (size_t)n + 1 > size - *length) error = ERANGE;
         else *length += (uint64_t)n + 1;
     }

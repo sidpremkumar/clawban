@@ -37,6 +37,8 @@ namespace data
 /// A list to choose from.
 @derive(std.Json, Eq) pub enum Source {
     Projects, Repos, Files { folder: str }, Branches { folder: str }, Skills { folder: str }, Models(Runtime), Labels { folder: str }
+    /// Who can be asked to review a pull request.
+    Reviewers { pull: str }
     LinearTeams, LinearProjects { team: Option<str> }, LinearStates { team: str }, LinearMilestones { project: str }, GrafanaSources
     /// These three have pages of their own kind.
     Threads { project: Option<base.TextId<base.of.Project>> }, Panes, DueIssues { overdue: bool }
@@ -134,6 +136,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
 /// The board without what other pages have: inbox, canvases' pages, crew messages.
 @derive(std.Json, Eq) pub struct BoardPage {
     pub board: Board, pub cards: Vec<CardRow> = []
+    /// The board's own canvas: the first as they are listed that is no mission's plan.
+    pub main_canvas: Option<base.TextId<base.of.Canvas>> = .None
     /// Cards whose agent is being started.
     pub starting: Vec<base.Id<base.of.Card>> = []
 }
@@ -189,7 +193,16 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 }
 
 @derive(std.Json, Eq) pub struct PullPage {
-    pub comments: Vec<PullComment> = [], pub files: Vec<PullFile> = [], pub pull: Pull, pub reviewers: Vec<str> = []
+    /// The user may merge it past rules that aren't met.
+    pub as_admin: bool = false
+    /// The branch it goes into.
+    pub base: str = "", pub changed: u32 = 0, pub checks: Vec<PullCheck> = []
+    /// The oldest first; those on a line are in the order of their threads.
+    pub comments: Vec<PullComment> = [], pub files: Vec<PullFile> = []
+    /// There are more files than were read.
+    pub is_cut: bool = false, pub merge: MergeState = .Unknown, pub pull: Pull, pub reviewers: Vec<Reviewer> = []
+    /// The whole description. The addresses of its pictures open them without a sign-in, so nobody saves or logs it.
+    pub text: str = ""
 }
 
 @derive(std.Json, Eq) pub struct CanvasPage {
