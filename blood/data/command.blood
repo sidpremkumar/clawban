@@ -275,8 +275,10 @@ pub struct CardDraft {
     Resolve { thread: str, resolved: bool }
     Reviewers { add: Vec<str>, remove: Vec<str> }
     Labels { add: Vec<str>, remove: Vec<str> }
-    RerunFailed
-    Merge { method: MergeMethod, as_admin: bool }
+    /// Runs the failed jobs again of the workflow that a check belongs to, by the check's address.
+    RerunFailed { check: str }
+    /// `head` is the commit the user saw. Refused when the pull request is at another one by now.
+    Merge { head: str, method: MergeMethod, as_admin: bool }
     /// Runs one of the user's own commands.
     Run { action: str }
 }
