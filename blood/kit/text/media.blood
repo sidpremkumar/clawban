@@ -46,14 +46,18 @@ priv fn is_one_of(path: str, kinds: str) -> bool {
     dot > 1 && dot < name.len() && !name[dot..].contains(" ") && kinds.contains(" ${std.text.ascii_lower_str(name[dot..].clone())} ")
 }
 
-/// A `file://`, absolute or `~/` path.
+/// A `file://`, absolute or `~/` path. One on another computer isn't read as one of this Mac's, and one with a zero byte would
+/// end there for the system, before the extension that was checked.
 priv fn local_path(dest: str) -> Option<str> {
     let path: view str = dest
     if dest.len() >= 7 && std.text.eq_ignore_ascii_case(dest[..7], "file://") {
         let start = dest.skip_bytes(7, { b => b != '/' })
+        if start > 7 && !std.text.eq_ignore_ascii_case(dest[7..start], "localhost") { return .None }
         path = dest[start..]
     }
-    if path.starts_with("/") || path.starts_with("~/") { .Some(percent_decoded(path.to_owned())) } else { .None }
+    if !path.starts_with("/") && !path.starts_with("~/") { return .None }
+    let plain = percent_decoded(path.to_owned())
+    if plain.contains("\0") { .None } else { .Some(move plain) }
 }
 
 /// The picture or video a link's destination names, if it names one. A video's file needn't exist: the player says when it

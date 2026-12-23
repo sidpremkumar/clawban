@@ -1,48 +1,64 @@
-/// Stands in for the chat until card 3b brings it: every message as plain words, and a box where the text box will be. The
-/// spinner is the app's own already.
-/// The card that does so takes "chat" out of `stand_ins` in scripts/measure/prepare-blood.sh.
+/// The chat of `blood/chat` in the viewer: what it asks for, and a made-up agent that answers what is sent.
 namespace scenes
 
-priv const EDGE: f32 = 16.0
-/// The line over the message box, the spinner in it, and the box with the room under it, as high as in the Rust app.
-priv const LINE: f32 = 26.0
-priv const SPINNER: f32 = 10.5
-priv const BELOW: f32 = 110.0
+/// Where the layout has the chat.
+pub fn chat_id() -> ui.Id { ui.key("window").child("talk") }
 
-/// A message of one line is 26 points high with the gap.
-pub fn chat_rows(data: ChatData) -> Vec<Rows> { [Rows.new(data.messages.len(), 26.0, HEIGHT - LINE - BELOW, true)] }
-
-/// Where the layout has the messages.
-pub fn messages_id() -> ui.Id { ui.key("window").child("chat").child("messages") }
-
-priv fn draw_message(t: kit.Theme, m: Message, mut v: ui.View<Msg>) {
-    let (role, tone, says): (kit.TextRole, kit.Tone, str) = match m.who {
-        "tool" => (.Mono, .TextDim, "Ran ${m.text}")
-        "you" => (.Body, .Blue, m.text.clone())
-        _ => (.Body, .Text, m.text.clone())
-    }
-    v.text_box("says", says, .Fill, .Hug, v.style(ui.Style { font: t.font(role), color: .Some(t.color(tone)) }))
+/// The 2,000 messages, as scripts/measure/rust-two-screens draws them: as wide as the window, with the same line over the box.
+fn measured_chat(move lines: chat.Lines, works: bool) -> chat.Screen {
+    let c = chat.Talk.new("captain", "Captain", "The captain", lines.items())
+    c.note = kit.counted(c.len(), "message")
+    c.running = works
+    let s = chat.Screen.new([move c], chat_id())
+    s.readable = 0.0
+    s
 }
 
-pub fn draw_chat(t: kit.Theme, data: ChatData, rows: Rows, works: bool, mut v: ui.View<Msg>) {
-    v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        let shown = rows.list.shown()
-        v.list("messages", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }, shown) { mut v =>
-            for i in shown.first..shown.end {
-                v.col_ix(i, ui.Box { w: .Fill, pad: ui.Insets.xy(EDGE, 6.0) }) { mut v => draw_message(t, data.messages[i], mut v) }
+fn made_up_chat(works: bool) -> chat.Screen {
+    let talks: Vec<chat.Talk> = [chat.harbour(), chat.asking(), chat.store()]
+    talks[0].note = kit.counted(talks[0].len(), "message")
+    talks[0].running = works
+    let s = chat.Screen.new(move talks, chat_id())
+    s.names = chat.harbour_names()
+    s.set_index(chat.store_links())
+    s
+}
+
+/// Does what the chat asks for. True when it is drawn differently for it.
+fn Scenes.heed(mut s: Scenes) -> bool {
+    if s.chat.len() == 0 { return false }
+    let again = false
+    for out in s.chat[0].take() {
+        match move out {
+            .Send { chat: key, .. } | .Answer { chat: key, .. } => {
+                let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { continue }
+                if s.answer is .None {
+                    s.turns += 1
+                    s.answer = .Some(s.chat[0].answered(at, s.turns))
+                    s.starts = true
+                }
             }
-        }
-        v.on_input { move e => wheel(e, 0) }
-        v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: LINE }, gap: kit.SPACE_SM, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-            if works { kit.spinner(mut v, "works", .Blue, SPINNER) }
-            let note = if works { "The captain is working…" } else { "${data.messages.len()} messages" }
-            v.text("note", note, v.style(ui.Style { font: t.font(.Micro), color: .Some(t.color(.TextFaint)) }))
-        }
-        v.col("below", ui.Box { w: .Fill, h: .Fixed { pt: BELOW }, pad: ui.Insets { left: EDGE, right: EDGE, bottom: EDGE } }) { mut v =>
-            let look = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, border: .Some(t.color(.CardBorder)), border_w: 1.0, pad: ui.Insets.all(kit.SPACE_LG) })
-            v.col("box", ui.Box { w: .Fill, h: .Fill, style: look }) { mut v =>
-                v.text("hint", "Message the captain", v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.TextFaint)) }))
+            .Stop { .. } => if std.mem.replace(mut s.answer, .None) is .Some(a) { a.stop(mut s.chat[0]) }
+            .Older { chat: key } => {
+                let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { continue }
+                s.pages += 1
+                s.chat[0].talks[at].older(chat.earlier(s.pages), s.pages < 3)
+                again = true
             }
+            .Open { url } => s.chat[0].talks[0].note = "Opened $url"
+            // Until the shell can look at the file itself (card 2c), none is opened.
+            .File { path } => s.chat[0].talks[0].note = "Not opened: $path"
+            .Copy { text } => s.asks.push(.Copy { text: move text })
+            .Say { text, urgent } => s.asks.push(.Say { text: move text, urgent })
+            .Box { slot, order } => s.asks.push(.Box { win: .Main, slot, order: move order })
+            .Menu { x, y, selected, link, seq } => {
+                let open: Option<Msg> = if link is .Some(url) { .Some(.Chat { it: .Open { url: url.clone() } }) } else { .None }
+                let copy: Option<Msg> = if link is .Some(url) { .Some(.Chat { it: .CopyLink { url: url.clone() } }) } else { .None }
+                s.asks.push(.Menu { win: .Main, x, y, menu: shell.text_menu<Msg>(selected, .Chat { it: .CopySelected }, .Chat { it: .CopyMessage { seq } }, move open, move copy) })
+            }
+            // No pixels yet: a picture shows as a frame with its name.
+            .Picture { .. } | .DropPicture { .. } => {}
         }
     }
+    again
 }
