@@ -2,14 +2,6 @@
 namespace mcp.tools
 
 const MOST_QUERIES: u64 = 20
-const HOW_TO: str = "A linked canvas is the board's living tracking page on Vitalize Studio. Read it with the Vitalize MCP's canvas__get {id}; keep it current with canvas__publish {id, title, tsx or html} (the same id keeps the link and bumps the version; only the canvas's owner can change it); add PRs or issues to it with canvas__link {id, refs}."
-
-/// `clawban://canvas/<board>/<id>` names the board too.
-priv fn canvas_link(text: str) -> Option<(base.Id<base.of.Board>, base.TextId<base.of.Canvas>)> {
-    let parts: Vec<str> = parts_of(text.trim())
-    if parts.len() != 4 || std.text.lower(parts[0]) != "clawban:" || std.text.lower(parts[1]) != "canvas" { return .None }
-    .Some((base.Id.parse<base.of.Board>(parts[2])?, base.TextId<base.of.Canvas> { text: parts[3].clone() }))
-}
 
 /// The id alone, or the one in a link.
 priv fn canvas_named(text: str) -> base.TextId<base.of.Canvas> { if canvas_link(text) is .Some(link) { link.1 } else { base.TextId<base.of.Canvas> { text: text.trim() } } }
@@ -171,11 +163,11 @@ fn Call.in_words(call: Call, no: data.Refused) -> str { if no.quoted.is_empty() 
 @derive(std.Json) struct LinksInfo { board: str, canvases: Vec<LinkedInfo>, how_to_use: str }
 
 fn linked_info(board: data.Board) -> Vec<LinkedInfo> {
-    [LinkedInfo { id: page.value.id.text.clone(), title: page.value.title.clone(), link: "https://studio.vitalize.build/c/${page.value.id.text}" } for page in board.linked_canvases]
+    [LinkedInfo { id: page.value.id.text.clone(), title: page.value.title.clone(), link: page.value.address() } for page in board.linked_canvases]
 }
 
 /// Words, with the pages the board is linked to now below them.
-priv fn with_links(words: str, board: data.Board) -> Said fails { data.Refused } { said(words, LinksInfo { board: board.name.clone(), canvases: linked_info(board), how_to_use: HOW_TO })? }
+priv fn with_links(words: str, board: data.Board) -> Said fails { data.Refused } { said(words, LinksInfo { board: board.name.clone(), canvases: linked_info(board), how_to_use: data.LINKED_CANVAS_USE })? }
 
 fn get_canvases(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let board: data.Board = call.board_or_own()?.board

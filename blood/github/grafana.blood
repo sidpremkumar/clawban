@@ -67,7 +67,7 @@ priv fn Own.asks(own: Own, path: str, body: Option<str>) -> std.json.Value needs
         request.headers.push(outside.Header { name: "Content-Type", value: outside.Secret.new("application/json") })
         request.body = std.bytes.of_str(json)
     }
-    let answer = outside.Web.ask(request) catch { why => fail if why.fault is .TimedOut { outside.Failed { fault: .TimedOut, why: data.GRAFANA_LATE } } else { why } }
+    let answer = outside.Web.ask(request)?
     let said = std.json.Value.parse_bytes(answer.body) ?? std.json.Value.Null
     let status = answer.status
     if status >= 200 && status < 300 { return said }

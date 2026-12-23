@@ -116,12 +116,12 @@ test "a page's queries are checked before it is put up, and tried after" {
     let without: Did = e.captain("canvas_publish", args)
     assert without.words().contains("\n- ${data.GRAFANA_UNSET} These queries weren't checked") && !without.words().contains("Query \"") && without.reads.filter({ read => read is .Query { .. } }).len() == 1
     // Neither is a second one tried after one that got no answer. What came before it is still said.
-    e.unread = [(.Query { query: up("some"), minutes: 15 }, data.Refused { why: "${data.GRAFANA_LATE} Look first.", may_have_happened: true })]
+    e.unread = [(.Query { query: up("some"), minutes: 15 }, data.Refused { why: "No answer in time.", may_have_happened: true })]
     let late: Did = e.captain("canvas_publish", args)
-    assert late.words().contains("- Query \"a\" returned no rows.\n- Query \"b\" failed: ${data.GRAFANA_LATE} Look first. Not checked after that: \"c\".") && late.reads.filter({ read => read is .Query { .. } }).len() == 2
-    e.unread = [(.Query { query: up("bad"), minutes: 15 }, data.Refused { why: data.GRAFANA_LATE })]
+    assert late.words().contains("- Query \"a\" returned no rows.\n- Query \"b\" failed: No answer in time. Not checked after that: \"c\".") && late.reads.filter({ read => read is .Query { .. } }).len() == 2
+    e.unread = [(.Query { query: up("bad"), minutes: 15 }, data.Refused { why: "No answer in time.", may_have_happened: true })]
     let last: Did = e.captain("canvas_publish", args)
-    assert last.words().contains("- Query \"c\" failed: ${data.GRAFANA_LATE}") && !last.words().contains("Not checked")
+    assert last.words().contains("- Query \"c\" failed: No answer in time.") && !last.words().contains("Not checked")
 }
 
 /// Every query takes that many seconds.
@@ -210,7 +210,7 @@ test "a page elsewhere is linked, shown and unlinked" {
     let e: Easel = easel([])
     let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let none: Did = e.captain("get_canvases", "{}")
-    assert none.words() == "No canvas is linked to \"Garden\" yet. Link one with clawban_link_canvas." && none.at("canvases") == "[]" && none.at("how_to_use") == HOW_TO
+    assert none.words() == "No canvas is linked to \"Garden\" yet. Link one with clawban_link_canvas." && none.at("canvases") == "[]" && none.at("how_to_use") == data.LINKED_CANVAS_USE
     e.w.boards[0].linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: page_of("zz9"), title: "Backlog" })]
     let shown: Did = e.captain("get_canvases", "{}")
     assert shown.words() == "1 canvas(es) linked to \"Garden\"." && shown.at("canvases.0") == r#"{"id":"zz9","title":"Backlog","link":"https://studio.vitalize.build/c/zz9"}"#

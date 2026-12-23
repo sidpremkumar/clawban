@@ -145,6 +145,11 @@ pub struct InboxOption { @std.Json(omit_empty: true) pub detail: Option<str> = .
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct LinkedCanvas { pub added_at: base.Moment, pub id: base.TextId<base.of.Canvas>, pub title: str }
 
+pub fn LinkedCanvas.address(canvas: LinkedCanvas) -> str { "https://studio.vitalize.build/c/${canvas.id.text}" }
+
+/// What agents are told about the pages a board is linked to.
+pub const LINKED_CANVAS_USE: str = "A linked canvas is the board's living tracking page on Vitalize Studio. Read it with the Vitalize MCP's canvas__get {id}; keep it current with canvas__publish {id, title, tsx or html} (the same id keeps the link and bumps the version; only the canvas's owner can change it); add PRs or issues to it with canvas__link {id, refs}."
+
 /// A pull request a coordinator promised to report on.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct PrWatch {
     @std.Json(omit_empty: true, rename: "cardID") pub card_id: Option<base.Id<base.of.Card>> = .None

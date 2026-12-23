@@ -200,7 +200,7 @@ test "a query that can't run says why, and one that isn't allowed isn't sent" {
         let _ = s.sent()
         s.says(200, .None)
         let late = failure(try outside.Grafana.query(metrics("up"), 60))
-        assert late.fault is .TimedOut && late.why == data.GRAFANA_LATE && s.sent().len() == 2
+        assert late.fault is .TimedOut && late.why == "The server took too long to answer." && s.sent().len() == 2
     }
 }
 

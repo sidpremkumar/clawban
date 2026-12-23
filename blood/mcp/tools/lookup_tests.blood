@@ -25,7 +25,7 @@ test "a board is found as agents name it" {
     let _ = w.board(5, "twice")
     w.missions = [(HOUSE, a_mission(1, "Roof"))]
     let garden: str = board_id(GARDEN)
-    for text in ["garden", " Garden ", garden.clone(), std.text.lower(garden), "clawban://board/$garden/inbox", "CLAWBAN://card/${card_id(11)}"] {
+    for text in ["garden", " Garden ", garden.clone(), std.text.lower(garden), "clawban://board/$garden/inbox", "clawban://canvas/$garden/plan", "CLAWBAN://card/${card_id(11)}"] {
         std.test.assert_eq(text, board_named(w, text), "Garden")
     }
     assert board_named(w, "ous") == "House" && board_named(w, "clawban://mission/${n<base.of.Mission>(1).text()}") == "House"
@@ -33,7 +33,7 @@ test "a board is found as agents name it" {
     assert board_named(w, "TWICE") == "Several boards are named \"TWICE\". Use the board id: ${board_id(4)}, ${board_id(5)}"
     assert board_named(w, "nope").starts_with("No board \"nope\". Boards: \"Garden\", \"House\", ")
     assert board_named(World {}, "nope") == "No board \"nope\". Boards: none."
-    for text in [board_id(9), "clawban://board/${board_id(9)}", "clawban://card/${card_id(99)}", "https://board/$garden", "clawban://elsewhere/$garden"] { assert board_named(w, text).starts_with("No board ") }
+    for text in [board_id(9), "clawban://board/${board_id(9)}", "clawban://card/${card_id(99)}", "clawban://canvas/${board_id(9)}/plan", "https://board/$garden", "clawban://elsewhere/$garden"] { assert board_named(w, text).starts_with("No board ") }
     for given in ["{}", "{\"board\":\" \"}"] { assert does(w, "get_board", given).why == "Missing `board`. Pass a board id or name (see clawban_list_boards)." }
 }
 
