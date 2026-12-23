@@ -25,10 +25,8 @@ cd "$(dirname "$0")/.."
 
 echo "build-ios-xcframework: resolving pinned Rune..."
 # --locked: fail here rather than build from a changed Cargo.lock.
-rune="$(cargo metadata --locked --format-version 1 | /usr/bin/python3 -c '
-import json, os, sys
-manifest = next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune")
-print(os.path.abspath(os.path.join(manifest, "../../..")))')"
+rune_manifest="$(cargo metadata --locked --format-version 1 | /usr/bin/jq -r '.packages[] | select(.name == "rune") | .manifest_path')"
+rune="$(cd "$(dirname "$rune_manifest")/../.." && pwd)"
 
 echo "build-ios-xcframework: checking RuneView against $rune..."
 # The Swift package is a copy, because SwiftPM can't use a folder inside another repo. Fail when the pin moves on.

@@ -8,7 +8,7 @@ TEAM=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml | head -1)
 [ -n "$IDENTITY" ] && [ -n "$TEAM" ] || { echo "error: project.yml names no signing identity" >&2; exit 1; }
 if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "$IDENTITY"; then
   # By its SHA-1: the keychain can hold several with that name, and codesign stops at a name that is ambiguous.
-  APPLE_SIGN_IDENTITY=$(rust/scripts/signing-identity.py find "$IDENTITY" "$TEAM")
+  APPLE_SIGN_IDENTITY=$(rust/scripts/signing-identity.sh find "$IDENTITY" "$TEAM")
   export APPLE_SIGN_IDENTITY
 else
   echo "Note: Apple Development signing identity not found in Keychain; building with ad-hoc signing (-)." >&2
@@ -32,15 +32,8 @@ for c in "$HOME/.local/bin/claude" /opt/homebrew/bin/claude /usr/local/bin/claud
   if [ -x "$c" ]; then CLAUDE="$c"; break; fi
 done
 if [ -n "$CLAUDE" ]; then
-  T3_DIR=$(/usr/bin/python3 -I -c '
-import json, os, sys
-try:
-    d = json.load(open(os.path.expanduser("~/.t3/userdata/settings.json")))
-    p = d["providerInstances"]["claudeAgent"]["config"]["homePath"]
-    print(os.path.expanduser(p.strip()))
-except Exception:
-    pass
-' 2>/dev/null || true)
+  T3_DIR=$(/usr/bin/jq -r '.providerInstances.claudeAgent.config.homePath // empty' "$HOME/.t3/userdata/settings.json" 2>/dev/null \
+    | sed "s/^[[:space:]]*//;s/[[:space:]]*\$//;s|^~|$HOME|" || true)
   if [ -n "$T3_DIR" ]; then
     CLAUDE_CONFIG_DIR="$T3_DIR" "$CLAUDE" mcp remove --scope user clawban >/dev/null 2>&1 || true
     CLAUDE_CONFIG_DIR="$T3_DIR" "$CLAUDE" mcp add --scope user clawban -- "$BRIDGE" >/dev/null \

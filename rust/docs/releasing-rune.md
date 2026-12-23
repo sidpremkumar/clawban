@@ -58,7 +58,7 @@ In `~/.clawban-release/`, folder mode 700, files mode 600. None of them is ever 
 
 The app is signed with the same Apple Development identity as today, from the login keychain. It isn't notarised.
 
-`codesign` refuses a name that several certificates have, so `rust/scripts/signing-identity.py` turns the name and team in
+`codesign` refuses a name that several certificates have, so `rust/scripts/signing-identity.sh` turns the name and team in
 `project.yml` into one certificate's SHA-1: of the valid ones, the last to expire. It makes no difference to installed copies
 which one that is. Sparkle asks for the requirement in the installed app, and Rune for an Apple Development certificate of the
 team. The first goes by the certificate's name, the second by its team, and neither by the certificate itself. Every build that
