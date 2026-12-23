@@ -115,6 +115,10 @@ test "pictures and videos" {
         ("Cut: <video src=\"https://example.com/v.mov\" title=\"Cut\"/> done", "p|Cut:\nvideo|Cut|web https://example.com/v.mov\np|done"),
         ("```md\n![Shot](/tmp/a.png)\n```", "code md|![Shot](/tmp/a.png)"),
     ])
+    // In both tags, the address decides whether there is something to show.
+    for (address, count) in [("http://[::1]:4000/a", 1u64), ("https://x.example/\ra", 0), ("https://x.example/\na", 0), ("https://x.example/\u{7f}a", 0), ("https://x.example/ a", 0)] {
+        for tag in ["<img\n src=\"${address}.png\">", "<video\n src=\"${address}.mp4\">"] { std.test.assert_eq(tag, [m.at.clone() for part in split_media(tag) if part is .Shown(m)].len(), count) }
+    }
 }
 
 test "other files, code and escaped marks stay text" {
