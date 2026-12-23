@@ -341,8 +341,11 @@ with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` w
 `{"v":1,"reply":…}` with a `data.Reply`, one connection for each call after
 `Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
 other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
-nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`; it belongs to the engine's
-card. Tests of screens, tools and watchers take `data.FakeEngine`.
+nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`. Every call through it comes back: after 30 seconds,
+or five and a half minutes for a start, a picture and a new ticket. A connection that breaks is tried once more, a command with the
+same `change`, and an engine that isn't there is waited for up to 10 seconds. After a time limit nothing is asked again: `Gone` says
+that it may have happened. A start, a picture and a new ticket aren't asked again either: they are
+answered only once something outside is done, and the next engine wouldn't know them. Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
@@ -352,7 +355,7 @@ ones without a certificate our own builds have. A path or a pid could be another
 | Program | May |
 | --- | --- |
 | The app of the same bundle | speak for `User`, and send `Quit` and `Granted` |
-| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`); `Answer` and `Continue` of a mission only as the board's `Captain` or that mission's own `MissionMate` |
+| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`); `Answer` and `Continue` of a mission only as the board's `Captain` or that mission's own `MissionMate`. It alone may ask `Read.Who` and send `Denied` |
 | Any other, or one macOS can't name | nothing: it gets `Refused` and the connection closes |
 
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
@@ -377,6 +380,10 @@ ones without a certificate our own builds have. A path or a pid could be another
 - **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
   `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
   user didn't choose the project's folder.
+- **Who made a call to the MCP server** the engine says, with `Read.Who`: by the hash of a pane's token, or by the pane or the thread the
+  caller names. The token itself never leaves the server. `engine.Bearers` has the panes' tokens and takes what was refused, which
+  `rex.note_denied` writes into `rex-audit.log`.
+- **The engine starts the MCP server** with `engine.keep_server`, and again after it ended, with a pause that grows up to a minute.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
   boards and never from the pane or the hook, also after a restart. Only transcripts of that folder are read.
@@ -396,7 +403,7 @@ Three things have to hold before any app starts the engine:
    `com.apple.security.cs.allow-dyld-environment-variables`, `disable-library-validation` or `get-task-allow`.
 2. **The app and the MCP server call `engine.begins_clean()` first in `main`** and end at once when it says false. It closes all they
    were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
-3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp`, and only macOS says where that is
+3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp-server`, and only macOS says where that is
    (`Own.read`): no argument, environment or link does.
 
 `scripts/engine/check.sh` tries all three with programs of our own. This doesn't hold against a program that changes Clawban's

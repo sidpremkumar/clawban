@@ -97,6 +97,15 @@ pub shareable service Engine {
     /// `granted` is the answer to `HasApp`, and else whether it was done; `why` when it wasn't.
     Granted { number: u64, granted: bool, why: str }
     News { engine: str, after: u64, wait_ms: u64 }
+    /// The MCP server refused somebody a tool. It is only written down.
+    Denied(Denial)
+}
+
+/// `tool` and `block` may be the caller's own words, so whoever writes them down cuts and cleans them. `reason` is a word of the server's,
+/// such as `cross_board`.
+@derive(std.Json, Eq) pub struct Denial {
+    pub by: Caller, pub tool: str, pub reason: str
+    pub agent: Option<base.TextId<base.of.Agent>> = .None, pub block: Option<base.TextId<base.of.RexBlock>> = .None
 }
 
 /// `Hello` has the engine's build, and `engine` as in `News`.

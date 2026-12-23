@@ -1,5 +1,6 @@
 // Which program is at the other end of a socket, by its code and not by its path or number: both can be another's by now.
 #include <Security/Security.h>
+#include <fcntl.h>
 #include <libproc.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -125,4 +126,15 @@ int32_t engine_only_ours(const uint8_t *path, size_t length) {
     memcpy(text, path, length);
     text[length] = 0;
     return chmod(text, 0600) == 0;
+}
+
+// Connects to the socket at this path. -1 when nobody listens there. No program started from here gets the connection.
+int32_t engine_connect(const uint8_t *path, size_t size) {
+    struct sockaddr_un to = {.sun_family = AF_UNIX};
+    int fd, on = 1;
+    if (size == 0 || size >= sizeof(to.sun_path) || (fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0) { return -1; }
+    memcpy(to.sun_path, path, size);
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 && setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) == 0 && connect(fd, (struct sockaddr *)&to, sizeof(to)) == 0) { return fd; }
+    close(fd);
+    return -1;
 }
