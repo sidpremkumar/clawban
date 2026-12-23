@@ -547,6 +547,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
   the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
   refuses one in our own folder, behind a link, or in the place of what is no PNG.
+- **Such a file is read through `Others` too, but for a chat's pictures**, which `shell/native/picture.m` reads itself. Their paths come
+  from anyone and lie anywhere, so it tells a network's disk before it touches the path, and checks and reads through one open file.
+  `Others` knows no disks, and its `part` needs a folder that the file has to be in. Take this as no pattern. Beside it only
+  `shell/native/opening.m` looks at a file itself: at the start of a picture or a video that the user opens.
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
@@ -600,13 +604,18 @@ shows both keeps them apart, and `mcp` marks the second as data.
   temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
   `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
   has to be sent again still needs them.
+- **What the user sends stays on screen until a page has it**, and `chat` finds it there by its words. The app says how the command
+  ended: `taken`, `not_sent`, which puts it back into the box, or `unsure`, when the engine was gone and may have acted. Then
+  the message says so, and only the user sends it again. An answer goes the same way with `answer_went`; one to a secret is
+  shown nowhere and never comes back.
 - What the user is looking at goes to the engine as `AppCommand.Look`, so that nobody is notified of what they see.
 - **Updates are the app's own**, and no page or command has them. `update` tells the app one of: none, there is one,
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
   update is ready. The app then ends the engine, which answers what it has saved and refuses the rest, and starts both anew.
 - Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state.json` and stay in the app.
-- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own. **Pictures pasted into
-  that text don't come back yet**: the chat screen saves them too in step 8.
+- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own: each chat's
+  draft with its pasted pictures, and each message the engine hasn't answered for. That one says that it may have arrived, and a
+  button puts it back into the box. A picture whose file is gone is said. An answer to a question is never kept: it may be a secret.
 
 ## The iPhone
 
