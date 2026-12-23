@@ -185,7 +185,7 @@ impl shell.App<Win, Msg> for Mac {
                 let asked = ui.Cmds.new<chat.In>()
                 a.window.chats.screen.update(it.clone(), mut asked)
                 asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
-                let later = a.window.heed_chat()
+                let later = a.window.heed_chat(a.window.chats.screen.take())
                 if later != "" { a.not_yet(later, mut cmds) }
             }
             .Side { what } => a.on_side(what.clone(), mut cmds)
@@ -202,8 +202,14 @@ impl shell.App<Win, Msg> for Mac {
             .NotLeft { why } => a.show(kit.Toast { mood: .Warning, title: "How the window is left can't be saved.", detail: why.clone(), key: "left" }, mut cmds)
             .Unsaved => a.tell("What you type can't be saved right now.", mut cmds)
             // The app stays in the menu bar.
-            .Closed => a.open = false
-            .Reopened => a.open = true
+            .Closed => {
+                a.open = false
+                a.window.shows_chat(false)
+            }
+            .Reopened => {
+                if !a.open { a.window.shows_chat(true) }
+                a.open = true
+            }
             .Quit => {
                 a.window.is_due = true
                 cmds.quit()
@@ -214,7 +220,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }
 
-    fn hear(_a: Self, event: shell.Event<Win>) -> Option<Msg> {
+    fn hear(a: Self, event: shell.Event<Win>) -> Option<Msg> {
         match event {
             .QuitAsked => .Some(.Quit)
             .CloseAsked { .. } => .Some(.Closed)
@@ -222,13 +228,15 @@ impl shell.App<Win, Msg> for Mac {
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
-            .Seen { .. } | .Picture { .. } | .NoPicture { .. } => .None
+            .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
+            .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)
+            .NoPicture { id, .. } => a.window.chats.pictured(id, .None, 0, 0)
         }
     }
 
     fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> {
         a.window.menus(mut a.asks)
-        let _ = a.window.heed_chat()
+        let _ = a.window.heed_chat(a.window.chats.screen.take())
         a.asks.append_move(std.mem.replace(mut a.window.chats.asks, []))
         for one in a.toasts.to_say() { a.asks.push(.Say { text: one.text.clone(), urgent: one.urgent }) }
         std.mem.replace(mut a.asks, [])
@@ -240,7 +248,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.chats.screen.laid_out(scene) { moved = true }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
-        let _ = a.window.heed_chat()
+        let _ = a.window.heed_chat(a.window.chats.screen.take())
         a.window.read()
         if a.window.orders.len() > had { a.window.asked += 1 }
         moved

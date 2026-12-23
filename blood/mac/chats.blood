@@ -15,6 +15,9 @@ pub struct Chats {
     /// The entry above which older ones are being read.
     before: Option<str> = .None
     priv asked: Vec<Asked> = []
+    /// The pictures that the shell reads or has read for the chat, each under a number of its own, and the last such number.
+    priv pictures: Vec<(u64, str)> = []
+    priv last_picture: u64 = 0
     asks: Vec<shell.Ask<Win, Msg>> = []
 }
 
@@ -131,10 +134,24 @@ fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
     true
 }
 
-/// Hands on what the chat gave out. Whatever the app can't do yet is named.
-fn Window.heed_chat(mut w: Window) -> str {
+/// What the chat hears of picture `id`. Without an image its name stays there. `.None` for one that it has let go of.
+fn Chats.pictured(c: Chats, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) -> Option<Msg> {
+    let at = c.pictures.view_of().find_index({ p => p.0 == id })?
+    .Some(.Chat { it: .Picture { path: c.pictures[at].1.clone(), image, w: w.to_f32(), h: h.to_f32() } })
+}
+
+/// The window closes, or is there again. Its box and its pictures go with it; what is written stays, and the next window has all of it.
+fn Window.shows_chat(mut w: Window, is_open: bool) {
+    let outs: Vec<chat.Out> = if is_open { [] } else { w.chats.screen.leave() }
+    w.chats.screen.update(.Seen { seen: is_open }, mut ui.Cmds.new<chat.In>())
+    outs.append_move(w.chats.screen.take())
+    let _ = w.heed_chat(move outs)
+}
+
+/// Does what the chat gave out. Whatever the app can't do yet is named.
+fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) -> str {
     let later = ""
-    for out in move w.chats.screen.take() {
+    for out in move outs {
         match move out {
             .Send { chat: key, id, text, pictures, steer } => {
                 // No engine passes them on yet, and the agent shouldn't get the words without them.
@@ -165,8 +182,16 @@ fn Window.heed_chat(mut w: Window) -> str {
                 let (open, copy): (Option<Msg>, Option<Msg>) = if link is .Some(url) { (.Some(.Chat { it: .Open { url: url.clone() } }), .Some(.Chat { it: .CopyLink { url } })) } else { (.None, .None) }
                 w.chats.asks.push(.Menu { win: .Main, x, y, menu: shell.text_menu<Msg>(selected, .Chat { it: .CopySelected }, .Chat { it: .CopyMessage { seq } }, move open, move copy) })
             }
-            // Its name stands there: a message may name any file, and nothing here looks at one safely yet.
-            .Picture { .. } | .DropPicture { .. } => ()
+            // The shell looks at the file: which kind it is, how large, and that it lies on this Mac.
+            .Picture { path } => {
+                w.chats.last_picture += 1
+                w.chats.pictures.push((w.chats.last_picture, path.clone()))
+                w.chats.asks.push(.Picture { win: .Main, id: w.chats.last_picture, path, most_w: chat.MOST_W, most_h: chat.MOST_H })
+            }
+            .DropPicture { path } => {
+                let .Some(at) = w.chats.pictures.view_of().find_index({ p => p.1 == path }) else { continue }
+                if w.chats.pictures.try_remove(at) is .Some((id, _)) { w.chats.asks.push(.DropPicture { win: .Main, id }) }
+            }
         }
     }
     later

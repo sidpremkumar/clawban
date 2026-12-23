@@ -120,3 +120,18 @@ test "after a crash the draft is there with its picture, a message on its way as
         assert again.draft() == "Light the lamp\n\nLike this" && !again.says("may not have arrived") && again.commands().is_empty()
     }
 }
+
+test "a window that closes and opens again has the draft in its box, and a message's picture is read anew" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [data.ChatItem { pictures: [data.ChatPicture { name: "Pier", path: "/tmp/pier.png" }], ..entry("a", .User, "The pier is ready.") }])
+    r.hear(.Chat { it: .Typed { slot: 2, heard: .Text { edit: 100_000, text: "Light the lamp", links: [], from: 0, to: 0, height: 20.0 } } })
+    let seen = shell.App.asks(mut r.a)
+    assert seen.any({ ask => ask is .Picture { id: 1, path: "/tmp/pier.png", .. } }) && shell.App.hear(r.a, .NoPicture { win: Win.Main, id: 1 }) is .Some(_)
+    r.hear(.Closed)
+    assert shell.App.hear(r.a, .NoPicture { win: Win.Main, id: 1 }) is .None
+    r.hear(.Reopened)
+    let again = shell.App.asks(mut r.a)
+    assert r.draft() == "Light the lamp" && again.any({ ask => ask is .Box { order: .Edit { fresh: true, .. }, .. } }) && again.any({ ask => ask is .Picture { id: 2, path: "/tmp/pier.png", .. } })
+}
