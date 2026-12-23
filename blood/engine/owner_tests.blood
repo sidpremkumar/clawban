@@ -401,7 +401,7 @@ test "a start that the rules put in another form is still the user's, and nothin
     let quick: data.Command = .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: digs(.Some("Dig")) })
     let crew: data.Command = .Crew(.Start { board: HOME, seat: .Captain, how: digs(.Some("Dig")) })
     for (command, theirs) in [(quick, 1u64), (crew, 2)] {
-        for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .Clawban] {
+        for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .Minion { board: HOME }, .CardAgent { board: HOME, card: FIRST }, .Clawban] {
             provide { files.Fake, Boards(.Rewrites), NoMissions, Syncs, Plain, OnThisMac } {
                 let o: Owner = opened("one")?
                 let done: Done = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
