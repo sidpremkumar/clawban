@@ -41,3 +41,32 @@ test "each change gets an id, and the agent's own is kept" {
         assert (try Ask.parse(r#"{"name":"clawban_other"}"#)).is_err() && (try Ask.parse("nonsense")).is_err()
     }
 }
+
+test "an engine that ends between being reached and being asked is noticed" {
+    provide { std.sys.Host } {
+        std.sys.Process.ignore_sigpipe()
+        let here: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(LOOPBACK), 0)
+        let listener: std.os.Fd = std.sys.Net.listen(here, std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let hub: proof.Hub = proof.Hub.open(listener)?
+        let links: Vec<Option<u64>> = []
+        for _ in 0..2 {
+            let (ours, engines): (std.os.Fd, std.os.Fd) = std.sys.Unix.pair()?
+            std.sys.Net.close_quiet(move engines)
+            links.push(ask_on(mut hub, move ours, "{}"))
+        }
+        assert links[0].is_some() && links[1].is_some()
+        let caller: u64 = 99
+        let ask: Ask = Ask.parse(r#"{"name":"clawban_list_boards"}"#)?
+        let s: Server = Server {
+            home: "", port: 0, token: "", calls: Map.new(), engine: links[0], alone_since: 0, retry_at: 0
+        }
+        s.calls.insert(caller, Call { ask: ask, link: links[1], lost: 0 })
+        for event in hub.next(0)? {
+            if event is .Gone { id } { s.gone(mut hub, id) }
+        }
+        // Both are asked again: the server neither waits for ever nor lives on without an engine.
+        assert s.engine.is_none() && s.alone_since > 0
+        assert s.caller_of(.None) == .Some(caller)
+    }
+}

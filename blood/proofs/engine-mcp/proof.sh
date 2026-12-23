@@ -3,6 +3,7 @@
 # Usage: ./proof.sh [--built]
 set -euo pipefail
 cd "$(dirname "$0")"
+why="$(../../scripts/facts.py busy)" || { echo "proof: $why" >&2; exit 1; }
 out="$(mktemp -d)" && [ -n "$out" ]
 trap 'rm -rf "$out"' EXIT
 if [ "${1:-}" != --built ]; then
@@ -16,10 +17,10 @@ fi
 failed=0
 # These measure time, so they run alone. The others run side by side.
 for case in quick extra; do python3 proof.py $case || failed=1; done
-for case in right session traps alone kills idle; do
+for case in right session traps hello alone kills idle; do
     (python3 proof.py $case >"$out/$case.txt" 2>&1 || echo FAILED >>"$out/$case.txt") &
 done
 wait
-for case in right session traps alone kills idle; do cat "$out/$case.txt"; done
+for case in right session traps hello alone kills idle; do cat "$out/$case.txt"; done
 if grep -q '^FAILED' "$out"/*.txt || [ $failed = 1 ]; then echo "SOME CASES FAILED"; exit 1; fi
 echo "all of it passed"

@@ -21,7 +21,7 @@ pub fn u64_at(v: std.json.Value, key: str) -> u64 {
 }
 
 /// The boards' folder from `CLAWBAN_HOME`: it is there, it is this user's, and it is not the installed app's.
-pub fn home() -> str needs { std.sys.Env, std.sys.Fs } fails { Refused } {
+pub fn home() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } fails { Refused } {
     let given: str = std.sys.Env.var("CLAWBAN_HOME") ?? ""
     if !given.starts_with("/") { fail Refused { why: "CLAWBAN_HOME has to be a full path" } }
     let real: str = std.sys.Fs.resolve(given) catch { _ => fail Refused { why: "there is no folder at CLAWBAN_HOME" } }
@@ -29,6 +29,8 @@ pub fn home() -> str needs { std.sys.Env, std.sys.Fs } fails { Refused } {
     if names.contains("/application support/clawban/") { fail Refused { why: "that is the installed Clawban's folder" } }
     let about: std.sys.Stat = std.sys.Fs.stat(real) catch { _ => fail Refused { why: "can't look at CLAWBAN_HOME" } }
     if !(about.kind is .Dir) || about.mode & 63 != 0 { fail Refused { why: "CLAWBAN_HOME has to be a folder of mode 0700" } }
+    let owner: std.sys.CStat = std.os.lstat(real) catch { _ => fail Refused { why: "can't look at CLAWBAN_HOME" } }
+    if std.os.current_euid() != .Some(std.sys.stat_uid(owner)) { fail Refused { why: "CLAWBAN_HOME is another account's folder" } }
     real
 }
 

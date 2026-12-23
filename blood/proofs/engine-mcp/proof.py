@@ -31,7 +31,7 @@ class Clawban:
     """A folder of made-up boards with an engine on it. Whoever starts the engine starts it again: here, this script."""
 
     def __init__(self, cards):
-        self.home = tempfile.mkdtemp(prefix="eng")
+        self.home, self.programs = os.path.realpath(tempfile.mkdtemp(prefix="eng")), HERE
         self.log = open(f"{self.home}/log", "a+")
         self.seed = {"schema": 3, "madeUp": {"kept": [1, 2]}, "boards": [{"id": f"BOARD-{b}", "name": n} for b, n in
                      enumerate(("Trailhead", "Chores"))], "cards": [{"id": f"CARD-{c}", "boardID": f"BOARD-{c % 2}",
@@ -44,7 +44,8 @@ class Clawban:
 
     def start(self):
         env = {"CLAWBAN_HOME": self.home, "CLAWBAN_FAULTS": "1"}
-        self.engine = subprocess.Popen([f"{HERE}/clawban-engine"], env=env, stderr=self.log, stdin=subprocess.DEVNULL)
+        self.engine = subprocess.Popen([f"{self.programs}/clawban-engine"], env=env, stderr=self.log,
+                                       stdin=subprocess.DEVNULL)
 
     def address(self):
         with contextlib.suppress(FileNotFoundError), open(f"{self.home}/mcp.json") as file:
@@ -105,18 +106,21 @@ class Clawban:
         self.engine.send_signal(signal.SIGSTOP)
         pid = (self.address() or {"pid": 0})["pid"]
         runs = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        if runs == f"{HERE}/clawban-mcp-server":
+        if runs == f"{self.programs}/clawban-mcp-server":
             os.kill(pid, signal.SIGKILL)
         self.engine.send_signal(signal.SIGCONT)
+
+    def end(self):
+        """There is no other way to end than this: both are made to be killed."""
+        self.kill_server()
+        self.engine.kill()
+        self.engine.wait()
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        """There is no other way to end than this: both are made to be killed."""
-        self.kill_server()
-        self.engine.kill()
-        self.engine.wait()
+        self.end()
         shutil.rmtree(self.home)
 
 
@@ -142,6 +146,11 @@ def right(app):
     second = subprocess.run([f"{HERE}/clawban-engine"], env=env, capture_output=True, text=True, timeout=5)
     assert "0700" in second.stderr
     say("a folder others can read: " + second.stderr.strip())
+    # macOS keeps this one for root, with mode 0700.
+    second = subprocess.run([f"{HERE}/clawban-engine"], env={"CLAWBAN_HOME": "/private/var/audit"}, capture_output=True,
+                            text=True, timeout=5)
+    assert "another account's" in second.stderr
+    say("a folder of another account: " + second.stderr.strip())
 
 
 def times(work, count=20):
@@ -217,6 +226,35 @@ def traps(app):
         assert b"Waited." in slow.getresponse().read() and app.server() == server
         say(f"it traps {moment.replace('-', ' the ')} (exit code {code}) and is started again: the same call is answered "
             f"\"{text.split(' (')[0]}\", and the note is there once. The server and a waiting call live on")
+
+
+def hello(app):
+    "A server that is gone before the engine reads its first words"
+    app.end()
+    os.remove(f"{app.home}/mcp.json")
+    # This engine finds no program to start, so this script is the only server.
+    app.programs = app.home
+    shutil.copy(f"{HERE}/clawban-engine", app.home)
+    app.start()
+
+    def connected():
+        line = socket.socket(socket.AF_UNIX)
+        with contextlib.suppress(OSError):
+            line.connect(f"{app.home}/engine.sock")
+            return line
+        line.close()
+
+    line = until("engine", connected)
+    until("connection", lambda: app.links() == 1)
+    app.engine.send_signal(signal.SIGSTOP)
+    line.sendall(b'{"do":"serve"}\n')
+    line.close()
+    app.engine.send_signal(signal.SIGCONT)
+    until("end of the connection", lambda: app.links() == 0)
+    shutil.copy(f"{HERE}/clawban-mcp-server", app.home)
+    app.server()
+    assert "2 board(s)" in app.call(LIST)[0]
+    say("the engine notices, and starts a server as soon as it can")
 
 
 def alone(app):
@@ -353,7 +391,7 @@ class Bridge:
         return text
 
 
-CASES = {quick: 200, extra: 200, right: 4, session: 4, traps: 200, alone: 4, kills: 3000, idle: 200}
+CASES = {quick: 200, extra: 200, right: 4, session: 4, traps: 200, hello: 4, alone: 4, kills: 3000, idle: 200}
 if __name__ == "__main__":
     for case, cards in CASES.items():
         if case.__name__ == sys.argv[1]:

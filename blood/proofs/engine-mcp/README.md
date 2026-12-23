@@ -4,7 +4,7 @@
 be killed at any moment without a change being lost or made twice. No native code, no patch.
 
 Tried on 2026-12-22 with Blood 0.0.19 on an Apple M3 Pro with macOS 26.5. **The figures below were taken on a busy Mac**,
-while other agents worked and our own sanitizer tests ran; the load average was 4.7 before and 5.0 after. They will be taken again.
+while other agents worked and had windows open; the load average was 5.7 before and 5.1 after. They will be taken again.
 
 ## The design, written before the code and corrected after it
 
@@ -58,18 +58,20 @@ of a list at that place, once.
 
 | Question | Seen |
 | --- | --- |
-| Quick calls while three slow ones wait | Middle 0.31 ms, slowest 1.10 ms. Without slow ones 0.31 and 1.92 ms. 100 calls each, 20 and 20 in turns |
+| Quick calls while three slow ones wait | Middle 0.27 ms, slowest 0.72 ms. Without slow ones 0.29 and 0.61 ms. 100 calls each, 20 and 20 in turns |
 | Cancelling | A caller that hangs up ends its wait in the engine too; the two others wait on |
 | Too many at once | With 64 calls waiting, the 65th is told to try later, and quick calls work again once one is gone |
-| The server traps with a change saved and unanswered | Both agents hear "Lost Clawban", another server answers 0.21 s later, and the same `change_id` gives "Added before, not again" |
+| The server traps with a change saved and unanswered | Both agents hear "Lost Clawban", another server answers 0.16 s later, and the same `change_id` gives "Added before, not again" |
 | The engine traps before the save, and after it | Started again, it gets the same call from the server: "Added", and "Added before, not again". The note is there once. A waiting call and the server live on |
+| A server says hello and is gone before the engine reads it | The engine notices and starts another |
+| The engine ends after the server reached it and before it was asked | The server asks the next one again (unit test) |
 | No engine comes back | The caller hears so after 5.0 s, the server ends after 10.1 s |
-| 40 kills at random moments, three agents adding notes: 20 of the engine, 10 of the server, 10 of both | 568 notes, each there once; the rest of the file as it was after each kill. 9 kills left an unfinished file; 35 retries were of notes already saved |
-| Who may connect | No token or a wrong one 401, a web page's `Origin` or another `Host` 403, a second engine and a second server turned away, a folder that others can read refused, another account's number refused (unit test) |
-| Memory | Engine 1.5 MB, 1.8 after 1,000 calls. Server 1.2 and 1.4 MB. 200 cards |
-| Idle for 20 s, three calls waiting | Both 0.00 ms of CPU and no wake-ups. 1,000 calls took them 64 and 41 ms |
-| The extra step | 0.17 ms: 0.46 ms for the boards, 0.30 ms for what the server answers itself |
-| A change | 6.6 ms, slowest 20 ms: it waits for the disk |
+| 40 kills at random moments, three agents adding notes: 20 of the engine, 10 of the server, 10 of both | 675 notes, each there once; the rest of the file as it was after each kill. 9 kills left an unfinished file; 30 retries were of notes already saved |
+| Who may connect | No token or a wrong one 401, a web page's `Origin` or another `Host` 403, a second engine and a second server turned away, a folder that others can read or that is another account's refused, another account's process refused (unit test) |
+| Memory | Engine 1.5 MB, 1.9 after 1,000 calls. Server 1.3 and 1.4 MB. 200 cards |
+| Idle for 20 s, three calls waiting | Both 0.00 ms of CPU and no wake-ups. 1,000 calls took them 70 and 47 ms |
+| The extra step | 0.08 ms: 0.22 ms for the boards, 0.14 ms for what the server answers itself |
+| A change | 5.3 ms, slowest 7.9 ms: it waits for the disk |
 
 In all of these the script starts the engine again, as the app would.
 
@@ -81,9 +83,10 @@ In all of these the script starts the engine again, as the app would.
 - **One bridge does one thing at a time**, as the Rust one does: while it waits for a slow call it reads nothing, so the
   same agent's other calls wait, and MCP's `notifications/cancelled` isn't read. Here a call is cancelled when its HTTP
   connection closes, which the bridge does only by ending. Two agents have two bridges and don't notice each other.
-- **A save holds up the engine.** It is on the engine's one thread and waits for the disk, 7 to 20 ms here, so quick calls wait
-  behind it. The
-  real engine should save on another thread, and still answer only after the save.
+- **A failed send has to reach whoever keeps the connection.** Here it once closed the connection without a word, and the engine
+  kept a dead server for ever. Now each connection that ends, other than by its owner's own `drop`, gives a `Gone`.
+- **A save holds up the engine.** It is on the engine's one thread and waits for the disk, 5 to 8 ms here, so quick calls wait
+  behind it. The real engine should save on another thread, and still answer only after the save.
 - **A call that ends the engine is tried on one more engine, then given up**, so that one bad call can't end engine after engine.
 - **An engine that hangs isn't noticed**, only one that ends. The same goes for the server.
 - **An app update can meet the old server** for up to 10 seconds. The first line between the two should carry a version.
@@ -102,6 +105,6 @@ In all of these the script starts the engine again, as the app would.
 
 ## Size
 
-As `blood/scripts/facts.py lines` counts, comments and blank lines included: 1,270 lines of product and 102 of tests. The product
-is 883 lines of Blood and 387 of `proof.py` and `proof.sh`, which only test. Without comments and blank lines the Blood is 709
-lines, 9 over the 700 this card had; about ten are only there to trap on request. No native code.
+895 lines of Blood, comments and blank lines included; 718 without, 18 over the 700 this card had. About ten are only there to
+trap on request. Tests: 131 lines of Blood, and 426 of `proof.py` and `proof.sh`, which `blood/scripts/facts.py lines` counts as
+tests too. No native code of our own; both packages declare the system's `lstat`, because Blood's `Stat` has no owner.

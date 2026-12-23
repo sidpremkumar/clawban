@@ -15,7 +15,7 @@ pub enum Event {
     Knock
     /// More bytes are in the input.
     Came { id: u64 }
-    /// Closed already, by the other side or because its time was up.
+    /// Closed already, and not by `drop`: the other side is gone, its time was up, or it had its last answer.
     Gone { id: u64 }
     /// A connection that was kept until now.
     Due { id: u64 }
@@ -33,6 +33,8 @@ priv struct Conn {
     is_kept: bool
     /// It closes once its answer is out. What still comes is dropped unread: closing over it would take the answer away.
     is_last: bool
+    /// Sending failed. `next` closes it and says so: whoever sends may still be about to write down its number.
+    is_lost: bool
 }
 
 pub struct Hub {
@@ -71,11 +73,12 @@ pub fn Hub.add(mut h: Hub, move fd: std.os.Fd, most: u64) -> Option<u64> needs {
         until: std.sys.Clock.now() + IDLE_NS
         is_kept: false
         is_last: false
+        is_lost: false
     })
     .Some(id)
 }
 
-/// Hangs up. Nothing happens when it is closed already.
+/// Hangs up, and there is no `Gone` for it. Nothing happens when it is closed already.
 pub fn Hub.drop(mut h: Hub, id: u64) needs { std.sys.Net, std.sys.Poll } {
     let .Some(i) = h.at(id) else { return }
     let c: Conn = h.conns.remove(i) catch { NotFound { .. } => return }
@@ -110,13 +113,13 @@ pub fn Hub.forget(mut h: Hub, id: u64) {
     if h.at(id) is .Some(i) { h.conns[i].input.clear() }
 }
 
-/// Sends `text`, now or as soon as there is room. With `is_last` it closes after that.
+/// Sends `text`, now or as soon as there is room. With `is_last` it closes after that. When it can't, `Gone` follows.
 pub fn Hub.say(mut h: Hub, id: u64, text: str, is_last: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let .Some(i) = h.at(id) else { return }
     h.conns[i].out.push_str(text)
     h.conns[i].is_last = is_last
     if is_last { h.conns[i].until = std.sys.Clock.now() + IDLE_NS }
-    if !h.conns[i].flush(mut h.poll) { h.drop(id) }
+    if !h.conns[i].flush(mut h.poll) { h.conns[i].is_lost = true }
 }
 
 /// Whether the connection is still good.
@@ -146,7 +149,7 @@ priv fn is_early(e: std.sys.IoError) -> bool { (e.kind is .WouldBlock) || e.is_i
 pub fn Hub.next(mut h: Hub, wake: u64) -> Vec<Event>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let first: u64 = wake
-    for c in h.conns { first = std.num.min<u64>(first, c.until) }
+    for c in h.conns { first = std.num.min<u64>(first, if c.is_lost { 0 } else { c.until }) }
     let left: Option<u64> = if first == FOREVER { .None } else { .Some(first.saturating_sub(std.sys.Clock.now())) }
     let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
     let _ = std.sys.Poll.wait(mut h.poll, mut ready, left)?
@@ -160,24 +163,24 @@ pub fn Hub.next(mut h: Hub, wake: u64) -> Vec<Event>
     let now: u64 = std.sys.Clock.now()
     let late: Vec<u64> = []
     for i in 0..h.conns.len() {
-        if h.conns[i].until > now { continue }
-        if h.conns[i].is_kept && !h.conns[i].is_last {
+        if h.conns[i].is_lost {
+            late.push(h.conns[i].id)
+        } else if h.conns[i].until > now {
+            continue
+        } else if h.conns[i].is_kept && !h.conns[i].is_last {
             h.conns[i].until = FOREVER
             out.push(.Due { id: h.conns[i].id })
         } else { late.push(h.conns[i].id) }
     }
-    for id in late {
-        if h.end(id) is .Some(gone) { out.push(gone) }
-    }
+    for id in late { out.push(h.end(id)) }
     if is_knocked { out.push(.Knock) }
     out
 }
 
-/// Closes it. Nobody hears of one that had its last answer.
-priv fn Hub.end(mut h: Hub, id: u64) -> Option<Event> needs { std.sys.Net, std.sys.Poll } {
-    let was_last: bool = h.conns[h.at(id)?].is_last
+/// Closes it, which its owner always hears.
+priv fn Hub.end(mut h: Hub, id: u64) -> Event needs { std.sys.Net, std.sys.Poll } {
     h.drop(id)
-    if !was_last { .Some(.Gone { id: id }) } else { .None }
+    .Gone { id: id }
 }
 
 /// Reads what came and sends what waits.
@@ -185,7 +188,7 @@ priv fn Hub.go_on(mut h: Hub, id: u64) -> Option<Event> needs { std.sys.Net, std
     let i: u64 = h.at(id)?
     let is_open: bool = h.conns[i].flush(mut h.poll)
     let count: Option<u64> = h.conns[i].receive()
-    if !is_open || count == .Some(0) { return h.end(id) }
+    if !is_open || count == .Some(0) { return .Some(h.end(id)) }
     if count.is_none() || h.conns[i].is_last { return .None }
     .Some(.Came { id: id })
 }

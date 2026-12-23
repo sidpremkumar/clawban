@@ -22,7 +22,7 @@ priv linear struct Engine {
 }
 
 /// It has no way to end in good order: a quit is a kill, so there is one path back from both.
-pub fn main() -> u8 needs { Needs } {
+pub fn main() -> u8 needs { Needs, std.os.Libc } {
     std.sys.Process.ignore_sigpipe()
     let why: str = try { run(proof.home()?)? } catch {
         proof.Refused { why } => why,
@@ -107,7 +107,7 @@ priv fn let_in(mut hub: proof.Hub, listener: std.os.Fd) needs { Needs } {
 }
 
 priv fn Engine.came(mut e: Engine, mut hub: proof.Hub, id: u64) needs { Needs } {
-    if hub.input(id).len() > proof.MOST_BYTES { return hub.drop(id) }
+    if hub.input(id).len() > proof.MOST_BYTES { return hub.say(id, "{\"error\":\"That is too much at once.\"}\n", true) }
     let .Some(line) = hub.take_line(id) else { return }
     let asked: std.json.Value = std.json.Value.parse(line) ?? .Null
     let what: str = proof.str_at(asked, "do") ?? ""

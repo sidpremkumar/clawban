@@ -15,7 +15,7 @@ bundle Needs = {
     std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random,
 }
 
-priv struct Call {
+pub struct Call {
     ask: Ask
     /// The connection to the engine. `.None` while there is no engine.
     link: Option<u64>
@@ -23,7 +23,7 @@ priv struct Call {
     lost: u64
 }
 
-priv struct Server {
+pub struct Server {
     home: str
     port: u16
     token: str
@@ -35,7 +35,7 @@ priv struct Server {
     retry_at: u64
 }
 
-pub fn main() -> u8 needs { Needs, std.sys.Process } {
+pub fn main() -> u8 needs { Needs, std.sys.Process, std.os.Libc } {
     std.sys.Process.ignore_sigpipe()
     try {
         run(proof.home()?)?
@@ -88,7 +88,7 @@ priv fn Server.serve(mut s: Server, mut hub: proof.Hub, listener: std.os.Fd) nee
 }
 
 /// Whose call it is that has this connection to the engine, or, for `.None`, one that has none.
-priv fn Server.caller_of(s: Server, link: Option<u64>) -> Option<u64> {
+pub fn Server.caller_of(s: Server, link: Option<u64>) -> Option<u64> {
     for id in s.calls.keys_view() {
         if s.calls.get_view(id) is .Some(call) && call.link == link { return .Some(id) }
     }
@@ -112,6 +112,11 @@ priv fn Server.ask_engine(s: Server, mut hub: proof.Hub, line: str) -> Option<u6
     let fd: std.os.Fd = std.sys.Unix.connect(std.path.join(s.home, "engine.sock")) catch {
         std.sys.IoError { .. } => return .None,
     }
+    ask_on(mut hub, move fd, line)
+}
+
+/// The engine may be gone since it was reached: then `Gone` follows, as when it ends later.
+pub fn ask_on(mut hub: proof.Hub, move fd: std.os.Fd, line: str) -> Option<u64> needs { Needs } {
     let id: u64 = hub.add(move fd, proof.FOREVER)?
     hub.keep(id, proof.FOREVER)
     hub.say(id, "$line\n", false)
@@ -142,7 +147,7 @@ priv fn Server.give_up(mut s: Server, mut hub: proof.Hub, id: u64) needs { Needs
     if s.calls.remove(id) is .Some(call) { hub.say(id, call.ask.unanswered(call.lost > 0), true) }
 }
 
-priv fn Server.gone(mut s: Server, mut hub: proof.Hub, id: u64) needs { Needs } {
+pub fn Server.gone(mut s: Server, mut hub: proof.Hub, id: u64) needs { Needs } {
     let now: u64 = std.sys.Clock.now()
     if s.engine == .Some(id) {
         s.engine = .None
