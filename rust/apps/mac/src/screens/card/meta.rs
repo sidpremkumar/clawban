@@ -14,7 +14,7 @@ use super::Shown;
 use super::cta::is_pane_gone;
 use super::due;
 use super::parts::{hairline, key, picker, well};
-use crate::screens::board::menus::{Menu, Pick};
+use crate::screens::board::menus::{self, Menu, Pick};
 use crate::screens::board::{columns, face};
 use crate::shell::state::AppState;
 
@@ -80,24 +80,9 @@ fn column(shown: &Shown<'_>) -> El {
     let lead = status_dot(color, 7.0);
     picker(theme, key("column", id), "Card column", name, lead).on_press(
         move |app: &mut AppState, tx: &mut Tx| {
-            if let Some(menu) = columns_menu(app, id) {
-                menu.open(Some(id), key("column", id), tx);
-            }
+            menus::open_card_status(app, id, key("column", id), tx);
         },
     )
-}
-
-pub fn columns_menu(app: &AppState, id: CardId) -> Option<Menu> {
-    let view = app.view()?;
-    let card = view.card(id)?;
-    let mut menu = Menu::default();
-    for column in &view.board(card.board_id)?.columns {
-        let is_it = column.id == card.column_id;
-        menu.add_with(&column.name, Pick::MoveTo(column.id), |item| {
-            item.checked(is_it)
-        });
-    }
-    Some(menu)
 }
 
 fn priority(shown: &Shown<'_>) -> El {

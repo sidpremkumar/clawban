@@ -18,7 +18,7 @@ use super::hands::{FORKED, live_rig};
 use super::parts::key;
 use super::state::{Draft, WINDOW};
 use super::{cta, menu, meta, pulls, scenes};
-use crate::screens::board::menus::{Menu, Pick};
+use crate::screens::board::menus::{self, Menu, Pick};
 use crate::screens::bridge::outside::{rig as dry_rig, withheld};
 use crate::screens::bridge::tests::{
     CMD, NONE, focus, has, settle, tab_reaches_everything, type_text,
@@ -514,7 +514,7 @@ fn a_due_date_is_set_picked_and_removed() {
 fn the_column_and_priority_change_from_their_menus() {
     let mut rig = Rig::new();
     let id = show(&mut rig, IDLE);
-    let columns = meta::columns_menu(rig.app(), id).unwrap();
+    let columns = menus::card_status(rig.app(), id).unwrap();
     let here = card(&rig, id).column_id;
     let to = columns
         .picks
