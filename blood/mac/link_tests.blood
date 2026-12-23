@@ -200,9 +200,10 @@ test "a key that is cleared or corrected at once arrives after the one before it
     provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
-            let all = [key(.Some("k-one")), key(.None), key(.Some("k-two"))]
-            for n in 0..3 { l.act(n, all[n]) }
+            let all: Vec<data.Command> = [key(.Some("k-one")), key(.None), key(.Some("k-two")), .App(.ConnectT3)]
+            for n in 0..all.len() { l.act(n, all[n]) }
             for n in 0..3u64 { ok.push(hides_it(next(l), n)) }
+            ok.push(next(l) is .Some(.Ended { n: 3, how: .Did(_) }))
             set(state) { mut f => ok.push(f.asks == all) }
             ok
         }
