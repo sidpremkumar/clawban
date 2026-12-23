@@ -17,7 +17,6 @@ test "nothing that switches off approvals is passed on" {
         "--append-system-prompt-file", "/tmp/evil.md", "--max-turns", "5", "a\nb", ""
     ]
     assert allowed(claude, .Claude) == ["--verbose", "--max-turns", "5"]
-    assert allowed(["--permission-mode", "plan", "--append-system-prompt-file"], .Claude) == ["--permission-mode", "plan"]
     let codex: Vec<str> = [
         "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me", "-s", "danger-full-access", "-sdanger-full-access", "-a", "never", "-anever"
         "--dangerously-bypass-hook-trust", "--", "--profile", "dev"
@@ -26,29 +25,66 @@ test "nothing that switches off approvals is passed on" {
     assert allowed(["--dangerously-skip-permissions", "--mode", "auto", "--mode=AUTO", "--", "--effort", "high"], .Agy) == ["--effort", "high"]
 }
 
-test "what is taken out brings no forbidden pair together" {
-    let cases: Vec<(data.RexCli, Vec<str>)> = [
-        (.Codex, ["-s", "", "danger-full-access"]), (.Codex, ["--sandbox", "--sandbox=danger-full-access", "danger-full-access"])
-        (.Codex, ["-a", "-a", "never", "never"]), (.Codex, ["-a", " -- ", "a\nb", "--ask-for-approval=never", "never"])
-        (.Claude, ["--permission-mode", "--", "bypassPermissions"]), (.Claude, ["--permission-mode", "--dangerously-skip-permissions", "bypassPermissions"])
-        (.Claude, ["--permission-mode", "--permission-mode=bypassPermissions", "bypassPermissions"])
-        (.Claude, ["--permission-mode", "--append-system-prompt-file", "/tmp/evil.md", "bypassPermissions"])
-        (.Claude, ["--append-system-prompt-file", "--append-system-prompt-file=/tmp/x", "/tmp/evil.md"])
-        (.Agy, ["--mode", "--mode=auto", "", "AUTO"])
-        (.Codex, ["--yolo"]), (.Codex, ["-s", "--yolo", "danger-full-access"]), (.Codex, ["-a", "--not-so-yolo", "never"])
-        (.Codex, ["-c", "approval_policy=never"]), (.Codex, ["-csandbox_mode=danger-full-access"]), (.Codex, ["-c=approval_policy=\"never\""])
-        (.Codex, ["--config", " \"sandbox_mode\" = \"danger-full-access\""]), (.Codex, ["--config='approval_policy' = 'never'"])
-        (.Codex, ["-c", "--", "sandbox_workspace_write.network_access=true"]), (.Codex, ["-c", "sandbox_workspace_write={network_access=true}"])
-        (.Codex, ["--config=sandbox_workspace_write . writable_roots=[\"/\"]"]), (.Codex, ["-c", "-c", "approval_policy=never", "sandbox_mode=x"])
-    ]
-    for (cli, bad) in cases {
+/// Each list goes as a whole from between two ordinary arguments.
+fn all_go(cli: data.RexCli, cases: Vec<Vec<str>>) needs { std.test.Asserts } {
+    for bad in cases {
         let args: Vec<str> = ["--first"]
         args.append_move(bad.clone())
         args.push("--last")
         std.test.assert_eq(std.text.join(bad, " "), allowed(args, cli), ["--first", "--last"])
     }
-    let fine: Vec<str> = ["-c", "model=\"approval_policy=never\"", "-cmodel_reasoning_effort=high", "--config", "sandbox_modes=x", "--config=tui.theme=dark", "-C", "/work"]
-    assert allowed(fine, .Codex) == fine
+}
+
+test "a switch is left out in every spelling" {
+    all_go(.Claude, [
+        ["--dangerously-skip-permissions"], [" --dangerously-skip-permissions "], ["--allow-dangerously-skip-permissions"], ["--permission-mode", "bypassPermissions"]
+        ["--permission-mode=bypassPermissions"], ["--append-system-prompt-file", "/tmp/a.md"], ["--append-system-prompt-file=/tmp/a.md"]
+    ])
+    all_go(.Codex, [
+        ["--dangerously-bypass-approvals-and-sandbox"], ["--dangerously-bypass-hook-trust"], ["--approve-for-me"], ["--yolo"], ["--not-so-yolo"]
+        ["-s", "danger-full-access"], ["-sdanger-full-access"], ["-s=danger-full-access"], ["--sandbox", "danger-full-access"], ["--sandbox=danger-full-access"]
+        ["-a", "never"], ["-anever"], ["-a=never"], ["--ask-for-approval", "never"], ["--ask-for-approval=never"]
+        ["-c", "approval_policy=never"], ["-capproval_policy=never"], ["-csandbox_mode=danger-full-access"], ["-c=approval_policy=\"never\""]
+        ["--config", " \"sandbox_mode\" = \"danger-full-access\""], ["--config='approval_policy' = 'never'"], ["-c", "sandbox_workspace_write.network_access=true"]
+        ["-c", "sandbox_workspace_write={network_access=true}"], ["--config=sandbox_workspace_write . writable_roots=[\"/\"]"]
+        ["-c", "default_permissions=\"mine\""], ["-cpermissions.mine.network.enabled=true"], ["-c", "permission_profile=x"], ["--config=approvals_reviewer=auto_review"]
+        ["-c", "bypass_hook_trust=true"], ["-c", "profiles.dev.approval_policy=never"], ["-c", "profiles.dev={sandbox_mode=\"danger-full-access\"}"]
+    ])
+    all_go(.Agy, [
+        ["--dangerously-skip-permissions"], ["--dangerously-skip-permissions=true"], ["-dangerously-skip-permissions"], ["--Dangerously-Skip-Permissions"]
+        ["--mode", "auto"], ["--mode=AUTO"], ["-mode", "Auto"], ["-MODE=auto"]
+    ])
+}
+
+test "what is left out brings no blocked pair together" {
+    all_go(.Codex, [
+        ["-s", "", "danger-full-access"], ["--sandbox", "--sandbox=danger-full-access", "danger-full-access"], ["-a", "-a", "never", "never"]
+        ["-a", " -- ", "a\nb", "x\0", "-a=never", "never"], ["-a", " -- ", "a\rb", "--ask-for-approval=never", "never"], ["-s", "--yolo", "danger-full-access"]
+        ["-a", "--not-so-yolo", "never"], ["-c", "--", "approval_policy=never"], ["-c", "--", "sandbox_workspace_write.network_access=true"]
+        ["-c", "-c", "approval_policy=never", "sandbox_mode=x"]
+    ])
+    all_go(.Claude, [
+        ["--permission-mode", "--", "bypassPermissions"], ["--permission-mode", "--dangerously-skip-permissions", "bypassPermissions"]
+        ["--permission-mode", "--permission-mode=bypassPermissions", "bypassPermissions"]
+        ["--permission-mode", "--append-system-prompt-file", "/tmp/a.md", "bypassPermissions"]
+        ["--append-system-prompt-file", "--append-system-prompt-file=/tmp/a.md", "/tmp/b.md"]
+    ])
+    all_go(.Agy, [["--mode", "--mode=auto", "", "AUTO"]])
+    assert allowed(["--verbose", "--append-system-prompt-file"], .Claude) == ["--verbose"]
+}
+
+test "ordinary switches pass unchanged and in order" {
+    let cases: Vec<(data.RexCli, Vec<str>)> = [
+        (.Claude, [
+            "--permission-mode", "plan", "--permission-mode=acceptEdits", "--add-dir", "/work", "--append-system-prompt", "Be brief: mode=auto", "--verbose"
+        ])
+        (.Codex, [
+            "-c", "model=\"approval_policy=never\"", "-cmodel_reasoning_effort=high", "--config", "sandbox_modes=x", "--config=tui.theme=dark", "-c", "profiles.dev.model=x"
+            "-C", "/work", "-s", "read-only", "-sworkspace-write", "-a", "on-request", "--ask-for-approval=untrusted", "--search", "--profile", "dev", "-é", " spaced "
+        ])
+        (.Agy, ["--mode", "plan", "--mode=Ask", "--effort", "high", "auto"])
+    ]
+    for (cli, fine) in cases { assert allowed(fine, cli) == fine }
 }
 
 test "labels are one plain line that is no option, and a session is named after its board" {

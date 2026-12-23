@@ -90,9 +90,11 @@ pub fn Read.shows(what: Read, topic: Topic) -> bool {
         .Pulls(board) => topic == .Pulls(board)
         .Pull(url) => topic == .Pull(url.clone())
         .Canvas { canvas, .. } => topic == .Canvas(canvas.clone())
+        .Canvases { board } => topic == .Board(board) || topic == .Missions(board)
         .Chat { thread, .. } => topic == .Chat(thread.clone())
         .Settings => topic is .Settings
         .Health => topic is .Health
+        .Connections => topic is .Settings || topic is .Health
         .Pushes { board } => topic == .Pushes(board)
         _ => false
     }

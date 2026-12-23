@@ -66,8 +66,51 @@ test "a pane whose token can't be made to work is closed before its worktree goe
     let close: str = "agents.act t {\"Settle\":{\"0\":true}}"
     let (asked, _) = starts(launch(.Git), true, [("passes.activate", .Refused)])?
     assert asked.slice(3, asked.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new", "repos.remove $MADE given up with steps"]
-    let (open, came) = starts(launch(.Git), true, [("passes.activate", .Refused), ("agents.act", .TimedOut)])?
-    assert open.slice(3, open.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new"] && came is .Err(why) && why.why.contains("couldn't be closed")
+    for fault in [outside.Fault.TimedOut, .Unreachable] {
+        let (open, came) = starts(launch(.Git), true, [("passes.activate", .Refused), ("agents.act", fault)])?
+        assert open.slice(3, open.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new"] && came is .Err(why) && why.why.contains("couldn't be closed")
+    }
+}
+
+/// What was asked outside when somebody sits down, and what came of it.
+fn sits_down(seat: data.Seat, in_rex: bool, refused: str, fails: Vec<(str, outside.Fault)>) -> (Vec<str>, Result<(), outside.Failed>) fails { data.Gone, std.json.Bad } {
+    let who: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "new" } }
+    if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) { who.rex = agent.value.rex.clone() }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work." }) for (line, fault) in fails] })
+    defer Shared.release_mutex<outside.Known>(move state)
+    let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: if refused.is_empty() { .None } else { .Some(data.Refused { why: refused.clone() }) } })
+    defer Shared.release_mutex<data.Pretend>(move engine)
+    provide { data.FakeEngine(engine), outside.FakeAgents(state), Passed(state) } {
+        let came: Result<(), outside.Failed> = sit_down(HOME, seat, .Some(base.TextId<base.of.Thread> { text: "old" }), who, .None)?
+        let asks: Vec<data.Ask> = Shared.with_mutex(engine) { mut e => e.asks.clone() }
+        let is_told: bool = asks.len() == 1 && asks[0].by == .Clawban && asks[0].command is .Noticed(.Crew { seat: told, was: .Some(old), now, .. }) && told == seat && old.text == "old" && now == who
+        let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+        if !is_told { asked.push("the engine was told something else") }
+        (asked, came)
+    }
+}
+
+const STOPPED: str = "agents.act new {\"Settle\":{\"0\":true}}"
+
+test "a board's coordinator that isn't seated is stopped and loses its token, whatever the reason" {
+    for (seat, why) in [(data.Seat.Captain, "Somebody else is that board's captain by now."), (.Captain, "Nobody has that seat any more."), (.Minion, "That board is gone."), (.Minion, "Nothing was changed. The disk is full.")] {
+        let (asked, came) = sits_down(seat, true, why, [])?
+        assert asked == ["$STOPPED", "passes.revoke cb_1"] && came is .Err(told) && told.why == why
+        assert sits_down(seat, false, why, [])?.0 == ["$STOPPED"]
+    }
+    let (asked, came) = sits_down(.Captain, true, "", [])?
+    assert asked.is_empty() && came.is_ok()
+    // One that goes on all the same can do nothing in Clawban, and the user hears of it.
+    let (open, left) = sits_down(.Captain, true, "Taken.", [("agents.act", .TimedOut)])?
+    assert open.len() == 2 && left is .Err(told) && told.why.starts_with("Taken. ") && told.why.contains("couldn't be stopped")
+}
+
+test "a mission's mate that isn't seated is stopped and loses its token, also when the mission is over by then" {
+    for why in ["That mission has another mate by now.", "That mission is over.", "That mission is gone."] {
+        let (asked, came) = sits_down(.MissionMate(MISSION), true, why, [])?
+        assert asked == ["$STOPPED", "passes.revoke cb_1"] && came is .Err(told) && told.why == why
+    }
+    assert sits_down(.MissionMate(MISSION), true, "", [])?.0.is_empty()
 }
 
 fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } { Shared.with_mutex(state) { mut t => t.whose(hash_of(token), data.Workspace {}) } }

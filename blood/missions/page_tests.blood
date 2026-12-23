@@ -21,14 +21,23 @@ test "a mission's page says where each stage stands" {
     w.read_pr(0, "## Proof\nSaw it.", .Some("abc1234567890abcdef1234567890abcdef12345"))
     w.pr(0, .Open)
     let _ = w.looks()
+    let m: data.Mission = w.m()
+    m.acceptance[0].value.status = .Passing
+    m.review = .Some(json.keep(data.Review { by: .Minion, lenses: [json.keep(data.LensVerdict { lens: .Design, summary: "", verdict: .NeedsWork })], summary: "", verdict: .Pass }))
+    w.set(m)
+    assert w.page(LATER).missions[0].stale.is_empty()
     w.read_pr(0, "## Proof\nSaw it.", .Some("def5678901234567890abcdef1234567890abcde"))
     let one: data.MissionRow = w.page(LATER).missions[0].clone()
     assert one.done == 0 && one.mission == w.m() && one.stages.map({ s => s.tag.clone() }) == ["S1", "S2", "S3", "S4", "S5"]
-    assert one.stages.map({ s => s.unblocked }) == [true, false, false, false, false] && one.stages[0].stale == .Some("Proof (abc1234 → def5678)")
+    assert one.stages.map({ s => s.wave }) == [1, 2, 2, 2, 3] && one.stages.map({ s => s.stands }) == [.PrOpen, .NotStarted, .NotStarted, .NotStarted, .NotStarted]
+    assert one.stages[0].head == .Some("def5678901234567890abcdef1234567890abcde") && one.stages[0].stale_proof && one.stages[1].head.is_none()
+    assert one.stale.len() == 1 && one.stale.lookup("AC-1") == .Some("abc1234 → def5678") && one.verdict == .Some(.NeedsWork)
+    assert one.stages.map({ s => s.unblocked }) == [true, false, false, false, false] && one.stages[0].stale == .Some("Proof (abc1234 → def5678), AC-1 (abc1234 → def5678)")
     w.pr(0, .Merged)
     w.finish(0)
     let then: data.MissionRow = w.page(LATER).missions[0].clone()
     assert then.done == 1 && then.stages.map({ s => s.unblocked }) == [true, true, true, true, false] && then.stages[0].stale.is_none()
+    assert then.stale.is_empty() && !then.stages[0].stale_proof && then.stages[0].head.is_none() && then.stages[0].stands == .Merged
 }
 
 test "a page doesn't change because time goes by, and others' pages are not ours" {
