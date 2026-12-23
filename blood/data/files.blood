@@ -97,6 +97,20 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
 /// `new:`, the card, when Linear was asked, and the id made up for the issue.
 pub fn issue_note(card: base.Id<base.of.Card>) -> str { "new:${card.text()}:" }
 
+/// The threads of captains, minions and the mates of open missions, on any board. They outlive any card, so nothing settles them for one.
+pub fn Workspace.live_coordinators(w: Workspace) -> Vec<base.TextId<base.of.Thread>> {
+    let out: Vec<base.TextId<base.of.Thread>> = []
+    for board in w.boards {
+        if board.value.captain is .Some(one) { out.push(one.value.thread_id.clone()) }
+        if board.value.minion is .Some(one) { out.push(one.value.thread_id.clone()) }
+        for mission in w.missions.lookup(board.value.id.text()) ?? [] {
+            let is_open: bool = !(mission.value.phase is .Done | .Cancelled)
+            if is_open && mission.value.mate is .Some(mate) { out.push(mate.value.thread_id.clone()) }
+        }
+    }
+    out
+}
+
 /// The board whose sync had an issue made for the card and doesn't know yet how that went: there may be one in Linear. Until it
 /// knows, the card isn't just taken away, and no other board has one made.
 pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Option<base.Id<base.of.Board>> {
@@ -108,3 +122,16 @@ pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Optio
     }
     .None
 }
+
+/// What is known of the restarts of one thread's session.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Restarted {
+    /// The build of Clawban whose tools the session knows.
+    @std.Json(omit_empty: true) pub build: Option<str> = .None
+    /// The latest one, for whatever reason.
+    @std.Json(omit_empty: true) pub last: Option<base.Moment> = .None
+    /// The last day's restarts because the session had lost Clawban's tools.
+    @std.Json(omit_empty: true) pub recovered: Vec<base.Moment> = []
+}
+
+/// `session-restarts.json`, by the thread's id. Another `version` is refused, and nothing is written over it.
+@derive(std.Json, Eq) pub struct SessionRestarts { pub threads: Map<str, json.Kept<Restarted>> = Map.new(), pub version: u32 }

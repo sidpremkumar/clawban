@@ -62,10 +62,16 @@ fn Side.asks(mut s: Side, command: data.CardCommand) -> str {
     ""
 }
 
+/// What Linear says of a board as it is linked now.
+priv fn a_list(s: Side, board: u64, issues: Vec<data.Issue>, read_at: base.Moment) -> data.Command {
+    let .Some(json.Kept { value: link, .. }) = s.w.boards[board].value.linear.clone() else { return .Noticed(.LookAtMissions { board: s.w.boards[board].value.id }) }
+    .Noticed(.Issues { board: s.w.boards[board].value.id, team: link.team_id, project: link.project_id, issues: issues.clone(), states: s.states.clone(), milestones: s.milestones.clone(), read_at })
+}
+
 /// Ten minutes later: reads Linear and gives what is to be sent.
 fn Side.reads(mut s: Side, mut told: Vec<str>) -> Vec<data.IssuePush> {
     s.at = s.at.plus(base.Span.minutes(10))
-    let came: data.Outcome = s.does(.Noticed(.Issues { board: uid<base.of.Board>(1), issues: s.issues.clone(), states: s.states.clone(), milestones: s.milestones.clone(), read_at: s.at })) catch {
+    let came: data.Outcome = s.does(a_list(s, 0, s.issues, s.at)) catch {
         data.Refused { why, .. } => { told.push("REFUSED $why"); return [] }
     }
     for note in came.answer.notes { told.push(note.clone()) }

@@ -107,6 +107,54 @@ test "a board's page has its cards by column, with their family and pull request
     assert page_for(w, .Card(n<base.of.Card>(99)), seen).is_none() && page_for(w, .Board(n<base.of.Board>(99)), seen).is_none() && page_for(w, .Health, seen).is_none()
 }
 
+test "a card is part of the one it names, by id or by its issue, and never of itself or of one elsewhere" {
+    let first: Option<base.Id<base.of.Card>> = .Some(c(1))
+    // The parent's id and its issue, and the card that is it.
+    let cases: Vec<(Option<base.Id<base.of.Card>>, str, Option<base.Id<base.of.Card>>)> = [
+        (first, "", first), (.None, "eng-1", first), (first, "ENG-9", first), (.None, "ENG-3", .None), (.None, "eng-2", .None), (.Some(c(2)), "", .None), (.Some(c(3)), "", .None), (.None, "ENG-9", .None)
+    ]
+    for (id, issue, wanted) in cases {
+        let w: data.Workspace = world()
+        for (number, board) in [(1u64, GARDEN), (2u64, GARDEN), (3u64, HOUSE)] {
+            let i: u64 = with_card(mut w, number, board, 0, "card $number")
+            w.cards[i].value.linear = .Some(a_link(number))
+        }
+        w.cards[1].value.parent_card_id = id
+        if !issue.is_empty() { w.cards[1].value.parent_identifier = .Some(issue.clone()) }
+        let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
+        assert page.cards[0].id == c(1) && page.cards[1].parent == wanted && page.cards[0].parent.is_none()
+        assert page.cards[0].subtasks == (if wanted.is_some() { [0, 1] } else { [] }) && page.cards[1].subtasks.is_empty()
+    }
+}
+
+test "what was given up is still a part, and counts for nothing" {
+    let w: data.Workspace = world()
+    w.boards[0].value.columns.push(json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 7, lo: 7 } }, name: "Canceled", role: .Canceled }))
+    let _ = with_card(mut w, 1, GARDEN, 1, "Whole")
+    for number in 2..7 {
+        let i: u64 = with_card(mut w, number, GARDEN, if number < 6 { number - 2 } else { 0 }, "Part")
+        if number == 6 { w.cards[i].value.column_id = w.boards[0].value.columns[4].value.id }
+        w.cards[i].value.parent_card_id = .Some(c(1))
+    }
+    let .Some(.Card(page)) = page_for(w, .Card(c(1)), now().seen) else { assert false; return }
+    assert page.children.len() == 5 && page.row.subtasks == [1, 4]
+}
+
+test "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" {
+    let old: str = r##"{"boards":[{"columns":[{"colorHex":"#f2c94c","hidden":false,"id":"00000000-0000-4000-8000-0000000000C1","linearStateID":"s1","name":"In Progress","role":"inProgress"}],
+        "createdAt":"2023-03-08T20:26:40Z","id":"00000000-0000-4000-8000-0000000000B1","name":"Old","sortOrder":1.0,"symbol":"leaf"}],
+        "cards":[{"agent":{"pendingRequestCount":0,"pullRequests":[],"startedAt":"2001-01-01T00:00:00Z","status":"completed","threadID":"t-1"},
+        "boardID":"00000000-0000-4000-8000-0000000000B1","columnID":"00000000-0000-4000-8000-0000000000C1","createdAt":"2023-03-08T20:26:40Z","dirty":false,"id":"00000000-0000-4000-8000-0000000000A1",
+        "labels":[],"linear":{"identifier":"ENG-1","issueID":"i","url":"u"},"notes":"","pendingArchive":false,"priority":0,"sortOrder":1.0,"title":"Old","updatedAt":"2023-03-08T20:26:40Z"}],"schema":3}"##
+    let file: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(old)?
+    let .Some(.Board(page)) = page_for(file.value, .Board(file.value.boards[0].value.id), now().seen) else { assert false; return }
+    let row: view data.CardRow = page.cards[0]
+    assert !row.hands_off && row.parent.is_none() && row.issue == .Some("ENG-1") && row.says == .Some("Finished") && row.needs.is_some()
+    let written: str = std.json.encode<json.Kept<data.Workspace>>(file)
+    for made_up in ["inbox", "captain", "customColorHex", "completedAt", "createTicketForSessions", "assignee", "handsOff", "localOnly", "titleBaseline", "loopState", "importedFrom", "parent"] { assert !written.contains("\"$made_up") }
+    assert written.contains("\"colorHex\":\"#f2c94c\"")
+}
+
 test "a card says what its agent does, or what is asked about it" {
     // Status, failure, question, background work, pull requests, and the words.
     let cases: Vec<(data.AgentStatus, str, str, str, Vec<data.PrState>, str)> = [

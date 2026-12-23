@@ -128,6 +128,8 @@ priv fn link_issue(mut boards: data.Workspace, id: base.Id<base.of.Card>, issue:
     if target != card.board_id && !is_linear { fail no_for("That isn't a Linear board, so the card can't sync there.", boards.boards[b].value.name) }
     check_not_going(boards, issue, .Some(id))?
     if issue_of(card) is .Some(link) { fail no_for("This card is linked to an issue already.", link.value.identifier) }
+    // The one that a sync is having made for it would take this one's place, or get a second card.
+    if boards.makes_issue(id).is_some() { fail no_for("Linear is just making a ticket for this card. Try again after the next sync.", card.title) }
     check_scope(issue, boards.boards[b].value)?
     let other: Option<u64> = if is_linear { syncing(boards, issue.link.issue_id, id) } else { having(boards, target, issue.link.issue_id, .Some(id)) }
     if other is .Some(o) {

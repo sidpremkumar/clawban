@@ -47,6 +47,24 @@ namespace data
     pub pictures: Vec<ChatPicture> = [], pub state: ChatState = .Done, pub text: str
 }
 
+/// The last thing the user typed to an agent in the agent's own app. Another `id` than before is another message.
+@derive(std.Json, Eq) pub struct Said { pub id: str, pub text: str }
+
+/// What the user typed to an agent themselves. `Nothing` is an answer too: whatever comes after it is new.
+@derive(std.Json, Eq) pub enum Typed { Nothing, Last { said: Said } }
+
+/// How a thread's latest run stands.
+@derive(std.Json, Copy, Eq) pub enum Run {
+    /// It goes on, waits or is queued; an earlier one of the thread that still goes on counts too.
+    Active
+    /// `at` is `.None` when it never ran, or the time isn't known. `cleanly`: it finished, and neither failed nor was stopped.
+    Over { at: Option<base.Moment>, cleanly: bool }
+}
+
+/// How full an agent's chat is. `limit` is what its model can hold, and never 0. `exact`: the agent counted the tokens itself;
+/// otherwise they are guessed from the text.
+@derive(std.Json, Copy, Eq) pub struct Filled { pub tokens: u64, pub limit: u64, pub exact: bool }
+
 /// A question an agent waits with.
 @derive(std.Json, Eq) pub struct Request {
     /// What may be picked. With none, only words will do.
@@ -57,29 +75,83 @@ namespace data
     pub url: Option<str> = .None
 }
 
-/// A pull request as GitHub has it.
+/// `color` as `#rrggbb`.
+@derive(std.Json, Eq) pub struct Label { pub color: Option<str> = .None, pub name: str }
+
+/// A pull request as GitHub has it. One is kept for each that is open, so what only its own page shows is in `PullPage`.
 @derive(std.Json, Eq) pub struct Pull {
     pub added: Option<u32> = .None, pub auto_merge: bool = false, pub branch: Option<str> = .None, pub checks: PrChecks
-    pub conflicts: Option<bool> = .None, pub draft: bool = false, pub head: Option<str> = .None, pub labels: Vec<str> = []
-    pub merged_at: Option<base.Moment> = .None, pub number: u64, pub queued: bool = false, pub removed: Option<u32> = .None
-    pub review: PrReview, pub state: PrState, pub text: Option<str> = .None, pub title: str, pub url: str
+    pub conflicts: Option<bool> = .None, pub draft: bool = false, pub head: Option<str> = .None, pub labels: Vec<Label> = []
+    pub merged_at: Option<base.Moment> = .None, pub number: u64
+    /// Its place in the merge queue.
+    pub place: Option<u32> = .None, pub queued: bool = false, pub removed: Option<u32> = .None, pub review: PrReview, pub state: PrState
+    /// The proof its description gives, cut to a length.
+    pub text: Option<str> = .None, pub title: str, pub url: str
+
+    // These only a search and `PullPage` fill in: they change with every word somebody writes, and a watched one shouldn't count as
+    // changed for that.
+    /// Whoever opened it.
+    pub by: Option<str> = .None, pub comments: u32 = 0
+    /// The user opened it.
+    pub mine: bool = false
+    /// The user reviewed it, and nobody asked them again.
+    pub reviewed: bool = false
+    /// How many threads aren't resolved, by who began them: in small letters and without the `[bot]` of an app.
+    pub threads: Map<str, u32> = Map.new(), pub updated_at: Option<base.Moment> = .None
 }
 
-/// A comment on a line of a pull request. Those with the same `thread` belong together.
+/// The side of a diff: `Left` has the lines that were removed, `Right` the rest.
+@derive(std.Json, Copy, Eq) pub enum DiffSide { Left, Right }
+@derive(std.Json, Copy, Eq) pub enum Reviewed { Approved, ChangesRequested, Commented, Dismissed }
+
+/// A comment on a pull request, on a line of it, or what a review says. Those with the same `thread` belong together.
 @derive(std.Json, Eq) pub struct PullComment {
-    pub at: Option<base.Moment> = .None, pub by: str, pub line: Option<u32> = .None, pub path: Option<str> = .None, pub resolved: bool = false
-    pub text: str, pub thread: Option<str> = .None
+    pub at: Option<base.Moment> = .None
+    /// Empty when the account is gone.
+    pub by: str
+    /// With `start_line`, the last line of several.
+    pub line: Option<u32> = .None
+    /// The line has changed since.
+    pub outdated: bool = false, pub path: Option<str> = .None, pub resolved: bool = false, pub side: DiffSide = .Right
+    pub start_line: Option<u32> = .None, pub text: str, pub thread: Option<str> = .None, pub url: Option<str> = .None
+    /// Of a review.
+    pub verdict: Option<Reviewed> = .None
 }
+
+@derive(std.Json, Copy, Eq) pub enum FileChange { Added, Removed, Renamed, Modified }
 
 @derive(std.Json, Eq) pub struct PullFile {
-    pub added: u32
+    pub added: u32, pub change: FileChange = .Modified
     /// The unified diff; `.None` when GitHub leaves it out for its size.
     pub patch: Option<str> = .None, pub path: str, pub removed: u32
+    /// Its path before it was renamed.
+    pub was: Option<str> = .None
 }
+
+@derive(std.Json, Copy, Eq) pub enum CheckEnd { Passed, Failed, Pending, Skipped }
+
+@derive(std.Json, Eq) pub struct PullCheck {
+    pub end: CheckEnd, pub name: str
+    /// What it says about itself.
+    pub note: Option<str> = .None
+    pub required: bool = false, pub took_ms: Option<u64> = .None, pub url: Option<str> = .None
+}
+
+/// A person, or a team. Without a verdict they still have to review it.
+@derive(std.Json, Eq) pub struct Reviewer { pub is_team: bool = false, pub name: str, pub verdict: Option<Reviewed> = .None }
+
+/// What stands between a pull request and its merge. `Behind`: its branch has to be brought up to date. `Blocked`: a rule isn't met.
+/// `Dirty`: it conflicts. `Unstable`: it can be merged, though a check that isn't required fails.
+@derive(std.Json, Copy, Eq) pub enum MergeState { Behind, Blocked, Clean, Dirty, Draft, HasHooks, Unstable, Unknown }
+
+/// Written by anybody who can write in the user's Linear: whoever puts one before an agent marks it as from outside.
+@derive(std.Json, Eq) pub struct IssueComment { pub at: Option<base.Moment> = .None, pub by: Option<str> = .None, pub text: str }
 
 @derive(std.Json, Eq) pub struct Issue {
     /// Gone to Linear's archive.
     pub archived: bool = false, pub assignee: Option<Assignee> = .None
+    /// Only of an issue asked for by itself: at most 50, each at most 20,000 bytes. Never saved with a board, nor logged.
+    pub comments: Vec<IssueComment> = []
     /// `.None` when the answer didn't say; so is `sort_order`.
     pub created_at: Option<base.Moment> = .None
     pub description: str = "", pub due: Option<str> = .None, pub labels: Vec<str> = [], pub link: IssueLink
