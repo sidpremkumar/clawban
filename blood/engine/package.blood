@@ -1,10 +1,14 @@
 /// The one owner of the boards: it takes commands in turn, saves, tells what changed and answers pages, over `engine.sock`.
 Package {
-    name: "engine", caps: [.Clock, .Fs, .Net, .Random], test_caps: [.Env]
+    name: "engine", caps: [.Clock, .Fs, .Net, .Random], test_caps: [.Env, .Process]
     deps: [
         Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
         Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
         Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
         Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
     ]
+    ffi: Ffi {
+        symbols: ["engine_*"]
+        macos: Link { c_sources: ["native/caller.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"], frameworks: ["CoreFoundation", "Security"] }
+    }
 }

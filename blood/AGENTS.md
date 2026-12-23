@@ -37,7 +37,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
 | `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes |
-| `engine` | `base`, `data`, `files`, `json` | no | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
+| `engine` | `base`, `data`, `files`, `json` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |

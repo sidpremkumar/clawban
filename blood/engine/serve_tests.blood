@@ -1,8 +1,14 @@
 namespace engine
 
 /// Whoever connects is this program, `.None` for one that isn't ours.
-layer From(program: Option<data.Program>): Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .Some(Peer { program }) } }
-layer Stranger: Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .None } }
+layer From(program: Option<data.Program>): Who {
+    fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .Some(Peer { program, token: Token {} }) }
+    fn is_still(fd: std.os.BorrowedFd, peer: Peer) -> bool { true }
+}
+layer Stranger: Who {
+    fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .None }
+    fn is_still(fd: std.os.BorrowedFd, peer: Peer) -> bool { true }
+}
 layer Quiet: Outside {
     fn after(commands: Vec<data.Command>) {}
     fn send(messages: Vec<Message>) {}
@@ -17,12 +23,14 @@ fn bench(dir: str, listener: std.os.Fd) -> Bench needs { Serves } fails { std.sy
     Bench { server: Server.new(owner, "7"), hub: Hub.open(listener)?, path: std.path.join(dir, SOCKET) }
 }
 
-/// Connects as `program` and is let in.
+/// Connects as `program`, is let in and hears the engine's hello.
 fn Bench.joined(mut b: Bench, listener: std.os.Fd, program: Option<data.Program>) -> std.os.Fd needs { Serves } fails { std.sys.IoError } {
     let fd: std.os.Fd = std.sys.Unix.connect(b.path)?
     errdefer std.sys.Net.close_quiet(move fd)
     std.sys.Net.set_nonblocking(fd, true)?
     provide { From(program) } { b.server.turn(mut b.hub, listener)? }
+    let hello: str = b.line(listener, fd)?
+    assert hello.contains("Hello")
     fd
 }
 
