@@ -33,7 +33,7 @@ fn Desk.close(move d: Desk) {
 fn Desk.says(d: Desk, says: Vec<outside.Ran>) { Shared.with_mutex(d.wire) { mut w => w.says = says.clone() } }
 fn Desk.runs(d: Desk) -> Vec<outside.Run> { Shared.with_mutex(d.wire) { mut w => w.runs.clone() } }
 /// The question of a call, and one of its variables as JSON.
-fn Desk.query(d: Desk, call: u64) -> str { text_in(input(d.runs()[call]), "query") ?? "" }
+fn Desk.query(d: Desk, call: u64) -> str { json.text_in(input(d.runs()[call]), "query") ?? "" }
 fn Desk.value(d: Desk, call: u64, name: str) -> str { if input(d.runs()[call]).get_view("variables") is .Some(all) { if all.get_view(name) is .Some(v) { std.json.encode<std.json.Value>(v.to_owned()) } else { "" } } else { "" } }
 priv fn input(run: outside.Run) -> std.json.Value { parsed(run.input) }
 
