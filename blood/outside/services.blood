@@ -170,7 +170,7 @@ pub shareable service GitHub {
     /// One that can't be read isn't among them. Fails only when none was read, and at once while GitHub's limit is used up.
     /// At most 30 seconds for each question to GitHub here, and 90 in `search`.
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed };
-    /// Those of these branches of the repository in `folder`. At most 15 seconds.
+    /// Those of these branches of the repository in `folder`, but none of a fork's or of the default branch. At most 15 seconds.
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
     fn search(query: str) -> Vec<data.Pull> fails { Failed };
     fn open(pull: str) -> data.PullPage fails { Failed };
@@ -227,7 +227,7 @@ pub enum Going {
 pub shareable service Repos {
     /// The repositories Clove knows; a repository's branches, the newest first; the files it tracks.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
-    /// The repository a folder is in.
+    /// The repository a folder is in. `NotFound` says that the folder is there and has no git, and nothing else says so.
     fn repo(folder: str) -> Repo fails { Failed };
     /// A new worktree on a new branch. `steps` lets Clove run the commands that stand in the repository's own files. True only when
     /// the user has approved them for this repository, never by default, and never for an agent or for Clawban itself.
