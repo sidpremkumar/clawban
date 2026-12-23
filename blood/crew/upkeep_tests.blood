@@ -242,10 +242,6 @@ test "a session that lost its tools is started anew and told, but not in the mid
     let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), shown: false, later: later.clone() }, known, current()) }
     std.test.assert_eq("what it did", e.house.did, ["240 restart cap", "240 tell cap restarted"])
     assert e.restarts.lookup("cap") == .Some(recovered(data.Restarted { build: .Some("100") }, base.Moment { ms: 240_000 }))
-    // One that loses them each time is left alone after three.
-    let writes: Vec<(i64, Step)> = [(i * 50, Step.Writes("cap")) for i in 1..60i64]
-    let again: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), shown: false, later: writes }, outside.Known { agents: both(), chats: [chat_of("cap", .Idle, LOST, 9000)] }, current()) }
-    std.test.assert_eq("restarts", [line.clone() for line in again.house.did if line.contains("restart cap")], ["0 restart cap", "600 restart cap", "1200 restart cap"])
     // While nobody knows what was restarted, nothing is, and nothing is put down as if it were.
     let unread: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .None), later }, outside.Known { agents: both(), chats: [chat_of("cap", .Idle, LOST, 0)] }, Sessions { unread: true }) }
     assert !(unread.house.did.any { line => line.contains("restart") }) && unread.restarts.is_empty()

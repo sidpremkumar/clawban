@@ -5,7 +5,7 @@ namespace engine.main
 
 layer Naps(night: Shared<std.sync.Mutex<Night>>, other: Shared<std.sync.Mutex<Option<store.Held>>>): std.sys.Clock needs { std.sys.Fs } {
     fn now() -> u64 { Shared.with_mutex(night) { mut n => n.now } }
-    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_770_000_000_000_000_000 } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 4_000_000_000_000_000_000 } }
     fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
     fn sleep(d: std.time.Duration) {
         let leaves: bool = Shared.with_mutex(night) { mut n => n.now += d.ns.to_u64(); n.at > 0 && n.now >= n.at }
@@ -74,12 +74,14 @@ test "an engine whose app is gone ends half a minute later by itself, with its b
             match move (try begun("7")) { .Ok(b) => { b.release(); assert false }, .Err(why) => { assert why.why.contains("the user's home folder") && !std.sys.Fs.exists(home)? } }
         }
         provide { Naps(night, nobody), Told(home, "/made/up"), Skips(night), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
+            std.sys.Fs.make_dir_all("$home/renders")?
+            std.sys.write_text("$home/renders/canvas-old.png", "x")?
             let b: Begun = begun("7") catch { why => { std.test.fail_msg(why.why); return } }
             let begins: u64 = Shared.with_mutex(night) { mut n => n.now }
             let is_good: bool = provide { engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }
             let took: u64 = (Shared.with_mutex(night) { mut n => n.now } - begins) / MS
             b.release()
-            assert is_good && took == data.ALONE_MS.to_u64() && std.sys.Fs.exists("$home/workspace.json")?
+            assert is_good && took == data.ALONE_MS.to_u64() && std.sys.Fs.exists("$home/workspace.json")? && !std.sys.Fs.exists("$home/renders/canvas-old.png")?
         }
     }
 }

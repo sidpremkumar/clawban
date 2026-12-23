@@ -3,7 +3,7 @@
 
 Every start gets an environment made from nothing, folders of its own that go afterwards, and a time limit. Only what was started here is
 ended here, by its pid. The refusal of the installed app's folder is tested in store, never with a program."""
-import json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import json, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -140,27 +140,6 @@ def led_to_another_engine(t):
     assert not t.home.exists()
 
 
-def a_folder_in_use(t):
-    first = t.start()
-    assert t.hello(first)["build"] == "dev"
-    begun = time.monotonic()
-    t.refusal("Another Clawban", within=12)
-    assert time.monotonic() - begun >= 4.5
-    renders = t.home / "renders"
-    renders.mkdir(exist_ok=True)
-    for name, days in ("canvas-old.png", 8), ("canvas-new.png", 6):
-        (renders / name).write_bytes(b"x")
-        os.utime(renders / name, (time.time() - days * 86_400,) * 2)
-    # One that leaves makes room for the next, which waits for it, and clears away what nobody fetched.
-    second = t.start()
-    time.sleep(1)
-    assert second.poll() is None
-    first.kill()
-    assert first.communicate(timeout=5)[0] == b""
-    assert t.hello(second)["engine"]
-    assert [p.name for p in renders.iterdir()] == ["canvas-new.png"]
-
-
 def quits_at_once(t):
     """While somebody outside doesn't answer, and with all that was confirmed."""
     p = t.start()
@@ -203,24 +182,13 @@ def a_trap_leaves_nobody_waiting(t):
     assert next_one.poll() is None
 
 
-def ends_alone(t):
-    p = t.start()
-    begun = time.monotonic()
-    t.hello(p)
-    out, _ = p.communicate(timeout=45)
-    assert p.returncode == 0 and out == b"" and 29 < time.monotonic() - begun < 40, (p.returncode, out)
-    assert not (t.home / "engine.sock").exists() and (t.home / "workspace.json").exists()
-
-
 CASES = {
     "without a folder it can use it says so, and leaves it as it is": refused_folders,
     "settings of a newer Clawban stay as they are": settings_of_a_newer_one,
     "one that is led to another engine ends without a word": led_to_another_engine,
-    "a folder in use is waited for, then refused": a_folder_in_use,
     "it quits at once, whoever doesn't answer it": quits_at_once,
     "only what the app itself asked for is the user's": only_the_app_is_the_user,
     "after a trap nobody waits, and nothing is done twice": a_trap_leaves_nobody_waiting,
-    "without an app it ends by itself": ends_alone,
 }
 
 

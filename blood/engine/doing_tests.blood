@@ -358,6 +358,12 @@ test "whoever waits for a message hears what became of the turn that ran, and no
         std.test.assert_eq("$heard", match reply { .Did(answer) => std.text.join(answer.notes, "|"), .Refused(why) => why.why, _ => "nothing" }, heard)
         assert if reply is .Refused(why) { why.may_have_happened == (fault == .Some(.TimedOut)) } else { true }
     }
+    // One that waits behind the turn gets no further while the agent asks the user, unless the user wants it.
+    for (is_asking, by_user) in [(true, false), (true, true), (false, false)] {
+        let known: outside.Known = outside.Known { agents: [data.Agent { started_at: AT, status: .Running, thread_id: text_id("t"), pending_request_count: if is_asking { 1 } else { 0 }, waiting_kind: if is_asking { .Some(.Question) } else { .None } }] }
+        let came: Seen = does([Errand { command: .Agent(.Push { thread: text_id("t"), message: "m", deliver: .Steer }), by_user }], false, known)?
+        assert came.asked.any({ a => a.starts_with("agents.act t {\"Push\"") }) == (by_user || !is_asking) && came.failed.is_empty() == (by_user || !is_asking)
+    }
     // Nobody can say how it is, so T3 decides. A pane of Rex isn't looked at from here.
     let unknown: Seen = does([Errand { command: .Agent(.Send { thread: text_id("t"), text: "Go.", deliver: .Steer }), by_user: false, change: "c" }], false, failing("agents.look", .Unreachable))?
     let pane: Seen = does([Errand { command: .Agent(.Send { thread: text_id("rex:b"), text: "Go.", deliver: .Steer }), by_user: false, change: "c" }], true, outside.Known {})?
