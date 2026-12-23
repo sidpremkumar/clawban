@@ -5,7 +5,7 @@ priv fn row(n: u64, title: str, status: data.AgentStatus) -> data.CardRow {
     data.CardRow { id: number(n), title: title.clone(), agent: .Some(status), runtime: .Some(.T3), board: number(1), column: number(50), order: json.Order { value: 1.0 } }
 }
 
-priv fn page() -> data.BoardsPage {
+priv fn sample() -> data.BoardsPage {
     data.BoardsPage {
         // The captain has one of its cards up to a second.
         boards: [data.BoardRow { id: number(1), name: "Trailhead", symbol: "map", needs_user: 2, held: [base.Moment { ms: 1_000 }] }, data.BoardRow { id: number(2), name: "Chores", symbol: "tray", needs_user: 1 }]
@@ -35,11 +35,11 @@ const LINES: str = "0|||Failed
 "
 
 test "the menu bar's item lists the agents, the most urgent first, and counts the cards that wait" {
-    let at = tray_of(page(), base.Moment { ms: 1_000 })
+    let at = tray_of(sample(), base.Moment { ms: 1_000 })
     assert at.menu.lines().replace("\t", "|") == LINES
     assert at.count == 3 && at.label == "Clawban, 3 cards need you"
     // A moment later the captain's time is over.
-    let later = tray_of(page(), base.Moment { ms: 1_001 })
+    let later = tray_of(sample(), base.Moment { ms: 1_001 })
     assert later.count == 4 && !later.menu.lines().contains("With the Captain")
     let one = tray_of(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Chores", symbol: "tray", needs_user: 1 }] }, base.Moment { ms: 0 })
     assert one.label == "Clawban, 1 card needs you"
@@ -61,6 +61,8 @@ test "a line of it brings the window, closed or not, and only the app's own wind
         assert !r.a.open
         r.hear(.Tray { what: what.clone() })
         assert r.a.open && r.says(says)
-        assert shell.App.asks(mut r.a).view_of().any({ ask => ask is .ToFront })
+        let comes = false
+        for ask in shell.App.asks(mut r.a) { if ask is .ToFront { comes = true } }
+        assert comes
     }
 }

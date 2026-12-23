@@ -14,13 +14,14 @@ test "a menu is lines of depth, flags, keys and title, and each line has its mes
     assert sent == [0, 0, 1, 2, 3, 0, 4, 0]
 }
 
+priv fn item(title: str, count: u64, label: str) -> Tray<u64> {
+    let m = Menu.new<u64>()
+    m.item(title, 1)
+    Tray { menu: move m, count, label: label.clone() }
+}
+
 test "the item in the menu bar is put up again only when something in it is another" {
-    let of = { title: str, count: u64, label: str =>
-        let m = Menu.new<u64>()
-        m.item(title, 1)
-        Tray { menu: move m, count, label: label.clone() }
-    }
-    let was = of("Open", 1, "One")
-    assert was.is_like(of("Open", 1, "One"))
-    assert !was.is_like(of("Quit", 1, "One")) && !was.is_like(of("Open", 2, "One")) && !was.is_like(of("Open", 1, "Two"))
+    let was = item("Open", 1, "One")
+    assert was.is_like(item("Open", 1, "One"))
+    assert !was.is_like(item("Quit", 1, "One")) && !was.is_like(item("Open", 2, "One")) && !was.is_like(item("Open", 1, "Two"))
 }
