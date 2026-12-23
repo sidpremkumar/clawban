@@ -3,6 +3,8 @@ namespace missions
 
 const OPEN_MOST: u64 = 8
 const STAGES_MOST: u64 = 12
+/// For one stage. Every one is held against every file of the repository. Rust has no such limit.
+const SCOPES_MOST: u64 = 50
 /// Decisions that wait on the user at once in one mission; more would bury the chat.
 const QUESTIONS_MOST: u64 = 3
 
@@ -222,6 +224,8 @@ priv fn check_briefs(stages: Vec<data.StageDraft>) fails { data.Refused } {
     let unproven: Vec<u64> = []
     for i in 0..stages.len() {
         if trimmed(stages[i].title).is_empty() { fail no("Stage ${tag(i)} has no title.", "") }
+        let scopes: u64 = (stages[i].write_scopes ?? []).len()
+        if scopes > SCOPES_MOST { fail no("Stage ${tag(i)} names $scopes write_scopes, and at most $SCOPES_MOST fit. Name folders, like `Sources/Store/**`.", "") }
         if is_thin(stages[i].brief) { thin.push(i) } else if !has_proof(stages[i].brief) { unproven.push(i) }
     }
     if !thin.is_empty() { fail no("These briefs are too thin to hand to an agent: ${tags(thin)}. $SECTIONS $PROOF_SECTION $PROOF_IN_PR", "") }

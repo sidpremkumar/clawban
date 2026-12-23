@@ -1,0 +1,214 @@
+/// `data.MissionRules`, private until the mates and the page are in: a command comes in, a mission changes, and what follows from it goes back. A refusal changes nothing.
+namespace missions
+
+layer Rules: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        match command {
+            .Mission(what) => act(mut boards, settings, what, by, now)?
+            _ => fail no("Only a mission's commands belong here.", "")
+        }
+    }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
+    }
+}
+
+/// What a step may look at besides its mission, and what follows from it.
+struct Step {
+    board: view data.Board
+    settings: view data.Settings
+    now: view data.Now
+    by: data.Caller
+    answer: data.Answer = data.Answer { made: [], notes: [] }
+    next: Vec<data.Command> = []
+}
+
+/// What only the user decides, whoever claims to pass it on.
+priv fn is_users_alone(what: data.MissionCommand) -> bool {
+    match what {
+        .Plan { .. } | .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } => true
+        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } => true
+        _ => false
+    }
+}
+
+/// What the user may also say in a chat, whose coordinator then records it.
+priv fn speaks_for_user(what: data.MissionCommand) -> bool { what is .Answer { .. } || what is .Continue { .. } }
+
+/// Whose word it is, by who asks.
+priv fn voice(by: data.Caller) -> Option<data.AnswerVoice> {
+    match by { .User => .Some(.User), .Captain { .. } => .Some(.Captain), .MissionMate { .. } => .Some(.Mate), _ => .None }
+}
+
+priv fn may_speak(boards: data.Workspace, found: Found, id: base.Id<base.of.Mission>, by: data.Caller) -> bool {
+    match by {
+        .User => true
+        .MissionMate { mission, .. } => mission == id
+        .Captain { board } => board == boards.boards[found.board].value.id
+        _ => false
+    }
+}
+
+/// Who does a mission's work: the user, an agent of theirs that no board knows, its own mate and its board's captain. The
+/// board's minion only judges it. An agent on a card, and those of other missions and boards, do nothing here.
+priv fn may_do(boards: data.Workspace, found: Found, id: base.Id<base.of.Mission>, what: data.MissionCommand, by: data.Caller) -> bool {
+    if by is .Minion { board } { return board == boards.boards[found.board].value.id && (what is .Review { .. } || what is .Check { .. }) }
+    by == .Agent || may_speak(boards, found, id, by)
+}
+
+priv fn mission_of(what: data.MissionCommand) -> Option<base.Id<base.of.Mission>> {
+    match what {
+        .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
+        .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
+        .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
+        .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
+        .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
+        .Cards { mission, .. } => .Some(mission)
+    }
+}
+
+/// A mission's board, by its place in `boards.boards`, the board's place in `boards.missions`, and its own place there.
+@derive(Copy) priv struct Found { board: u64, list: u64, at: u64 }
+
+priv fn find(boards: data.Workspace, id: base.Id<base.of.Mission>) -> Found fails { data.Refused } {
+    for b in 0..boards.boards.len() {
+        let .Some(list) = boards.missions.index_of_str_opt(boards.boards[b].value.id.text()) else { continue }
+        let all: view Vec<json.Kept<data.Mission>> = boards.missions.values_view()[list]
+        for at in 0..all.len() { if all[at].value.id == id { return Found { board: b, list, at } } }
+    }
+    fail no("That mission no longer exists.", "")
+}
+
+priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fails { data.Refused } {
+    for b in 0..boards.boards.len() { if boards.boards[b].value.id == id { return b } }
+    fail no("That board no longer exists.", "")
+}
+
+priv fn missions_on(boards: data.Workspace, board: base.Id<base.of.Board>) -> Vec<json.Kept<data.Mission>> { boards.missions.get_cloned_str(board.text()) ?? [] }
+
+/// A message that is owed until it got through.
+priv fn Step.owe(mut step: Step, m: data.Mission, to_minion: bool, text: str, note: data.MissionNote) {
+    let seat: data.Seat = if to_minion { .Minion } else if has_mate(m) { .MissionMate(m.id) } else { .Captain }
+    step.next.push(.Crew(.Tell { board: step.board.id, seat, card: .None, text: text.clone(), note: .Some(data.Owed { mission: m.id, note }) }))
+}
+
+/// Without a minion the coordinator reviews the plan itself, which it hears when it hands it in.
+priv fn Step.ask_review(mut step: Step, m: data.Mission) {
+    if step.board.minion.is_some() { step.owe(m, true, vet_request(m), .ReviewAsked(m.plan_revision ?? 0)) }
+}
+
+priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.MissionCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    if is_users_alone(what) && by != .User { fail no("Only the user decides that, in Clawban.", "") }
+    if what is .Propose { board, goal, title, autonomy, milestone } { return propose(mut boards, board, goal, title, autonomy, milestone, now)? }
+    let .Some(id) = mission_of(what) else { fail no("That command names no mission.", "") }
+    let found: Found = find(boards, id)?
+    if !may_do(boards, found, id, what, by) { fail no("Only the mission's own coordinator does that, or the board's minion when it reviews or checks.", "") }
+    if speaks_for_user(what) && !may_speak(boards, found, id, by) { fail no("Only the user, or the coordinator they said it to, can record that.", "") }
+    // The step works on a copy, so that a refusal halfway leaves nothing behind.
+    let kept: json.Kept<data.Mission> = boards.missions.values_view()[found.list][found.at].clone()
+    let out: data.Outcome = {
+        let step: Step = Step { board: boards.boards[found.board].value, settings, now, by }
+        step.take(mut kept.value, what)?
+        data.Outcome { answer: step.answer.clone(), next: step.next.clone() }
+    }
+    if goes_live(what) { boards.boards[found.board].value.live_mission_id = .Some(id) }
+    boards.missions.with_value_mut(found.list) { mut all => all[found.at] = kept.clone() }
+    out
+}
+
+priv fn goes_live(what: data.MissionCommand) -> bool { what is .Plan { .. } || what is .Approve { .. } }
+
+priv fn propose(mut boards: data.Workspace, board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<data.Autonomy>, milestone: Option<str>, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let _ = board_at(boards, board)?
+    let key: str = board.text()
+    let all: Vec<json.Kept<data.Mission>> = boards.missions.get_cloned_str(key) ?? []
+    match move proposed(all, goal, title, autonomy, milestone, now)? {
+        .Ok(m) => {
+            let made: data.Place = .Mission(m.id)
+            all.push(json.keep(m))
+            boards.missions.insert(key, all)
+            data.Outcome { answer: data.Answer { made: [made], notes: [] }, next: [] }
+        }
+        .Err(at) => data.Outcome { answer: data.Answer { made: [.Mission(all[at].value.id)], notes: ["That mission is already proposed or open."] }, next: [] }
+    }
+}
+
+/// Its own mate has it. Until then, or once that one is settled, the captain does.
+fn has_mate(m: data.Mission) -> bool { m.mate is .Some(mate) && !(mate.value.settled ?? false) }
+
+/// Tells a mission's coordinator. When it is the one who asks, it hears so in the answer instead.
+fn Step.tell(mut step: Step, m: data.Mission, text: str) {
+    let is_asking: bool = match step.by {
+        .MissionMate { mission, .. } => mission == m.id && has_mate(m)
+        .Captain { board } => board == step.board.id && !has_mate(m)
+        _ => false
+    }
+    if is_asking { step.answer.notes.push(text.clone()); return }
+    step.next.push(.Crew(.Tell { board: step.board.id, seat: if has_mate(m) { .MissionMate(m.id) } else { .Captain }, card: .None, text: text.clone(), note: .None }))
+}
+
+/// Shows the user a notification that opens the mission.
+priv fn Step.notify(mut step: Step, m: data.Mission, title: str, text: str) {
+    step.next.push(.Crew(.NotifyUser { board: step.board.id, card: .None, mission: .Some(m.id), title: title.clone(), text: one_line(text, 200), action: .None }))
+}
+
+priv fn need(m: data.Mission, phase: data.Phase) fails { data.Refused } {
+    if m.phase != phase { fail no("This mission is in the ${phase_name(m.phase)} phase; this can't happen there.", m.title) }
+}
+
+/// The user's word is about the plan they had on screen, not about one handed in just before they pressed.
+priv fn same_plan(m: data.Mission, seen: Option<u32>) fails { data.Refused } {
+    if m.phase == .Approve && m.plan_revision != seen { fail no("The plan changed since you opened it. Read it again.", m.title) }
+}
+
+/// While a plan waits, an agent leaves alone what the user reads along with it and no new revision would show.
+priv fn check_waiting(m: data.Mission, edits: Vec<data.MissionEdit>) fails { data.Refused } {
+    if m.phase != .Approve { return }
+    for change in edits {
+        if change is .AgentDefaults(_) { fail no("The plan waits for the user's approval. Send a new plan if this has to change.", m.title) }
+        // A plan doesn't bring these two.
+        if change is .Goal(_) || change is .BaseBranch(_) {
+            fail no("The plan waits for the user's approval. If this has to change, ask them to change it or to press Keep planning.", m.title)
+        }
+    }
+}
+
+priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand) fails { data.Refused } {
+    match what {
+        .SendBack { note, plan_revision, .. } => {
+            need(m, .Approve)?
+            same_plan(m, plan_revision)?
+            send_back(mut m, step.now.seen.at)
+            step.tell(m, kept_planning(m, note))
+        }
+        .Answer { question, answer: words, .. } => {
+            let at: u64 = answer(mut m, question, words, voice(step.by), step.now.seen.at)?
+            step.tell(m, answered(m, m.decisions[at].value))
+        }
+        .Edit { edits, .. } => {
+            if step.by != .User { check_waiting(m, edits)? }
+            edit(mut m, edits, step.now.seen.at)?
+        }
+        .Ask { question, .. } => {
+            if ask(mut m, question, step.now)? is .Some(asked) { step.notify(m, "Decision for \"${m.title}\"", asked) }
+            else { step.answer.notes.push("That question already waits on the user.") }
+        }
+        .Submit { plan, stages, edits, .. } => {
+            // Empty for a board without a repo. Then globs are compared as patterns.
+            submit(mut m, plan, stages, edits, step.now.seen.repo_files()?, step.now.seen.at)?
+            step.ask_review(m)
+            step.answer.notes.push(submitted(m, step.board.minion.is_some()))
+        }
+        .Cancel { .. } => {
+            need(m, .Proposed)?
+            m.phase = .Cancelled
+            m.updated_at = step.now.seen.at
+            step.tell(m, declined(m))
+        }
+        .SyncToLinear { on, .. } => { m.sync_to_linear = on; if on { m.linear_note = .None } }
+        _ => fail no("Clawban can't do that to a mission yet.", m.title)
+    }
+}
