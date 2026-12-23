@@ -30,6 +30,7 @@ pub shareable service Who {
 /// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. How a message went it says
 /// with `Owner.sent`.
 pub shareable service Outside {
+    /// After each `Agent.Send` it calls `Owner.send_ended`, however that went: until then nothing else goes to its thread.
     fn after(errands: Vec<Errand>);
     /// Every one of these gets its `Owner.sent`, also when it ran into its time limit or the sending trapped (`.Failed`). One
     /// that doesn't is on its way for good: neither it nor what waits behind it goes out before the next engine.
@@ -82,12 +83,18 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
         }
     }
     s.act(mut hub, acts)
+    s.send_waiting()
     let messages: Vec<Message> = s.owner.due(today())
     if !messages.is_empty() { Outside.send(messages) }
     s.tell_all(mut hub)
 }
 
-priv fn Server.has_app(s: Server) -> bool {
+fn Server.send_waiting(mut s: Server) needs { Serves } {
+    let next: Vec<Errand> = s.owner.next_sends(today())
+    if !next.is_empty() { Outside.after(next) }
+}
+
+fn Server.has_app(s: Server) -> bool {
     for guest in s.guests.values_view() { if guest.peer.program == .Some(.App) { return true } }
     false
 }
@@ -98,7 +105,9 @@ fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } {
 
 priv fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
     let alone: u64 = if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS }
-    let .Some(at) = s.owner.next_due() else { return alone }
+    let first: Option<base.Moment> = s.owner.next_due()
+    if s.owner.next_free(today()) is .Some(free) && !(first is .Some(due) && due.ms <= free.ms) { first = .Some(free) }
+    let .Some(at) = first else { return alone }
     std.num.min<u64>(alone, std.sys.Clock.now() + std.num.max<i64>(at.since(today()).ms, 0).to_u64() * MS)
 }
 
@@ -121,7 +130,11 @@ priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { 
 priv fn Server.gone(mut s: Server, id: u64) needs { std.sys.Clock } {
     let had_app: bool = s.has_app()
     let _ = s.guests.remove(id)
-    if had_app && !s.has_app() { s.alone_ms = uptime_ms() }
+    if had_app && !s.has_app() {
+        s.alone_ms = uptime_ms()
+        // An app that is gone looks at nothing.
+        s.owner.look(.None, .None, today())
+    }
 }
 
 priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, data.Ask)>) needs { Serves } {
@@ -145,7 +158,12 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             s.has_quit = true
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), true)
         }
-        .Act(ask) => acts.push((id, ask))
+        .Act(ask) => {
+            let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
+            // Only the app gets here with it, and nothing of it is saved.
+            s.owner.look(at, chat, today())
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        }
         .Read(what) => {
             let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
             say(mut hub, id, page, false)
@@ -183,10 +201,13 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
 
 /// Everybody who waited for something new.
 fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
-    let last: u64 = s.owner.last()
     let late: Vec<u64> = []
     for id in s.guests.keys_view() {
-        if s.guests.lookup(id) is .Some(guest) && guest.waits_after is .Some(after) && after < last { late.push(id) }
+        let guest: Guest = s.guests.lookup(id) ?? continue
+        let after: u64 = guest.waits_after ?? continue
+        let news: data.News = s.owner.news(s.owner.name, after)
+        // Something may be new that is for nobody out there.
+        if news.missed || !news.events.is_empty() { late.push(id) }
     }
     for id in late { s.tell_news(mut hub, id) }
 }

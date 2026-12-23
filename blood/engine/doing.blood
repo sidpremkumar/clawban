@@ -7,9 +7,13 @@ namespace engine
 
 /// One thing to do outside. `by_user` is true only for what the user asked for in the app itself, and never for what a rule
 /// made of it. The engine sets it from the connection.
-@derive(Eq) pub struct Errand { pub command: data.Command, pub by_user: bool }
+@derive(Eq) pub struct Errand {
+    pub command: data.Command, pub by_user: bool
+    /// Who lost their seat in a pane of Rex by a `Crew.Seat`. The boards don't know them any more.
+    pub leaver: Option<data.Coordinator> = .None
+}
 
-pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes }
+pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes, Chairs }
 
 /// Does them in their order, and gives what failed, by its place.
 ///
@@ -34,7 +38,7 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
 pub fn in_words(why: outside.Failed) -> str { if why.fault == .TimedOut { "${why.why} It may have happened all the same, so look before you try again." } else { why.why.clone() } }
 
 /// The rules may refuse to hear it, as when the card is gone by now. That changes nothing about what was done.
-priv fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
+fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
     let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }) catch {
         data.Refused { .. } => data.Answer { made: [], notes: [] }
         data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
@@ -44,8 +48,17 @@ priv fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
 priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     match errand.command {
         .Agent(.Settle { card, settled, remove_worktree }) => settle(card, settled, remove_worktree, errand.by_user)?
+        .Agent(.Start { card, how }) => start_card(card, how, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
         .Agent(.Send { thread, text, reset_loop, .. }) => send_on(errand, thread, text, reset_loop)?
+        .Crew(.Settle { board, seat, settled }) => {
+            // With nobody there by now there is nothing to do. The board shows nothing of it.
+            let .Some(boards) = boards_now()? else { return .Ok(()) }
+            let .Some(who) = seated(boards, board, seat).0 else { return .Ok(()) }
+            try outside.Agents.act(who.thread_id, .Settle(settled), errand.by_user)
+        }
+        .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
+        .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
         _ => try simply(errand)
     }
 }
@@ -69,7 +82,7 @@ priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, 
 priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
     let by: bool = errand.by_user
     match errand.command {
-        .Agent(.Send { thread, text, deliver }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
+        .Agent(.Send { thread, text, deliver, .. }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
         .Agent(.Unsend { thread, message }) => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
         .Agent(.Push { thread, message, deliver }) => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
         .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
@@ -82,7 +95,7 @@ priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
     }
 }
 
-priv fn boards_now() -> Option<data.Workspace> needs { data.Engine } fails { data.Gone } {
+fn boards_now() -> Option<data.Workspace> needs { data.Engine } fails { data.Gone } {
     let page: Option<data.Page> = try { .Some(data.Engine.read(.Everything)?) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
     if page is .Some(.Everything(boards)) { .Some(boards.clone()) } else { .None }
 }
@@ -102,7 +115,7 @@ priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data
 }
 
 /// The worktree Clawban made for an agent in Rex. T3 Code looks after its own, and an agent may work in the project's folder.
-priv fn own_worktree(agent: data.Agent) -> Option<str> {
+fn own_worktree(agent: data.Agent) -> Option<str> {
     if agent.runs_in() == .Rex && agent.rex is .Some(pane) && pane.value.worktree_kind != .None { agent.worktree_path.clone() } else { .None }
 }
 

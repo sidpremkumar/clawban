@@ -80,3 +80,56 @@ priv fn in_pane(launch: outside.Launch, agent: base.TextId<base.of.Agent>) -> da
     }
     started
 }
+
+/// Tells the engine who sits there now. When it refuses, whatever the reason, nobody would ever talk to the one that was just
+/// started, so that one is stopped and its token ends. `why` is what the engine said.
+pub fn sit_down(board: base.Id<base.of.Board>, seat: data.Seat, was: Option<base.TextId<base.of.Thread>>, now: data.Coordinator, handoff: Option<data.HandoffDigest>) -> Result<(), outside.Failed>
+    needs { data.Engine, outside.Agents, Passes } fails { data.Gone } {
+    let what: data.Noticed = .Crew { board, seat, was: was.clone(), now: now.clone(), handoff: handoff.clone() }
+    let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what) }) catch {
+        data.Refused { why, .. } => {
+            let is_stopped: bool = (try outside.Agents.act(now.thread_id, .Settle(true), false)).is_ok()
+            if now.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
+            return .Err(outside.Failed { fault: .Refused, why: if is_stopped { why.clone() } else { "$why The one that was just started couldn't be stopped." } })
+        }
+        data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+    }
+    .Ok(())
+}
+
+/// A `Crew.Start` or a `Crew.Replace`, from the look who sits there to the end of the one before.
+fn seat_one(command: data.Command, board: base.Id<base.of.Board>, seat: data.Seat) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let came: Result<Option<data.Coordinator>, outside.Failed> = fill(command, board, seat)?
+    let trouble: Option<str> = if came is .Err(why) { .Some(in_words(why)) } else { .None }
+    if trouble is .Some(why) && seat is .MissionMate(mission) && boards_now()? is .Some(boards) && seated(boards, board, seat).0.is_none() { tell(.MateFailed { mission, why: why.clone() })? }
+    Chairs.ended(board, seat, trouble)
+    match came { .Ok(.Some(old)) => leave(old.thread_id, old.rex), .Ok(.None) => .Ok(()), .Err(why) => .Err(why) }
+}
+
+/// Who has to go now that somebody else has the seat, if any.
+priv fn fill(command: data.Command, board: base.Id<base.of.Board>, seat: data.Seat) -> Result<Option<data.Coordinator>, outside.Failed> needs { Reach } fails { data.Gone } {
+    let (launch, was, handoff, has_minion): (outside.Launch, Option<data.Coordinator>, Option<data.HandoffDigest>, bool) = match (try Chairs.chair(command)) {
+        .Ok(.Free { launch, was, handoff, has_minion }) => (launch, was, handoff, has_minion)
+        .Ok(.NotNeeded) => return .Ok(.None)
+        .Ok(.Asked(why)) => return .Err(failed(.NotReady, why))
+        .Err(why) => return .Err(why)
+    }
+    let agent: data.Agent = match (try start(launch, false)) { .Ok(agent) => agent, .Err(why) => return .Err(why) }
+    let now: data.Coordinator = data.Coordinator {
+        instructions_version: .Some(data.INSTRUCTIONS), link: agent.link.clone(), rex: agent.rex.clone(), runtime: agent.runtime, started_at: agent.started_at, thread_id: agent.thread_id.clone()
+    }
+    let thread: Option<base.TextId<base.of.Thread>> = if was is .Some(old) { .Some(old.thread_id.clone()) } else { .None }
+    if sit_down(board, seat, thread, now, handoff)? is .Err(why) { return .Err(why) }
+    // A minion that came or left while the captain started isn't in what the captain was told, so it is told all of it again.
+    if seat == .Captain && boards_now()? is .Some(boards) && seated(boards, board, .Minion).0.is_some() != has_minion { tell(.Instructed { board, seat, thread: now.thread_id, version: 0 })? }
+    // A thread in T3 Code that broke or was put aside stays for the user to read.
+    .Ok(if was is .Some(old) && (handoff.is_some() || old.rex.is_some()) { was } else { .None })
+}
+
+/// For one that has lost its seat or its card to another. A pane goes on without Clawban, and a thread is put aside. The token ends in
+/// any case.
+fn leave(old: base.TextId<base.of.Thread>, rex: Option<json.Kept<data.RexPane>>) -> Result<(), outside.Failed> needs { outside.Agents, Passes } {
+    let came: Result<(), outside.Failed> = try outside.Agents.act(old, if rex.is_some() { .LetGo } else { .Settle(true) }, false)
+    if rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
+    if came is .Err(why) && why.fault != .NotFound { .Err(outside.Failed { fault: why.fault, why: "The new one is there, but Clawban couldn't let go of the one before: ${why.why}", quoted: why.quoted.clone() }) } else { .Ok(()) }
+}

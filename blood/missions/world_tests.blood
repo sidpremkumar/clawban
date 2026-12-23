@@ -170,8 +170,8 @@ fn World.looks(mut w: World) -> str {
     if w.notices(.LookAtMissions { board: board_id() }) != "" { return "refused" }
     let out: str = w.told()
     for next in w.last.next.clone() {
-        if next is .Crew(.Tell { note: .Some(owed), .. }) {
-            if w.notices(.NoteTold { mission: owed.mission, note: owed.note }) != "" { return "refused" }
+        if next is .Crew(.Tell { notes, .. }) && !notes.is_empty() && notes[0] is .Mission { mission, note } {
+            if w.notices(.NoteTold { mission, note }) != "" { return "refused" }
             out.push(w.told())
         }
     }
