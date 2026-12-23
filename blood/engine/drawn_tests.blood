@@ -138,3 +138,21 @@ test "whoever asked for a picture hears what came of the errand" {
         assert came.asked == ["drawer.draw a", "lates.over a ${std.json.encode<data.Reply>(reply)}"] && came.told.is_empty()
     }
 }
+
+test "a canvas is read with its page, or it says why there is none" {
+    let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
+    defer Shared.release_mutex<Vec<Errand>>(move state)
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, Ahead, From(.Some(.App)), Collects(state), NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        has_plan(mut b.server.owner)
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        let what: data.Call = .Read(.Canvas { canvas: PLAN, minutes: 0 })
+        assert is_refused(b.ask(at.listener, app, what.clone())?, "The canvas's page isn't there any more.")
+        files.Folder.open(at.dir.join("canvases")?)?.save("plan.html", std.bytes.of_str("<p>Plan</p>"))?
+        assert b.ask(at.listener, app, what.clone())? is .Page(.Canvas(page)) && page.html == "<p>Plan</p>" && page.canvas.title == "Plan"
+    }
+}

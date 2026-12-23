@@ -188,7 +188,7 @@ fn Panel.chats(s: Panel) -> Vec<data.CardRow> {
 priv fn chat_words(k: Known, c: data.CardRow) -> str { "${base.first_chars(c.title, TITLE)} — ${standing(c.agent, c.needs is .Some(.Answer), k.starting.contains(c.id)).words()}" }
 
 /// What `Out.Menu` asks the window to open.
-pub fn Panel.menu<Msg>(s: Panel, which: Listed, send: |In| -> Msg) -> shell.Menu<Msg> {
+pub fn Panel.menu<Msg>(s: Panel, which: Listed, send: |move In| -> Msg) -> shell.Menu<Msg> {
     let m = shell.Menu.new<Msg>()
     let .Some(k) = s.known else { return m }
     let (chats, turn) = (s.chats(), s.turn)
