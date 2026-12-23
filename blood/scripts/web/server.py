@@ -245,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(302, {}, [("Location", "/loop?key=" + self.key)])
 
     def on_log(self, _):
-        self.reply(200, NOTES.about(self.q["about"]))
+        self.reply(200, NOTES.about(self.q.get("about", "")))
 
     # WebSocket
 

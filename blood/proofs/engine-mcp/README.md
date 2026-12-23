@@ -3,8 +3,8 @@
 **It works.** The engine alone owns the boards, a second process answers agents, slow calls hold up nobody, and either process can
 be killed at any moment without a change being lost or made twice. No native code, no patch.
 
-Tried on 2026-12-22 with Blood 0.0.19 on an Apple M3 Pro with macOS 26.5. **The figures below were taken on a busy Mac**,
-while other agents worked and had windows open; the load average was 5.7 before and 5.1 after. They will be taken again.
+Tried on 2026-12-22 with Blood 0.0.19 on an Apple M3 Pro with macOS 26.5. **Its speed, memory and rest
+are still to be measured**, with all the other benchmarks at the end (steps 11 and 12); see [Still to measure](#still-to-measure).
 
 ## The design, written before the code and corrected after it
 
@@ -54,11 +54,12 @@ of a list at that place, once.
 
 ## What was seen
 
-[proof/session.txt](proof/session.txt) has the whole run, [proof/session.png](proof/session.png) a part of it.
+[proof/session.txt](proof/session.txt) has the whole run, [proof/session.png](proof/session.png) a part of it. The run was on a busy Mac,
+so what its `quick`, `extra` and `idle` cases say about time, CPU and memory doesn't count.
 
 | Question | Seen |
 | --- | --- |
-| Quick calls while three slow ones wait | Middle 0.27 ms, slowest 0.72 ms. Without slow ones 0.29 and 0.61 ms. 100 calls each, 20 and 20 in turns |
+| Quick calls while three slow ones wait | They are answered while the slow ones wait on. How fast is still to be measured |
 | Cancelling | A caller that hangs up ends its wait in the engine too; the two others wait on |
 | Too many at once | With 64 calls waiting, the 65th is told to try later, and quick calls work again once one is gone |
 | The server traps with a change saved and unanswered | Both agents hear "Lost Clawban", another server answers 0.16 s later, and the same `change_id` gives "Added before, not again" |
@@ -68,12 +69,25 @@ of a list at that place, once.
 | No engine comes back | The caller hears so after 5.0 s, the server ends after 10.1 s |
 | 40 kills at random moments, three agents adding notes: 20 of the engine, 10 of the server, 10 of both | 675 notes, each there once; the rest of the file as it was after each kill. 9 kills left an unfinished file; 30 retries were of notes already saved |
 | Who may connect | No token or a wrong one 401, a web page's `Origin` or another `Host` 403, a second engine and a second server turned away, a folder that others can read or that is another account's refused, another account's process refused (unit test) |
-| Memory | Engine 1.5 MB, 1.9 after 1,000 calls. Server 1.3 and 1.4 MB. 200 cards |
-| Idle for 20 s, three calls waiting | Both 0.00 ms of CPU and no wake-ups. 1,000 calls took them 70 and 47 ms |
-| The extra step | 0.08 ms: 0.22 ms for the boards, 0.14 ms for what the server answers itself |
-| A change | 5.3 ms, slowest 7.9 ms: it waits for the disk |
 
 In all of these the script starts the engine again, as the app would.
+
+## Still to measure
+
+| Case | What it gives |
+| --- | --- |
+| `quick` | The time of a quick call, alone and while three slow ones wait |
+| `extra` | The time of the extra step from the server to the engine, and of a change, which waits for the disk |
+| `idle` | Both programs' memory at the start and after 1,000 calls, the CPU those took, and CPU and wake-ups in 20 s of rest |
+
+1. Build first, with `./proof.sh`, and start only when `../../scripts/facts.py busy measurement` finds nothing. Build nothing
+   and open no window during the measurement.
+2. Take three rounds of `python3 proof.py quick`, `extra` and `idle`, one case at a time: about 75 seconds, up to 2.5 minutes
+   with repeats.
+3. For each case, note the load average and how much CPU everything except the proof's own programs used meanwhile. That is
+   the whole Mac's busy time less that of `proof.py` and its children, over the case's time.
+4. At **200% of one core or more** the case is spoiled. Repeat it once. Spoiled twice, it is reported as spoiled and its
+   figures stay out of this file. The limit was set before the first figure and isn't moved afterwards.
 
 ## What the build should take from this
 
@@ -90,7 +104,7 @@ In all of these the script starts the engine again, as the app would.
   written in Blood should protect the user where the system's code can.
 - **A failed send has to reach whoever keeps the connection.** Here it once closed the connection without a word, and the engine
   kept a dead server for ever. Now each connection that ends, other than by its owner's own `drop`, gives a `Gone`.
-- **A save holds up the engine.** It is on the engine's one thread and waits for the disk, 5 to 8 ms here, so quick calls wait
+- **A save holds up the engine.** It is on the engine's one thread and waits for the disk, so quick calls wait
   behind it. The real engine should save on another thread, and still answer only after the save.
 - **A call that ends the engine is tried on one more engine, then given up**, so that one bad call can't end engine after engine.
 - **An engine that hangs isn't noticed**, only one that ends. The same goes for the server.

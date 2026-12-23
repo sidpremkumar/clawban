@@ -43,3 +43,20 @@ test "only a folder without any sign of boards may start with an empty one" {
     let bad: Vec<Opened> = [.Missing, .OldSwift, .Unreadable { why: "line 3" }]
     for found in bad { assert found.refusal("/boards") is .Some(_) }
 }
+
+test "a page is read again only for what it shows" {
+    let id: base.TextId<base.of.Canvas> = base.TextId<base.of.Canvas> { text: "c-1" }
+    let canvas: Read = .Canvas { canvas: id.clone(), minutes: 60 }
+    let other: Topic = .Canvas(base.TextId<base.of.Canvas> { text: "c-2" })
+    let card: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 3, lo: 4 } }
+    // A page, a topic, and whether the one shows the other.
+    let cases: Vec<(Read, Topic, bool)> = [
+        // A card that moves asks Grafana nothing.
+        (canvas.clone(), .Card(card), false), (canvas.clone(), .Board(board()), false), (canvas.clone(), other, false), (canvas, .Canvas(id), true),
+        (.Pull("a/7"), .Pull("a/7"), true), (.Pull("a/7"), .Pull("a/8"), false), (.Pull("a/7"), .Pulls(board()), false),
+        (.Pulls(board()), .Pulls(board()), true), (.Pulls(board()), .Pull("a/7"), false),
+        (.Bridge, .Boards, true), (.Bridge, .Card(card), true), (.Bridge, .Inbox(board()), true), (.Bridge, .Missions(board()), true),
+        (.Bridge, .Board(board()), false), (.Bridge, .Settings, false),
+    ]
+    for (what, topic, shows) in cases { assert what.shows(topic) == shows }
+}
