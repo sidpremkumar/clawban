@@ -24,6 +24,12 @@ fn made_up_chat(works: bool) -> chat.Screen {
     s
 }
 
+/// What the chat hears of picture `id`. Without an image it stays a frame with its name.
+fn Scenes.pictured(s: Scenes, id: u64, image: Option<ui.ImageId>, w: f32, h: f32) -> Option<Msg> {
+    let at = s.pictures.view_of().find_index({ p => p.0 == id })?
+    .Some(.Chat { it: .Picture { path: s.pictures[at].1.clone(), image, w, h } })
+}
+
 /// Does what the chat asks for. True when it is drawn differently for it.
 fn Scenes.heed(mut s: Scenes) -> bool {
     if s.chat.len() == 0 { return false }
@@ -56,8 +62,14 @@ fn Scenes.heed(mut s: Scenes) -> bool {
                 let copy: Option<Msg> = if link is .Some(url) { .Some(.Chat { it: .CopyLink { url: url.clone() } }) } else { .None }
                 s.asks.push(.Menu { win: .Main, x, y, menu: shell.text_menu<Msg>(selected, .Chat { it: .CopySelected }, .Chat { it: .CopyMessage { seq } }, move open, move copy) })
             }
-            // No pixels yet: a picture shows as a frame with its name.
-            .Picture { .. } | .DropPicture { .. } => {}
+            .Picture { path } => {
+                s.asked += 1
+                s.pictures.push((s.asked, path.clone()))
+                s.asks.push(.Picture { win: .Main, id: s.asked, path: move path, most_w: chat.MOST_W, most_h: chat.MOST_H })
+            }
+            .DropPicture { path } => if s.pictures.view_of().find_index({ p => p.1 == path }) is .Some(at) {
+                if s.pictures.try_remove(at) is .Some((id, _)) { s.asks.push(.DropPicture { win: .Main, id }) }
+            }
         }
     }
     again

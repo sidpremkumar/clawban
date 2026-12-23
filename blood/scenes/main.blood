@@ -51,6 +51,9 @@ pub struct Scenes {
     starts: bool = false
     /// How many times older messages were loaded.
     pages: u64 = 0
+    /// The chat's pictures the shell was asked for, each with its number.
+    pictures: Vec<(u64, str)> = []
+    asked: u64 = 0
     bars: kit.Bars = .WhenScrolling
     asks: Vec<shell.Ask<Win, Msg>> = []
 }
@@ -63,7 +66,8 @@ pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: boo
 
 priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     s.scene = scene
-    if s.chat.len() > 0 { for slot in s.chat[0].slots() { s.asks.push(.Box { win: .Main, slot, order: .Close }) } }
+    if s.chat.len() > 0 { for out in s.chat[0].close() { if move out is .Box { slot, order } { s.asks.push(.Box { win: .Main, slot, order: move order }) } } }
+    for (id, _) in std.mem.replace(mut s.pictures, []) { s.asks.push(.DropPicture { win: .Main, id }) }
     s.chat = []
     s.answer = .None
     s.pages = 0
@@ -157,11 +161,13 @@ impl shell.App<Win, Msg> for Scenes {
         if std.mem.replace(mut s.starts, false) { cmds.after(std.time.millis(700), .Tell) }
     }
 
-    fn hear(_s: Self, event: shell.Event<Win>) -> Option<Msg> {
+    fn hear(s: Self, event: shell.Event<Win>) -> Option<Msg> {
         match event {
             .QuitAsked | .CloseAsked { .. } => .Some(.Quit)
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
             .System { is } => .Some(.Bars { bars: is.bars })
+            .Picture { id, image, w, h, .. } => s.pictured(id, .Some(image), w.to_f32(), h.to_f32())
+            .NoPicture { id, .. } => s.pictured(id, .None, 0.0, 0.0)
             .Reopened => .None
         }
     }

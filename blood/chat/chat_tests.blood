@@ -121,6 +121,16 @@ fn long_chat(count: u64) -> Vec<Item> {
     out
 }
 
+/// A picture is pasted into the box in `slot`, and is there at once. Without a path it couldn't be kept.
+fn paste(mut a: Stage, mut w: ui.Scene<In>, slot: u32, path: str) {
+    heard(mut a, mut w, .Typed { slot, heard: .PictureComing })
+    heard(mut a, mut w, .Typed { slot, heard: .PastePicture { path: path.clone() } })
+}
+
+fn Stage.forgot(a: Stage, path: str) -> bool { a.outs.any({ o => o is .Box { order: .Forget { path: gone }, .. } && gone == path }) }
+
+fn Stage.sent(a: Stage) -> u64 { [1u64 for o in a.outs if o is .Send { .. }].len() }
+
 test "two thousand messages: opened at the end, up to the first and back, with only what is near laid out" {
     let (a, w) = staged([talk(long_chat(2000))])
     assert a.s.talks[0].scroll.at_end()
@@ -516,7 +526,7 @@ test "Return sends, a line break doesn't, and each conversation keeps its own dr
     same(a.s.talks[0].draft.markdown(), "First line\n")
     assert !a.outs.any({ o => o is .Send { .. } })
     play(mut a, mut w, [.Wheel { x: 400.0, y: 300.0, dy: -300.0 }])
-    heard(mut a, mut w, .Attach { path: "/tmp/plan.png" })
+    paste(mut a, mut w, 1, "/tmp/plan.png")
     // What is heard after the user went to another conversation is still for the first.
     a.s.show(1)
     heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
@@ -724,21 +734,96 @@ test "the conversation of the Rust app's picture says the same here" {
     }
 }
 
-fn opened(a: Stage, slot: u32) -> bool { a.outs.any({ o => o is .Box { slot: at, .. } && at == slot }) }
-
 fn Stage.bubble(a: Stage, i: u64) -> f32 { a.s.talks[0].near[i].plates[0].at.w - PAD_X * 2.0 }
 
-test "a box is opened when it first shows, with a hint that names who reads it" {
-    let (a, w) = staged([harbour(), asking(), talk([words("a", .You, "Hello")])])
-    a.frame(mut w)
-    assert opened(a, 1) && !opened(a, 2) && !opened(a, 3)
-    a.outs.clear()
-    // Its question has the box's place until it is set aside.
+/// What the box in `slot` was told to be called and to say while it is empty.
+fn Stage.dressed(a: Stage, slot: u32) -> str {
+    for o in a.outs { if o is .Box { slot: at, order: .Dress { label, hint, .. } } && at == slot { return "$label: $hint" } }
+    ""
+}
+
+test "each box has a name and a hint that says who reads it, also where a question has its place" {
+    let (a, w) = staged([harbour(), asking()])
+    same(a.dressed(1), "Message: Message the captain, @ for a card…")
+    same(a.dressed(2), "")
     heard(mut a, mut w, .Show { pick: kit.Pick { ix: 1, focus: .None } })
-    assert !opened(a, 2)
+    let hint = "Message: Message ${a.s.talks[1].called()}, @ for a card…"
+    same(a.dressed(2), hint)
+    a.outs.clear()
     heard(mut a, mut w, .Aside { on: true })
-    assert opened(a, 2) && !opened(a, 3)
-    same(a.s.talks[0].called(), "the captain")
+    same(a.dressed(2), "")
+}
+
+test "a pasted picture shows over the box, and its file goes when it is taken off" {
+    let (a, w) = staged([harbour()])
+    for name in ["pasted-1", "pasted-2"] { paste(mut a, mut w, 1, "/tmp/$name.png") }
+    assert read_out(w).contains("pasted-1.png") && read_out(w).contains("pasted-2.png")
+    assert a.s.talks[0].sendable() && !a.forgot("/tmp/pasted-1.png")
+    heard(mut a, mut w, .Detach { ix: 5 })
+    heard(mut a, mut w, .Detach { ix: 0 })
+    assert a.forgot("/tmp/pasted-1.png") && !a.forgot("/tmp/pasted-2.png") && !read_out(w).contains("pasted-1.png") && read_out(w).contains("pasted-2.png")
+    heard(mut a, mut w, .Detach { ix: 0 })
+    // Nothing is left to send, and nothing hidden goes along.
+    assert a.forgot("/tmp/pasted-2.png") && !a.s.talks[0].sendable()
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    assert a.sent() == 0
+    paste(mut a, mut w, 1, "/tmp/rope.png")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    // The message has the file now.
+    assert a.outs.any({ o => o is .Send { text, pictures, .. } && text == "" && pictures == ["/tmp/rope.png"] }) && !a.forgot("/tmp/rope.png")
+}
+
+test "a picture that can't be read is said and shown, and Return doesn't send without it" {
+    let (a, w) = staged([harbour()])
+    paste(mut a, mut w, 1, "")
+    assert a.outs.any({ o => o is .Say { text, urgent } && text == UNREAD && urgent }) && read_out(w).contains(UNREAD)
+    assert !a.s.talks[0].sendable() && a.s.talks[0].attached.len() == 0
+    paste(mut a, mut w, 1, "/tmp/plan.png")
+    assert !read_out(w).contains(UNREAD)
+    typed(mut a, mut w, "Look")
+    let evs: Vec<kit.composer.Heard> = [.PictureComing, .Return, .PastePicture { path: "" }]
+    for it in move evs { heard(mut a, mut w, .Typed { slot: 1, heard: move it }) }
+    assert a.sent() == 0 && read_out(w).contains(UNREAD)
+    same(a.s.talks[0].draft.markdown(), "Look")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    assert a.sent() == 1 && !read_out(w).contains(UNREAD)
+}
+
+test "Return waits for its picture, and both go to their own chat wherever the user is by then" {
+    let (a, w) = staged([harbour(), talk([words("z", .Agent, "Hello")])])
+    typed(mut a, mut w, "Look")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .PictureComing })
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    assert a.sent() == 0
+    heard(mut a, mut w, .Show { pick: kit.Pick { ix: 1, focus: .None } })
+    heard(mut a, mut w, .Typed { slot: 1, heard: .PastePicture { path: "/tmp/plan.png" } })
+    assert a.sent() == 1 && a.outs.any({ o => o is .Send { text, pictures, .. } && text == "Look" && pictures == ["/tmp/plan.png"] })
+    assert a.s.talks[0].len() == harbour().len() + 1 && a.s.talks[1].len() == 1 && a.s.talks[1].attached.len() == 0
+}
+
+test "a window that closes keeps the drafts and sends nothing more, and a screen that goes takes their pictures along" {
+    let (a, w) = staged([harbour()])
+    typed(mut a, mut w, "Look")
+    paste(mut a, mut w, 1, "/tmp/plan.png")
+    let evs: Vec<kit.composer.Heard> = [.PictureComing, .Return]
+    for it in move evs { heard(mut a, mut w, .Typed { slot: 1, heard: move it }) }
+    assert a.s.leave().any({ o => o is .Box { order: .Close, .. } })
+    a.outs.clear()
+    a.frame(mut w)
+    // The new box is dressed and has the words again.
+    assert a.dressed(1) != "" && a.outs.any({ o => o is .Box { order: .Edit { parts, fresh, .. }, .. } && fresh && parts.len() == 1 && parts[0].text == "Look" })
+    heard(mut a, mut w, .Typed { slot: 1, heard: .PastePicture { path: "/tmp/late.png" } })
+    assert a.sent() == 0 && a.forgot("/tmp/late.png") && a.s.talks[0].attached == ["/tmp/plan.png"]
+    a.outs = a.s.close()
+    assert a.forgot("/tmp/plan.png") && a.outs.any({ o => o is .Box { order: .Close, .. } })
+}
+
+test "Tab reads a message out, and only the one it is on" {
+    let (a, w) = staged([talk([words("a", .You, "The lantern is out"), words("b", .Agent, "Then I light it")])])
+    heard(mut a, mut w, .Scroll { what: .Home })
+    assert tab_to(mut a, mut w, "The lantern is out") && a.s.focused is .Some(_)
+    assert !w.a11y.speak(w.focused()).contains("Then I light it")
+    assert tab_to(mut a, mut w, "Then I light it") && !w.a11y.speak(w.focused()).contains("lantern")
 }
 
 test "a bubble is as wide as its words, whichever way they run" {

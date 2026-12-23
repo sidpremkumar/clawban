@@ -35,6 +35,9 @@ pub enum Hand {
     Lost
     Copy
     All { seq: u64 }
+    /// The keyboard came to a text, or left it.
+    Focus { seq: u64, part: u32, bit: u32 }
+    Blur { seq: u64, part: u32, bit: u32 }
     /// Code or a table goes sideways: how far, and where the pointer is.
     Slide { x: f32, y: f32, by: f32 }
 }
@@ -59,8 +62,7 @@ pub enum In {
     Typed { slot: u32, heard: kit.composer.Heard }
     Choose { ix: u64 }
     Light { ix: u64 }
-    /// A picture was pasted into the box, or taken out again.
-    Attach { path: str }
+    /// Takes a pasted picture out again.
     Detach { ix: u64 }
     Pick { ix: u64 }
     Own { what: kit.FieldIn }
@@ -94,6 +96,8 @@ pub struct Screen {
     copies: u64 = 0
     creeping: bool = false
     hidden: bool = false
+    /// The text the keyboard is on: its row and which of the row's texts.
+    focused: Option<(u64, u32, u32)> = .None
     pixels: Vec<Pixels> = []
 }
 
@@ -105,6 +109,8 @@ struct Copied { row: u64 = 0, bit: u32 = 0, pane: u32 = 0 }
 struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0 }
 
 const EDGE: f32 = 16.0
+/// Said and shown when a pasted picture couldn't be kept.
+const UNREAD: str = "The picture couldn't be read, so it doesn't go with the message."
 
 /// `id` is where `draw` is called: the scope around it.
 pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
@@ -121,16 +127,27 @@ pub fn hand_on<Msg>(move mine: ui.Cmds<In>, mut cmds: ui.Cmds<Msg>, wrap: |move 
     }
 }
 
-/// The slots of its boxes, to close them with the screen.
-pub fn Screen.slots(s: Screen) -> Vec<u32> { [slot_of(ix) for ix in 0..s.talks.len()] }
+/// The window closes and the screen stays: its boxes go and what is written in them is kept, also the pictures. `draw` opens them
+/// again. What Return still waited to send isn't sent.
+pub fn Screen.leave(mut s: Screen) -> Vec<Out> {
+    for ix in 0..s.talks.len() {
+        s.talks[ix].dressed = .None
+        s.talks[ix].draft.leave()
+    }
+    s.take()
+}
+
+/// The screen goes, and with it the drafts and the files of the pictures pasted into them.
+pub fn Screen.close(mut s: Screen) -> Vec<Out> {
+    for ix in 0..s.talks.len() { for path in move std.mem.replace(mut s.talks[ix].attached, []) { s.talks[ix].draft.forget(path) } }
+    s.leave()
+}
 
 /// Every conversation has a box of its own, so what is heard late still goes to the right one.
 fn slot_of(ix: u64) -> u32 { ix.to_u32() + 1 }
 
 pub fn Screen.take(mut s: Screen) -> Vec<Out> {
     for ix in 0..s.talks.len() {
-        // A box that is opened before it has a place on screen gets no size, and then never shows its hint.
-        if s.talks[ix].dressed is .None { continue }
         for order in move s.talks[ix].draft.take_orders() { s.outs.push(.Box { slot: slot_of(ix), order: move order }) }
     }
     std.mem.replace(mut s.outs, [])
@@ -155,10 +172,16 @@ fn Screen.column(s: Screen, w: f32) -> f32 {
 /// Before a frame: lays out what is near the view, and finds what was pointed at.
 pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
     let now = s.now
-    if s.talks[now].has_box() && s.talks[now].dressed != .Some((t.look, t.zoom.factor())) {
+    if s.talks[now].dressed != .Some((t.look, t.zoom.factor())) {
+        let new_box = s.talks[now].dressed is .None
         s.talks[now].dressed = .Some((t.look, t.zoom.factor()))
         let hint = "Message ${s.talks[now].called()}, @ for a card…"
         s.talks[now].draft.dress(hint, t)
+        // After `leave` the words are only here.
+        if new_box && !s.talks[now].draft.text.is_empty() {
+            let kept = s.talks[now].draft.markdown()
+            s.talks[now].draft.set(kept)
+        }
     }
     if s.hidden { return }
     let room = Room { w: s.column(w), zoom: t.zoom.factor() }
@@ -277,19 +300,27 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             let ix = slot.to_u64() - 1
             if ix >= s.talks.len() { return }
             if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.id.child("chat").child("write").child("middle"), "box")) }
+            if heard is .PictureComing { s.talks[ix].unread = false }
             let sendable = s.talks[ix].sendable()
-            match s.talks[ix].draft.hear(move heard, sendable) {
+            let want = s.talks[ix].draft.hear(move heard, sendable)
+            // First, as the last picture may be what Return waited for.
+            let pasted = s.talks[ix].draft.take_pictures()
+            s.talks[ix].attached.append_move(move pasted)
+            match want {
                 // Nothing talks to an engine yet, so there is no turn to steer.
                 .Some(.Send) | .Some(.Steer) => s.send(ix)
                 .Some(.List { key }) => if ix == now { s.list_key(key) }
                 .Some(.Look) => if ix == now { s.look() }
-                .None => {}
+                .Some(.NoPicture) => {
+                    s.talks[ix].unread = true
+                    s.outs.push(.Say { text: UNREAD, urgent: true })
+                }
+                .Some(.Picture) | .None => {}
             }
         }
         .Choose { ix } => s.choose(ix)
         .Light { ix } => s.light = ix
-        .Attach { path } => s.talks[now].attached.push(move path)
-        .Detach { ix } => if ix < s.talks[now].attached.len() { let _ = s.talks[now].attached.try_remove(ix) }
+        .Detach { ix } => if ix < s.talks[now].attached.len() && s.talks[now].attached.try_remove(ix) is .Some(path) { s.talks[now].draft.forget(path) }
         .Pick { ix } => {
             s.talks[now].picked = .Some(ix)
             s.talks[now].own = ui.TextField {}
@@ -367,6 +398,8 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
         }
         .Copy => s.talks[now].sel.dos.push(.Copy)
         .All { seq } => s.talks[now].sel.whole(seq)
+        .Focus { seq, part, bit } => s.focused = .Some((seq, part, bit))
+        .Blur { seq, part, bit } => if s.focused == .Some((seq, part, bit)) { s.focused = .None }
         .Slide { x, y, by } => {
             let .Some(at) = s.spot(x, y) else { return }
             let row = s.talks[now].rows[s.talks[now].row_of(at.seq, at.part)]
@@ -384,6 +417,7 @@ fn Screen.show(mut s: Screen, ix: u64) {
     if ix == s.now || ix >= s.talks.len() { return }
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
+    s.focused = .None
     s.now = ix
     // A picture that both show isn't asked for again, so its size goes along.
     for p in s.pixels { if p.w > 0.0 { let _ = s.talks[ix].pictures.insert(p.path.clone(), (p.w, p.h)) } }
@@ -400,6 +434,7 @@ priv fn Screen.send(mut s: Screen, now: u64) {
     s.talks[now].put(Item { id, body: .Words { who: .You, text: text.clone(), pictures: pictures.clone() } })
     s.talks[now].scroll.to_end()
     s.talks[now].aside = false
+    s.talks[now].unread = false
     s.outs.push(.Send { chat: s.talks[now].key.clone(), text, pictures: move pictures })
     s.talks[now].draft.set("")
     if now == s.now { s.look() }
