@@ -82,6 +82,8 @@ test "what is done outside is answered once it is over, asked twice it is done o
             assert std.json.decode<Says>(b.line(listener, first)?)?.reply == said && std.json.decode<Says>(b.line(listener, again)?)?.reply == said
             b.server.late = []
         }
+        // An engine that began since doesn't know what came of it, and does it no second time.
+        assert b.ask(listener, first, .Act(asks[2].clone()))? == not_known() && b.server.late.is_empty()
         let given: u64 = Shared.with_mutex(works.todo) { mut t => t.jobs.len() }
         assert given == 2 && b.server.owner.waiting.len() == 1
         // Refused by the rules, and one that is done with its save.

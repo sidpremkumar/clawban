@@ -3,9 +3,9 @@ namespace outside
 
 priv fn stopped(what: str) -> Failed { Failed { fault: .DryRun, why: "This is a dry run, so Clawban didn't $what." } }
 
-/// Lies over the real services. It lets through a `GET`, `HasApp`, reading a file, and what says that it only `reads`; all
+/// Lies over the real services. It lets through a `GET`, `HasApp`, reading a file or a key, and what says that it only `reads`; all
 /// else fails with `Fault.DryRun`. So whoever forgets to say it is held back as well, and nothing slips out.
-pub layer DryRun: Web, Sockets, Programs, Others, Desktop needs { Web, Sockets, Programs, Others, Desktop } {
+pub layer DryRun: Web, Sockets, Programs, Others, Secrets, Desktop needs { Web, Sockets, Programs, Others, Secrets, Desktop } {
     fn ask(request: Request) -> Response fails { Failed } {
         if request.method != "GET" && !request.reads { fail stopped("send a request") }
         Web.ask(request)?
@@ -34,6 +34,8 @@ pub layer DryRun: Web, Sockets, Programs, Others, Desktop needs { Web, Sockets, 
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed } { fail stopped("change another program's file") }
     fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed } { fail stopped("write a file outside of its own folder") }
     fn make_folder(folder: str, under: str) fails { Failed } { fail stopped("make a folder for another program") }
+    fn get(name: str) -> Option<Secret> fails { Failed } { Secrets.get(name)? }
+    fn set(name: str, value: Option<Secret>) fails { Failed } { fail stopped(if value.is_some() { "keep a key" } else { "take a key away" }) }
     fn grant(wish: data.Wish) -> bool fails { Failed } {
         if !(wish is .HasApp(_)) { fail stopped("ask the Mac for that") }
         Desktop.grant(wish)?

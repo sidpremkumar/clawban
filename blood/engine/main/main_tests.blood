@@ -1,0 +1,32 @@
+namespace engine.main
+
+/// The bundles are only in memory.
+test "only a program of the installed app acts for real" {
+    provide { files.Fake } {
+        for (id, wants) in [("com.sidpremkumar.clawban", true), ("com.sidpremkumar.clawban.dev", false), ("com.example.made-up", false)] {
+            std.sys.Fs.make_dir_all("/A.app/Contents/MacOS")?
+            std.sys.write_text("/A.app/Contents/MacOS/clawban-engine", "")?
+            std.sys.write_text("/A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>$id</string>")?
+            assert is_real("/A.app/Contents/MacOS/clawban-engine") == wants
+        }
+        std.sys.Fs.make_dir_all("/work/build")?
+        std.sys.write_text("/work/build/clawban-engine", "")?
+        assert !is_real("/work/build/clawban-engine") && !is_real("")
+    }
+}
+
+priv fn is_held<T>(came: Result<T, outside.Failed>) -> bool { if came is .Err(why) { why.fault == .DryRun } else { false } }
+
+test "a dry run holds back a message, a start, a push and a key, and a GET passes" {
+    let page: outside.Response = outside.Response { status: 200, headers: Map.new(), body: [] }
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [page] })
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { files.Fake, std.sys.Clock.Test, outside.FakeSystem(system) } { provide { outside.DryRun } { provide { rex.Hooks(rex.Setup { program: "/a/hook", states: "/a/rex-state", home: "/me" }) } {
+        assert outside.Web.ask(outside.Request { url: "a" })?.status == 200
+        assert is_held(try outside.Sockets.send(1, "a message", false)) && is_held(try outside.Programs.run(outside.Run { tool: "rex", args: ["new"] }))
+        assert is_held(try outside.Programs.run(outside.Run { tool: "git", args: ["push"] })) && is_held(try outside.RexHooks.set_hook(.Claude, true))
+        for key in [.Some(outside.Secret.new("made-up-key")), .None] { assert is_held(try outside.Secrets.set(outside.LINEAR_KEY, key)) }
+        assert outside.Secrets.get(outside.LINEAR_KEY)?.is_none()
+    } } }
+    assert outside.asked(system) == ["GET a"]
+}

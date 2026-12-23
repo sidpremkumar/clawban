@@ -218,6 +218,8 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
     if acts.is_empty() { return }
     let asks: Vec<data.Ask> = []
     for (_, ask) in acts { asks.push(ask.clone()) }
+    // Saved before now: this is asked again, and what was done outside is over, or ended with the engine before this one.
+    let is_old: Vec<bool> = [answers_late(ask.command) && s.owner.boards.value.changes.any({ c => c.value.id == ask.change }) for ask in asks]
     let Done { answers, after } = s.owner.act_all(asks, s.now())
     for i in 0..acts.len() {
         let ask: data.Ask = asks[i].clone()
@@ -225,7 +227,7 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
             let _ = s.waits(mut hub, acts[i].0, ask, saved)
             continue
         }
-        let reply: data.Reply = match answers[i] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
+        let reply: data.Reply = match answers[i] { .Ok(answer) => if is_old[i] { not_known() } else { .Did(answer.clone()) }, .Err(why) => .Refused(why.clone()) }
         say(mut hub, acts[i].0, reply, false)
     }
     if !after.is_empty() { Outside.after(after) }
