@@ -123,6 +123,10 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
   engine lends them the boards. What follows from a command (a mission's step that makes cards, an agent to start) comes back
   as commands in `Outcome.next`: the engine runs changes to boards in the same save, and the rest after it.
+- **A picture from a file on this Mac**: the rules say who may ask, and give `.Board(.Edit { board, edits: [.IconFrom { path }] })` back
+  in `next`, alone in its `Edit`. The engine keeps that one to itself: it reads the file, puts it into `icons` under a new name, and has
+  the rules set `Icon` instead, in the same save. If the picture can't be read, is over 5 MB or is no PNG, JPEG, GIF or WebP, the whole
+  command is refused and nothing is written. The path is a whole one: whoever takes a `~/` from the user writes it out.
 - **What was seen outside comes in as `data.Seen`**, to `page` and, in `Now`, to `apply`: the moment, the time zone, issues,
   threads, pull requests, the states of the issues' teams, the cards being started, and the repo's file names when a plan is submitted.
   - `CardCommand.MoveIssue` follows from a move and changes Linear. It comes only from `Outcome.next`, `by: .Clawban`; no

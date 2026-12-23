@@ -14,7 +14,7 @@
 | `clawban-domain/src/board/card_refs.rs` `display_prs_put_open_first` | later: step 6: `rules` |
 | `clawban-domain/src/board/card_refs.rs` `copyable_reference_prefers_linear_then_pr_then_deep_link` | later: step 6: `rules` |
 | `clawban-domain/src/board/card_refs.rs` `status_line_and_summary_formatting` | later: step 6: `rules` |
-| `clawban-domain/src/board/icon.rs` `the_first_bytes_tell_the_kind` | later: step 6: `rules` |
+| `clawban-domain/src/board/icon.rs` `the_first_bytes_tell_the_kind` | `engine/pictures_tests.blood` "a picture that can't be used refuses the whole command, and nothing is written", `engine/pictures_tests.blood` "a picture is known by its first bytes" |
 | `clawban-domain/src/board/link.rs` `a_captains_first_name_is_read_however_the_link_ends` | later: step 6: `rules` |
 | `clawban-domain/src/board/review.rs` `a_board_from_before_presets_fits_the_one_its_searches_mean` | later: step 6: `rules` |
 | `clawban-domain/src/board/review.rs` `a_config_with_only_its_searches_reads_and_saves_small` | later: step 6: `rules` |
@@ -58,7 +58,7 @@
 | `clawban-engine/src/command/tests/boards.rs` `renaming_stays_here_and_a_linear_board_keeps_its_columns_names` | `rules/boards_tests.blood` "every setting of a board can be edited", `rules/boards_tests.blood` "a refused board command says why and changes nothing", `rules/boards_tests.blood` "a column is named, coloured, hidden and collapsed" |
 | `clawban-engine/src/command/tests/boards.rs` `every_board_setting_can_be_edited` | `rules/boards_tests.blood` "every setting of a board can be edited" |
 | `clawban-engine/src/command/tests/boards.rs` `only_a_linear_board_remembers_whether_sessions_get_tickets` | `rules/boards_tests.blood` "every setting of a board can be edited" |
-| `clawban-engine/src/command/tests/boards.rs` `an_icon_image_replaces_the_last_one_and_its_file` | later: step 6: `engine`, which writes and removes the pictures |
+| `clawban-engine/src/command/tests/boards.rs` `an_icon_image_replaces_the_last_one_and_its_file` | `engine/pictures_tests.blood` "the user's board gets its picture in the same save, and the last one's file goes" |
 | `clawban-engine/src/command/tests/boards.rs` `completing_counts_the_first_time_and_reopening_forgets_it` | `rules/boards_tests.blood` "completing counts the first time, and reopening forgets it" |
 | `clawban-engine/src/command/tests/boards.rs` `boards_are_reordered` | `rules/boards_tests.blood` "sections group boards, move, and give their boards back" |
 | `clawban-engine/src/command/tests/boards.rs` `deleting_a_board_takes_everything_of_it_along` | later: step 6: `engine` removes the canvas pages and pictures; the boards' side is in `rules/boards_tests.blood` |

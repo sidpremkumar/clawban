@@ -17,6 +17,20 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 layer TitleRules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         if command is .Agent(.Answer { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
+        if command is .Board(.Edit { board, edits }) {
+            // As `rules` does it, which refuses before it changes anything.
+            if edits.any({ e => e is .IconFrom { .. } }) && !(by is .User | .Agent) { fail data.Refused { why: "Only the user can have a file read." } }
+            let next: Vec<data.Command> = []
+            for edit in edits {
+                match edit {
+                    .Name(name) => { boards.boards[0].value.name = name.clone() }
+                    .Icon(.Some(icon)) => { boards.boards[0].value.icon = .Some(json.keep(icon.clone())) }
+                    .IconFrom { path } => next.push(.Board(.Edit { board, edits: [.IconFrom { path: path.clone() }] }))
+                    _ => {}
+                }
+            }
+            return data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+        }
         let .Card(.Edit { card, edits }) = command else { fail data.Refused { why: "Only titles." } }
         let title: str = if edits[0] is .Title(text) { text.clone() } else { "" }
         if title.is_empty() { fail data.Refused { why: "A card needs a title." } }
@@ -67,9 +81,10 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         let _ = std.sys.Fs.stat(home) catch { _ => fail data.Refused { why: "Nothing was changed. The folder is gone." } }
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
+    fn icons(home: str) -> files.Folder fails { data.Refused } { files.Folder.open(std.path.join(home, "icons")) catch { e => fail data.Refused { why: e.text() } } }
 }
 
-bundle Titles = { TitleRules, NoMissions, Plain }
+bundle Titles = { TitleRules, NoMissions, Plain, OnThisMac }
 
 fn titled(card: base.Id<base.of.Card>, title: str) -> data.Command { .Card(.Edit { card, edits: [.Title(title.clone())] }) }
 fn asking(change: str, title: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(FIRST, title) } }
@@ -184,7 +199,7 @@ fn asked_by(by: data.Caller, what: data.MissionCommand) -> data.Ask { data.Ask {
 fn speaking() -> Vec<data.MissionCommand> { [.Continue { mission: MISSION, stage: .None }, .Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }] }
 
 test "the rules of missions hear who asked just as it came" {
-    provide { files.Fake, TitleRules, Hears, Plain } {
+    provide { files.Fake, TitleRules, Hears, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let callers: Vec<data.Caller> = agents()
         callers.push(.User)
@@ -193,7 +208,7 @@ test "the rules of missions hear who asked just as it came" {
 }
 
 test "until missions are here, nobody but the user answers or continues one, whatever the rules say" {
-    provide { files.Fake, TitleRules, Hears, Plain } {
+    provide { files.Fake, TitleRules, Hears, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let _ = o.act(asking("a", "Prune"), AT)?
         let (file, boards): (str, json.Kept<data.Workspace>) = (std.sys.Fs.read_text("$FOLDER/$FILE")?, o.boards.clone())

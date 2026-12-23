@@ -5,6 +5,8 @@ namespace engine
 pub shareable service Keeper {
     /// Replaces the boards in the data folder `home`, or leaves the file as it is.
     fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused };
+    /// The folder of the icons' pictures. It is asked for anew before each use.
+    fn icons(home: str) -> files.Folder fails { data.Refused };
 }
 
 /// The real one. `held` is the folder at `place`, which this engine holds as long as it lives.
@@ -13,6 +15,11 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
         let saved: Result<(), store.NotSaved> = Shared.with_mutex(held) { mut h => try h.save(boards) }
         if saved is .Err(e) { fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+    }
+    fn icons(home: str) -> files.Folder fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
+        let found: Result<files.Folder, files.Failed> = Shared.with_mutex(held) { mut h => try h.inner(.Icons) }
+        match move found { .Ok(folder) => folder, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
 }
 

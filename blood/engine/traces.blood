@@ -18,12 +18,14 @@ struct Moves {
     /// Messages that are just being sent.
     on_way: Map<str, bool>
     lines: Vec<str>
+    /// Files for `icons`, by their names.
+    pictures: Vec<(str, Vec<u8>)>
 }
 
 fn Moves.new(boards: data.Workspace, on_way: Map<str, bool>) -> Moves {
     let seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>> = Map.new()
     for c in boards.cards { if c.value.last_move is .Some(last) { seen.insert(c.value.id, last.clone()) } }
-    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), on_way: on_way.clone(), lines: [] }
+    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), on_way: on_way.clone(), lines: [], pictures: [] }
     m.note(boards)
     m
 }

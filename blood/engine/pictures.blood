@@ -1,0 +1,76 @@
+/// A board's icon from a file on this Mac. The rules say who may ask and give `IconFrom` back in `Outcome.next`. The engine then reads
+/// the file and has them set `Icon` instead, in the same save; when that can't be, the whole command is refused.
+namespace engine
+
+/// 5 MB, as in the Rust app.
+const MOST_PICTURE: u64 = 5_242_880
+
+pub shareable service Pictures {
+    /// The file at `path`, which the user named.
+    fn read(path: str) -> Vec<u8> fails { data.Refused };
+}
+
+pub layer OnThisMac: Pictures needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { data.Refused } {
+        if !path.starts_with("/") { fail data.Refused { why: "A picture needs its whole path.", quoted: path.clone() } }
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        // A pipe would keep the engine waiting, so this looks what it is before it reads.
+        let is_file: bool = try {
+            let fd: std.os.Fd = std.sys.Fs.open(path, .ReadNonBlock)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let is_file: bool = std.sys.Fs.stat_fd(fd)?.kind is .File
+            while is_file && out.len() <= MOST_PICTURE && std.sys.Fs.read_some(fd, mut out)? > 0 {}
+            is_file
+        } catch { e => fail data.Refused { why: if e.kind is .NotFound { "There is no such picture." } else { "The picture can't be read." }, quoted: path.clone() } }
+        if !is_file { fail data.Refused { why: "That is no picture but something else.", quoted: path.clone() } }
+        std.bytes.Bytes.into_vec(move out)
+    }
+}
+
+/// The end of its file name, by its first bytes.
+priv fn kind_of(picture: Vec<u8>) -> str fails { data.Refused } {
+    if picture.is_empty() { fail data.Refused { why: "The picture is empty." } }
+    if picture.len() > MOST_PICTURE { fail data.Refused { why: "The picture is over 5 MB." } }
+    if has(picture, 0, [137, 80, 78, 71]) { return "png" }
+    if has(picture, 0, [255, 216, 255]) { return "jpg" }
+    if has(picture, 0, std.bytes.of_str("GIF8")) { return "gif" }
+    if has(picture, 0, std.bytes.of_str("RIFF")) && has(picture, 8, std.bytes.of_str("WEBP")) { return "webp" }
+    fail data.Refused { why: "That is no PNG, JPEG, GIF or WebP picture." }
+}
+
+priv fn has(picture: Vec<u8>, at: u64, sign: Vec<u8>) -> bool { picture.len() >= at + sign.len() && picture[at..at + sign.len()].to_vec() == sign }
+
+/// The board and the file, when the rules ask for a picture.
+fn wanted(command: data.Command) -> Option<(base.Id<base.of.Board>, str)> {
+    if command is .Board(.Edit { board, edits }) && edits.len() == 1 && edits[0] is .IconFrom { path } { .Some((board, path.clone())) } else { .None }
+}
+
+/// Reads it, and keeps it with what the batch leaves. The answer sets it.
+fn Moves.picture(mut m: Moves, board: base.Id<base.of.Board>, path: str) -> data.Command needs { Pictures, std.sys.Random } fails { data.Refused } {
+    let picture: Vec<u8> = Pictures.read(path)?
+    let kind: str = kind_of(picture)?
+    // A new name each time, so nobody shows one kept from the last.
+    let file_name: str = "${board.text()}-${new_ids(1)?[0].text()[0..8]}.$kind"
+    m.pictures.push((file_name.clone(), picture))
+    .Board(.Edit { board, edits: [.Icon(.Some(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name })) }))] })
+}
+
+/// Before the save, so that no saved icon is without its file. Not one that something later in the batch replaced.
+fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper, std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let now: Map<str, str> = needed(next)
+    for (name, bytes) in m.pictures {
+        if !now.contains_str("icons/${name.lower()}") { continue }
+        let folder: files.Folder = Keeper.icons(home)?
+        folder.save(name, bytes) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+    }
+}
+
+/// The boards weren't saved, so nobody needs them. One that can't be removed only takes room.
+fn Moves.drop_pictures(m: Moves, home: str) -> bool needs { Keeper, std.sys.Fs } {
+    if m.pictures.is_empty() { return true }
+    try {
+        let folder: files.Folder = Keeper.icons(home)?
+        for (name, _) in m.pictures { folder.remove(name)? }
+        true
+    } catch { files.Failed { .. } | data.Refused { .. } => false }
+}
