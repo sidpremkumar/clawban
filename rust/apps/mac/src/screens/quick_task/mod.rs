@@ -30,6 +30,7 @@ pub use self::model::{Models, values};
 pub use self::sources::abbreviated;
 use super::Screen;
 use crate::shell::command::Command;
+use crate::shell::dictation;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use state::NewSession;
@@ -89,7 +90,7 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         .gap(12.0)
         .padding(16.0)
         .children(controls::runtime(app, &theme, new))
-        .child(composer(&theme, new))
+        .child(composer(app, &theme, new))
         .children(slash::list(&look, new))
         .children(suggest::banner(app, &look))
         .child(controls::panel(app, &theme, new, &mut layer))
@@ -127,7 +128,10 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
             app.open_new_session(tx);
             tx.focus_when_shown("composer", true);
         })
-        .on_unmount(|app: &mut AppState, tx: &mut Tx| app.discard_files(tx))
+        .on_unmount(|app: &mut AppState, tx: &mut Tx| {
+            app.cancel_dictation(dictation::Target::QuickTask, tx);
+            app.discard_files(tx);
+        })
         .on_key_preview(|app: &mut AppState, event: &KeyEvent, tx| {
             let starts = event.key == Key::Enter && event.mods.cmd && !event.mods.shift;
             if starts {
@@ -139,7 +143,7 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         .children(layer)
 }
 
-fn composer(theme: &Theme, new: &NewSession) -> El {
+fn composer(app: &AppState, theme: &Theme, new: &NewSession) -> El {
     let placeholder = if new.files.is_empty() {
         "What should the agent do? Type / for skills and commands."
     } else {
@@ -180,9 +184,20 @@ fn composer(theme: &Theme, new: &NewSession) -> El {
         0 => "Drop files or paste ⌘V".to_owned(),
         count => counted(count, "attachment"),
     };
-    Composer::new(&new.draft, placeholder)
+    let mut box_ = Composer::new(&new.draft, placeholder)
         .files(&shown)
         .can_send(new.can_start() || new.reads_as_pr())
-        .control(theme.text(count, TypeRole::Meta, theme.p.text_faint))
-        .build(theme, actions)
+        .control(theme.text(count, TypeRole::Meta, theme.p.text_faint));
+    for control in dictation::controls(app, theme, dictation::Target::QuickTask) {
+        box_ = box_.extra(control);
+    }
+    box_.build(theme, actions)
+}
+
+impl AppState {
+    /// Inserts a Hex dictation transcript into the New Session composer and focuses it.
+    pub fn insert_quick_task_dictation(&mut self, text: &str, tx: &mut Tx) {
+        dictation::insert_transcript(&mut self.new_session_mut().draft, text);
+        tx.focus_when_shown("composer", false);
+    }
 }

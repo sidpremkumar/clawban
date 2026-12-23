@@ -30,6 +30,7 @@ use rune::{AppHandle, TextEdit, Tray, Tx};
 
 use super::command::Command;
 use super::dialogs::Dialog;
+use super::dictation::Dictation;
 use super::history::{CaptainSpot, NavStack, Place};
 use super::integrations::Looked;
 use super::kept::{AsOf, Kept, Made};
@@ -118,6 +119,7 @@ pub struct AppState {
     pub screens: ScreenStates,
     pub integrations: Vec<ServiceStatus>,
     pub looked: Looked,
+    pub dictation: Dictation,
 
     /// A link that came before there were boards.
     pub pending: Option<DeepLink>,
@@ -166,6 +168,7 @@ impl AppState {
             screens: ScreenStates::new(),
             integrations: Vec::new(),
             looked: Looked::default(),
+            dictation: Dictation::default(),
             pending: None,
             handle: None,
             background: Rc::new(|work| rune::task::spawn("clawban-work", work).map(drop)),

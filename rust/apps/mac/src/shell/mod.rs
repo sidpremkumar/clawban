@@ -3,6 +3,7 @@
 pub mod after_panic;
 pub mod command;
 pub mod dialogs;
+pub mod dictation;
 mod dispatch;
 pub mod drafts;
 pub mod history;

@@ -2,8 +2,8 @@
 
 use clawban_engine::command::SettingsCommand;
 use clawban_store::settings::{
-    AppSettings, Appearance, CaptainSettings, DueToday, GrafanaSettings, Links, MissionSettings,
-    Reminders, ReviewSettings, RexSettings, Settings, T3Settings,
+    AppSettings, Appearance, CaptainSettings, DueToday, GrafanaSettings, HexSettings, Links,
+    MissionSettings, Reminders, ReviewSettings, RexSettings, Settings, T3Settings,
 };
 use rune::Tx;
 
@@ -40,6 +40,7 @@ groups! {
     RexSettings => Rex rex,
     ReviewSettings => Review review,
     GrafanaSettings => Grafana grafana,
+    HexSettings => Hex hex,
 }
 
 /// Changes a group, unless it comes out as it was.

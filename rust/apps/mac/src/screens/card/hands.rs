@@ -23,6 +23,7 @@ use clawban_engine::ports::{AgentCli, CliRegistration, Outside, PortError};
 use clawban_integrations::clove::CloveError;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::github::{Client, GhError};
+use clawban_integrations::hex::mcp::{HexMcpError, HexMcpSetup};
 use clawban_integrations::linear::LinearError;
 use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan};
@@ -173,6 +174,10 @@ impl Hands for Live {
 
     fn set_tools(&self, _: &dyn CliRegistration, _: AgentCli, _: bool) -> Result<(), PortError> {
         unreachable!("the card doesn't add tools")
+    }
+
+    fn set_hex_mcp(&self, _: &HexMcpSetup, _: AgentCli, _: bool) -> Result<(), HexMcpError> {
+        unreachable!("the card doesn't register Hex MCP")
     }
 
     fn set_clove(&self, _: &Path, _: bool) -> Result<(), CloveError> {

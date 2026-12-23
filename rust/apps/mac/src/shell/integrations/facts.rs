@@ -6,9 +6,10 @@ use clawban_domain::time::{Span, Timestamp};
 use clawban_engine::monitor::{Health, Reach};
 use clawban_engine::ports::{PortError, Secrets};
 use clawban_engine::query::View;
+use clawban_integrations::hex::HexProbe;
 use clawban_integrations::http::status::{Level, Service, ServiceStatus};
 use clawban_integrations::t3::server::Connection;
-use clawban_integrations::{grafana, linear};
+use clawban_integrations::{grafana, hex, linear};
 
 use crate::screens::settings::services::Control;
 
@@ -26,6 +27,9 @@ pub struct Facts {
     pub has_grafana: bool,
     /// The organisation Grafana answered for, or why it didn't. `None` until it was asked.
     pub grafana: Option<Result<String, String>>,
+    pub hex_enabled: bool,
+    /// What `hex status --json` answered. `None` until it was asked.
+    pub hex: Option<HexProbe>,
 }
 
 /// What the engine knows at any moment, so nobody has to look.
@@ -79,6 +83,7 @@ impl Facts {
             t3: before.t3,
             rex_answers: before.rex_answers,
             grafana: before.grafana,
+            hex: before.hex,
             ..self
         }
     }
@@ -110,7 +115,19 @@ impl Facts {
         });
         let t3 = (self.t3_installed || !self.rex_enabled).then(|| self.t3(&known.health.t3));
         let rex = self.rex_enabled.then(|| self.rex(&known.health.rex));
-        t3.into_iter().chain(rex).chain([linear, grafana]).collect()
+        let hex = self.hex_enabled.then(|| self.hex_status());
+        t3.into_iter()
+            .chain(rex)
+            .chain([linear, grafana])
+            .chain(hex)
+            .collect()
+    }
+
+    fn hex_status(&self) -> ServiceStatus {
+        match &self.hex {
+            Some(probe) => hex::status::from_probe(probe),
+            None => hex::status::status(hex::status::Connection::Checking),
+        }
     }
 
     /// T3 is connected only when Clawban can change threads too, which takes more than seeing them.
@@ -347,5 +364,44 @@ mod tests {
         assert_eq!(has(&secrets), (true, false));
         secrets.set(SecretKey::GrafanaToken, "token");
         assert_eq!(has(&secrets), (true, true));
+    }
+
+    #[test]
+    fn hex_appears_in_integrations_only_when_enabled() {
+        let off = Facts {
+            t3_installed: true,
+            hex_enabled: false,
+            ..Facts::default()
+        };
+        assert!(
+            !off.statuses(&Known::default(), NOW)
+                .iter()
+                .any(|s| s.service == Service::Hex)
+        );
+
+        let on = Facts {
+            t3_installed: true,
+            hex_enabled: true,
+            hex: Some(clawban_integrations::hex::HexProbe {
+                binary: Some("/opt/homebrew/bin/hex".into()),
+                version: Some("3.9.1".to_owned()),
+                status: Ok(clawban_integrations::hex::HexStatus {
+                    app_version: Some("3.9.1".to_owned()),
+                    listener_running: true,
+                    listener_status: "Listening".to_owned(),
+                    capture_state: "idle".to_owned(),
+                    meetings_enabled: true,
+                    permissions_ready: true,
+                    model_id: Some("parakeet_v3".to_owned()),
+                    model_name: Some("Parakeet v3".to_owned()),
+                    model_installed: true,
+                }),
+            }),
+            ..Facts::default()
+        };
+        assert_eq!(
+            one(&on, &Known::default(), Service::Hex),
+            (Level::Ok, "Hex 3.9.1 · Parakeet v3".to_owned())
+        );
     }
 }

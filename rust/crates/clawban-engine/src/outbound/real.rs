@@ -16,6 +16,7 @@ use clawban_domain::time::Clock;
 use clawban_integrations::clove::{self, CloveError};
 use clawban_integrations::github::labels::{self, LabelError};
 use clawban_integrations::github::{Client, GhError, PrId};
+use clawban_integrations::hex::mcp::{HexMcpError, HexMcpSetup, McpClient};
 use clawban_integrations::linear::api::IssuePatch;
 use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::Plan;
@@ -152,6 +153,24 @@ impl Hands for RealHands {
             clis.register(cli)
         } else {
             clis.unregister(cli)
+        }
+    }
+
+    fn set_hex_mcp(
+        &self,
+        setup: &HexMcpSetup,
+        cli: AgentCli,
+        add: bool,
+    ) -> Result<(), HexMcpError> {
+        let client = match cli {
+            AgentCli::Claude => McpClient::Claude,
+            AgentCli::Codex => McpClient::Codex,
+            AgentCli::Agy => McpClient::Agy,
+        };
+        if add {
+            setup.register(client)
+        } else {
+            setup.unregister(client)
         }
     }
 
