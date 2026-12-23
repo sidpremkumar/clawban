@@ -17,7 +17,7 @@ fn all_of(path: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoE
     out
 }
 
-fn names(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } { [name.clone() for (name, _) in all_of(path)?] }
+fn left_in(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } { [name.clone() for (name, _) in all_of(path)?] }
 
 fn case_of(found: data.Opened) -> str {
     match found { .New => "new", .Boards(_) => "boards", .Missing => "missing", .OldSwift => "old swift", .Unreadable { .. } => "unreadable" }
@@ -129,7 +129,7 @@ test "what can't be read is refused, never quoted and never written over" {
             assert case_of(held.open()) == "unreadable"
             assert why(try held.save(json.keep(data.Workspace {}))) == "Nothing is saved, because the boards aren't open."
             held.release()
-            assert std.sys.Fs.read_text(path)? == broken && names(place.path())? == ["store.lock", "workspace.json"]
+            assert std.sys.Fs.read_text(path)? == broken && left_in(place.path())? == ["store.lock", "workspace.json"]
         }
         // An older one gets the words of the old Swift data.
         for old in [r#"{"schema":2,"boards":[],"cards":[]}"#, r#"{"version":1}"#] {
@@ -170,7 +170,7 @@ test "unknown keys at every level come back byte for byte, and a deleted board t
 test "any text, number and date comes back as it was" (seed: u64) {
     provide { std.sys.MemFs, std.sys.Random.Live } {
         let place = Place.new("/home/data")?
-        let texts = ["", "👩🏽‍💻 e\u{301} é ﷽ \u{202e}rtl\u{202c}", "\0\u{1}\u{1f}\u{7f}\u{85}\u{2028}\u{fffd}\u{10ffff}", "\"quoted\" \\back\\ /slash/ \\ud800 \$dollar", "\r\n\t"]
+        let texts = ["", "👩🏽‍💻 e\u{301} é ﷽ \u{202e}rtl\u{202c}", "\0\u{1}\u{1f}\u{7f}\u{85}\u{2028}\u{fffd}\u{10ffff}", "\"quoted\" \\back\\ /slash/ \\ud800 $$dollar", "\r\n\t"]
         let boards = json.keep(data.Workspace {})
         for i in 0..5u64 {
             let place_in_order = ((seed * 7919 + i * 104_729) % 8000).to_f64() / 4.0 - 1000.0
@@ -196,7 +196,7 @@ test "the backup holds the boards from before the first save, and stays for a da
         let place = Place.new(dir.join("data")?)?
         edit(place) { mut w => w.minor = 1 }?
         // A new user had nothing to keep.
-        assert names(place.path())? == ["store.lock", "workspace.json"]
+        assert left_in(place.path())? == ["store.lock", "workspace.json"]
         assert std.sys.Fs.exists("${place.path()}.had-boards")?
         let first = std.sys.Fs.read_text("${place.path()}/workspace.json")?
         for n in 2..5u32 { edit(place) { mut w => w.minor = n }? }
@@ -263,7 +263,7 @@ test "a save that fails says so, leaves the file, and can be tried again" {
         assert opened(place) == "missing"
         std.sys.Fs.make_dir_all(place.path())?
         std.sys.write_text("${place.path()}/store.lock", "")?
-        assert why(try held.save(boards)).contains("was moved") && names(place.path())? == ["store.lock"]
+        assert why(try held.save(boards)).contains("was moved") && left_in(place.path())? == ["store.lock"]
         held.release()
     }
 }
@@ -280,7 +280,7 @@ test "canvases and icons lie in folders of their own, and no name leads out" {
         held.inner(.Icons)?.save("a.png", "png")?
         assert held.inner(.Canvases)?.load("abc-1.html", 100)? == Option.Some(std.bytes.of_str("<p>hi</p>"))
         for bad in ["", "..", ".hidden", "../x.png", "a/b.png", "/etc/x", "a\0b"] { assert (try pages.save(bad, "x")).is_err() }
-        assert names(place.path())? == ["canvases", "canvases/abc-1.html", "icons", "icons/a.png", "store.lock"]
+        assert left_in(place.path())? == ["canvases", "canvases/abc-1.html", "icons", "icons/a.png", "store.lock"]
         pages.remove("abc-1.html")?
         pages.remove("abc-1.html")?
         std.sys.Fs.remove("${place.path()}/canvases")?

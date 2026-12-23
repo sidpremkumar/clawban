@@ -16,7 +16,7 @@ priv fn round(text: Option<str>) -> (data.Settings, u64, str)
     // Opened again on the same file, it makes no second copy.
     let _ = held.prefs<data.Settings>("settings", now().plus(base.Span.minutes(5)))?
     held.save_prefs<data.Settings>(prefs)?
-    let copies = [name.clone() for name in names("/home/data")? if name.starts_with("settings.unreadable-")]
+    let copies = [name.clone() for name in left_in("/home/data")? if name.starts_with("settings.unreadable-")]
     if !copies.is_empty() { assert std.sys.Fs.read_text("/home/data/${copies[0]}")? == text ?? "" }
     (prefs.file.value.clone(), copies.len(), std.sys.Fs.read_text("/home/data/settings.json")?)
 }
@@ -28,7 +28,7 @@ test "settings come back as they were, with a newer build's fields and number" {
         assert written.contains("\"schema\": 1") && written.contains("\"minor\": 0")
         let (same, _, again) = round(.Some(written))?
         assert same == first && again == written
-        let newer = r#"{"schema":1,"minor":4,"app":{"betaUpdates":true,"later":1},"appearance":{"roleColors":{"done":"#00FF88"}},"future":{"a":2}}"#
+        let newer = r##"{"schema":1,"minor":4,"app":{"betaUpdates":true,"later":1},"appearance":{"roleColors":{"done":"#00FF88"}},"future":{"a":2}}"##
         let (found, copies, kept) = round(.Some(newer))?
         assert found.app.value.beta_updates && copies == 0 && found.appearance.value.role_colors.len() == 1
         for text in ["\"minor\": 4", "\"later\": 1", "\"a\": 2", "\"done\": \"#00FF88\""] { assert kept.contains(text) }
@@ -66,7 +66,7 @@ test "a newer major is refused and left alone, and settings never come before th
         let held = Held.take(Place.new("/home/new")?, .Engine)?
         let _ = held.open()
         let prefs = held.prefs<data.Settings>("settings", now())?
-        assert (try held.save_prefs<data.Settings>(prefs)).is_err() && names("/home/new")? == ["store.lock"]
+        assert (try held.save_prefs<data.Settings>(prefs)).is_err() && left_in("/home/new")? == ["store.lock"]
         held.release()
     }
 }
@@ -78,7 +78,7 @@ test "the app keeps ui-state.json, a file of its own" {
         state.file.value.zoom = 1.5
         app.save_prefs<Windows>(state)?
         assert app.prefs<Windows>("ui-state", now())?.file.value.zoom == 1.5
-        assert names("/home/data")? == ["app.lock", "ui-state.json"]
+        assert left_in("/home/data")? == ["app.lock", "ui-state.json"]
         app.release()
     }
 }

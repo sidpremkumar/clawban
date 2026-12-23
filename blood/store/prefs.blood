@@ -32,7 +32,10 @@ pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment) -> Prefs<T>
     let file: Option<json.Kept<T>> = try { .Some(std.json.decode<json.Kept<T>>(text)?) } catch { std.json.Bad { .. } => .None }
     if move file is .Some(file) { return Prefs<T> { file, name } }
     h.keep_copy("$stem.unreadable-", bytes, now) catch { e => fail .Disk(e) }
-    let left = std.json.decode<json.Kept<T>>(readable<T>(text, "", "")) catch { _ => panic("the first values don't read") }
+    let left = std.json.decode<json.Kept<T>>(readable<T>(text, "", "")) catch {
+        // `T` doesn't read `{}`, a mistake of ours.
+        std.json.Bad { .. } => fail .Disk(files.Failed { doing: .Load, name, why: .Other { code: 0 } })
+    }
     Prefs<T> { file: left, name }
 }
 
