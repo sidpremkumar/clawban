@@ -1,5 +1,36 @@
-/// How full the canvases of a layout are, for the tests of whatever draws on one.
+/// A dashed edge, and how full the canvases of a layout are, for the tests of whatever draws on one.
 namespace kit
+
+/// How thick a dashed edge is, and how long its dashes and what is between them.
+@derive(Copy)
+pub struct Dashes { pub line: f32 = 1.0, pub on: f32 = 4.0, pub off: f32 = 4.0, pub radius: f32 = RADIUS_LG }
+
+/// The edge of a box this size, inside it: a box in Blood only has a plain one. Each side has whole dashes, so that they go on
+/// evenly round the corners.
+pub fn dashed<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, ink: ui.Color, d: Dashes) {
+    let (half, most) = (d.line / 2.0, std.num.min(size.w, size.h) / 2.0)
+    if most <= half { return }
+    let r = std.num.clamp(d.radius, half, most) - half
+    let (x, y, far_x, far_y) = (half + r, half + r, size.w - half - r, size.h - half - r)
+    let quarter = 1.5707964f32
+    v.canvas_static(key, size) { mut c =>
+        for (a, b) in [(at(x, half), at(far_x, half)), (at(size.w - half, y), at(size.w - half, far_y)), (at(far_x, size.h - half), at(x, size.h - half)), (at(half, far_y), at(half, y))] {
+            c.line(a, b, d.stroke(ink, a.dist(b)))
+        }
+        for (middle, turn) in [(at(far_x, y), -1.0f32), (at(far_x, far_y), 0.0), (at(x, far_y), 1.0), (at(x, y), 2.0)] {
+            c.arc(middle, r, turn * quarter, (turn + 1.0) * quarter, d.stroke(ink, r * quarter))
+        }
+    }
+    v.decorative()
+}
+
+priv fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+priv fn Dashes.stroke(d: Dashes, ink: ui.Color, long: f32) -> ui.canvas.StrokeStyle {
+    let whole = d.on + d.off
+    let period = long / std.num.max(std.f32.round(long / whole), 1.0)
+    ui.canvas.StrokeStyle { width: d.line, ink, caps: ui.CAP_DASH, dash_period: period, dash_duty: d.on / whole }
+}
 
 /// Blood keeps no more than `ui.canvas.CTX_TRIS` triangles and `CTX_STROKES` strokes of a canvas. What comes after them isn't
 /// drawn, and nothing says so.

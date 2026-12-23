@@ -2,7 +2,7 @@
 // nothing for them, and takes them off while nobody can see the window.
 #import "shell.h"
 
-typedef enum { SPINNER, PULSE, COMET, LOADING, SHIMMER } Motion;
+typedef enum { SPINNER, PULSE, COMET, LOADING, SHIMMER, CLAW } Motion;
 enum { TONES = 256 };
 static CGFloat g_tints[TONES][4];
 static size_t g_tint_count;
@@ -31,6 +31,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     Motion _motion;
     uint32_t _tone;
     CALayer *_mover;
+    CALayer *_other; // The claw's left arm. `_mover` is its right one.
     NSSize _size;
     CGFloat _radius;
     bool _drawn, _stopped;
@@ -62,13 +63,14 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     _drawn = true, _radius = radius, _size = size;
     self.layer.sublayers = nil;
     self.layer.mask = nil;
-    _mover = nil;
+    _mover = _other = nil;
     if (MIN(size.width, size.height) <= 2 * self.reach) return;
     switch (_motion) {
         case SPINNER: [self drawSpinner]; break;
         case PULSE: [self drawPulse]; break;
         case COMET: [self drawComet]; break;
         case LOADING: case SHIMMER: [self drawBand]; break;
+        case CLAW: [self drawClaw]; break;
     }
     _mover.contentsScale = self.window.backingScaleFactor ?: 2;
     [self start];
@@ -142,6 +144,37 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     [self.layer addSublayer:_mover = light];
 }
 
+// The claw of board/claw.blood, in the same box of 24, closed. Its arms turn about their shoulders.
+- (void)drawClaw {
+    CGFloat u = _size.width / 24;
+    CGColorRef ink = tint(_tone, 1);
+    CGMutablePathRef head = CGPathCreateMutable();
+    CGPathAddRect(head, NULL, CGRectMake(10.9 * u, 0, 2.2 * u, 4 * u));
+    CGPathAddRoundedRect(head, NULL, CGRectMake(7.5 * u, 3 * u, 9 * u, 6.4 * u), 2.6 * u, 2.6 * u);
+    CAShapeLayer *top = [self shape:head];
+    CGPathRelease(head);
+    top.fillColor = ink;
+    [self.layer addSublayer:top];
+    for (int side = -1; side <= 1; side += 2) {
+        CGFloat x = (12 + side * 3) * u, y = 9 * u;
+        CGMutablePathRef path = CGPathCreateMutable();
+        CGPathMoveToPoint(path, NULL, x, y);
+        CGPathAddLineToPoint(path, NULL, x + side * 4.2 * u, y + 4.6 * u);
+        CGPathAddLineToPoint(path, NULL, x + side * 0.6 * u, y + 12 * u);
+        CAShapeLayer *arm = [self shape:path];
+        CGPathRelease(path);
+        arm.strokeColor = ink;
+        arm.lineWidth = 2.6 * u;
+        arm.lineCap = kCALineCapRound;
+        arm.lineJoin = kCALineJoinRound;
+        arm.anchorPoint = CGPointMake(x / _size.width, y / _size.height);
+        arm.frame = self.layer.bounds;
+        [self.layer addSublayer:arm];
+        if (side < 0) _other = arm; else _mover = arm;
+    }
+    CGColorRelease(ink);
+}
+
 - (void)drawBand {
     CAGradientLayer *light = [self gradient:CGRectMake(0, 0, _size.width * BANDS[_motion].part, _size.height)
         alphas:(CGFloat[]){ 0, BANDS[_motion].peak, 0 } stops:@[@0, @0.5, @1]];
@@ -159,7 +192,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 - (void)run:(bool)run {
     if (run != _stopped) return;
     _stopped = !run;
-    if (run) [self start]; else [_mover removeAllAnimations];
+    if (run) [self start]; else [_mover removeAllAnimations], [_other removeAllAnimations];
 }
 
 static CABasicAnimation *change(NSString *key, double from, double to) {
@@ -172,7 +205,7 @@ static CABasicAnimation *change(NSString *key, double from, double to) {
 - (void)start {
     bool calm = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     // Without its motion a spinner or a band would read as stuck. The others say as much standing still.
-    if (!_mover || _stopped || (calm && (_motion == PULSE || _motion == COMET))) return;
+    if (!_mover || _stopped || (calm && (_motion == PULSE || _motion == COMET || _motion == CLAW))) return;
     CAAnimationGroup *all = [CAAnimationGroup animation];
     switch (_motion) {
         case SPINNER: all.duration = 0.9, all.animations = @[change(@"transform.rotation.z", 0, 2 * M_PI)]; break;
@@ -188,6 +221,8 @@ static CABasicAnimation *change(NSString *key, double from, double to) {
             all.duration = BANDS[_motion].seconds, all.animations = @[change(@"position.x", -half, _size.width + half)];
             break;
         }
+        // To 0.42 to the side and back, as SPREAD in board/claw.blood.
+        case CLAW: all.duration = 0.75, all.animations = @[change(@"transform.rotation.z", 0, -0.42)]; break;
     }
     for (CAAnimation *a in all.animations) a.duration = all.duration;
     // From one moment for all, so that they move in step and a view can take another's place unnoticed.
@@ -195,6 +230,15 @@ static CABasicAnimation *change(NSString *key, double from, double to) {
     all.repeatCount = HUGE_VALF;
     all.removedOnCompletion = NO;
     all.preferredFrameRateRange = CAFrameRateRangeMake(30, 30, 30);
+    if (_motion == CLAW) {
+        all.autoreverses = YES;
+        all.animations[0].timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        CAAnimationGroup *left = [all copy];
+        left.animations = @[change(@"transform.rotation.z", 0, 0.42)];
+        left.animations[0].duration = all.duration;
+        left.animations[0].timingFunction = all.animations[0].timingFunction;
+        [_other addAnimation:left forKey:@"move"];
+    }
     [_mover addAnimation:all forKey:@"move"];
 }
 @end

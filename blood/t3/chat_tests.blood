@@ -150,6 +150,10 @@ test "a message says who it is from, and only what came through Clawban can be s
         ("[Minion] FYI: done.${HINTS[0]}", true, data.Speaker.Minion, "FYI: done."), ("[Captain] Start it.${HINTS[1]}", true, .Captain, "Start it."), (" [Mate]\tShip it", true, .MissionMate, "Ship it"),
         ("[Clawban] PLA-1: agent finished.", true, .Clawban, "PLA-1: agent finished."), ("[Inbox] Which one?${data.INBOX_BROUGHT} …)", true, .Inbox, "Which one?"),
         ("You are the **minion** for the board", true, .Instructions, "You are the **minion** for the board"), ("Can you look at it?", true, .User, "Can you look at it?"),
+        ("[Board captain] Go on\n(Reply to the board's captain with clawban_post_to_board; ask the user with clawban_mission_ask.)", true, .Captain, "Go on")
+        ("You are the **mission mate** for one mission", true, .Instructions, "You are the **mission mate** for one mission")
+        ("[An agent of the user] Go on", true, .Clawban, "[An agent of the user] Go on"), ("[Board captain] typed by hand", false, .User, "[Board captain] typed by hand")
+        ("[Mission mate] Re: Which one? — The first", true, .MissionMate, "Re: Which one? — The first"), ("[Agent] Re: Which one? — The first", true, .Clawban, "[Agent] Re: Which one? — The first")
         ("[Minion] typed by hand", false, .User, "[Minion] typed by hand"), ("See [Captain]", true, .User, "See [Captain]"),
     ] {
         let (who, words) = spoken(text, by_agent)
@@ -241,6 +245,6 @@ test "a long message full of links is read in time that grows with its length (t
 test "a page that an agent drew is found wherever the result has it, and only in T3's folder" {
     let drew = "{\"htmlRender\":{\"attachmentId\":\"page-1\",\"title\":\"Plan\",\"height\":320}}"
     let want: Option<data.ChatDrawn> = .Some(data.ChatDrawn { height: 320, path: "/t3/userdata/attachments/page-1.html", title: "Plan" })
-    for output in [drew.clone(), quoted(drew), "{\"structuredContent\":$drew}", "{\"content\":${quoted(drew)}}", "{\"content\":[{\"type\":\"text\",\"text\":${quoted(drew)}}]}"] { assert drawn_in("/t3", parsed(output), { t => t.clone() }) == want }
-    for id in ["../../etc/passwd", "a/b", "a.b", ""] { assert drawn_in("/t3", parsed(drew.replace("page-1", id)), { t => t.clone() }).is_none() }
+    for output in [drew.clone(), quoted(drew), "{\"structuredContent\":$drew}", "{\"content\":${quoted(drew)}}", "{\"content\":[{\"type\":\"text\",\"text\":${quoted(drew)}}]}"] { assert drawn_in("/t3", json.parsed(output), { t => t.clone() }) == want }
+    for id in ["../../etc/passwd", "a/b", "a.b", ""] { assert drawn_in("/t3", json.parsed(drew.replace("page-1", id)), { t => t.clone() }).is_none() }
 }

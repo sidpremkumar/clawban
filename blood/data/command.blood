@@ -166,8 +166,8 @@ pub struct CardDraft {
     /// A card with an agent at once.
     QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start }
     /// With `reset_loop` it also goes to the agent of a card whose loop is paused, and lets it go on. The engine reports
-    /// that once the message got through.
-    Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false }
+    /// that once the message got through. `pictures` are paths of files that the user pasted; only the app may send any.
+    Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false, pictures: Vec<str> = [] }
     /// The user's button on the card: what failed counts no more. Nothing is sent.
     ResetLoop { card: base.Id<base.of.Card> }
     /// Takes back a message that still waits.
@@ -215,7 +215,7 @@ pub struct CardDraft {
 
 /// What a captain heard of an inbox item: that it is there or was taken back, the same again after its run failed, or that the
 /// user has the chat open and can be asked now.
-@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, Presented }
+@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented }
 
 /// The version of what coordinators are told when they start. It goes up when that says something else. A thread that knows an
 /// earlier one, or none, is sent the whole once.
@@ -235,6 +235,8 @@ pub const INSTRUCTIONS: u32 = 28
     Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
     SendAgain { board: base.Id<base.of.Board> }
+    /// Sends the captain what it hasn't finished reviewing in the Inbox, now, though its chat may be busy.
+    SendInbox { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
     NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str> }
@@ -432,6 +434,12 @@ pub const INSTRUCTIONS: u32 = 28
 /// `ReadyToMerge` covers the approval, and isn't said beside it.
 @derive(std.Json, Copy, Eq) pub enum PullChange { Approved, ChangesRequested, Queued, Closed, ReadyToMerge }
 
+/// What an Inbox's next step hangs on: how the captain's latest run stands (`.None` when nobody can say), since when the user has the
+/// captain's chat in view, and the card that is open beside it.
+@derive(std.Json, Eq) pub struct InboxLook {
+    pub board: base.Id<base.of.Board>, pub run: Option<Run> = .None, pub in_view: Option<base.Moment> = .None, pub open: Option<base.Id<base.of.Card>> = .None
+}
+
 /// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
 @derive(std.Json, Eq) pub enum Noticed {
     /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was. `happened` is what follows
@@ -458,6 +466,7 @@ pub const INSTRUCTIONS: u32 = 28
         issues: Vec<Issue>, states: Vec<Named>, milestones: Option<Vec<Named>>, read_at: base.Moment
     }
     IssuePushed { push: IssuePush, went: Went }
+    /// It changes nothing once the mission's sync is off, or its board is linked to another project or to none.
     MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
     /// It was deleted in Linear, in the project that was read. A mission with another milestone by now, or whose board is linked to another
     /// project or to none, stays as it is.
@@ -484,6 +493,12 @@ pub const INSTRUCTIONS: u32 = 28
     /// A message of the user's own to the card's agent got through. Nothing is said after a dry run or a failure. Without any words, as
     /// when it is only a picture, `text` is empty: they wrote all the same, but nobody is told.
     UserWrote { card: base.Id<base.of.Card>, text: str, via: Via }
+    /// A message from whoever has that seat of the card's board got through to the card's agent. Nothing is said after a dry run or a failure.
+    Asked { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, seat: Seat }
     /// The same for a message of anybody else's that was sent with `reset_loop`.
     LoopReset { card: base.Id<base.of.Card> }
+    /// These pull requests, which that seat watches, may be told to it now: they stayed like that long enough, and its chat is quiet.
+    Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
+    /// Time went by, for the reminders and for these boards' Inboxes.
+    Clock { looks: Vec<InboxLook> }
 }

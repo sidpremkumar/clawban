@@ -47,7 +47,7 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             if there.linear.is_some() { fail no_for("That board follows Linear, so only the user can delete it, in the app.", there.name) }
             for card in boards.cards[..] {
-                if card.value.board_id == board && (seen.starting.contains(card.value.id) || is_live(card.value)) {
+                if card.value.board_id == board && (seen.starting.contains(card.value.id) || (card.value.agent is .Some(agent) && agent.value.is_live())) {
                     fail no_for("An agent is still at work on a card of that board. Stop it before you delete the board.", card.value.title)
                 }
             }
@@ -163,10 +163,4 @@ priv fn check_loop(boards: data.Workspace, thread: base.TextId<base.of.Thread>, 
             if failed.is_empty() { kept.value.title.clone() } else { "${kept.value.title}: $failed" }
         )
     }
-}
-
-/// Its agent is at work, or waits, on the user or on what it started.
-priv fn is_live(card: data.Card) -> bool {
-    let .Some(agent) = card.agent.clone() else { return false }
-    agent.value.is_working() || agent.value.needs_input()
 }

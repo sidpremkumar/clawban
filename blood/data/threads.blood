@@ -68,6 +68,14 @@ namespace data
     Over { at: Option<base.Moment>, cleanly: bool }
 }
 
+/// How long a chat must have been quiet before Clawban begins with something new in it.
+const LULL: base.Span = base.Span { ms: 15_000 }
+
+/// Whether its chat is quiet at `now`. One that ended nobody knows when is.
+pub fn Run.is_quiet(run: Run, now: base.Moment) -> bool {
+    match run { .Active => false, .Over { at: .Some(ended), .. } => now.ms >= ended.plus(LULL).ms, .Over { .. } => true }
+}
+
 /// How full an agent's chat is. `limit` is what its model can hold, and never 0. `exact`: the agent counted the tokens itself;
 /// otherwise they are guessed from the text.
 @derive(std.Json, Copy, Eq) pub struct Filled { pub tokens: u64, pub limit: u64, pub exact: bool }
