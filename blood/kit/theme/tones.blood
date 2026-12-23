@@ -59,6 +59,13 @@ pub fn Palette.plain(look: Look) -> Palette {
     p
 }
 
+/// The same with some tones of its own, as the iPhone app has.
+pub fn Palette.with(p: Palette, tones: [(Tone, Srgb)]) -> Palette {
+    let own = p.clone()
+    for (tone, c) in tones { own.set(tone, c) }
+    own
+}
+
 pub fn Palette.shade(p: Palette, tone: Tone) -> Srgb { p.shades[std.arena.Ordinal.index(tone)] }
 
 fn Palette.set(mut p: Palette, tone: Tone, c: Srgb) { p.shades[std.arena.Ordinal.index(tone)] = c }
