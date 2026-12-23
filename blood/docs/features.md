@@ -55,7 +55,7 @@ line here is open**, that is until every line says "merged".
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | not begun | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
-| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | not begun | 150 / – |
+| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | being built | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |

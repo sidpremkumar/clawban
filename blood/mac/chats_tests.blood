@@ -5,6 +5,7 @@ fn chat_of(name: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Threa
 fn Rig.board(mut r: Rig, n: u64) {
     let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(n), name: "Board $n", sort_order: json.Order {}, captain: .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("captain-$n") })) }
     r.came(.Page { it: data.Held { read: .Board(number(n)), revision: 1, page: .Board(data.BoardPage { board }) } })
+    if !r.a.window.panel.left.open { r.hear(.Captain) }
 }
 fn Rig.chat(mut r: Rig, n: u64, items: [data.ChatItem], requests: Vec<data.Request> = [], before: Option<str> = .None, waiting: Vec<data.ChatItem> = []) {
     let thread = data.Thread { id: chat_of("captain-$n"), runtime: .T3, status: .Running, title: "Captain" }
@@ -14,12 +15,17 @@ fn Rig.chat(mut r: Rig, n: u64, items: [data.ChatItem], requests: Vec<data.Reque
 fn entry(id: str, by: data.Speaker, text: str) -> data.ChatItem { data.ChatItem { id: id.clone(), by, text: text.clone() } }
 /// The user types it into the open chat and presses Return. Gives the commands that came of it.
 priv fn Rig.types(mut r: Rig, text: str) -> Vec<(u64, data.Command)> {
-    let slot = r.a.window.chats.screen.now.to_u32() + 1
-    r.hear(.Chat { it: .Typed { slot, heard: .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } } })
-    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    r.writes(text)
+    r.sends()
+}
+/// Something from the open chat's box.
+fn Rig.box(mut r: Rig, move heard: kit.composer.Heard) { r.hear(.Chat { it: .Typed { slot: r.a.window.chats.screen.now.to_u32() + 1, heard: move heard } }) }
+fn Rig.writes(mut r: Rig, text: str) { r.box(.Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) }
+fn Rig.sends(mut r: Rig) -> Vec<(u64, data.Command)> {
+    r.box(.Return)
     r.commands()
 }
-priv fn Rig.draft(r: Rig) -> str { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].draft.markdown() }
+fn Rig.draft(r: Rig) -> str { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].draft.markdown() }
 /// How many entries the open chat has.
 priv fn Rig.shown(r: Rig) -> u64 { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].len() }
 
