@@ -67,7 +67,7 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
         kit.pressable(mut v, named(p), kit.RowLook { chosen: url == s.picked, help: screens.pulls.about(p, s.now) }, t, .Open { url: url.clone() })
         for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Move { by }) }
         v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Do(.Copy(url.clone())))
-        v.on_input { move e => if asks_menu(e) { .Send(.Menu { url: url.clone() }) } else { .Pass } }
+        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { url: url.clone() }) } else { .Pass } }
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { right: 4.0 } }) { mut v =>
             kit.row_face(mut v, 9.0, 7.0) { mut v =>
                 let (icon, tone, _) = screens.pulls.state_of(p)
@@ -83,10 +83,6 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
             kit.icon_button(mut v, "copy", "Copy the link of #${p.number}", "link", kit.ButtonLook {}, t, .Do(.Copy(p.url.clone())))
         }
     }
-}
-
-fn asks_menu(e: ui.InputEvent) -> bool {
-    match e.kind { .Down { button, .. } => button is .Right || button is .Left && e.mods.ctrl, .Key { key: .F { n: 10 }, .. } => e.mods.shift, _ => false }
 }
 
 /// What lies over the list: the menu, which one to review, or the tooltip. The window draws it last, in a stack that fills it. `key` is
