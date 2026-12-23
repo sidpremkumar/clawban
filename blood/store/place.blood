@@ -18,7 +18,7 @@ pub fn BadPlace.text(e: BadPlace) -> str {
     match e {
         .NotAbsolute => "The data folder has to be a full path without \"..\"."
         .InstalledApp => "The data folder is the installed Clawban's own, which this build must not write to."
-        .NoInfo => "Clawban can't read its own Info.plist, so it doesn't know which data folder is its own. Open Clawban again. If that doesn't help, install it again."
+        .NoInfo => "Clawban can't tell which app it is part of, so it doesn't know which data folder is its own. Open Clawban again. If that doesn't help, install it again."
         .Disk { why } => "The data folder can't be looked at: $why."
     }
 }
@@ -55,7 +55,8 @@ pub fn Place.for_program(program: str, told: Option<str>, home: str) -> Place ne
 
 pub fn Place.of_the_installed_app(home: str) -> Place fails { BadPlace } { plain("${plain(home)?.path}/$SUPPORT/Clawban")? }
 
-/// The installed app's bundle, if `program` is one of its programs.
+/// The installed app's bundle, if `program` is one of its programs. `.None` is certain: another app's, or none's. It fails with `NoInfo`
+/// when that can't be told.
 pub fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } fails { BadPlace } {
     let (real, info) = bundle_of(program)? ?? return .None
     app_of(real, info)
@@ -63,14 +64,12 @@ pub fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } fails { B
 
 /// Where `program` really lies, past every link, and the `Info.plist` of the bundle whose program it is. `.None` when it is none's.
 fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } fails { BadPlace } {
-    // macOS may not say where a program lies that was taken away while it ran, as an update does.
-    if program.is_empty() { fail .NoInfo }
-    // Blood says so of a program that is gone too.
-    let real = std.sys.Fs.resolve(program) ?? program.clone()
+    // macOS may not say where a program lies that was taken away while it ran, as an update does. `resolve` also answers for one that
+    // isn't there.
+    let real = std.sys.Fs.resolve(program) ?? fail .NoInfo
+    if program.is_empty() || !(std.sys.Fs.exists(real) ?? false) { fail .NoInfo }
     let programs = std.path.parent(real) ?? return .None
     if !programs.ends_with(".app/Contents/MacOS") { return .None }
-    // To open a folder that isn't there would make it.
-    if !(std.sys.Fs.exists(programs) ?? false) { fail .NoInfo }
     let bytes: Option<Vec<u8>> = try { files.Folder.open(std.path.parent(programs) ?? "")?.load("Info.plist", 65_536)? } catch { files.Failed { .. } => .None }
     let info: str = std.text.from_utf8(bytes ?? fail .NoInfo) ?? fail .NoInfo
     if id_in(info).is_none() { fail .NoInfo }
