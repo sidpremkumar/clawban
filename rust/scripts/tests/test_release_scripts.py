@@ -44,8 +44,7 @@ class Scripts(RepoTest):
             (self.repo / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / file, self.repo / file)
         shutil.copytree(ROOT / "scripts/rune", self.repo / "scripts/rune")
-        self.git("add", ".")
-        self.git("commit", "-q", "-m", "Scripts")
+        self.save("Scripts")
         self.gh = self.dir / "gh-bin"
         self.gh.mkdir()
         (self.gh / "gh").write_text(FAKE_GH)
@@ -67,13 +66,122 @@ class Scripts(RepoTest):
     def script(self, name, *args, **env):
         return run(self.repo / "scripts" / name, *args, env={**self.env, **env}, check=False)
 
-    def key(self):
-        path = self.dir / "manifest.key"
-        path.write_text(base64.b64encode(os.urandom(32)).decode() + "\n")
+    def save(self, message):
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", message)
+
+    def key(self, name="manifest.key", form=32):
+        """A throwaway key file, of as many bytes as `form`: a seed, or Sparkle's older 96."""
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(base64.b64encode(os.urandom(form)).decode() + "\n")
         return path
+
+    def default_key(self, form=32):
+        """The same, where the build Mac has the Sparkle key. This home is the test's own."""
+        return self.key("home/.clawban-release/sparkle-ed25519.key", form)
+
+    def public(self, key):
+        return run("swift", self.repo / "rust/scripts/ed25519.swift", "public", key, env=self.env).stdout.strip()
+
+    def trust(self, public):
+        """Makes `public` the release key of the throwaway repo."""
+        (self.repo / "scripts/rune/manifest-key.pub").write_text(f"# A comment\n{public}\n")
+
+    def sparkle_trusts(self, public):
+        project = self.repo / "project.yml"
+        project.write_text(re.sub(r"(SUPublicEDKey: ).*", lambda m: m[1] + public, project.read_text()))
 
 
 class Publishing(Scripts):
+    def refuses(self, why, **env):
+        """A real run stops with `why`, before it has built or uploaded anything."""
+        done = self.script("rune/publish-update.sh", **env)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(why, done.stderr)
+        self.assertNotIn("Building", done.stdout)
+        self.assertFalse((self.repo / "rust/target").exists(), "nothing was built")
+        self.assertFalse([call for call in self.calls() if call.startswith("release")])
+        return done
+
+    def test_the_manifests_are_signed_with_the_sparkle_key(self):
+        project = re.search(r"^ *SUPublicEDKey: (\S+)$", (ROOT / "project.yml").read_text(), re.M)[1]
+        lines = (ROOT / "scripts/rune/manifest-key.pub").read_text().splitlines()
+        self.assertEqual([line for line in lines if not line.startswith("#")], [project])
+        # Withdrawing a release is a list of commands, which has to find the key where the script does.
+        default = "{CLAWBAN_MANIFEST_KEY_FILE:-$HOME/.clawban-release/sparkle-ed25519.key}"
+        for file in ["scripts/rune/publish-update.sh", "rust/docs/releasing-rune.md"]:
+            self.assertIn(default, (ROOT / file).read_text(), file)
+
+    def test_the_default_key_is_the_sparkle_key_and_the_override_wins(self):
+        self.trust(self.public(self.default_key()))
+        done = self.refuses("CLAWBAN_RUNE_RELEASE isn't 1")
+        self.assertRegex(done.stdout, r"signed with: release key SHA256:[0-9a-f]{64}\n")
+        other = self.key()
+        done = self.refuses(f"{other} isn't the key in", CLAWBAN_MANIFEST_KEY_FILE=str(other), CLAWBAN_RUNE_RELEASE="1")
+        self.assertIn("signed with: lab key", done.stdout)
+
+    def test_a_lab_key_in_the_default_place_is_refused(self):
+        key = self.default_key()
+        self.refuses("refusing to publish with a lab key", CLAWBAN_RUNE_RELEASE="1")
+        # Not even when it is the Sparkle key.
+        self.sparkle_trusts(self.public(key))
+        self.refuses("refusing to publish with a lab key", CLAWBAN_RUNE_RELEASE="1")
+
+    def test_a_key_that_cannot_sign_manifests_stops_a_real_run_and_a_dry_run_before_the_build(self):
+        key = self.default_key(form=96)
+        self.trust(self.public(key))
+        for args in ([], ["--dry-run"]):
+            done = self.script("rune/publish-update.sh", *args, CLAWBAN_RUNE_RELEASE="1")
+            self.assertEqual(done.returncode, 1)
+            self.assertEqual(done.stderr.count("error:"), 1, done.stderr)
+            self.assertIn(f"{key} is in Sparkle's older 96-byte form", done.stderr)
+            self.assertNotIn(key.read_text().strip(), done.stdout + done.stderr)
+            self.assertNotIn("Building", done.stdout)
+            self.assertFalse((self.repo / "rust/target").exists(), "nothing was built")
+        key.write_text("not a key\n")
+        self.refuses("isn't base64", CLAWBAN_RUNE_RELEASE="1")
+        self.default_key(form=31)
+        self.refuses("isn't an Ed25519 key", CLAWBAN_RUNE_RELEASE="1")
+
+    def test_with_the_right_key_every_other_guard_still_holds(self):
+        def tool(name, text):
+            (self.gh / name).write_text("#!/bin/sh\n" + text)
+            (self.gh / name).chmod(0o755)
+
+        on = {"CLAWBAN_RUNE_RELEASE": "1"}
+        key = self.default_key()
+        public = self.public(key)
+        self.trust(public)
+        self.refuses("CLAWBAN_RUNE_RELEASE isn't 1", CLAWBAN_RUNE_RELEASE="0")
+        self.refuses("isn't the key in project.yml's SUPublicEDKey", **on)
+        self.sparkle_trusts(public)
+
+        rune = self.repo / "rust/apps/mac/rune.toml"
+        shipped = rune.read_text()
+        rune.write_text(shipped.replace('id = "com.sidpremkumar.clawban"', 'id = "com.example.other"'))
+        self.refuses("has the bundle id com.example.other", **on)
+        rune.write_text(shipped)
+
+        tool("security", "exit 0\n")
+        self.refuses("no signing identity", **on)
+        identity = re.search(r'CODE_SIGN_IDENTITY: "(Apple Development: .*)"', (ROOT / "project.yml").read_text())[1]
+        tool("security", f"echo '  1) 0123 \"{identity}\"'\n")
+        tool("gh", "exit 1\n")
+        self.refuses("gh isn't logged in", **on)
+        (self.gh / "gh").write_text(FAKE_GH)
+        self.refuses("there are uncommitted changes", **on)
+
+        self.git("init", "-q", "--bare", self.dir / "origin.git")
+        self.git("remote", "add", "origin", self.dir / "origin.git")
+        self.git("push", "-q", "origin", "main")
+        self.save("The release key")
+        self.refuses("HEAD isn't on origin/main", **on)
+        # The last guard before the build.
+        version = self.git("rev-list", "--count", "HEAD")
+        self.git("push", "-q", "origin", "main", f"main:refs/tags/v0.1.{version}")
+        self.refuses(f"tag v0.1.{version} already exists", **on)
+
     def test_a_real_run_with_a_lab_key_refuses_to_start(self):
         done = self.script("rune/publish-update.sh", CLAWBAN_MANIFEST_KEY_FILE=str(self.key()), CLAWBAN_RUNE_RELEASE="1")
         self.assertEqual(done.returncode, 1, done.stderr)
@@ -90,9 +198,7 @@ class Publishing(Scripts):
 
     def test_the_release_key_is_named_by_its_fingerprint_and_the_other_guards_still_hold(self):
         key = self.key()
-        public = run("swift", self.repo / "rust/scripts/ed25519.swift", "public", key, env=self.env).stdout
-        with (self.repo / "scripts/rune/manifest-key.pub").open("a") as file:
-            file.write(public)
+        self.trust(self.public(key))
         done = self.script("rune/publish-update.sh", CLAWBAN_MANIFEST_KEY_FILE=str(key))
         self.assertEqual(done.returncode, 1)
         self.assertRegex(done.stdout, r"signed with: release key SHA256:[0-9a-f]{64}\n")

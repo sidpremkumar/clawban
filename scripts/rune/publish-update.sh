@@ -10,10 +10,9 @@
 #   beta.json, stable.json               offer it to Rune copies. Both are signed now, so promoting needs no key:
 #                                        nobody reads stable.json until scripts/rune/promote-release.sh
 #
-# Keys are files on the build Mac, never in this repo:
-#   ~/.clawban-release/sparkle-ed25519.key         the Sparkle key, as today (or CLAWBAN_SPARKLE_KEY_FILE)
-#   ~/.clawban-release/rune-manifest-ed25519.key   signs the manifests       (or CLAWBAN_MANIFEST_KEY_FILE)
-# Without them, and without the Apple Development identity, a dry run makes throwaway ones and says so. A real run
+# One key signs both, a file on the build Mac and never in this repo: ~/.clawban-release/sparkle-ed25519.key, the Sparkle key.
+# CLAWBAN_SPARKLE_KEY_FILE names another file for the zip's Sparkle signature, CLAWBAN_MANIFEST_KEY_FILE for the manifests.
+# Without it, and without the Apple Development identity, a dry run makes throwaway ones and says so. A real run
 # refuses to start with a lab key, and unless CLAWBAN_RUNE_RELEASE is 1.
 #
 # Version: 0.1.<commit count>. Build number, and the manifests' sequence: the UTC time.
@@ -46,7 +45,7 @@ done
 for tool in cargo swift ditto git python3 xmllint plutil; do command -v "$tool" >/dev/null || die "$tool not found"; done
 
 # --- Which keys, before anything is built ---------------------------------------------------------------------------
-MANIFEST_KEY=${CLAWBAN_MANIFEST_KEY_FILE:-$HOME/.clawban-release/rune-manifest-ed25519.key}
+MANIFEST_KEY=${CLAWBAN_MANIFEST_KEY_FILE:-$HOME/.clawban-release/sparkle-ed25519.key}
 SPARKLE_KEY=${CLAWBAN_SPARKLE_KEY_FILE:-$HOME/.clawban-release/sparkle-ed25519.key}
 read -r BUNDLE_ID _ <<<"$(CLAWBAN_SHIPPED=1 rust/scripts/bundle-mac.sh --identity)"
 SPARKLE_PUBLIC=$(project SUPublicEDKey)

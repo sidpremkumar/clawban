@@ -109,8 +109,8 @@ the meantime.
 
 - `rune.toml` has the real bundle id and scheme, and `CLAWBAN_SHIPPED=1` makes the build that keeps them, called Clawban.
   Any other build is "Clawban Lab" with an id of its own, so `update-lab.sh` keeps working.
-- The real feeds, a new Ed25519 key for manifests, the team id and `APPLE_SIGN_IDENTITY`, all through
-  `bundle-mac.sh`'s environment. Keep the private key beside the Sparkle key on the build Mac.
+- The real feeds, the Ed25519 key for manifests, the team id and `APPLE_SIGN_IDENTITY`, all through
+  `bundle-mac.sh`'s environment. That key is the Sparkle key: `../releasing-rune.md`.
 - `CLAWBAN_UPDATE_REQUIREMENT` stays unset. Release builds ignore it.
 
 ## Failures found

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Release the newest beta of the Rune app to every copy: its GitHub prerelease becomes the latest release, which is where
 # the stable feeds (stable.json, and appcast.xml for Swift copies) are read. Nothing is rebuilt and nothing is signed:
-# stable.json was signed with the build.
+# stable.json was signed with the build, so this needs no key.
 #
 #   scripts/rune/promote-release.sh --dry-run [--out <folder>]   write the release's feeds and print the gh commands
 #   scripts/rune/promote-release.sh                              promote it; needs CLAWBAN_RUNE_RELEASE=1
