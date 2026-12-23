@@ -16,34 +16,25 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     }
 }
 
-/// What lies over the window: the menu that is open. The window draws it last, in a stack that fills it.
+/// What lies over the window: the menu that is open, and the tooltip. The window draws it last, in a stack that fills it.
 pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
-    if s.layers.open.len() == 0 { return }
-    let one = setting(s.menu)
-    let now = s.value(one.key)
-    let items: Vec<kit.MenuItem> = [kit.MenuItem { label: words.clone(), on: .Some(value == now) } for (value, words) in one.choices]
-    kit.menu(mut v, key, one.title, s.layers.open[0], items, t.scaled(MENU), t, { what => In.Pick { what } })
+    if s.layers.open.len() > 0 {
+        let one = setting(s.menu)
+        let now = s.value(one.key)
+        let items: Vec<kit.MenuItem> = [kit.MenuItem { label: words.clone(), on: .Some(value == now) } for (value, words) in one.choices]
+        kit.menu(mut v, key, one.title, s.layers.open[0], items, t.scaled(MENU), t, { what => In.Pick { what } })
+    }
+    kit.tooltip(mut v, s.layers, t)
 }
 
 /// A row that is pressed and says so: one page, or one thing that was found.
 priv fn press_row(mut v: ui.View<In>, key: str, label: str, icon: str, chosen: bool, lit: bool, help: str, t: kit.Theme, move msg: In) {
-    let clear = ui.Color.clear()
     v.stack(key, ui.Box { h: kit.pt(std.num.max(t.scaled(28.0), t.touch())) }) { mut v =>
-        let style = ui.Style {
-            font: ui.Font.sized(0.0, 0), color: .Some(clear), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(if lit { t.color(.FocusRing) } else if chosen { t.color(.SelectionBorder) } else { clear })
-            bg: .Some(if chosen { t.color(.SelectionFill) } else { clear }), hover_bg: .Some(t.color(if chosen { .SelectionFill } else { .SidebarRowHover })), pressed_bg: .Some(t.color(.SelectionFill))
-            focus_for: v.scope_id().child("press")
-        }
-        v.button_box("press", label, .Fill, .Fill, v.style(style), move msg)
-        if chosen || help != "" { v.describe(if chosen { ui.SELECTED } else { 0u8 }, help) }
-        kit.tip(mut v, help)
-        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            v.decorative()
+        kit.pressable(mut v, label, kit.RowLook { chosen, lit, help: help.clone() }, t, move msg)
+        kit.row_face(mut v, 8.0, 8.0) { mut v =>
             let tone: kit.Tone = if chosen { .SidebarText } else { .SidebarMuted }
             kit.symbol(mut v, "icon", icon, t.icon(.Body), t.color(tone))
-            v.row("name", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                v.text("words", label, if chosen { t.strong(mut v, .Body, tone) } else { t.words(mut v, .Body, tone) })
-            }
+            kit.row_name(mut v, label, 1.0, if chosen { t.strong(mut v, .Body, tone) } else { t.words(mut v, .Body, tone) })
         }
     }
 }
@@ -149,7 +140,7 @@ priv fn draw_stages(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.T
         v.row("control", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
             kit.icon_button(mut v, "fewer", "Fewer stages at once", "minus", kit.ButtonLook { disabled: n <= 1 }, t, .Set { key: row.key.clone(), value: "${std.num.max(n, 2) - 1}" })
             v.row("count", ui.Box { w: kit.pt(t.scaled(22.0)), justify: .Center }) { mut v => v.text("words", "$n", t.strong(mut v, .Body, .Text)) }
-            kit.icon_button(mut v, "more", "More stages at once", "plus", kit.ButtonLook { disabled: n >= MOST_STAGES }, t, .Set { key: row.key.clone(), value: "${n + 1}" })
+            kit.icon_button(mut v, "more", "More stages at once", "plus", kit.ButtonLook { disabled: n >= data.MOST_STAGES }, t, .Set { key: row.key.clone(), value: "${n + 1}" })
         }
     }
 }
