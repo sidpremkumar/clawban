@@ -69,6 +69,7 @@ priv fn card_command(mut boards: data.Workspace, command: data.CardCommand, by: 
             return data.Outcome { answer: import_issue(mut boards, board, asked_issue(now, issue)?, column, now)?, next: [] }
         }
         .MoveIssue { .. } => fail no("Only Clawban itself moves an issue after its card.")
+        .PushIssue(_) => fail no("Only Clawban itself sends a card to Linear.")
         // It reads what the list Recently Finished shows, and comes with the rule for that list.
         .MarkRead { card: .None } => fail no("Clawban can't clear that list yet.")
     }
