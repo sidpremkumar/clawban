@@ -24,9 +24,9 @@
 | `clawban-domain/src/card/tests.rs` `backward_compatible_card_agent_decoding_without_loop_state` | later: step 6: `rules` |
 | `clawban-domain/src/card/tests.rs` `three_distinct_failures_trip_the_breaker_once` | later: step 6: `monitor`: the loop guard |
 | `clawban-domain/src/card/tests.rs` `needs_you_matches_the_boards_own_rule` | later: step 6: `rules` |
-| `clawban-domain/src/card/tests.rs` `needs_you_says_what_the_agent_asked` | later: step 6: `rules`, written and in one of its next PRs |
+| `clawban-domain/src/card/tests.rs` `needs_you_says_what_the_agent_asked` | `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
 | `clawban-domain/src/card/tests.rs` `details_line` | later: step 6: `rules` |
-| `clawban-domain/src/card/tests.rs` `unread_finish_rules` | later: step 6: `rules` |
+| `clawban-domain/src/card/tests.rs` `unread_finish_rules` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-domain/src/card/tests.rs` `old_store_files_decode` | later: step 6: `rules` |
 | `clawban-domain/src/card/tests.rs` `debounce` | later: step 6: `monitor`: names and labels of threads |
 | `clawban-domain/src/card/tests.rs` `agent_targets` | later: step 6: `monitor`: names and labels of threads |
@@ -39,7 +39,7 @@
 | `clawban-domain/src/card/tests.rs` `picked_labels_are_the_cards_own_only_when_they_differ` | later: step 6: `rules` |
 | `clawban-domain/src/card/tests.rs` `a_missing_label_says_when_only_the_card_asked_for_it` | later: step 6: `monitor`: labelling pull requests |
 | `clawban-domain/src/card/tests.rs` `a_dismissed_turn_is_not_the_users_and_is_saved` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
-| `clawban-domain/src/card/tests.rs` `the_display_state_shows_background_work` | later: step 6: `rules`, written and in one of its next PRs |
+| `clawban-domain/src/card/tests.rs` `the_display_state_shows_background_work` | `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
 | `clawban-domain/src/card/tests.rs` `an_agent_watching_its_pr_works_and_does_not_wait_on_the_user` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/card/tests.rs` `an_agent_with_an_open_request_waits_on_the_user` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/card/tests.rs` `waiting_in_rex_still_awaits_the_user` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
@@ -75,8 +75,8 @@
 | `clawban-engine/src/command/tests/cards.rs` `taking_a_card_from_the_coordinators_drops_its_watches` | `rules/cards_tests.blood` "taking a card from the coordinators drops what they watch for it" |
 | `clawban-engine/src/command/tests/cards.rs` `replacing_the_agent_remembers_the_old_thread` | `rules/threads_tests.blood` "another thread on a card leaves it where it is and remembers the old one" |
 | `clawban-engine/src/command/tests/cards.rs` `a_labelled_pr_is_noted_once_and_a_turn_can_be_dismissed` | later: step 6: `rules` |
-| `clawban-engine/src/command/tests/cards.rs` `an_unread_finish_is_listed_until_it_is_read` | later: step 6: `rules` |
-| `clawban-engine/src/command/tests/cards.rs` `clear_all_reads_every_recent_finish` | later: step 6: `rules`, with the groups the list shows; until then the command is refused |
+| `clawban-engine/src/command/tests/cards.rs` `an_unread_finish_is_listed_until_it_is_read` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/cards_tests.blood` "a turn is dismissed and taken back, and a finish is read" |
+| `clawban-engine/src/command/tests/cards.rs` `clear_all_reads_every_recent_finish` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-engine/src/command/tests/cards.rs` `a_visit_in_t3_reads_the_finish` | later: step 6: `rules` |
 | `clawban-engine/src/command/tests/cards.rs` `visits_reach_every_card_are_told_and_are_saved` | later: step 6: `rules` |
 | `clawban-engine/src/command/tests/cards.rs` `a_local_cards_parent_is_a_card_on_its_board_or_an_issue` | `rules/cards_tests.blood` "a card's parent is a card on its board or an issue, never itself", `rules/cards_tests.blood` "a refused card command says why and changes nothing" |

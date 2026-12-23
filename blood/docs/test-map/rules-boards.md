@@ -40,7 +40,7 @@
 | `clawban-domain/src/board/tests.rs` `accent_precedence_and_linear_sync_toggle` | later: step 6: `rules` |
 | `clawban-domain/src/board/tests.rs` `legacy_personal_board_color_hex_does_not_override_role_color` | later: step 6: `rules` |
 | `clawban-domain/src/board/tests.rs` `older_board_column_json_decodes_cleanly` | later: step 6: `rules` |
-| `clawban-domain/src/board/tests.rs` `sidebar_badge_counts_only_what_needs_the_user` | later: step 6: `rules`, written and in one of its next PRs |
+| `clawban-domain/src/board/tests.rs` `sidebar_badge_counts_only_what_needs_the_user` | `rules/pages_tests.blood` "the sidebar counts what is open, at work and waiting on the user" |
 | `clawban-domain/src/board/tests.rs` `old_board_json_without_inbox_decodes` | later: step 6: `rules` |
 | `clawban-domain/src/board/tests.rs` `old_card_and_board_json_decode` | later: step 6: `rules` |
 | `clawban-domain/src/board/tests.rs` `inbox_deep_link_round_trip` | later: step 6: `rules` |
