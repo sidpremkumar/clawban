@@ -1,6 +1,7 @@
 //! Every place the window can show, and which of them is on show.
 
 use clawban_domain::ids::{BoardId, CardId, ColumnId};
+use clawban_domain::search::settings::SettingsSection;
 use clawban_engine::sync::suggest::Prefill;
 use clawban_integrations::http::status::Service;
 
@@ -125,8 +126,10 @@ pub enum About {
     },
     /// What to search for.
     Text(String),
-    /// A part of the settings.
+    /// A part of the settings for a service.
     Service(Service),
+    /// One section of the settings, opened directly.
+    Section(SettingsSection),
     /// What to bring onto the board that was on show then.
     Import {
         source: ImportSource,

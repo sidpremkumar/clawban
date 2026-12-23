@@ -257,12 +257,13 @@ fn install_if_idle(app: &mut AppState, _: &mut Tx) {
 }
 
 /// The user can always quit. An update that installs by itself waits while a sheet is open with something in it.
-fn may_quit(app: &mut AppState, reason: QuitReason, _: &mut Tx) -> QuitResponse {
+fn may_quit(app: &mut AppState, reason: QuitReason, tx: &mut Tx) -> QuitResponse {
     let has_draft = app.has_open_draft();
     if reason == QuitReason::Update
         && let Ok(updates) = &mut app.build.updates
         && !updates.may_restart(has_draft)
     {
+        tx.cancel_quit();
         return QuitResponse::Defer;
     }
     QuitResponse::Quit

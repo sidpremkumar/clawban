@@ -4,6 +4,7 @@ use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::review::ReviewPreset;
 use clawban_domain::ids::{BoardId, CardId, ColumnId, SectionId};
+use clawban_domain::search::settings::SettingsSection;
 use clawban_engine::command::{
     BoardCommand, CardCommand, Command as EngineCommand, CommandError, Made, Outcome, PanelEdit,
     SectionCommand, SettingsCommand, UiCommand,
@@ -39,10 +40,26 @@ impl AppState {
 
     fn act(&mut self, command: Command, tx: &mut Tx) {
         match command {
-            Command::CheckForUpdates => self.with_updates(tx, Updates::check),
-            Command::InstallUpdate => self.with_updates(tx, Updates::install),
+            Command::CheckForUpdates => {
+                if self.with_updates(tx, Updates::check) {
+                    self.show_updates(tx);
+                }
+            }
+            Command::InstallUpdate => {
+                if self.with_updates(tx, Updates::install) {
+                    self.show_updates(tx);
+                }
+            }
             Command::SwitchUpdateTrack => {
-                self.with_updates(tx, |updates| updates.switch(updates.track().other()));
+                if self.with_updates(tx, |updates| updates.switch(updates.track().other())) {
+                    let is_tour = self
+                        .sheet
+                        .as_ref()
+                        .is_some_and(|sheet| sheet.route == Route::Tour);
+                    if !is_tour {
+                        self.show_updates(tx);
+                    }
+                }
             }
             Command::Settings(part) => {
                 let about = part.map_or(About::Nothing, About::Service);
@@ -126,13 +143,26 @@ impl AppState {
         }
     }
 
-    fn with_updates(&mut self, tx: &mut Tx, act: impl FnOnce(&mut Updates)) {
+    fn with_updates(&mut self, tx: &mut Tx, act: impl FnOnce(&mut Updates)) -> bool {
         match &mut self.build.updates {
-            Ok(updates) => act(updates),
+            Ok(updates) => {
+                act(updates);
+                true
+            }
             Err(why) => {
                 let why = why.to_string();
                 self.warn(why, tx);
+                false
             }
+        }
+    }
+
+    fn show_updates(&mut self, tx: &mut Tx) {
+        screens::settings::show_section(self, SettingsSection::Updates, tx);
+        if !self.is_visible
+            && let Some(handle) = &self.handle
+        {
+            handle.open();
         }
     }
 
