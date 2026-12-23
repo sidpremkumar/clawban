@@ -51,6 +51,7 @@ New here, without a Rust test because Rune does it:
 - `scripts/drive/cases/windows/dialog.txt`: what moves shows in a dialog, and not through it. The loop rests meanwhile.
 - `scripts/drive/cases/windows/boxes.txt`: a box to write in inside a dialog, a popover and a toast; under a list, a menu and a
   second dialog; and the one behind, which gets no click, key or VoiceOver until the dialog closes.
+- `shell/covers_tests.blood`: a toast, a menu and a second dialog from the kit are cut out of a native view in a dialog.
 - `scripts/drive/cases/windows/covered.txt`: a window nobody can see isn't woken by the display.
 - `shell/press_tests.blood`: a press outlives a repeated frame and a resize. Played in `scripts/drive/cases/mac/press.txt`.
 - `shell/menu_tests.blood`: menus as text for AppKit.
