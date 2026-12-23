@@ -1,6 +1,6 @@
 /// What the screens and the reading tools get: one page for a screen, with what the engine's rules found out about it, so
 /// that no screen needs the rules. `Topic` says when to read one again. What only a clock changes ("3h ago", a due date
-/// passing) is worked out by the screen from the moments in the page.
+/// passing) is worked out from the moments in the page, by whoever reads it: a page never changes because time went by.
 namespace data
 
 @derive(std.Json, Eq) pub enum Read {
@@ -54,7 +54,11 @@ namespace data
 /// A card as boards, the Bridge and search show it.
 @derive(std.Json, Eq) pub struct CardRow {
     pub agent: Option<AgentStatus> = .None, pub board: base.Id<base.of.Board>, pub canvases: Vec<base.TextId<base.of.Canvas>> = []
-    pub column: base.Id<base.of.Column>, pub due: Option<base.Moment> = .None, pub hands_off: bool = false
+    pub column: base.Id<base.of.Column>, pub due: Option<base.Moment> = .None
+    /// When its agent finished, as long as the user hasn't looked. It counts as news for `UNREAD_FINISH_MS`.
+    pub finished_at: Option<base.Moment> = .None, pub hands_off: bool = false
+    /// A coordinator has the card, up to and with this moment. The user is asked only after it: see `CardRow.asks`.
+    pub held_until: Option<base.Moment> = .None
     pub id: base.Id<base.of.Card>, pub issue: Option<str> = .None, pub labels: Vec<str> = []
     pub mission: Option<base.Id<base.of.Mission>> = .None, pub needs: Option<Needs> = .None, pub order: json.Order
     pub parent: Option<base.Id<base.of.Card>> = .None, pub priority: u8 = 0, pub pulls: Vec<Pull> = [], pub runtime: Option<Runtime> = .None
@@ -64,10 +68,37 @@ namespace data
     pub subtasks: Vec<u32> = [], pub title: str, pub waiting_since: Option<base.Moment> = .None
 }
 
+/// For how long an agent that finished is news.
+pub const UNREAD_FINISH_MS: i64 = 43_200_000
+
+priv fn is_held(until: base.Moment, at: base.Moment) -> bool { at.ms <= until.ms }
+
+/// Whether a coordinator has the card at that moment, and not the user.
+pub fn CardRow.is_held(row: CardRow, at: base.Moment) -> bool { if row.held_until is .Some(until) { is_held(until, at) } else { false } }
+
+/// What the card asks of the user at that moment. Screens use this and not `needs`.
+pub fn CardRow.asks(row: CardRow, at: base.Moment) -> Option<Needs> { if row.is_held(at) { .None } else { row.needs } }
+
+/// Whether its agent finished lately and the user hasn't seen it.
+pub fn CardRow.has_news(row: CardRow, at: base.Moment) -> bool {
+    if row.finished_at is .Some(finished) { at.since(finished).ms < UNREAD_FINISH_MS } else { false }
+}
+
 @derive(std.Json, Eq) pub struct BoardRow {
-    pub at_work: u32 = 0, pub completed: bool = false, pub icon: Option<BoardIcon> = .None, pub id: base.Id<base.of.Board>
-    pub linear: bool = false, pub name: str, pub needs_user: u32 = 0, pub open: u32 = 0
+    pub at_work: u32 = 0, pub completed: bool = false
+    /// `held_until` of each card a coordinator has. They aren't in `needs_user`.
+    pub held: Vec<base.Moment> = [], pub icon: Option<BoardIcon> = .None, pub id: base.Id<base.of.Board>
+    pub linear: bool = false, pub name: str
+    /// What waits on the user whatever the time. Screens show `BoardRow.waiting`.
+    pub needs_user: u32 = 0, pub open: u32 = 0
     pub section: Option<base.Id<base.of.Section>> = .None, pub symbol: str
+}
+
+/// How much waits on the user at that moment.
+pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
+    let count: u32 = row.needs_user
+    for until in row.held { if !is_held(until, at) { count += 1 } }
+    count
 }
 
 @derive(std.Json, Eq) pub struct BoardsPage {
