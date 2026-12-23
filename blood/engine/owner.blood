@@ -180,6 +180,8 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
             if i > 0 { fail data.Refused { why: "What only the user says about a mission can't follow from another change." } }
             if ask.by != .User { fail data.Refused { why: "Only the user says that about a mission." } }
         }
+        // `outside` has no way for them yet. Without this the agent would get the words alone, and nobody would know.
+        if command is .Agent(.Send { pictures, .. }) && !pictures.is_empty() { fail data.Refused { why: "Clawban can't send pictures yet. Nothing was sent." } }
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
@@ -291,9 +293,9 @@ priv fn seat_as(by: data.Caller) -> Option<(base.Id<base.of.Board>, data.Seat)> 
 
 /// The user's words to a coordinator, with what waits for the user, so that an answer in the chat settles that too.
 priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command) -> data.Command needs { data.BoardRules, data.MissionRules, std.sys.Random } fails { data.Refused } {
-    if command is .Agent(.Send { thread, text, deliver, reset_loop }) && seat_of(boards, thread) is .Some((board, seat)) {
+    if command is .Agent(.Send { thread, text, deliver, reset_loop, pictures }) && seat_of(boards, thread) is .Some((board, seat)) {
         let inbox: str = data.BoardRules.reminders(boards, board, seat, base.Fence.new(new_ids(1)?[0]))
-        return .Agent(.Send { thread: thread.clone(), text: "$text$inbox${data.MissionRules.reminders(boards, settings, seen, board, seat)}", deliver, reset_loop })
+        return .Agent(.Send { thread: thread.clone(), text: "$text$inbox${data.MissionRules.reminders(boards, settings, seen, board, seat)}", deliver, reset_loop, pictures: pictures.clone() })
     }
     command.clone()
 }
