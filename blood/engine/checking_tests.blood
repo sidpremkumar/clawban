@@ -167,11 +167,11 @@ test "with two sign-ins only the later one is kept, and giving up without one do
 test "looking again asks every service, and T3 Code is asked once it is connected" {
     let (came, ring) = at_ring([.Recheck, .ConnectT3], KeyRing {})
     assert ring.asked == ["look \"t3\"", "look \"rex\"", "look \"linear\"", "look \"grafana\"", "repo /w/atlas", "connect", "look \"t3\""]
-    assert if came[0] is .Ok(done) { done.services.len() == 4 && done.clove.lookup("/w/atlas") == .Some(true) && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len()) } else { false }
+    assert if came[0] is .Ok(done) { done.services.len() == 4 && done.clove.lookup("/w/atlas") == .Some(true) && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len() + 1) } else { false }
     let cases: Vec<(Vec<data.Runtime>, bool)> = [([data.Runtime.T3, .Rex], false), ([.Rex], true), ([.T3], false), ([], false)]
     for (here, only) in cases {
         let (came, _) = at_ring([.Recheck], KeyRing { here: here.clone() })
-        assert if came[0] is .Ok(done) { done.only_rex == .Some(only) } else { false }
+        assert if came[0] is .Ok(done) { done.only_rex == .Some(only) && done.ready.clone().and_then({ move all => all.lookup(data.T3_APP) }) == .Some(here.contains(.T3)) } else { false }
     }
     let (refused, ring) = at_ring([.ConnectT3], KeyRing { fails: unwell(.NotReady) })
     assert fault_of(refused[0]) == .Some(.NotReady) && ring.asked == ["connect"]

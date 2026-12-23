@@ -97,7 +97,7 @@ priv fn begin_with(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) 
 priv fn read_issue(issue: data.IssueLink) -> data.Issue needs { outside.Linear } fails { outside.Failed } {
     let found: Vec<data.Issue> = outside.Linear.issues(.One(issue.issue_id.text.clone())) catch {
         outside.Failed { fault, why, quoted } => fail outside.Failed {
-            fault, why: if fault == .NotReady { "Connect Linear in Settings to fetch the ticket." } else { "Couldn't fetch ${issue.identifier}: $why" }, quoted: quoted.clone()
+            fault, why: if fault == .NotReady { data.NO_LINEAR.clone() } else { "Couldn't fetch ${issue.identifier}: $why" }, quoted: quoted.clone()
         }
     }
     if found.is_empty() { fail failed(.NotFound, "Couldn't fetch ${issue.identifier}: Linear doesn't have it any more.") }

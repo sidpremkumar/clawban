@@ -15,12 +15,16 @@ const PARTS: [str; 5] = ["head", "agent", "facts", "pulls", "notes"]
     Labels, LinkIssue
     /// The engine looks at its agent now.
     Look
+    /// macOS's dialog for a folder with a repository for its agent. What the user picks goes to `picked`.
+    Folder
 }
 
 pub enum Out {
     /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it, as it does
     /// for the chat.
     Do { n: u64, command: data.Command, secret: bool = false }
+    /// Also for the engine. Its answer goes to `heard`.
+    Ask(data.Source)
     Wish { card: base.Id<base.of.Card>, wish: Wish }
     /// Shows a folder in the Finder.
     Reveal { path: str }
@@ -40,7 +44,7 @@ pub enum Out {
 }
 
 /// What opens over the page, from its button.
-@derive(Copy, Eq, Show) pub enum Under { Column, Priority, More, Due }
+@derive(Copy, Eq, Show) pub enum Under { Column, Priority, More, Due, Place, Model, Thinking }
 
 pub enum In {
     Close, OpenIssue, ShowParent, EditTitle, Fold, ClearDue
@@ -60,6 +64,7 @@ pub enum In {
     Form { ask: str, what: kit.FormIn }
     /// Shows and hides that request while something else has to be done first, and the rest of what the agent said last.
     FoldAsk, FoldReply
+    Start { what: StartIn }
     Pulls { what: PullsIn }
     Day { what: kit.CalendarIn }
     Scroll { what: kit.ScrollIn }
@@ -70,7 +75,7 @@ struct Known {
     card: data.Card, row: data.CardRow, children: Vec<data.CardRow>
     /// Those of its board, and the first card of each that isn't this one.
     columns: Vec<data.Column>, tops: Vec<Option<base.Id<base.of.Card>>>
-    parent: Option<data.CardRow>
+    parent: Option<data.CardRow>, board: data.Board
     /// The board moves cards by their agents, it has a place for them to work in, and it is one of Linear's.
     auto_moves: bool, has_place: bool, in_linear: bool
     /// What its agent waits with, whether one can be started in Rex, and whether one is being started.
@@ -81,9 +86,9 @@ struct Known {
 struct Typing { field: ui.TextField, was: str }
 
 /// What a command is about. Of each but `Else` only one is under way at a time.
-@derive(Copy, Eq) enum About { Else, Words, LetsGo, Answers, Starts, Resets }
+@derive(Copy, Eq) enum About { Else, Words, LetsGo, Answers, Starts, Resets, Folder }
 fn about(command: data.Command) -> About {
-    match command { .Agent(.Settle { .. } | .Detach { .. }) => .LetsGo, .Agent(.Answer { .. }) => .Answers, .Agent(.Start { .. }) => .Starts, .Agent(.ResetLoop { .. }) => .Resets, _ => .Else }
+    match command { .Agent(.Settle { .. } | .Detach { .. }) => .LetsGo, .Agent(.Answer { .. }) => .Answers, .Agent(.Start { .. }) => .Starts, .Agent(.ResetLoop { .. }) => .Resets, .App(.AddRepo { .. }) => .Folder, _ => .Else }
 }
 
 /// A command that no page shows the end of yet, with the words it saves. `removes`: the user asked for the worktree to go.
@@ -91,7 +96,7 @@ struct Asked { n: u64, board: base.Id<base.of.Board>, card: base.Id<base.of.Card
 
 /// What it did stands on the page. Nothing else than words is looked for there: any page since will do.
 priv fn Asked.shows(one: Asked, k: Known, revision: u64) -> bool {
-    if one.about != .Words { return revision > one.revision }
+    if one.about != .Words { return one.about == .Folder || revision > one.revision }
     (one.title ?? k.card.title) == k.card.title && (one.notes ?? k.card.notes) == k.card.notes
 }
 
@@ -138,6 +143,9 @@ pub struct Screen {
     ask_open: bool = false
     reply_open: bool = false
     pulls: Pulls
+    start: Start = Start {}
+    around: Around = Around {}
+    placing: Option<Placing> = .None
 }
 
 pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 5]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", "") } }
@@ -160,6 +168,7 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
     if page.card.board_id != board.board.id || same && s.revision == revision { return }
     if !same { s.close(false) }
     s.revision = revision
+    let (was, asks) = (s.known.clone(), s.asked.any({ one => one.card == page.card.id && one.about == .Starts }))
     s.asked.retain({ one => !one.is_over })
     let k = known_of(page, board)
     s.known = .Some(k.clone())
@@ -185,6 +194,15 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
             s.takes_back(it.one, it.trouble)
         }
     }
+    if same && was is .Some(old) && old.card.agent.is_none() && k.card.agent.is_some() {
+        s.start = Start {}
+        if asks { cmds.focus(s.first(k)) }
+    }
+    if s.start.is_placed && k.has_place {
+        s.start.is_placed = false
+        cmds.focus(s.first(k))
+    }
+    s.asks_for_start(k)
     s.refill()
 }
 
@@ -199,7 +217,7 @@ priv fn known_of(page: data.CardPage, board: data.BoardPage) -> Known {
         parent: if page.row.parent is .Some(id) { board.cards.find({ row => row.id == id }) } else { .None }
         auto_moves: card.agent is .Some(agent) && card.moves_with(b, agent.value).0
         requests: page.requests.clone(), has_rex: rex.is_some(), starting: board.starting.contains(card.id)
-        has_place: t3.is_some() || rex.is_some(), in_linear: b.linear.is_some(), card
+        has_place: t3.is_some() || rex.is_some(), in_linear: b.linear.is_some(), card, board: b
     }
 }
 
@@ -233,12 +251,13 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     s.ask_open = false
     s.reply_open = false
     s.pulls = Pulls.new()
+    s.start = Start {}
 }
 
 fn Typing.is_new(t: Typing) -> bool { t.field.value != t.was && t.field.value.trim() != "" }
 
 /// There are words that no card has yet.
-pub fn Screen.has_draft(s: Screen) -> bool { s.title is .Some(t) && t.is_new() || s.known.is_some() && s.notes.text != s.notes_was || s.asked.any({ one => one.about == .Words }) || s.lost.len() > 0 }
+pub fn Screen.has_draft(s: Screen) -> bool { s.title is .Some(t) && t.is_new() || s.known.is_some() && s.notes.text != s.notes_was || s.asked.any({ one => one.about == .Words }) || s.lost.len() > 0 || s.has_extra() }
 
 /// What was typed goes to the engine now. The window calls it before a command that needs the card as the user sees it, and before it
 /// quits. A card keeps its title while the field is empty.
@@ -277,6 +296,7 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How) -> bool {
         return false
     }
     let .Some(one) = s.asked.try_remove(i) else { return false }
+    if one.about == .Folder { s.took_folder(how is .Done) }
     // What is quoted may be the secret itself.
     let (why, quoted, unsure) = match how { .Refused(it) => (it.why.clone(), if one.secret { "" } else { it.quoted.clone() }, it.may_have_happened), .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted), .Done => return false }
     // The card is gone, and its words with it.
@@ -322,7 +342,8 @@ fn Screen.part(s: Screen, name: str) -> ui.Id { s.at.child("page").child("rows")
 /// The button that opens each of these.
 fn Screen.button(s: Screen, which: Under) -> ui.Id {
     let facts = s.part("facts").child("well")
-    (match which { .More => s.part("head").child("crumbs").child("more"), .Column => facts.child("status").child("column"), .Priority => facts.child("status").child("priority"), .Due => facts.child("due").child("date") }).child("press")
+    let start = s.part("agent")
+    (match which { .Place => start.child("where"), .Model => start.child("choices").child("models").child("model"), .Thinking => start.child("choices").child("models").child("thinking"), .More => s.part("head").child("crumbs").child("more"), .Column => facts.child("status").child("column"), .Priority => facts.child("status").child("priority"), .Due => facts.child("due").child("date") }).child("press")
 }
 fn Screen.calendar_id(s: Screen) -> ui.Id { s.over.child("place").child("raised").child("panel").child("calendar") }
 
@@ -428,6 +449,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Form { ask, what } => s.hears(k, ask, move what, mut cmds)
         .FoldAsk => s.ask_open = !s.ask_open
         .FoldReply => s.reply_open = !s.reply_open
+        .Start { what } => s.on_start(k, move what, mut cmds)
         .Pulls { what } => s.on_pulls(move what, mut cmds)
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
     }
