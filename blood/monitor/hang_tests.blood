@@ -51,7 +51,7 @@ test "all sources are watched, each on its own, until the engine is gone" {
     let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents, pulls: [a_pull(7, .Open, .Passing)] })
     defer Shared.release_mutex<outside.Known>(move known)
     provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known) } {
-        watch(true)
+        watch()
         let asked: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.clone() }
         for line in ["agents.look [\"t-1\"]", "agents.look [\"r-1\"]", "github.look u/7"] { assert asked.contains(line) }
     } }
@@ -66,7 +66,7 @@ test "with nothing to watch every source sleeps until the engine is gone" {
         let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { fails: [("linear.", NO_LINEAR)] })
         defer Shared.release_mutex<outside.Known>(move known)
         provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known) } {
-            watch(true)
+            watch()
             // Only whether somebody is signed in to Linear is asked, once.
             assert Shared.with_mutex(known) { mut k => k.asked.len() } == 1 && Shared.with_mutex(night) { mut n => n.wakes == 0 && n.asks.is_empty() }
         } }
