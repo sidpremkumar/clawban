@@ -83,7 +83,8 @@ The captain has set every row anew since. **The total, 135,212, is a ceiling tha
 step 2's own, with the made-up pages that moved out of the app into a test program. No feature is cut for it.
 
 What a package of step 6 needs more comes from another of its rows. Lines of product it doesn't use are saved, not handed to a later step.
-Whoever sees that step 7's packages don't fit says so before the lines are written.
+Whoever sees that step 7's packages don't fit says so before the lines are written. The
+engine's side of the settings, `engine/settings.blood` and `engine/checking.blood` with their tests, counts in step 8, whose screen it is for.
 
 - Each step reports its count when it closes, with native code in it. Generated files are counted apart, and so is `blood/spikes/`,
   which step 12 removes.
