@@ -154,7 +154,7 @@ priv fn unread_finish(agent: data.Agent) -> Option<base.Moment> {
 
 /// The pull request as GitHub had it last, else what the file knows of it: nothing, before it was ever read.
 priv fn pull_row(pull: data.PullRequest, seen: data.Seen) -> Option<data.Pull> {
-    for known in seen.pulls { if pull_name(known.url) == pull_name(pull.url) { return .Some(known.clone()) } }
+    for known in seen.pulls { if pull_key(known.url) == pull_key(pull.url) { return .Some(known.clone()) } }
     let Some(state) = pull.state else { return .None }
     .Some(data.Pull { checks: .None, number: pull.number, review: .None, state, title: "", url: pull.url.clone() })
 }

@@ -278,7 +278,10 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 - **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
-  `T3` edit by an agent that changes the board's `project_folder`.
+  `T3` or `Rex` edit by an agent that changes the board's `project_folder`.
+- **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
+  `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
+  user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
