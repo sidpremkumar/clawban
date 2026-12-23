@@ -1,0 +1,33 @@
+/// The user's notifications, the number on the Dock icon and the Mac's alert sound (native/notify.m). What is shown, and when, isn't decided
+/// here. Only the app calls it, from the main thread. No test posts one or makes a sound.
+namespace shell
+
+pub extern service Notices {
+    /// Before the first turn of the loop, or the click that started the app is lost.
+    fn start() = "shell_notices_start";
+    /// Whether macOS would take one from this program, 0 or 1. Nothing here asks macOS for anything while it is 0.
+    fn can_post() -> u64 = "shell_notices_can_post";
+    fn post(parts: [u8], sound: u64) = "shell_notice_post";
+    fn take_back(ids: [u8]) = "shell_notices_clear";
+    fn next() -> u64 = "shell_notice_next";
+    fn take(mut text: [u8]) = "shell_notice_take";
+    /// 0 takes the number away.
+    fn badge(count: u64) = "shell_badge";
+    fn alert_sound() = "shell_alert_sound";
+}
+
+/// With a NUL between them, so one in a part is left out.
+priv fn joined(parts: Vec<str>) -> Vec<u8> { std.bytes.of_str(std.text.join([part.replace("\0", "") for part in parts], "\0")) }
+
+/// `parts` are its id, its title, its text, its group and what a click brings back. It takes the place of one with the same id, and
+/// Notification Center keeps a group together. macOS asks the user for the permission the first time. Outside an app bundle nothing happens.
+pub fn post_notice(parts: Vec<str>, sound: bool) needs { Notices } { Notices.post(joined(parts), if sound { 1 } else { 0 }) }
+pub fn take_back(ids: Vec<str>) needs { Notices } { if !ids.is_empty() { Notices.take_back(joined(ids)) } }
+
+/// What the last click brings back, once. Whoever takes it brings the app to the front.
+pub fn next_click() -> Option<str> needs { Notices } {
+    let text = Vec.zeroed_u8(Notices.next())
+    if text.is_empty() { return .None }
+    Notices.take(mut text)
+    .Some(std.text.from_utf8_lossy(text))
+}
