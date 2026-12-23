@@ -35,6 +35,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let watch: Command = .Pull(.Unwatch { board: board(), pull: "p" })
     let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
     let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
+    let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), sent: AgreedIssue { title: "Water" } }))
     // A call, and whether it may come from the app and from the MCP server.
     let cases: Vec<(Call, bool, bool)> = [
         (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),
@@ -44,6 +45,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
         (asks(.Agent, watch), false, true), (asks(.User, watch), true, false), (asks(.Clawban, watch), false, false),
         (asks(.User, gone), false, false), (asks(.Agent, gone), false, false),
         (asks(.User, follow), false, false), (asks(.Agent, follow), false, false), (asks(.Clawban, follow), false, false),
+        (asks(.User, push), false, false), (asks(.Agent, push), false, false), (asks(.Clawban, push), false, false),
         (asks(.Agent, .App(.SetSecret { name: "n", value: .None })), false, false),
     ]
     for (call, app, server) in cases {
@@ -151,7 +153,7 @@ test "an agent gets only what a tool does" {
         .App(.SignIn),
         .App(.Look { at: .None }),
         .App(.Tools { cli: .Claude, on: true }),
-        .App(.RexHook { on: true }),
+        .App(.RexHook { cli: .Codex, on: true }),
         .App(.Clove { folder: "/work/garden", on: true }),
     ]
     for i in 0..refused.len() {
@@ -180,5 +182,14 @@ test "whoever adds an inbox item can't say what became of it" {
     for key in ["resolved_at", "reviewed_at", "notified_at", "discussed_at", "user_spoke_at", "resolution", "resolved_by", "resolved_on_own", "resolvedAt"] {
         let forged: str = sent.replace("\"summary\":", "\"$key\":\"2026-03-14T12:00:00Z\",\"summary\":")
         assert forged != sent && std.json.decode<Command>(forged)? == note()
+    }
+}
+
+test "whoever publishes a canvas can't say which version it is, or when" {
+    let publish: Command = .Canvas(.Publish { board: board(), canvas: CanvasDraft { id: .Some(canvas()), title: .Some("Plan") }, html: "<p>" })
+    let sent: str = std.json.encode<Command>(publish)
+    for extra in ["\"version\":7", "\"updated_at\":\"2026-03-14T12:00:00Z\"", "\"updatedAt\":\"2026-03-14T12:00:00Z\""] {
+        let forged: str = sent.replace("\"title\":", "$extra,\"title\":")
+        assert forged != sent && std.json.decode<Command>(forged)? == publish
     }
 }

@@ -3,7 +3,11 @@
 namespace data
 
 @derive(std.Json, Eq) pub struct Thread {
-    pub created_at: Option<base.Moment> = .None, pub id: base.TextId<base.of.Thread>, pub link: Option<str> = .None
+    pub created_at: Option<base.Moment> = .None
+    /// The folder it works in, as its app has it.
+    pub folder: Option<str> = .None, pub id: base.TextId<base.of.Thread>, pub link: Option<str> = .None
+    /// Of an agent in Rex.
+    pub pane: Option<RexPane> = .None
     pub parent: Option<base.TextId<base.of.Thread>> = .None, pub project: Option<base.TextId<base.of.Project>> = .None
     pub pulls: Vec<PullRequest> = [], pub runtime: Runtime, pub settled: bool = false, pub status: AgentStatus, pub title: str
     pub updated_at: Option<base.Moment> = .None
@@ -52,19 +56,55 @@ namespace data
 
 @derive(std.Json, Eq) pub struct Issue {
     /// Gone to Linear's archive.
-    pub archived: bool = false, pub assignee: Option<Assignee> = .None, pub description: str = "", pub due: Option<str> = .None
-    pub labels: Vec<str> = [], pub link: IssueLink, pub parent: Option<str> = .None, pub priority: u8 = 0
-    pub project: Option<base.TextId<base.of.LinearProject>> = .None, pub state: base.TextId<base.of.LinearState>
-    pub team: base.TextId<base.of.LinearTeam>, pub title: str
+    pub archived: bool = false, pub assignee: Option<Assignee> = .None
+    /// `.None` when the answer didn't say; so is `sort_order`.
+    pub created_at: Option<base.Moment> = .None
+    pub description: str = "", pub due: Option<str> = .None, pub labels: Vec<str> = [], pub link: IssueLink
+    /// False when the answer left the milestone out. Then `link.milestone_id` is `.None` and says nothing.
+    pub milestone_known: bool = true
+    pub parent: Option<str> = .None, pub priority: u8 = 0
+    pub project: Option<base.TextId<base.of.LinearProject>> = .None
+    /// Linear's own order, smallest first.
+    pub sort_order: Option<json.Order> = .None
+    pub state: base.TextId<base.of.LinearState>, pub team: base.TextId<base.of.LinearTeam>, pub title: str
 }
 
-/// What to change of an issue; `.None` leaves it.
+/// What to change of an issue, or what a new one says; `.None` leaves it. An empty `milestone` or `project` takes the issue out
+/// of the one it is in.
 @derive(std.Json, Eq) pub struct IssueChange {
     pub description: Option<str> = .None
     /// An empty text takes the date away.
-    pub due: Option<str> = .None, pub milestone: Option<base.TextId<base.of.LinearMilestone>> = .None, pub priority: Option<u8> = .None
+    pub due: Option<str> = .None
+    /// Only of a new issue: a UUID made up here, so that asking twice makes one issue. Linear's server for a sign-in can't take
+    /// one, and the issue gets another id there.
+    pub id: Option<base.TextId<base.of.LinearIssue>> = .None
+    pub milestone: Option<base.TextId<base.of.LinearMilestone>> = .None, pub priority: Option<u8> = .None
     pub project: Option<base.TextId<base.of.LinearProject>> = .None, pub state: Option<base.TextId<base.of.LinearState>> = .None
     pub team: Option<base.TextId<base.of.LinearTeam>> = .None, pub title: Option<str> = .None
+}
+
+/// An issue Linear has just saved. `title` and `text` are as it kept them, when it said so: it tidies what it gets.
+@derive(std.Json, Eq) pub struct SavedIssue { pub link: IssueLink, pub title: Option<str> = .None, pub text: Option<str> = .None }
+
+/// One request of a sync: to archive an issue, to make one (`issue` is `.None`), or to change one.
+@derive(std.Json, Eq) pub struct IssuePush {
+    pub archive: bool = false
+    pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub change: IssueChange = IssueChange {}
+    pub issue: Option<base.TextId<base.of.LinearIssue>> = .None
+    /// What the card said when this was planned. Whether it was edited since shows when the answer comes.
+    pub sent: AgreedIssue
+    /// What the issue said then; `.None` when it wasn't on the board's list.
+    pub theirs: Option<AgreedIssue> = .None
+}
+
+@derive(std.Json, Eq) pub enum Went {
+    Saved(SavedIssue), Archived
+    /// Linear won't have it, in its own words.
+    Refused(str)
+    /// It never got there, so it may be sent again.
+    NotSent
+    /// Nobody knows whether it was done, as after a time-out. It isn't sent again before Linear was read anew.
+    Unknown
 }
 
 /// Something of Linear's with a name: a team, a project, a state or a milestone.

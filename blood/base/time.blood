@@ -172,6 +172,22 @@ pub fn Moment.since(t: Moment, earlier: Moment) -> Span { Span { ms: t.ms - earl
 pub fn Moment.plus(t: Moment, span: Span) -> Moment { Moment { ms: t.ms + span.ms } }
 pub fn Moment.minus(t: Moment, span: Span) -> Moment { Moment { ms: t.ms - span.ms } }
 
+/// Noon UTC of a day such as `2026-03-14`, and of nothing else.
+pub fn Moment.of_day(day: str) -> Option<Moment> { if day.len() == 10 { Moment.parse("${day}T12:00:00Z") } else { .None } }
+
+/// Its day in UTC, such as `2026-03-14`. For the day somewhere else, add that zone's minutes first.
+pub fn Moment.day(t: Moment) -> str { t.text()[0..10].clone() }
+
+/// The same for people: "Sat, Mar 14".
+pub fn Moment.short_day(t: Moment) -> str {
+    let days: Vec<str> = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    let months: Vec<str> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let day: i64 = div_floor(t.ms, DAY_MS)
+    let (_, month, of_month): (i64, i64, i64) = civil_from_days(day)
+    // 1970 began on a Thursday.
+    "${days[rem_floor(day, 7).to_u64()]}, ${months[(month - 1).to_u64()]} $of_month"
+}
+
 /// "5m", "3h", "2d": how long something has waited. Never negative.
 pub fn Span.compact(span: Span) -> str {
     let s: i64 = std.num.max(span.ms / 1000, 0)

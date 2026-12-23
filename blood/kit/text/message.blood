@@ -16,6 +16,8 @@ priv const NARROW: f32 = 64.0
 priv const WIDE: f32 = 240.0
 /// Code has this much room to its left and right.
 priv const CODE_X: f32 = 10.0
+/// And this much below.
+priv const CODE_BELOW: f32 = 8.0
 /// Wider than any line of code: Blood's NoWrap still breaks a line at a space where the width ends.
 priv const ENDLESS: f32 = 1.0e6
 
@@ -64,7 +66,11 @@ priv fn Laid.flow(mut l: Laid, source: str, spot: Spot, zoom: f32, gap: str, ind
 
 priv fn Laid.words(mut l: Laid, inline: Inline, spot: Spot, zoom: f32, gap: str, measure: |str, ui.Font| -> f32) {
     let before = l.links.len().to_u32()
-    for url in inline.links { l.links.push(url.clone()) }
+    for url in inline.links {
+        // A path to a picture or a video is decoded here, as `media` has it. So nobody decodes one twice.
+        let file = if url.starts_with("/") || url.starts_with("~/") { media_at(url, "") } else { Option<Media>.None }
+        l.links.push(if move file is .Some(m) { m.at.clone() } else { url.clone() })
+    }
     let spans = [Span { text: s.text.clone(), marks: Marks { link: if s.marks.link > 0 { s.marks.link + before } else { 0 }, ..s.marks } } for s in inline.spans]
     l.add(part_emoji(spans), spot, zoom, gap, measure)
 }
@@ -100,17 +106,48 @@ priv fn Laid.code(mut l: Laid, language: str, code: str, y: f32, width: f32, zoo
     l.panes.push(Pane { at: ui.Rect.new(0.0, y, width, 0.0), wide: 0.0, language: language.clone() })
     l.h = y
     l.add([Span { text: code.clone() }], Spot { rank: .Code, x: CODE_X, y: y + above, width: ENDLESS, pane }, zoom, "\n", measure)
-    l.h = std.num.max(l.h, y + above + line_height(.Code, zoom)) + 8.0
-    let wide: f32 = 0.0
-    for line in l.lines[first..] {
-        if line.last > line.first { wide = std.num.max(wide, l.pieces[line.last.to_u64() - 1].x + l.pieces[line.last.to_u64() - 1].w) }
-    }
+    l.h = std.num.max(l.h, y + above + line_height(.Code, zoom)) + CODE_BELOW
+    let wide = l.widest(first)
     let at = ui.Rect.new(0.0, y, width, l.h - y)
     let p = pane.to_u64() - 1
     l.panes[p].at = at
     l.panes[p].wide = wide + CODE_X * 2.0
     l.panes[p].code = .Some(Reach { from, to: l.text.len() })
     l.shapes.push(Shape { at, fill: .Some(.CodeBackground), border: .Some(.HairlineStrong), radius: kit.RADIUS_MD })
+}
+
+/// Goes on with the code block at the end: `more` takes the place of its last line, which is `tail` bytes long. Only that is laid
+/// out, so a line costs the same however long the code is. False, with nothing changed, when that line isn't one after the first.
+pub fn Laid.more_code(mut l: Laid, tail: u64, more: str, zoom: f32, measure: |str, ui.Font| -> f32) -> bool {
+    let (lines, panes, shapes) = (l.lines.len(), l.panes.len(), l.shapes.len())
+    if lines == 0 || panes == 0 || shapes == 0 { return false }
+    let last = l.lines[lines - 1]
+    let .Some(code) = l.panes[panes - 1].code else { return false }
+    let begins = last.from.to_u64()
+    if last.pane.to_u64() != panes || begins <= code.from || l.text.len() - begins != tail { return false }
+    l.text = l.text[..begins - 1].clone()
+    l.pieces.truncate(last.first.to_u64())
+    l.lines.truncate(lines - 1)
+    l.h = last.y
+    l.add([Span { text: more.clone() }], Spot { rank: .Code, x: last.x, y: last.y, width: ENDLESS, pane: last.pane }, zoom, "\n", measure)
+    l.h += CODE_BELOW
+    let wide = std.num.max(l.panes[panes - 1].wide, l.widest(lines - 1) + CODE_X * 2.0)
+    let at = l.panes[panes - 1].at
+    at.h = l.h - at.y
+    l.panes[panes - 1].at = at
+    l.panes[panes - 1].wide = wide
+    l.panes[panes - 1].code = .Some(Reach { from: code.from, to: l.text.len() })
+    l.shapes[shapes - 1].at = at
+    true
+}
+
+/// Where the longest of the lines from `first` on ends.
+priv fn Laid.widest(l: Laid, first: u64) -> f32 {
+    let wide: f32 = 0.0
+    for line in l.lines[first..] {
+        if line.last > line.first { wide = std.num.max(wide, l.pieces[line.last.to_u64() - 1].x + l.pieces[line.last.to_u64() - 1].w) }
+    }
+    wide
 }
 
 /// A table wraps its cells to fit, and scrolls sideways only when even narrow columns don't.
