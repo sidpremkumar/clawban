@@ -166,29 +166,17 @@ priv fn state_columns(states: Vec<data.Named>) -> Vec<data.ColumnDraft> {
             let name: str = std.text.lower(state.name)
             if names.contains(name) { continue }
             names.push(name)
-            out.push(new_column(state.name, role_of(state)))
+            out.push(new_column(state.name, state.column_role()))
         }
     }
     out
-}
-
-/// The kind of column a state of Linear's is.
-priv fn role_of(state: data.Named) -> data.ColumnRole {
-    match state.more {
-        "triage" => .Triage
-        "backlog" => .Backlog
-        "started" => if std.text.lower(state.name).contains("review") { .Review } else { .InProgress }
-        "completed" => .Done
-        "canceled" => .Canceled
-        _ => .Todo
-    }
 }
 
 /// The column named like the issue's state, else the first on show with its role.
 priv fn named_column(issue: data.Issue, board: data.Board, states: Vec<data.Named>) -> Option<base.Id<base.of.Column>> {
     let i: u64 = states.find_index({ state => state.id == issue.state.text }) ?? { return .None }
     let name: str = std.text.lower(states[i].name)
-    let role: data.ColumnRole = role_of(states[i])
+    let role: data.ColumnRole = states[i].column_role()
     for column in board.columns { if std.text.lower(column.value.name) == name { return .Some(column.value.id) } }
     for column in board.columns { if column.value.role == role && !column.value.hidden { return .Some(column.value.id) } }
     .None

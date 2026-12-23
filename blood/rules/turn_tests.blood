@@ -59,7 +59,7 @@ test "a coordinator has a finished card for three days, and only one that hears 
     assert turn_in(whole).held_until == until && turn_in(whole).needs == .Some(.Look) && turn_in(whole).since == .Some(NOW)
     let mission: data.Mission = data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: a_seat("mate"), phase: .Build, title: "Grow" }
     // What is different, and whether a coordinator still has it.
-    let cases: Vec<(u64, bool)> = [(0, false), (1, false), (2, false), (3, false), (4, false), (5, false), (6, true), (7, false), (8, true), (9, true), (10, true), (11, false), (12, true)]
+    let cases: Vec<(u64, bool)> = [(0, false), (1, false), (2, false), (3, false), (4, false), (5, false), (6, true), (7, false), (8, true), (9, true), (10, true), (11, false), (12, true), (13, false)]
     for (change, is_held) in cases {
         let w: data.Workspace = whole.clone()
         let key: str = n<base.of.Board>(GARDEN).text()
@@ -69,8 +69,8 @@ test "a coordinator has a finished card for three days, and only one that hears 
         if change == 1 { w.boards[0].value.notify_captain = .Some(false) }
         if change == 2 { w.boards[0].value.completed_at = .Some(NOW) }
         if change == 3 { w.cards[0].value.hands_off = .Some(true) }
-        // The agent is the captain itself.
-        if change == 4 { w.boards[0].value.captain = a_seat("t-1") }
+        // The agent is the captain itself, by its other name; or, in the last one, the mission's mate.
+        if change == 4 { w.boards[0].value.captain = a_seat("mcp:T-1") }
         // The captain asked the user. While it still has the question to itself, or talks it through, the card stays with it.
         if change == 5 { w.boards[0].value.inbox = [json.keep(item.clone())] }
         if change == 6 {
@@ -89,6 +89,7 @@ test "a coordinator has a finished card for three days, and only one that hears 
             w.cards[0].value.mission_id = .Some(n<base.of.Mission>(1))
             let own: data.Mission = mission.clone()
             if change == 11 { own.phase = .Done }
+            if change == 13 { own.mate = a_seat("mcp:T-1") }
             w.missions.insert(key, [json.keep(own)])
         }
         assert turn_in(w).held_until.is_some() == is_held && turn_in(w).needs == .Some(.Look)

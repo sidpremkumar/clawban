@@ -109,20 +109,10 @@ priv fn shaded(x: f32, w: f32, grip: f32, fill: ui.Color, shade: ui.Color) -> ui
     on(ui.Color { a: shade.a * std.num.min(dent(x - w / 2.0, grip) / DEPTH, 1.0), ..shade }, fill)
 }
 
-/// How strong the shadow of what is in hand or in the air is on dark.
+/// How strong the shadow of what is in hand or in the air is on dark. A card's edge gives way under the claw, so it has no black
+/// behind it and keeps a thin bright rim.
 const CARD_SHADOW: f64 = 0.45
 const COLUMN_SHADOW: f64 = 0.5
-
-/// The same for a look: on light it is a third of that, as in the theme's shadow, but as a plain number. What is in hand is in a
-/// layer of its own (`above`), which macOS lays over the window with the colours as the screen has them; the theme's is for what
-/// Blood mixes itself, and would be too dark here.
-fn shadow_of(on_dark: f64, t: kit.Theme) -> f32 { (if t.look is .Dark { on_dark } else { on_dark * 0.32 }).to_f32() }
-
-/// A shadow alone, for what is drawn over it. Its box has no round corners: Blood's shadow of one that has them shows a step
-/// where each begins.
-fn draw_shadow(mut v: ui.View<In>, blur: f32, down: f32, strength: f32) {
-    v.rect("shadow", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { shadow_blur: blur, shadow_dy: down, shadow_alpha: strength }) })
-}
 
 /// The surface of a held card, behind what is on it: as in card.blood, but with an edge that gives way.
 fn draw_dented(mut v: ui.View<In>, w: f32, h: f32, grip: f32, fill: ui.Color, line: ui.Color, line_w: f32, t: kit.Theme) {
@@ -130,7 +120,7 @@ fn draw_dented(mut v: ui.View<In>, w: f32, h: f32, grip: f32, fill: ui.Color, li
     let low = std.num.min(TOP_BAND, h - CORNER)
     v.col("under", ui.Box { w: kit.pt(w), h: kit.pt(h), pad: ui.Insets { top: DEPTH * 1.5 } }) { mut v =>
         v.stack("rest", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            draw_shadow(mut v, 18.0, 8.0, shadow_of(CARD_SHADOW, t))
+            kit.draw_shadow(mut v, 18.0, 8.0, CARD_SHADOW, .None, t)
             v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(fill), radius: CORNER }) })
         }
     }

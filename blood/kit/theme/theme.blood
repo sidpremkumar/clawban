@@ -94,10 +94,11 @@ priv fn shade_in(tone: Tone, look: Look, contrast: bool) -> Srgb {
 /// Neutral ink for see-through washes: white on dark, black on light.
 pub fn Theme.wash(t: Theme, opacity: f64) -> ui.Color { t.laid(t.ink(), opacity) }
 
-/// Lighter in the light look, where shadows would look muddy.
-pub fn Theme.shadow(t: Theme, opacity_on_dark: f64) -> ui.Color {
-    t.laid(black(if t.look is .Dark { opacity_on_dark } else { opacity_on_dark * 0.32 }))
-}
+/// How strong a shadow is: lighter in the light look, where shadows would look muddy.
+pub fn Theme.shadow_alpha(t: Theme, on_dark: f64) -> f64 { if t.look is .Dark { on_dark } else { on_dark * 0.32 } }
+
+/// The same as a colour, for what Blood mixes itself. `draw_shadow` is for what floats.
+pub fn Theme.shadow(t: Theme, on_dark: f64) -> ui.Color { t.laid(black(t.shadow_alpha(on_dark))) }
 
 /// Text of a role at another weight, such as `ui.FACE_SEMIBOLD`.
 pub fn Theme.font_in(t: Theme, role: TextRole, face: u8) -> ui.Font { ui.Font.sized(t.scaled(role.points(t.device)), face) }
