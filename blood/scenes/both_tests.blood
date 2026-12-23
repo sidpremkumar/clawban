@@ -89,6 +89,11 @@ test "the line over the board names the card that failed first, and a press show
     assert titles(a.s).len() == 1 && a.s.both.next.waiting.len() == 3
     click(mut a, mut scene, mut sh, a.s.both.next.at.child("lead").child("first").child("show"))
     assert titles(a.s).len() > 10 && a.s.both.whole is .None && a.s.board.selected == a.s.both.next.waiting[0].card
+    // The list has every card, whatever the filter leaves out, and shows the one that is picked.
+    a.s.filter("tide")
+    click(mut a, mut scene, mut sh, a.s.both.next.count_id(.Open))
+    for key in [ui.KeyIn.Down, .Enter] { scene.input(mut a, .Key { key }); assert settle(mut a, mut scene, mut sh) }
+    assert a.s.both.whole is .None && !a.s.both.list.is_open() && a.s.board.selected == a.s.board.cols[0].cards[1].id
     // Another board has its own.
     click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(2)))
     assert a.s.both.next.waiting.len() == 0 && a.s.both.bar.title == "Chores"

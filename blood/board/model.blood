@@ -18,8 +18,12 @@ pub enum PullState { Open, Draft, Merged, Closed }
 @derive(Copy, Eq, Show)
 pub enum Signal { None, Changes, Queued { place: u64 }, Approved, AutoMerge }
 
-@derive(Copy, Eq, Show)
-pub struct Pull { pub number: u64, pub state: PullState = .Open, pub failing: bool = false, pub signal: Signal = .None }
+@derive(Eq, Show)
+pub struct Pull {
+    pub number: u64, pub state: PullState = .Open, pub failing: bool = false, pub signal: Signal = .None
+    /// Only the list of the board's pull requests shows these: without a title, its repository's name.
+    pub title: str = "", pub url: str = "", pub added: u32 = 0, pub removed: u32 = 0
+}
 
 /// What the agent on a card does, or wants.
 @derive(Eq, Show)
@@ -61,6 +65,9 @@ pub struct Card {
     pub pulls: Vec<Pull> = []
     /// Someone handles it without agents.
     pub hands_off: bool = false
+    pub mission: str = ""
+    /// Whether its agent's thread is filed away, if it can be.
+    pub settled: Option<bool> = .None
 }
 
 pub struct Column {
@@ -70,6 +77,8 @@ pub struct Column {
     pub cards: Vec<Card> = []
     /// What is in it is finished, so its titles are dim and nothing is late.
     pub done: bool = false
+    /// It was given up, which isn't done.
+    pub canceled: bool = false
     pub collapsed: bool = false
 }
 

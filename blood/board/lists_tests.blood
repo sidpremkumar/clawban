@@ -1,0 +1,150 @@
+/// The lists under the counts and under the button for pull requests, drawn and pressed without a window.
+namespace board
+
+priv struct Lister { l: List, t: kit.Theme }
+priv struct ListRig { a: Lister, w: ui.Scene<ListIn> }
+
+priv const UNDER: str = "count"
+
+priv fn draw_lister(a: Lister, mut v: ui.View<ListIn>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.row("bar", ui.Box { pad: ui.Insets { left: 60.0 } }) { mut v => v.stack(UNDER, ui.Box { w: .Hug }) { mut v => v.button_box("press", "11 open", kit.pt(60.0), kit.pt(20.0), ui.StyleId.none(), .Close) } }
+        draw_list(mut v, "list", a.l, a.t)
+    }
+}
+
+priv fn hear_lister(mut a: Lister, move m: ListIn, move cmds: ui.Cmds<ListIn>) -> ui.Cmds<ListIn> {
+    a.l.on(move m, mut cmds)
+    cmds
+}
+
+priv fn listed_columns() -> Vec<Column> {
+    let working: Agent = .Working { since: "4m" }
+    let pulls: Vec<Pull> = [Pull { number: 31, title: "Rails", url: "u/31", signal: .Approved }, Pull { number: 32, title: "Ropes", url: "u/32", failing: true }, Pull { number: 30, url: "u/30", state: .Merged }]
+    [
+        Column { id: "todo", title: "To do", color: kit.white(0.5), cards: [Card { id: "a", title: "Mend the pier", issue: "HRB-1" }, Card { id: "b", title: "Nets", mission: "m" }] }
+        Column { id: "doing", title: "In progress", color: kit.white(0.5), cards: [
+            Card { id: "c", title: "Oil the winch", agent: move working, mission: "m", pulls: [Pull { number: 40, title: "Winch", url: "u/40" }, Pull { number: 31, title: "Rails", url: "u/31", signal: .Approved }] }
+            Card { id: "d", title: "Paint the rails", agent: .Failed { why: "Agent failed", detail: "" }, pulls: move pulls, settled: .Some(false) }
+        ] }
+        Column { id: "done", title: "Done", color: kit.white(0.5), done: true, cards: [Card { id: "e", title: "Count the ropes", mission: "m" }] }
+        Column { id: "gone", title: "Canceled", color: kit.white(0.5), done: true, canceled: true, cards: [Card { id: "f", title: "Sell the crane" }] }
+    ]
+}
+
+priv fn lister() -> ListRig {
+    let r = ListRig { a: Lister { l: List.new(ui.key("window").child("list")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<ListIn>(4096, 900.0, 700.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r
+}
+
+priv fn ListRig.settle(mut r: ListRig) {
+    let shell = ui.FakeShell {}
+    for _ in 0..8 {
+        r.w.invalidate()
+        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_lister)
+        if !r.a.l.measured(r.w) { return }
+    }
+    assert false
+}
+
+priv fn ListRig.input(mut r: ListRig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_lister, hear_lister)
+    r.settle()
+}
+
+priv fn ListRig.hears(mut r: ListRig, move what: ListIn) {
+    r.a.l.on(move what, mut ui.Cmds.new<ListIn>())
+    r.settle()
+}
+
+/// The keeper has other cards, and the focus goes where the list wants it.
+priv fn ListRig.shows(mut r: ListRig, cols: [Column]) {
+    let cmds = ui.Cmds.new<ListIn>()
+    r.a.l.show(cols, mut cmds)
+    r.focus(mut cmds)
+}
+
+priv fn ListRig.focus(mut r: ListRig, mut cmds: ui.Cmds<ListIn>) {
+    r.settle()
+    while cmds.pop() is .Some(effect) { if effect is .Focus { key } { r.input(.Focus { id: key }) } }
+}
+
+priv fn anchor() -> ui.Id { ui.key("window").child("bar").child(UNDER) }
+
+priv fn ListRig.opens(mut r: ListRig, of: Option<Counted>, mission: Option<MissionShown>) {
+    let cmds = ui.Cmds.new<ListIn>()
+    if of is .Some(what) { r.a.l.open_cards(what, mission, anchor(), listed_columns(), mut cmds) } else { r.a.l.open_pulls(anchor(), listed_columns(), mut cmds) }
+    r.focus(mut cmds)
+}
+
+/// The rows by what they are about, and what the tabs' line says.
+priv fn ListRig.rows(r: ListRig) -> str {
+    let out = "${r.a.l.said()}:"
+    for line in r.a.l.lines { out.push(" ${line.key}") }
+    out
+}
+
+test "the cards behind a count are by column, those at work in one list, and a mission has only its own" {
+    let r = lister()
+    r.opens(.Some(.Open), .None)
+    assert r.rows() == "1 working · 4 open · 1 done: column-todo card-a card-b column-doing card-c card-d"
+    r.hears(.Keep { which: .Working })
+    assert r.rows() == "1 working · 4 open · 1 done: card-c"
+    r.hears(.Keep { which: .Done })
+    assert r.rows() == "1 working · 4 open · 1 done: column-done card-e"
+    let all = MissionShown { id: "m", title: "Lighthouse", cards: 3, done: 1 }
+    r.opens(.Some(.Mission), .Some(all.clone()))
+    assert r.rows() == "1 working · 2 open · 1 done: column-todo card-b column-doing card-c"
+    // One whose cards are all done opens at those.
+    r.opens(.Some(.Mission), .Some(MissionShown { done: 3, ..all }))
+    assert r.rows().ends_with("column-done card-e")
+}
+
+test "pull requests are by card, the most urgent first, and one of two cards is there for each" {
+    let r = lister()
+    r.opens(.None, .None)
+    assert r.rows() == "4 open · 5 total: pulls-d pull-d-1 pull-d-0 pulls-c pull-c-0 pull-c-1"
+    for (tab, rows) in [(Kept.NeedsReview, "pulls-c pull-c-0"), (.Failing, "pulls-d pull-d-1"), (.Merged, "pulls-d pull-d-2")] {
+        r.hears(.Keep { which: tab })
+        assert r.rows() == "4 open · 5 total: $rows"
+    }
+}
+
+test "the keys go through the rows, copy and open one, and Escape gives the keyboard back" {
+    let r = lister()
+    r.opens(.Some(.Open), .None)
+    for key in [ui.KeyIn.Down, .End, .Up, .Up, .Home, .Up, .Down] { r.input(.Key { key }) }
+    assert r.a.l.picked == 1
+    r.input(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    // What changes meanwhile leaves the pick where it is.
+    let cols = listed_columns()
+    let _ = cols[0].cards.try_remove(0)
+    r.shows(cols)
+    assert r.a.l.picked == 0 && r.w.focused() == r.a.l.press_id(1) && r.a.l.lines[1].key == "card-b"
+    r.input(.Key { key: .Enter })
+    assert r.a.l.outs == [ListOut.CopyCard { card: "b" }, .Card { card: "b" }] && !r.a.l.is_open()
+    r.opens(.None, .None)
+    r.input(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    r.input(.Key { key: .Enter })
+    assert r.a.l.outs[2] == .Copy { text: "u/32" } && r.a.l.outs[3] == .Pull { url: "u/32", on: .Chosen } && r.a.l.is_open()
+    r.input(.Key { key: .Escape })
+    assert !r.a.l.is_open() && r.w.focused() == anchor().child("press")
+}
+
+test "a row says its card and its agent, its buttons do what they say, and an empty list says why" {
+    let r = lister()
+    r.opens(.Some(.Working), .None)
+    let says = ""
+    for n in r.w.a11y.curr.nodes { says.push(r.w.a11y.speak(n.id)); says.push("\n") }
+    assert says.contains("Oil the winch, In progress") && says.contains("Open PR #40") && says.contains("Open agent chat")
+    for row in ["Show Card", "Open Agent Chat", "Open PR #40", "Copy Reference"] { assert r.a.l.menu(0, { what => what.clone() }).lines().contains(row) }
+    r.shows([])
+    assert r.a.l.nothing() == "No agents working right now." && r.w.rect_of(r.a.l.at.child("place").child("raised").child("panel").child("nothing")) is .Some(_)
+    r.opens(.None, .None)
+    let settle = r.a.l.rows_id().child("rows").child("strip").child("pulls-d").child("of").child("settle").child("press")
+    let q = r.w.rect_of(settle) ?? ui.Rect.zero()
+    for ev in [ui.Input.Move { x: q.x + 5.0, y: q.y + 5.0 }, ui.Input.Down { x: q.x + 5.0, y: q.y + 5.0 }, ui.Input.Up { x: q.x + 5.0, y: q.y + 5.0 }] { r.input(ev) }
+    assert r.a.l.outs == [ListOut.Settle { card: "d", is: true }]
+}
