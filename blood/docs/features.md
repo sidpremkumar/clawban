@@ -71,7 +71,7 @@ line here is open**, that is until every line says "merged".
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | in PR #607 | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: files, threads, what the user does, a review board's queue and the chat beside it | 8 | 6d | not begun | 3,140 / 2,050 |
-| In a list, the keys of a picked row that is scrolled out of sight: they don't arrive in the pull requests yet, which 6d puts on the shared `Rows` | 8 | 6f, 6d | the shared part and the Bridge in PR #NEXT | – |
+| In a list, the keys of a picked row that is scrolled out of sight: they don't arrive in the pull requests yet, which 6d puts on the shared `Rows` | 8 | 6f, 6d | the shared part and the Bridge in PR #661 | – |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
