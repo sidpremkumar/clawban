@@ -46,11 +46,11 @@ fn put_down(mut letters: Vec<json.Kept<data.Letter>>, move id: str, board: base.
 /// Takes back the lines about a card, and says how many. What was given up stays, and so does what is just being sent.
 fn take_back(mut letters: Vec<json.Kept<data.Letter>>, card: base.Id<base.of.Card>, on_way: Map<str, bool>) -> u64 {
     let count: u64 = 0
-    for l in mut letters {
-        if l.value.given_up.is_some() || on_way.contains_str(l.value.id) { continue }
-        let before: u64 = l.value.lines.len()
-        l.value.lines = l.value.lines.filter({ line => line.value.card != .Some(card) })
-        count += before - l.value.lines.len()
+    for i in 0..letters.len() {
+        if letters[i].value.given_up.is_some() || on_way.contains_str(letters[i].value.id) { continue }
+        let left: Vec<json.Kept<data.LetterLine>> = letters[i].value.lines.filter({ line => line.value.card != .Some(card) })
+        count += letters[i].value.lines.len() - left.len()
+        letters[i].value.lines = left
     }
     letters = letters.filter({ l => !l.value.lines.is_empty() })
     count
