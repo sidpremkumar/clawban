@@ -2,8 +2,8 @@
 namespace rules
 
 /// A line for each row: what it is, the board and card it is on, and whether the user deleted it.
-priv fn offered(w: data.Workspace, from: data.Source, board: u64, seen: data.Seen) -> Vec<str> {
-    let .Some(.Own(.Importable(rows))) = page_for(w, .Importable { from: from.clone(), board: if board == 0 { .None } else { .Some(n<base.of.Board>(board)) } }, seen) else { return ["NO PAGE"] }
+priv fn offered(w: data.Workspace, from: data.Source, board: Option<base.Id<base.of.Board>>, seen: data.Seen) -> Vec<str> {
+    let .Some(.Own(.Importable(rows))) = page_for(w, .Importable { from: from.clone(), board }, seen) else { return ["NO PAGE"] }
     let out: Vec<str> = []
     for row in rows {
         let name: str = match row.what { .Thread(thread) => thread.id.text.clone(), .Issue(issue) => issue.link.identifier.clone() }
@@ -11,6 +11,7 @@ priv fn offered(w: data.Workspace, from: data.Source, board: u64, seen: data.See
     }
     out
 }
+priv fn of_board(board: u64) -> Option<base.Id<base.of.Board>> { .Some(n<base.of.Board>(board)) }
 
 test "a thread or a pane is offered when it can be imported, and one that is on a card says on which" {
     let w: data.Workspace = world()
@@ -26,7 +27,7 @@ test "a thread or a pane is offered when it can be imported, and one that is on 
     seen.threads[5].parent = .Some(text_of("free-1"))
     seen.threads[6].updated_at = .Some(NOW)
     // The latest first, whatever board asks, and also without one.
-    for board in [GARDEN, HOUSE, 0] { assert offered(w, .Threads { project: .None }, board, seen) == ["late-1", "abc-1 on House/1", "going-1", "left-1"] }
+    for board in [of_board(GARDEN), of_board(HOUSE), .None] { assert offered(w, .Threads { project: .None }, board, seen) == ["late-1", "abc-1 on House/1", "going-1", "left-1"] }
 
     let import: data.Command = taking("rex:block:1", .None, GARDEN)
     let _ = with_issues(mut w, import, saw([a_pane("block:1")]), data.Settings {})?
@@ -34,13 +35,13 @@ test "a thread or a pane is offered when it can be imported, and one that is on 
     // A pane is its card's until that is gone.
     for is_going in [false, true] {
         w.cards[made].value.pending_archive = is_going
-        let panes: Vec<str> = offered(w, .Panes, GARDEN, saw([a_pane("block:1"), a_pane("block:2"), a_pane("block:7")]))
+        let panes: Vec<str> = offered(w, .Panes, of_board(GARDEN), saw([a_pane("block:1"), a_pane("block:2"), a_pane("block:7")]))
         assert panes == ["rex:block:1 on Garden/${w.cards[made].value.id.uuid.lo}", "rex:block:2"]
     }
     // The import takes just those that are on no card.
     let all: Vec<data.Thread> = seen.threads.clone()
     for pane in ["block:1", "block:2", "block:7"] { all.push(a_pane(pane)) }
-    let free: Vec<str> = offered(w, .Threads { project: .None }, GARDEN, saw(all))
+    let free: Vec<str> = offered(w, .Threads { project: .None }, of_board(GARDEN), saw(all))
     for thread in all {
         if thread.parent.is_some() { continue }
         let one: data.Workspace = w.clone()
@@ -53,7 +54,7 @@ test "the issues of a day that its board lacks are offered, and those the user d
     let today: str = "2026-03-05"
     let list: Vec<(u64, u8, str, str)> = [(2, 3, today.clone(), "a"), (1, 1, today.clone(), "a"), (3, 0, today.clone(), "a"), (4, 1, "2026-03-04", "a"), (5, 2, "2026-03-06", "a")]
     let _ = with_issues(mut w, fill_up(false, ["ENG-1", "ENG-2"]), due(list), data.Settings {})?
-    let board: u64 = w.boards[5].value.id.uuid.lo
+    let board: Option<base.Id<base.of.Board>> = .Some(w.boards[5].value.id)
     assert does(mut w, .Delete { card: w.cards[1].value.id }) == ""
     let from: data.Source = .DueIssues { overdue: true }
     // The board's own word counts for the overdue ones, not that of who asks.
@@ -68,5 +69,5 @@ test "the issues of a day that its board lacks are offered, and those the user d
     let own: data.Workspace = w.clone()
     assert with_issues(mut own, fill_up(true, []), due(list), data.Settings {})?.answer.notes == ["Added 2 new tickets."] && offered(own, from, board, due(list)) == ["ENG-2 removed"]
     assert with_issues(mut own, fill_up(true, ["ENG-2"]), due(list), data.Settings {})?.answer.notes == ["Added 1 new tickets."] && offered(own, from, board, due(list)).is_empty()
-    assert offered(w, from, GARDEN, due(list)).is_empty() && offered(w, from, 9, due(list)) == ["NO PAGE"]
+    assert offered(w, from, of_board(GARDEN), due(list)).is_empty() && offered(w, from, of_board(9), due(list)) == ["NO PAGE"]
 }
