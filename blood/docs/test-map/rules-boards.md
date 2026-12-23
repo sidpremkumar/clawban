@@ -5,8 +5,8 @@
 | `clawban-domain/src/board/canvas.rs` `ordering_puts_favorites_first_then_newest` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
 | `clawban-domain/src/board/canvas.rs` `main_canvas_is_the_newest_favorite_else_the_newest` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
 | `clawban-domain/src/board/canvas.rs` `mission_canvases_never_become_the_boards_canvas` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
-| `clawban-domain/src/board/canvas_data.rs` `a_page_gets_the_columns_and_what_their_agents_do` | `screens/canvases/page_tests.blood` "a page gets the columns that show, and what the agents on their cards do" |
-| `clawban-domain/src/board/canvas_data.rs` `a_hands_off_cards_agent_is_not_shown` | `screens/canvases/page_tests.blood` "a page gets the columns that show, and what the agents on their cards do" |
+| `clawban-domain/src/board/canvas_data.rs` `a_page_gets_the_columns_and_what_their_agents_do` | `screens/page/page_tests.blood` "a page gets the columns that show, and what the agents on their cards do" |
+| `clawban-domain/src/board/canvas_data.rs` `a_hands_off_cards_agent_is_not_shown` | `screens/page/page_tests.blood` "a page gets the columns that show, and what the agents on their cards do" |
 | `clawban-domain/src/board/card_refs.rs` `counts_match_next_bar_and_mission_definitions` | later: step 8: the bar over the board, with its counts and popovers |
 | `clawban-domain/src/board/card_refs.rs` `groups_order_by_board_columns_and_sort_order` | later: step 8: the bar over the board, with its counts and popovers |
 | `clawban-domain/src/board/card_refs.rs` `mission_scoping_filters_counts_and_cards` | later: step 8: the bar over the board, with its counts and popovers |
