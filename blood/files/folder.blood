@@ -143,11 +143,12 @@ pub fn Folder.clear_leftovers(f: Folder) needs { std.sys.Fs } fails { Failed } {
 }
 
 /// Deletes the files whose names end with `ending`, such as ".png", and that were last written before `before`. Only ordinary
-/// files right in this folder: no links, nothing hidden and nothing in a folder inside it. Says how many went.
-pub fn Folder.remove_older(f: Folder, ending: str, before: std.time.Timestamp) -> u64 needs { std.sys.Fs } fails { Failed } {
+/// files right in this folder: no links, nothing hidden and nothing in a folder inside it. With `start` only those whose names
+/// begin so. Says how many went.
+pub fn Folder.remove_older(f: Folder, ending: str, before: std.time.Timestamp, start: str = "") -> u64 needs { std.sys.Fs } fails { Failed } {
     // Without one it would be every file.
     if ending.len() < 2 || !ending.starts_with(".") || ending.contains("/") { fail Failed { doing: .Clear, name: ending.clone(), why: .BadName } }
-    f.clear({ name, stat => stat.kind is .File && !name.starts_with(".") && name.ends_with(ending) && stat.modified.ns < before.ns })?
+    f.clear({ name, stat => stat.kind is .File && !name.starts_with(".") && name.starts_with(start) && name.ends_with(ending) && stat.modified.ns < before.ns })?
 }
 
 /// Deletes what `goes` picks. The others still go when one can't.

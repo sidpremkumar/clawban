@@ -8,7 +8,8 @@ layer Its(owner: Shared<std.sync.Mutex<Owner>>): data.Engine needs { Rules, Save
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { Shared.with_mutex(owner) { mut o => o.news(engine, after, true) } }
 }
 /// What becomes of the card: `Linked` before the start is made ready, and `Deleted` after it.
-enum Meanwhile { Nothing, Linked(Option<data.IssueLink>), Deleted }
+/// `RexOff` is so from the beginning.
+enum Meanwhile { Nothing, RexOff, Linked(Option<data.IssueLink>), Deleted }
 layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Chairs needs { Rules, Saves } {
     fn chair(command: data.Command) -> Chair fails { outside.Failed } { fail failed(.NotFound, "No seat.") }
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) {}
@@ -42,6 +43,7 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
         std.sys.Fs.remove_tree(FOLDER)?
         let o: Owner = opened("one")?
         in_t3(mut o)
+        o.settings.value.rex.value.enabled = !(meanwhile is .RexOff)
         let known: outside.Known = outside.Known { issues: issues.clone(), made: [outside.Made { path: MADE, branch: "pond", kind: .Git }] }
         if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
             let new: data.Agent = agent.value.clone()
@@ -94,6 +96,17 @@ test "an agent that can't start leaves the card as it was, and says so in the in
             let came: Ran = starts_on(false, how(), [("agents.start", fault)])?
             assert came.agent.is_none() && came.starting == 0 && came.failed.len() == 1 && came.inbox.len() == 1 && came.inbox[0].detail.contains(said)
         }
+    }
+}
+
+test "while Rex is turned off no agent starts there, and the one that is there stays" {
+    provide { files.Fake } {
+        let .Everything(boards) = with_agent(true)? else { assert false; return }
+        let .Some(old) = boards.cards[0].value.agent.clone() else { assert false; return }
+        old.value.status = .Completed
+        let came: Ran = starts_on(true, how(), [], .Some(old.value.clone()), .RexOff, [])?
+        assert came.failed.len() == 1 && came.failed[0].why.contains("Rex is turned off") && came.asked.is_empty() && came.agent == .Some(old.value) && came.starting == 0
+        assert starts_on(false, how(), [], .None, .RexOff, [])?.failed.is_empty()
     }
 }
 

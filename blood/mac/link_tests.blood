@@ -9,14 +9,15 @@ priv struct Far {
     may_go_on: bool = false
 }
 
+priv fn key(value: Option<str>) -> data.Command { .App(.SetSecret { name: "linear", value: value.clone() }) }
 priv fn moment() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }) }
 
 layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHost, ForApp needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         let is_held = ask.command is .Canvas(.Draw { .. }) || ask.command is .App(.SignIn)
         while is_held && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
-        // The first message takes its time to get to T3 Code.
-        if ask.command is .Agent(.Send { text: "one", .. }) { for _ in 0..50 { moment() } }
+        // The first message takes its time to get to T3 Code, and the first key to be tried.
+        if ask.command is .Agent(.Send { text: "one", .. }) || ask.command == key(.Some("k-one")) { for _ in 0..50 { moment() } }
         Shared.with_mutex(state) { mut f => f.asks.push(ask.command.clone()) }
         if ask.command is .App(.SetSecret { .. }) || ask.command is .Agent(.Answer { .. }) { fail data.Refused { why: "Linear doesn't take that key.", quoted: "bad key: k-123" } }
         if ask.command is .App(.Set { key: "lost", .. }) { fail data.Gone { may_have_acted: true } }
@@ -75,15 +76,15 @@ priv fn with_link(move far: Far, window: |Link, Shared<std.sync.Mutex<Far>>| -> 
     defer Shared.release_mutex<Far>(move state)
     let l = Link.new()
     defer l.release()
-    provide { FarEngine(state) } { beside(l, state, window, l.wants, l.orders, l.said, l.long, l.came, l.tries) }
+    provide { FarEngine(state) } { beside(l, state, window, l.wants, l.orders, l.said, l.keys, l.long, l.came, l.tries) }
 }
 
 priv fn beside(
     l: Link, state: Shared<std.sync.Mutex<Far>>, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
 ) -> Vec<bool> needs { Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link("7", wants, orders, said, long, came, tries) }
+        let threads = fork { run_link("7", wants, orders, said, keys, long, came, tries) }
         let held = window(l, state)
         l.close()
         set(state) { mut f =>
@@ -190,6 +191,20 @@ test "messages to agents arrive in order while a sign-in waits, and hold up noth
             for want in [3u64, 1, 2] { ok.push(next(l) is .Some(.Ended { n, how: .Did(_) }) && n == want) }
             set(state) { mut f => f.may_go_on = true }
             ok.push(next(l) is .Some(.Ended { n: 0, how: .Did(_) }))
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "a key that is cleared or corrected at once arrives after the one before it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let ok: Vec<bool> = [next(l) is .Some(.Joined)]
+            let all = [key(.Some("k-one")), key(.None), key(.Some("k-two"))]
+            for n in 0..3 { l.act(n, all[n]) }
+            for n in 0..3u64 { ok.push(hides_it(next(l), n)) }
+            set(state) { mut f => ok.push(f.asks == all) }
             ok
         }
         assert !held.contains(false)

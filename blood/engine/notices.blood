@@ -9,7 +9,7 @@ const TEXT: u64 = 400
 
 /// What the app is to show for a `Crew.NotifyUser`. `.None` when the user has that very place before them: whatever else the app shows, they
 /// are told. The words are only ever shown as text, and a click leads to a place in Clawban or nowhere. `looking` is `Read.Looking`, and there nothing is on show while the app isn't in front.
-/// Whoever calls this has taken the secrets out of the words. `id` is for one that is about no Inbox item.
+/// `without_secrets` had the words before this. `id` is for one that is about no Inbox item.
 fn notice(boards: data.Workspace, command: data.CrewCommand, looking: data.Page, id: str) -> Option<data.Wish> {
     let .NotifyUser { board, card, mission, title, text, kind, item, .. } = command else { return .None }
     let at: Option<data.Place> = if item.is_some() && board is .Some(on) { .Some(.Inbox(on)) } else { leads_to(boards, board, card, mission, kind) }
@@ -18,7 +18,7 @@ fn notice(boards: data.Workspace, command: data.CrewCommand, looking: data.Page,
     let words: str = cut(text.trim(), TEXT)
     let on: Option<base.Id<base.of.Board>> = if at is .Some(place) { board_of(boards, place) } else { .None }
     .Some(.Notify {
-        id: if item is .Some(one) { id_of(one) } else { id.clone() }, title: cut(base.one_line(title), TITLE)
+        id: if item is .Some(one) { note_id(one) } else { id.clone() }, title: cut(base.one_line(title), TITLE)
         text: if from is .Some(line) { "$line\n$words" } else { words }, at, board: on, sound: kind != .Update
     })
 }
@@ -77,7 +77,7 @@ priv fn mission_in_words(boards: data.Workspace, board: base.Id<base.of.Board>, 
 priv fn short(name: str) -> str { cut(base.one_line(name), NAME) }
 priv fn cut(text: str, most: u64) -> str { if base.first_chars(text, most) == text { text.clone() } else { "${base.first_chars(text, most - 1)}…" } }
 
-priv fn id_of(item: base.TextId<base.of.InboxItem>) -> str { "inbox-${item.text}" }
+priv fn note_id(item: base.TextId<base.of.InboxItem>) -> str { "inbox-${item.text}" }
 
 /// The notifications of Inbox items that somebody settled between `before` and `now`, or that are gone. They are taken back.
 fn done_with(before: data.Workspace, now: data.Workspace) -> Vec<str> {
@@ -86,7 +86,7 @@ fn done_with(before: data.Workspace, now: data.Workspace) -> Vec<str> {
         for item in old.value.inbox {
             if item.value.notified_at.is_none() || item.value.resolved_at.is_some() { continue }
             let is_open: bool = now.boards.any({ b => b.value.id == old.value.id && b.value.inbox.any({ i => i.value.id == item.value.id && i.value.resolved_at.is_none() }) })
-            if !is_open { out.push(id_of(item.value.id)) }
+            if !is_open { out.push(note_id(item.value.id)) }
         }
     }
     out

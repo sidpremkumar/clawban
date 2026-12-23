@@ -111,6 +111,19 @@ fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment
     done
 }
 
+/// Why the rules refuse it whatever is read outside for it: whoever may not do it hears nothing from there, and nothing is asked.
+/// It works on a copy, and nothing of it stays.
+fn Owner.refuses(o: Owner, ask: data.Ask, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    let (next, seen): (json.Kept<data.Workspace>, data.Seen) = (o.boards.clone(), data.Seen { at, ..o.seen.clone() })
+    let (made, after, moves): (bool, Vec<Errand>, Moves) = (false, [], Moves.new(next.value, o.on_way, o.redactor))
+    let came = try { make(mut next, o.settings.value, ask, seen, o.is_dry_run, mut made, mut after, mut moves)? }
+    let .Err(why) = came else { return .None }
+    // What `data.Seen` says of something that nobody read yet.
+    let none: data.Seen = data.Seen { at, zone_minutes: 0 }
+    let unread: Vec<Option<data.Refused>> = [(try none.issue("")).err(), (try none.all_due()).err(), (try none.thread(base.TextId<base.of.Thread> { text: "" })).err(), (try none.repo_files()).err()]
+    if unread.any({ one => one is .Some(said) && said.why == why.why }) { .None } else { .Some(why.clone()) }
+}
+
 priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
     // A refusal by its place. One by a rule spoils the copy, for it may have changed a part before: then the rest is done anew
     // without it, so this goes round at most once for each ask.
@@ -280,11 +293,10 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         }
         let is_theirs: bool = is_the_ask(ask.command, answer, command)
         let asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = if is_theirs { seat_as(ask.by) } else { .None }
-        // The board of a day is saved before its icon is fetched, and whoever asked for both hears of both.
-        let is_extra: bool = ask.command is .Board(.DueToday { .. }) && command is .Board(.Edit { .. })
-        let change: str = if is_kept && (is_extra || (ask.command.takes_long() && (is_theirs || is_their_message(ask.command, command)))) { ask.change.clone() } else { "" }
+        let change: str = if is_kept && ask.command.takes_long() && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
         let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { Errand { command: move command, by_user: false } }
-        after.push(Errand { by_user: ask.by == .User && is_theirs, asked_by, change, is_extra, ..errand })
+        errand.command = without_secrets(errand.command, moves.redactor)
+        after.push(Errand { by_user: ask.by == .User && is_theirs, asked_by, change, ..errand })
     }
     drop_completed(mut kept.value, at)
     // Before it is kept: the same change again hears what was so the first time.
@@ -295,6 +307,24 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         if count > data.CHANGES_KEPT { kept.value.changes = kept.value.changes.slice(count - data.CHANGES_KEPT, count) }
     }
     answer
+}
+
+/// A notification stays on the screen and in macOS's list, so no secret is in it. Every one comes by here, whatever made it. A rule
+/// may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
+priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.Command {
+    let .Crew(.NotifyUser { board, card, mission, title, text, action, kind, item }) = command else { return command.clone() }
+    let safe: Vec<str> = []
+    for words in [title.clone(), text.clone()] {
+        let parts: Vec<str> = redactor.clean(words).split("…")
+        for i in 1..parts.len() {
+            let b: [u8] = parts[i - 1]
+            let from: u64 = b.len()
+            while from > 0 && b[from - 1] > 32 && b[from - 1] < 127 { from -= 1 }
+            if b.len() - from >= 12 { parts[i - 1] = parts[i - 1][..from].clone() }
+        }
+        safe.push(std.text.join(parts, "…"))
+    }
+    .Crew(.NotifyUser { board, card, mission, title: safe[0].clone(), text: safe[1].clone(), action: action.clone(), kind, item: item.clone() })
 }
 
 /// Whether what follows is the very thing that was asked for. The rules put a start in another form, of the card they made for it or

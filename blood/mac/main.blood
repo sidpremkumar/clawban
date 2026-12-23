@@ -5,14 +5,7 @@ pub enum Win { Main }
 
 pub enum Msg {
     Do { it: Command }
-    Canvas { it: CanvasMsg }
-    Page { slot: u32, it: kit.WebEvent }
     System { is: shell.System }
-    Choose { row: u64 }
-    /// A right click on a row, in points of the window's content.
-    RowMenu { row: u64, x: f32, y: f32 }
-    /// On the text page.
-    Text { it: TextMsg }
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
     Chat { it: chat.In }
@@ -40,16 +33,7 @@ pub struct Mac {
     system: shell.System = shell.System {}
     theme: kit.Theme
     open: bool = true
-    /// What the window says until it has screens: the last thing a menu asked for.
-    said: str = "Nothing yet"
-    chosen: u64 = 0
-    canvas: Canvas = Canvas {}
     asks: Vec<shell.Ask<Win, Msg>> = []
-    /// `mac text` shows `page` instead of the rows.
-    shows_text: bool = false
-    page: TextPage
-    /// The app's own window, unless a word at the start asked for one of the pages above.
-    shows_window: bool = false
     window: Window = Window.new()
     toasts: kit.Toasts = kit.Toasts.new()
     /// Counts messages: while it stands still, there is nothing new to save.
@@ -58,13 +42,10 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { screen: if a.shows_text { "text" } else { "" }, draft: a.page.draft.markdown(), chats: a.window.chats.unsent() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent() } }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
-    a.shows_text = back.work.screen == "text"
-    a.page.draft.set(back.work.draft)
     a.window.chats.bring_back(back.work.chats)
-    if a.shows_text { a.page.draft.focus() }
     a.notice = back.notice.clone()
 }
 
@@ -82,10 +63,6 @@ priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
 
 priv fn Mac.set_theme(mut a: Mac) {
     a.theme = kit.Theme.new(kit.Look.of(a.menu.mode, a.system.dark), .Mac, a.menu.zoom, a.system.contrast)
-    if a.shows_text {
-        a.page.dress(a.theme)
-        a.page.hand_over(mut a.asks)
-    }
 }
 
 priv fn Mac.show(mut a: Mac, move toast: kit.Toast, mut cmds: ui.Cmds<Msg>) { let _ = a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }) }
@@ -104,14 +81,12 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
-    a.said = "$it"
     match it {
         .TextBigger => a.menu.zoom = a.menu.zoom.larger()
         .TextSmaller => a.menu.zoom = a.menu.zoom.smaller()
         .TextActual => a.menu.zoom = kit.Zoom.actual()
         .Theme { at } => a.menu.theme = at
         .Look { mode } => a.menu.mode = mode
-        .ToggleBridge => a.shows_text = !a.shows_text
         .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
         .SyncLinear => {
             if a.window.board() is .Some(row) { a.window.act(.Board(.Sync { board: row.id })) }
@@ -119,12 +94,12 @@ priv fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         }
         // The cards that make the screens answer the others.
         _ => {
-            if a.shows_window { a.not_yet("That", mut cmds) }
+            a.not_yet("That", mut cmds)
             return
         }
     }
     let zoom = std.f64.round(a.menu.zoom.factor().to_f64() * 10.0) / 10.0
-    if a.shows_window && a.window.left.value.zoom != zoom {
+    if a.window.left.value.zoom != zoom {
         a.window.left.value.zoom = zoom
         a.window.rests += 1
     }
@@ -138,40 +113,29 @@ impl shell.App<Win, Msg> for Mac {
     fn theme(a: Self) -> view kit.Theme { a.theme }
 
     fn windows(a: Self) -> Vec<shell.Spec<Win>> {
-        let lights: Option<(f32, f32)> = if a.shows_window { .Some((14.0, 15.0)) } else { .None }
-        [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open, lights }]
+        [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open, lights: .Some((14.0, 15.0)) }]
     }
 
     fn menus(a: Self) -> shell.Menu<Msg> { menu_bar(a.menu) }
 
     fn prepare(mut a: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
-        if a.shows_text { a.page.prepare(size, a.theme.zoom.factor(), mut a.asks, measure, stops) }
-        if a.shows_window && a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(size.w - a.window.side.wide(), a.theme, measure, stops) }
+        if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(size.w - a.window.side.wide(), a.theme, measure, stops) }
     }
 
     fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
         v.stack("mac", ui.Box.fill()) { mut v =>
-            if a.shows_text { a.page.draw(a.theme, mut v) } else if a.shows_window { draw_window(a.window, a.theme, mut v) } else if a.canvas.on { draw_canvas(a, mut v) } else { draw_rows(a, mut v) }
+            draw_window(a.window, a.theme, mut v)
             kit.toasts(mut v, a.toasts, a.theme, { what => .Toasts { what } })
         }
     }
 
-    fn typed(a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> {
-        if a.shows_window { return .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
-        .Some(.Text { it: .Typed { heard: move heard } })
-    }
+    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
         let rests = a.window.rests
         match msg {
             .Do { it } => a.run(it, mut cmds)
-            .Canvas { it } => a.do_canvas(it)
-            .Page { slot, it } => a.said = page_says(slot, it)
-            .Choose { row } => {
-                a.chosen += 1
-                a.said = "Card ${row + 1} chosen, ${a.chosen} so far"
-            }
             .System { is } => {
                 a.system = is
                 a.window.side.bars = is.bars
@@ -179,8 +143,6 @@ impl shell.App<Win, Msg> for Mac {
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
-            .RowMenu { row, x, y } => a.asks.push(.Menu { win: .Main, x, y, menu: row_menu(row) })
-            .Text { it } => a.page.update(it.clone(), mut a.asks, mut cmds)
             // None of them has a button of its own.
             .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
             .Chat { it } => {
@@ -234,8 +196,7 @@ impl shell.App<Win, Msg> for Mac {
             .Reopened => .Some(.Reopened)
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
-            .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
-            .Folder { .. } => .None
+            .Page { .. } | .Folder { .. } => .None
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
             .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)
             .NoPicture { id, .. } => a.window.chats.pictured(id, .None, 0, 0)
@@ -251,7 +212,6 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
-        if !a.shows_window { return false }
         let moved = a.window.side.measured(scene)
         if a.window.chats.screen.laid_out(scene) { moved = true }
         // The view came to where older entries are to be read.
@@ -264,15 +224,9 @@ impl shell.App<Win, Msg> for Mac {
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
     fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() { .None } else { .Some(a.window.asked) } }
-
-    fn pages(a: Self, _win: Win) -> Vec<kit.WebPage> { a.canvas_pages() }
-
-    fn page_html(a: Self, _win: Win, slot: u32) -> str { a.canvas_html(slot) }
 }
 
 extern service Live {
-    @c_symbol("clawban_live_parts")
-    fn parts() -> std.ffi.CFn<ui.LiveEventCAbi>
     @c_symbol("clawban_live_frame")
     fn frame() -> std.ffi.CFn<ui.LiveEventCAbi>
 }
@@ -328,10 +282,10 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
 /// The window, and the engine's threads beside it. Quitting ends the engine, and with that whatever a thread still waits for.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
 ) needs { Screen, shell.Notices, std.sys.Clock, Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link(build, wants, orders, said, long, came, tries) }
+        let threads = fork { run_link(build, wants, orders, said, keys, long, came, tries) }
         run_window(mut l, mut s, link, held, prefs, trouble)
         // From here on nobody opens the app again.
         s.kept.end()
@@ -363,19 +317,17 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     let link = Link.new()
     defer link.release()
     let (a, s) = began(word)
-    a.shows_window = true
     if prefs is .Some(p) { a.restore_left(p.file) }
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}) } {
-        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.long, link.came, link.tries)
+        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.keys, link.long, link.came, link.tries)
     }
 }
 
 /// Only the window, with a line in it.
 priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Native, std.sys.Host } {
     let (a, s) = began(word)
-    a.shows_window = true
     a.window.stand = .Apart { why: why.clone(), gave_up: false }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     while turn(mut l, mut s, { mut _a => }) {}
@@ -385,24 +337,18 @@ priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Nati
 /// With what was typed when it ended the last time.
 priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host } {
     let kept = recover.watched()
-    let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new() }
+    let a = Mac { theme: kit.Theme.new(.Dark) }
     let back = kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped")
     a.restore(without_gone(move back))
     a.set_theme()
     (a, Saving { kept })
 }
 
-/// `mac` is the app and looks like the rest of the Mac. `mac light|dark|text [canvas]` shows a page for tests, without an engine, as
-/// does `mac parts [light|dark]` for the scene viewer. "text" is the page of `text.blood`. "guard" and "stopped" are for the app itself,
-/// see `recover/guard.blood`.
+/// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Notices, shell.Waker, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
-        if std.sys.Env.arg(0) is .Some(what) && what == "parts" {
-            open_parts(if std.sys.Env.arg(1) is .Some(look) && look == "light" { .Light } else { .Dark })
-            return 0
-        }
         let word = std.sys.Env.arg(0) ?? ""
         if word == "guard" {
             recover.guard(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
@@ -412,22 +358,7 @@ pub fn main() -> u8 {
             shell.Native.start()
             if recover.Native.ask() == 0 { return 0 }
         }
-        if word == "" || word == "stopped" {
-            open_app(word)
-            return 0
-        }
-        let (a, s) = began(word)
-        match word {
-            "light" => a.menu.mode = .Light
-            "dark" => a.menu.mode = .Dark
-            "text" => a.shows_text = true
-            _ => {}
-        }
-        a.canvas.on = std.sys.Env.arg(1) == .Some("canvas")
-        a.set_theme()
-        let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-        while turn(mut l, mut s, { mut _a => }) {}
-        s.kept.end()
+        open_app(word)
         0
     }
 }

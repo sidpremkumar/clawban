@@ -122,6 +122,20 @@ test "nobody is replaced before they left a handoff, for which they are asked on
     }
 }
 
+test "while Rex is turned off nobody gets a seat there, however it is asked for, and nobody is asked for a handoff" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        o.boards.value.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/garden", repo_title: "garden" }))
+        for seat in [data.Seat.Captain, .Minion, .MissionMate(MISSION)] {
+            for command in [seating(seat), .Crew(.Replace { board: HOME, seat }), .Crew(.Replace { board: HOME, seat, without_handoff: true })] {
+                assert (try chair_of(mut o, command, true)) is .Err(no) && no.why.contains("Rex is turned off") && letters(o).is_empty()
+            }
+        }
+        o.settings.value.rex.value.enabled = true
+        assert chair_of(mut o, seating(.Captain), true)? is .Free { .. }
+    }
+}
+
 /// What came of a start whose place is `offer`, on a board with a minion.
 fn seats_on(offer: Chair, seat: data.Seat, fails: Vec<(str, outside.Fault)>, refused: str = "") -> Seen fails { std.json.Bad, data.Gone } {
     let page: data.Page = with_agent(true)?
@@ -165,6 +179,16 @@ test "the one before goes only once the new one has the seat, and a thread that 
     let told: Vec<data.Noticed> = seats_on(alone, .Captain, [])?.told
     assert told.len() == 2 && told[1] is .Instructed { version: 0, thread, .. } && thread.text == "t"
     assert seats_on(alone, .Minion, [])?.told.len() == 1
+}
+
+test "a minion that can't start doesn't keep the captain from it" {
+    let offer: Chair = .Free { launch: launch(.None), was: .None, handoff: .None, has_minion: false }
+    let page: data.Page = with_agent(true)?
+    let known: outside.Known = failing("agents.start /work/minion", .NotReady)
+    if page is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) { known.started = [agent.value.clone()] }
+    let came: Seen = does_on(page, [Errand { command: seating(.Minion), by_user: false }, Errand { command: seating(.Captain), by_user: false }], known, offer)?
+    assert came.failed.len() == 1 && came.failed[0].0 == 0 && came.told.len() == 1 && came.told[0] is .Crew { seat: .Captain, .. }
+    assert came.asked.contains("chairs.ended It didn't work.") && came.asked[came.asked.len() - 1] == "chairs.ended well"
 }
 
 test "a start that fails leaves whoever sits there, and the mission hears of it when nobody does" {
