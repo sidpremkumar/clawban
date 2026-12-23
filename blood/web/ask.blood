@@ -68,8 +68,8 @@ pub fn packed(headers: Vec<outside.Header>) -> Vec<u8> fails { outside.Failed } 
 /// The texts between the NULs of `bytes`.
 pub fn split_nul(bytes: [u8]) -> Vec<str> {
     let parts: Vec<str> = std.text.from_utf8_lossy(bytes).split("\0")
-    // What follows the last NUL is nothing.
-    let _ = try parts.pop()
+    // What follows the last NUL is nothing. `split` always gives at least that.
+    parts.truncate(parts.len() - 1)
     parts
 }
 
