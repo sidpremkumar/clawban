@@ -79,7 +79,7 @@ priv fn start_agent(call: Call) -> Said needs { data.Engine } fails { data.Refus
         }
     } else {
         if named is .Some(name) {
-            let chosen: data.T3Model = t3_model("model", name, provider, choices(.Models(.T3))?)?
+            let chosen: data.T3Model = t3_model(name, provider)?
             model = ", model ${chosen.provider}/${chosen.model}"
             how.model = .Some(chosen)
         } else if provider.is_some() { fail refused("Pass `model` along with `provider`.") }
