@@ -330,13 +330,20 @@ int32_t work_part(const uint8_t *above, size_t above_length, const uint8_t *belo
 }
 
 // The plain files and folders right in a folder, each as "f12 1700000000000 name", a NUL, where it leads to, and a NUL: `d` or `f`, the
-// size, and when it was changed in milliseconds. With `links` also those to one, told as what they lead to; else that text is empty.
-// Gives `errno`: EFBIG for more than `most`, ERANGE when `buffer` is too small.
+// size, and when it was changed in milliseconds. With `links` also those to one, told as what they lead to, and the folder may be reached
+// over links too; without, the second text is empty. Gives `errno`: EFBIG for more than `most`, ERANGE when `buffer` is too small.
 int32_t work_list(const uint8_t *above, size_t above_length, const uint8_t *below, size_t below_length, uint32_t user, uint32_t most,
                   uint32_t links, uint8_t *buffer, size_t size, uint64_t *length) {
     struct stat seen;
     *length = 0;
     if (!above_length || !below_length) return EINVAL;
+    char whole[PATH_MAX], path[PATH_MAX], place[PATH_MAX] = "";
+    if (links) {
+        // From here on it is a place without links, which the system holds it to.
+        if (snprintf(path, sizeof path, "%s/%s", (const char *)above, (const char *)below) >= (int)sizeof path) return ENAMETOOLONG;
+        if (!realpath(path, whole)) return errno;
+        above = (const uint8_t *)"/", below = (const uint8_t *)whole + 1;
+    }
     int fd = open_below(above, below, O_DIRECTORY, user, &seen);
     if (fd < 0) return errno;
     DIR *folder = fdopendir(fd);
@@ -349,12 +356,7 @@ int32_t work_list(const uint8_t *above, size_t above_length, const uint8_t *belo
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
         // One that has gone meanwhile isn't there.
         if (fstatat(dirfd(folder), entry->d_name, &seen, AT_SYMLINK_NOFOLLOW)) continue;
-        char path[PATH_MAX], place[PATH_MAX] = "";
-        if (links && S_ISLNK(seen.st_mode)) {
-            if (fcntl(dirfd(folder), F_GETPATH, path)) { error = errno; break; }
-            if (strlcat(path, "/", sizeof path) >= sizeof path || strlcat(path, entry->d_name, sizeof path) >= sizeof path) continue;
-            if (!realpath(path, place) || lstat(place, &seen)) continue;
-        }
+        if (links && (snprintf(path, sizeof path, "%s/%s", whole, entry->d_name) >= (int)sizeof path || !realpath(path, place) || lstat(place, &seen))) continue;
         int is_folder = S_ISDIR(seen.st_mode);
         if (!is_folder && !S_ISREG(seen.st_mode)) continue;
         if (count++ == most) { error = EFBIG; break; }

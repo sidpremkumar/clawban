@@ -100,8 +100,8 @@ pub shareable service Programs {
 /// place keeps its `file`. With the same `file`, `size` and `modified_ns` as last time nothing has changed.
 @derive(Eq) pub struct Part { pub bytes: Vec<u8>, pub file: str, pub size: u64, pub modified_ns: i64 }
 
-/// One entry of a folder. `bytes` is 0 for a folder. Of a link all but the name is that of the place it `leads_to`, which is given
-/// with every link on the way followed, and may be anywhere.
+/// One entry of a folder. `bytes` is 0 for a folder. `leads_to` is only there when links were asked for: the place itself, with every
+/// link on the way followed. It may be anywhere, and all but the name is told of it.
 @derive(Eq) pub struct Found { pub name: str, pub is_folder: bool, pub bytes: u64, pub changed_at: base.Moment, pub leads_to: Option<str> = .None }
 
 /// Whether `path` lies below `under` by its name alone: both from the root, and every part a plain name.
@@ -121,9 +121,9 @@ pub shareable service Others {
     /// Refused unless `is_below(path, under)`, and when `under`, or anything below it, is a link or the file isn't a plain one of
     /// this user. Links above `under` are followed.
     fn part(path: str, under: str, from: u64, most: u64) -> Option<Part> fails { Failed };
-    /// What is right in `folder`, in the order of the names. With `links` also those, without the ones that lead nowhere. Nothing is
-    /// opened but the folder. `folder` is `under` or lies below it, and is refused as in `part`. `.None` when there is no such
-    /// folder; `Refused` when it holds more than `most`.
+    /// What is right in `folder`, in the order of the names. Nothing is opened but the folder. `folder` is `under` or lies below it, and
+    /// is refused as in `part`. `.None` when there is no such folder; `Refused` when it holds more than `most`. With `links` the
+    /// links in it are given too, without the ones that lead nowhere, and `folder` and `under` may be links themselves.
     fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<Found>> fails { Failed };
     /// Whole or not at all, and only over what `load` gave: `was`, where `.None` says there was no file. When the file has changed
     /// or appeared since, it fails and touches nothing. With `now` `.None` the file goes, as `t3.json` does without Clove.
