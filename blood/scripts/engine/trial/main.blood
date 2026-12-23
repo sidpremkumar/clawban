@@ -88,7 +88,10 @@ layer NoKeys: outside.Secrets {
     fn may_set() fails { outside.Failed } { fail nothing() }
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } { fail nothing() }
 }
-layer NoWeb: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail nothing() } }
+layer NoWeb: outside.Web, outside.Desktop {
+    fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail nothing() }
+    fn grant(wish: data.Wish) -> bool { false }
+}
 /// No Rex, so nothing happens there.
 layer NoRex: outside.RexStirs needs { std.sys.Clock, std.sys.Stdio } {
     fn next(wait_ms: u64) -> outside.Stirs fails { outside.Failed } { std.sys.Clock.sleep(std.time.Duration { ns: (wait_ms * 1_000_000).to_i64() }); outside.Stirs {} }

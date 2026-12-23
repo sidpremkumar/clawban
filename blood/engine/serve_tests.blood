@@ -12,6 +12,7 @@ layer Stranger: Who {
 layer Quiet: Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
+    fn show(wish: data.Wish) {}
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
     fn read(what: data.Read, wants: Needed) {}
 }
@@ -257,6 +258,7 @@ test "with 5,000 cards a page and a saved change are soon there (timed)" {
 layer Keeps(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) { Shared.with_mutex(state) { mut all => for m in messages { all.push(m.text.clone()) } } }
+    fn show(wish: data.Wish) {}
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
     fn read(what: data.Read, wants: Needed) {}
 }
