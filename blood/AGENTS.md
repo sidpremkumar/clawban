@@ -47,6 +47,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `monitor` | `base`, `data`, `json`, `outside`, `rules` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers. `monitor.Passes` says when a board is synced with Linear, `monitor.sync_missions` brings its missions and their milestones together, and `monitor.read_linear` reads the rest. `rules` only for its tests |
 | `crew` | `base`, `data`, `json`, `outside`, `prompts` | no | Starts, replaces and restarts captains, minions and mission mates, and says how an agent on a card starts |
 | `prompts` | `tables` | no | The sections that the captain's and a mission mate's prompts share, and the tools a prompt may name |
+| `mcp.tools` | `base`, `data`, `json`, `tables` | no | What each of the MCP tools does with its arguments, in `mcp/tools`: it asks the engine and says what came of it |
 | `missions` | `base`, `data`, `json`, `outside`, `prompts` | no | The rules for missions, from the proposal to the closing checks: `data.MissionRules` |
 | `rules` | `base`, `data`, `json`, `prompts` | no | What a command does to boards, cards, the inbox and canvases, what their pages say, and what a captain and a minion are told when they start: `rules.Rules` |
 | `engine` | `base`, `data`, `files`, `json`, `keys`, `missions`, `outside`, `rules`, `store`, `tables` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `rules` and `missions` only for its tests |

@@ -78,7 +78,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | --- | --- |
 | `clawban-domain/src/mission/tests/model.rs` `answers_are_numbered_in_the_users_words` | `missions/rules_tests.blood` "an answer becomes the next decision in the user's words" |
 | `clawban-domain/src/mission/tests/model.rs` `a_blank_answer_changes_nothing` | `missions/rules_tests.blood` "an answer becomes the next decision in the user's words" |
-| `clawban-domain/src/mission/tests/model.rs` `find_by_id_title_or_the_only_open_mission` | later: step 7: `mcp.tools` finds a mission by its title; commands have its id |
+| `clawban-domain/src/mission/tests/model.rs` `find_by_id_title_or_the_only_open_mission` | `mcp/tools/lookup_tests.blood` "a mission is found by id, link or name, and a mate has only its own" |
 | `clawban-domain/src/mission/tests/model.rs` `progress_counts_cards_in_done_columns` | `missions/page_tests.blood` "a mission's page says where each stage stands" |
 | `clawban-domain/src/mission/tests/model.rs` `messages_carry_what_the_mate_needs` | `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain", `missions/rules_tests.blood` "opening a mission's chat makes it the live one", `missions/rules_tests.blood` "an answer becomes the next decision in the user's words" |
 | `clawban-domain/src/mission/tests/model.rs` `missions_survive_a_save_and_reload` | `missions/saved_tests.blood` "a mission with everything in it survives a save" |

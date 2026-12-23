@@ -1,0 +1,30 @@
+/// Which function does which tool. Whether the caller may use it at all, the server asked before.
+namespace mcp.tools
+
+/// `call.tool` is one of `tables.tools()`.
+pub fn run(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
+    match call.tool {
+        "list_boards" => list_boards(call)?
+        "get_board" => get_board(call)?
+        "start_mission" => start_mission(call)?
+        "mission_ask" => mission_ask(call)?
+        "update_mission" => update_mission(call)?
+        "submit_plan" => submit_plan(call)?
+        "stage_proof" => stage_proof(call)?
+        "review_plan" => review_plan(call)?
+        "check_result" => check_result(call)?
+        "tell_mate" => tell_mate(call)?
+        "inbox" => inbox(call)?
+        "inbox_resolve" => inbox_resolve(call)?
+        "canvas_publish" => canvas_publish(call)?
+        "canvas_get" => canvas_get(call)?
+        "canvas_list" => canvas_list(call)?
+        "canvas_delete" => canvas_delete(call)?
+        "get_canvases" => get_canvases(call)?
+        "link_canvas" => link_canvas(call)?
+        "unlink_canvas" => unlink_canvas(call)?
+        "grafana_datasources" => grafana_datasources(call)?
+        "grafana_query" => grafana_query(call)?
+        _ => fail data.Refused { why: "Unknown tool \"clawban_${call.tool}\". Call tools/list to see the clawban_* tools." }
+    }
+}
