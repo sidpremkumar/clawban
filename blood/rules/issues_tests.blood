@@ -61,6 +61,10 @@ test "an issue that can't be a card says why and changes nothing" {
     let _ = with_card(mut w, 5, GARDEN, 0, "Bare")
     let _ = with_card(mut w, 6, AWAY, 0, "Other team")
     let _ = with_card(mut w, 7, 6, 0, "Far")
+    let _ = with_card(mut w, 8, GARDEN, 0, "Being made")
+    let note: Map<str, json.Kept<data.AgreedIssue>> = Map.new()
+    note.insert("${data.issue_note(n<base.of.Card>(8))}5:x", json.keep(data.AgreedIssue { title: "Being made" }))
+    w.linear_sync.insert(n<base.of.Board>(ENG).text(), note)
     w.boards.push(json.keep(a_board(6, "Far", "t-1")))
     w.boards.push(json.keep(a_board(BARE, "Bare", "t-1")))
     w.boards[6].value.columns = []
@@ -82,6 +86,7 @@ test "an issue that can't be a card says why and changes nothing" {
         (.LinkIssue { card: n<base.of.Card>(3), issue: "ENG-8", take_title: false, board: .None }, project.clone())
         (.LinkIssue { card: n<base.of.Card>(4), issue: "ENG-8", take_title: false, board: .None }, "This card is linked to an issue already. [ENG-7]")
         (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-7", take_title: false, board: .None }, "Another card has that issue already. [ENG-7, card \"Own\"]")
+        (.LinkIssue { card: n<base.of.Card>(8), issue: "ENG-8", take_title: false, board: .None }, "Linear is just making a ticket for this card. Try again after the next sync. [Being made]")
         // Onto a Linear board in the same step.
         (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-8", take_title: true, board: .Some(n<base.of.Board>(HOUSE)) }, "That isn't a Linear board, so the card can't sync there. [House]")
         (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-8", take_title: true, board: .Some(n<base.of.Board>(9)) }, "That board no longer exists.")

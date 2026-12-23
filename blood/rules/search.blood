@@ -57,8 +57,8 @@ priv fn is_named(card: data.Card, agent: data.Agent, query: str) -> bool {
     if is_address(query) {
         let parts: Vec<str> = lower.split("/issue/")
         if !identifier.is_empty() && lower.contains("linear.app/") && parts.len() == 2 { return parts[1].split("/")[0] == identifier }
-        let link: str = pull_key(lower)
-        return agent.pull_requests.any({ pull => pull_key(pull.value.url) == link })
+        let link: str = data.pull_key(lower)
+        return agent.pull_requests.any({ pull => data.pull_key(pull.value.url) == link })
     }
     if identifier == lower { return true }
     let digits: str = if lower.starts_with("#") { lower[1..].clone() } else { lower }
@@ -162,7 +162,7 @@ priv fn pull_rows(boards: data.Workspace, board: data.Board, seen: data.Seen) ->
         let .Some(agent) = card.agent.clone() else { continue }
         for pull in agent.value.pull_requests {
             let .Some(known) = pull_row(pull.value, seen) else { continue }
-            if names.insert(pull_key(pull.value.url)) { rows.push(data.PullRow { card: .Some(card.id), pull: known }) }
+            if names.insert(data.pull_key(pull.value.url)) { rows.push(data.PullRow { card: .Some(card.id), pull: known }) }
         }
     }
     rows
@@ -172,9 +172,7 @@ priv fn review_rows(config: data.ReviewConfig, pulls: Vec<data.Pull>) -> Vec<dat
     let rows: Vec<(u64, str, u8, data.PullRow)> = []
     for pull in pulls {
         if pull.state != .Open { continue }
-        // github.com/owner/repo/pull/7
-        let parts: Vec<str> = (pull_name(pull.url) ?? { continue }).split("/")
-        let repo: str = "${parts[1]}/${parts[2]}"
+        let (repo, _) = data.pull_parts(pull.url) ?? { continue }
         if config.hidden_repos.contains(repo) || config.hidden.any({ one => one.value.repo == repo && one.value.number == pull.number }) { continue }
         let rank: u8 = if pull.draft { 3 } else { match pull.review { .ChangesRequested => 1, .Approved => 2, _ => 0 } }
         rows.push((config.repo_order.find_index({ one => one == repo }) ?? config.repo_order.len(), std.text.lower(repo), rank, data.PullRow { group: repo, pull: pull.clone() }))
