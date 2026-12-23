@@ -51,19 +51,16 @@ test "an edit during a pass, or the user's word, means another one after it and 
         }
     }
     let short: Passes = Passes {}
-    let _ = short.begin(ONE, ms(0))
-    short.edited(ONE, ms(100))
-    short.sends(ONE, [], ms(200))
-    assert next_ms(short) == 1_600
+    let _ = short.begin(ONE, ms(0)); short.edited(ONE, ms(100))
+    short.sends(ONE, [], ms(200)); assert next_ms(short) == 1_600
 }
 
 test "a pass is over with the last answer, or when none comes for ten minutes" {
     let p: Passes = Passes {}
     let _ = p.begin(ONE, ms(0))
     p.sends(ONE, [card(1), card(2)], ms(10))
-    p.sends(ONE, [card(2)], ms(100_000))
     // The same list again is no answer.
-    p.sends(ONE, [card(2)], ms(200_000))
+    for at in [100_000i64, 200_000] { p.sends(ONE, [card(2)], ms(at)) }
     assert next_ms(p) == 760_000
     // The user's word doesn't cut it short either.
     p.at_once(ms(200_001))
@@ -92,10 +89,8 @@ test "a pass that fails is over, says why, and the next one runs when Linear let
 
 test "a board that isn't linked any more is forgotten, but not in the middle of a pass" {
     let p: Passes = passed(10)
-    p.keep([ONE])
-    assert next_ms(p) == 60_010
-    p.keep([TWO])
-    assert next_ms(p) == 0 && p.begin(ONE, ms(20))
+    for (linked, next) in [(ONE, 60_010i64), (TWO, 0)] { p.keep([linked]); assert next_ms(p) == next }
+    assert p.begin(ONE, ms(20))
     p.keep([])
     assert !p.begin(ONE, ms(30))
 }
