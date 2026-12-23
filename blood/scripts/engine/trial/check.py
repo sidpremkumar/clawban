@@ -186,6 +186,23 @@ def only_the_app_is_the_user(t):
     assert sorted(t.heard(p, "answer by ", 2)) == sorted([f"answer by the user: {APP} User", f"answer by somebody else: {SERVER} Agent"])
 
 
+def a_trap_leaves_nobody_waiting(t):
+    """It ends the whole engine while somebody waits for what comes of a message. The next one doesn't know, and sends it no second time."""
+    p = t.start()
+    t.hello(p)
+    send = "message", {"Agent": {"0": {"Send": {"thread": "trap", "text": "Hi", "deliver": "Steer"}}}}
+    try:
+        raise RuntimeError(t.act(*send))
+    except AssertionError as gone:
+        assert "didn't answer" in str(gone), gone
+    p.communicate(timeout=5)
+    assert p.returncode != 0
+    next_one = t.start()
+    t.hello(next_one)
+    assert t.act(*send)["Refused"]["may_have_happened"] is True
+    assert next_one.poll() is None
+
+
 def ends_alone(t):
     p = t.start()
     begun = time.monotonic()
@@ -202,6 +219,7 @@ CASES = {
     "a folder in use is waited for, then refused": a_folder_in_use,
     "it quits at once, whoever doesn't answer it": quits_at_once,
     "only what the app itself asked for is the user's": only_the_app_is_the_user,
+    "after a trap nobody waits, and nothing is done twice": a_trap_leaves_nobody_waiting,
     "without an app it ends by itself": ends_alone,
 }
 

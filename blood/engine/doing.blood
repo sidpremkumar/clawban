@@ -27,6 +27,9 @@ pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repo
 
 /// Does them in their order, and gives what failed, by its place.
 ///
+/// This is the one place that says an errand is over: to whoever waits for its `change`, and to the engine, which keeps its thread, seat or card
+/// for it until then. All outside comes back after its limit. A trap ends the whole engine, and whoever waits with it: the next engine says `not_known`.
+///
 /// Of what goes to Linear nothing follows a push that didn't get there, or of which nobody knows: what comes next was planned
 /// on it. The sync hears that it wasn't sent, and plans anew.
 pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Reach } fails { data.Gone } {
