@@ -24,7 +24,7 @@ priv fn answer(request: str, picked: Vec<str>, text: Option<str> = .None) -> Vec
     [.Agent(.Answer { thread: base.TextId { text: "t-4" }, request: request.clone(), picked: picked.clone(), text: text.clone() })]
 }
 /// All it keeps or asks for, as somebody would find it in a log.
-priv fn Rig.kept(r: Rig) -> str { std.text.join([t.words.value.clone() for t in r.a.s.typed], "|") }
+priv fn Rig.kept(r: Rig) -> str { std.text.join([t.draft.words.value.clone() for t in r.a.s.typed], "|") }
 
 test "a decision is answered with an option or in own words, once, and a typed answer stays when it wasn't sent" {
     let decides: fn(str) -> Vec<data.Command> = { words => [.Mission(.Answer { mission: id(20), question: id(21), answer: words.clone() })] }

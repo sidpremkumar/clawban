@@ -70,7 +70,8 @@ fn close_scroll<Msg>(mut v: ui.View<Msg>, move all: ui.Group, s: Scroll, look: S
         v.rect("inside", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: RADIUS_SM, focus_for: id }) })
     }
     v.end(move all)
-    if !s.can_move() && !look.inside { return }
+    // It listens also while all of it fits. With the listener Blood makes another control of this box, and whatever in it had the focus
+    // loses it, so a page that grows or gets shorter would take the keyboard from a field in the middle of a word.
     v.on_input { move e => match e.kind {
         .Wheel { dx, dy, precise } => match s.ours(dx, dy) {
             .Some(by) => .Send(send(.Wheel { by, t_ns: e.time_ns, precise }))

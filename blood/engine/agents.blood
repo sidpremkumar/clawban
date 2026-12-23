@@ -109,6 +109,6 @@ priv fn stop(agent: data.Agent, steps: bool) -> Option<str> needs { outside.Agen
     let is_stopped: bool = (try outside.Agents.act(agent.thread_id, .Settle(true), false)).is_ok()
     if agent.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
     if !is_stopped { return .Some(still_there(agent.link)) }
-    if own_worktree(agent) is .Some(path) && (try outside.Repos.remove(path, .GivenUp, steps)).is_err() { return .Some("Its worktree is still there.") }
+    if agent.own_worktree() is .Some(path) && (try outside.Repos.remove(path, .GivenUp, steps)).is_err() { return .Some("Its worktree is still there.") }
     .None
 }

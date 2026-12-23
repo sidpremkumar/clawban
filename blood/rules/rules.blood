@@ -73,7 +73,7 @@ priv fn is_open(mission: data.Mission) -> bool { !(mission.phase is .Done | .Can
 
 priv fn card_at(boards: data.Workspace, id: base.Id<base.of.Card>) -> u64 fails { data.Refused } {
     for i in 0..boards.cards.len() { if boards.cards[i].value.id == id { return i } }
-    fail gone("card")
+    fail no(data.CARD_GONE)
 }
 
 priv fn column_at(board: data.Board, id: base.Id<base.of.Column>) -> Option<u64> {

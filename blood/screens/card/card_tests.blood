@@ -136,6 +136,11 @@ fn Rig.outs(mut r: Rig) -> str {
             .Wish { wish, .. } => out.push("$wish")
             .Reveal { path } => out.push("reveal $path")
             .OpenIssue { url, .. } => out.push("open $url")
+            .Chat(_) => out.push("chat")
+            .App { is_rex, .. } => out.push(if is_rex { "rex" } else { "t3" })
+            .Page { url } => out.push("page $url")
+            .Pull { url } => out.push("pull $url")
+            .Copy { text } => out.push("copy $text")
             .Show(card) => out.push(if card == id(3) { "show 3" } else { "show" })
             .Say { text } => out.push("say $text")
             .Close => out.push("close")
@@ -397,14 +402,41 @@ test "everything on the page is reached with Tab and has a name" {
         m.page.card.agent = .Some(json.keep(pane(.Failed)))
         m.page.row.parent = .Some(id(3))
     })
-    // A card that opens has the keyboard at its menu.
-    assert r.w.focused() == r.a.s.button(.More)
+    // A card that opens has the keyboard at its main button.
+    assert r.w.focused() == r.a.s.part("agent").child("open").child("chat").child("press")
     let seen = ""
-    for _ in 0..20 {
+    for _ in 0..30 {
         r.key(.Tab)
         let says = r.w.a11y.speak(r.w.focused())
         assert says != ""
         seen.push("$says\n")
     }
-    for name in ["HRB-12", "Card actions", "Card title", "Trail search", "Card column", "Card priority", "Today", "Remove due date", "Notes"] { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
+    for name in ["HRB-12", "Card actions", "Card title", "Trail search", "Card column", "Card priority", "Today", "Remove due date", "Notes", "Open Worktree", "Detach pane", "Open chat", "Open in Rex"] { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
+}
+
+test "words for a card that is gone hold up nothing" {
+    let r = plain()
+    let page = r.page.clone()
+    let weather = data.CardPage { card: data.Card { id: id(4), title: "Weather", notes: "", ..page.card.clone() }, row: r.board.cards[2].clone() }
+    for way in ["refused", "refused later", "closed", "off the board"] {
+        r.page = page.clone()
+        r.news()
+        r.press("Notes")
+        r.writes("Words for $way")
+        r.waits()
+        assert r.a.s.has_draft()
+        if way == "closed" { r.a.s.close(true) } else if way != "refused" {
+            r.page = weather.clone()
+            r.news()
+        }
+        if way == "off the board" {
+            assert !r.went(.Refused(data.Refused { why: "The disk is full." })) && r.a.s.has_draft()
+            let all = std.mem.replace(mut r.board.cards, [r.board.cards[0].clone(), r.board.cards[2].clone()])
+            r.news()
+            r.board.cards = all
+        } else { assert !r.went(.Refused(data.Refused { why: data.CARD_GONE })) }
+        std.test.assert_eq(way, r.a.s.has_draft(), false)
+        r.a.s.close(true)
+        let _ = r.outs()
+    }
 }
