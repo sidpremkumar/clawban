@@ -39,9 +39,6 @@ struct ToldBoard { id: str, name: str, link: str, columns: Vec<ToldColumn>, coun
     @std.Json(omit_empty: true) draft: Option<bool>
 }
 
-/// Linear's, from 0 to 4.
-priv const PRIORITIES: [str; 5] = ["none", "urgent", "high", "medium", "low"]
-
 priv fn told_pull(p: data.Pull) -> ToldPull {
     let told = ToldPull { number: p.number, url: p.url.clone(), state: p.state, title: .None, checks: .None, review: .None, draft: .None }
     if p.title == "" { return told }
@@ -60,7 +57,7 @@ priv fn told_card(c: data.CardRow, zone: base.Span) -> ToldCard {
         })
     }
     ToldCard {
-        id: c.id.text(), title: c.title.clone(), link: "clawban://card/${c.id.text()}", priority: PRIORITIES[std.num.min(c.priority.to_u64(), 4)].clone()
+        id: c.id.text(), title: c.title.clone(), link: "clawban://card/${c.id.text()}", priority: data.priority_name(c.priority)
         identifier: c.issue.clone(), url: c.issue_url.clone(), due: if c.due is .Some(at) { .Some(at.plus(zone).day()) } else { .None }, labels: c.labels.clone()
         hands_off: if c.hands_off { .Some(true) } else { .None }, agent
     }
