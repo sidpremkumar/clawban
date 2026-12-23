@@ -21,6 +21,8 @@ priv fn due_today(
     if !chosen.is_empty() { due.retain({ issue => chosen.contains(issue.link.identifier) }) }
     if there.is_none() && due.is_empty() { fail no("No open tickets assigned to you are due today.") }
     let picture: Option<str> = if there.is_none() { picture_in(edits, by)? } else { .None }
+    // It would come only after the board is saved, or not at all.
+    if picture.clone() is .Some(path) && data.is_web(path) { fail no("Give today's board an icon from the web once it is there.") }
     let board: json.Kept<data.Board> = if there is .Some(b) { boards.boards[b].clone() } else {
         json.keep(day_board(boards, settings, day, "Due ${noon_there.short_day()}", include_overdue, edits, now)?)
     }

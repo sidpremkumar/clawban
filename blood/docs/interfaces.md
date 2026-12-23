@@ -78,9 +78,9 @@ where its packages' rows add up to more.
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks. `edit.blood` changes one part of somebody else's JSON file and no other byte, for the hooks and `t3.json`; `reading.blood` reads odd JSON a field at a time. Both count in step 6 | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,200 | 590 |
-| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 480 | 555 |
-| `tables` | The settings and the tools, a row each. `tools.blood` counts in step 7, as part of what `mcp.tools` may have | | 5 | 240 | 30 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,817 | 655 |
+| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 501 | 555 |
+| `tables` | The settings and the tools, a row each. `tools.blood` and `tools_tests.blood` count in step 7, as part of what `mcp.tools` may have | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f), a folder that takes no link in its place at any step (`unlinked`), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 285 | 215 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 500 | 805 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,370 | 1,265 |
@@ -89,12 +89,13 @@ where its packages' rows add up to more.
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,050 | 2,190 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they may name, from `tables` | `tables` | 6 | 131 | 52 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
+| `engine.main` | The engine's program, in `engine/main`: T3 Code and Rex as one `outside.Agents`, and `outside.Restarts` in its file. Its lines are among `engine`'s | what `engine` may, all of step 6 and the live packages | 6 | | |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,526 | 1,710 |
 | `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 950 | 990 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 1,880 | 1,511 |
 | `skills` | The skills and slash commands to choose from after a `/`, the same for T3 Code and Rex: `skills.skills(places, runtime)`, which the engine asks for `Source.Skills`. `Agents.names` doesn't answer for them | `json`, `data`, `outside` | 6 | 260 | 125 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync; `linear` and `milestones` in `monitor`, with their tests, count here | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 867 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,173 |
 | `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 508 | 240 |
@@ -188,7 +189,11 @@ where its packages' rows add up to more.
     a merge can be told a second time when the hearer's own message ended the watch.
   - `Noticed.Clock` says only that time went by: every 15 seconds while a board with a captain and a minion has something in its Inbox
     that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
-    count reminders and notices themselves, so one that changes nothing is neither saved nor told.
+    count reminders and notices themselves, so one that changes nothing is neither saved nor told. What the captain left open is
+    brought up in its chat only while the user has that chat and the item's card before them, so the clock wakes at `Topic.Looking` too.
+  - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
+    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
+    nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
 - **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
   coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
   only while its chat is open, and nobody is notified of what they see. Only the app says it. The watchers within the engine's process
@@ -196,6 +201,18 @@ where its packages' rows add up to more.
   the app's connections have ended. `board` is the board that place is on, and
   `crew.Keeps.shown()` is answered with it. `Topic.Looking` says that the place or the chat is another one than before, or
   none, as when the app goes to the back or ends. The same `Look` again says nothing, and over the socket nobody hears of it.
+- **A thread gets one thing at a time**, whether from the outbox, from somebody's `Agent.Send` or from `crew`. The rest waits in its order, in
+  memory, and other threads wait for none of it. `crew` gets at a thread only through `crew.Keeps`, which `engine.InKeeps` fills in: it fails
+  as `NotFound` when the thread has lost its seat, and as `Busy` while something else is done with it. `carry_out` says with
+  `Chairs.sent` that an `Agent.Send` is over; without that, as after a trap, the thread is free again after three minutes. A mate that was let go of gets
+  nothing more until `crew` has reported it as settled.
+- **A coordinator starts** from the boards as they are when it is its turn: whoever carries out a `Crew.Start` or a `Crew.Replace` asks
+  `Chairs` for the start, and says there when it is over. Nobody else is started for the seat meanwhile. Whoever sits there keeps the seat
+  until the new one runs; then its token ends, and its pane goes on
+  without Clawban, or its thread is put aside when it left a handoff. A minion that
+  starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
+- **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
+  ticket it starts only when the issue that was read is still the card's.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -291,6 +308,8 @@ either program works with the other app.
   `updated_at` (`2026-12-15T12:00:00Z`), `updated_at_epoch` (seconds, with a fraction).
 - `rex` reads at most 256 KB, only an ordinary file, and only when the ids in it are those of its name. It goes with its agent, or
   after a week.
+- A notification of Claude Code's whose kind nobody here knows counts as `waiting`, like an approval.
+- Only the user answers approvals: for a message the user didn't type, `rex` looks at the file, and once more right before it types.
 
 ### Opening the folder
 
@@ -606,7 +625,8 @@ agent can start that program too; the engine decides what they may do. Neither t
 
 ## The settings
 
-A row in `tables/settings.blood` has a setting's key, kind, first value, title and words. `blood run tables.make.main` writes
+A row in `tables/settings.blood` has a setting's key, kind, first value, title and words, the section of the Settings window it
+is in (none when it is set elsewhere) and what its menu offers. The sections stand there too. `blood run tables.make.main` writes
 `data/generated/settings.blood` from it, and the docs. Of the 57 keys in `rust/docs/settings-keys.md`
 
 - 41 are choices and have a row; `t3.models` is one row for three of them;

@@ -15,11 +15,11 @@ priv struct Topics { found: Vec<data.Topic>, seen: Set<data.Topic> }
 
 priv fn Topics.add(mut t: Topics, topic: data.Topic) { if t.seen.insert(topic.clone()) { t.found.push(topic.clone()) } }
 
-/// The boards of `a` whose missions `b` has otherwise, or not at all.
+/// The boards of `a` whose missions `b` has otherwise, or not at all. A board's own page shows who has its missions' seats, too.
 priv fn Topics.missions(mut t: Topics, a: data.Workspace, b: data.Workspace) {
     for board in a.missions.keys_view() {
         if a.missions.get_view(board) == b.missions.get_view(board) { continue }
-        if base.Id.parse<base.of.Board>(board) is .Some(id) { t.add(.Missions(id)) }
+        if base.Id.parse<base.of.Board>(board) is .Some(id) { t.add(.Board(id)); t.add(.Missions(id)) }
     }
 }
 
