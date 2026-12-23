@@ -58,6 +58,14 @@ priv fn wait_until_gone(file: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Pr
 
 priv fn is_written(file: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.read(file) ?? []).len() > 0 }
 
+/// A busy Mac: 60 ms go by between any two looks at the time.
+priv layer Busy(looks: Shared<std.sync.Mutex<u64>>): std.sys.Clock {
+    fn now() -> u64 { Shared.with_mutex(looks) { mut n => { n += 1; n * 60 * MS } } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
 /// How a run that never ends by itself fails at its limit. A busy Mac can take long to start a script, so one that hadn't
 /// written the file `ready` by then gets another run with twice the time.
 priv fn timed_out(ready: str, reads: bool = true, what: outside.Run = rex([])) -> outside.Failed needs { outside.Programs, std.sys.Fs } {
@@ -137,26 +145,39 @@ test "what is trusted is one program, and never put together of two that swap pl
             allow("$home/$name", folder)?
             assert trusted("$home/$name/tool", Sys.user()).is_none()
         }
-        let is_over = Shared.new_mutex<bool>(false)
-        defer Shared.release_mutex<bool>(move is_over)
-        let (seen, swaps): (u64, u64) = (0, 0)
+        let swaps = Shared.new_mutex<Swaps>(Swaps {})
+        defer Shared.release_mutex<Swaps>(move swaps)
+        let seen: u64 = 0
         scope {
-            let swapping = fork { swapped(home, is_over) }
-            for _ in 0..20_000 { if trusted("$home/a/tool", Sys.user()).is_some() { seen += 1 } }
-            Shared.with_mutex(is_over) { mut o => o = true }
-            swaps = std.tasks.Task.join_ok(move swapping)
+            let swapping = fork { swap(home, swaps) }
+            while go_on(swaps, 20_000) { if trusted("$home/a/tool", Sys.user()).is_some() { seen += 1 } }
+            std.tasks.Task.join_ok(move swapping)
         }
-        assert swaps > 100 && seen == 0
+        assert seen == 0
+        assert Shared.with_mutex(swaps) { mut s => s.count } > 100
     }
 }
 
-/// Lets `a` and `b` change places until it is over, each time in one step, and says how often.
-fn swapped(home: str, is_over: Shared<std.sync.Mutex<bool>>) -> u64 needs { std.os.Libc } {
-    let count: u64 = 0
+/// How often two things changed places, and how often somebody looked meanwhile.
+struct Swaps { count: u64 = 0, looks: u64 = 0, since: u64 = 0, is_over: bool = false }
+
+/// Lets `a` and `b` change places until it is over, each time in one step.
+fn swap(home: str, swaps: Shared<std.sync.Mutex<Swaps>>) needs { std.os.Libc } {
     loop {
-        let ends: bool = Shared.with_mutex(is_over) { mut o => o }
-        if ends || (try std.os.exchange("$home/a", "$home/b")).is_err() { return count }
-        count += 1
+        let ends: bool = Shared.with_mutex(swaps) { mut s => s.is_over }
+        if ends || (try std.os.exchange("$home/a", "$home/b")).is_err() { return }
+        Shared.with_mutex(swaps) { mut s => s.count += 1 }
+    }
+}
+
+/// Whether to look once more: `least` times, and on a busy Mac until there were enough swaps, but for a minute at most.
+fn go_on(swaps: Shared<std.sync.Mutex<Swaps>>, least: u64) -> bool needs { std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    Shared.with_mutex(swaps) { mut s =>
+        if s.looks == 0 { s.since = now }
+        s.looks += 1
+        s.is_over = (s.looks > least && s.count > 100) || now - s.since > 60_000 * MS
+        !s.is_over
     }
 }
 
@@ -252,9 +273,11 @@ test "at its limit a program ends with all it started, and its last line is in t
         let h = Home.new()?
         defer Home.close(move h)
         let home = h.path.clone()
-        provide { ThisMac(mac(home, "echo first; $WITH_A_STUBBORN_CHILD; echo 'the last'; exec sleep 86400")?, h.state) } {
+        provide { ThisMac(mac(home, "echo first; echo 'the last'; $WITH_A_STUBBORN_CHILD; exec sleep 86400")?, h.state) } {
             let why = timed_out("$home/parent")
-            assert why.fault is .TimedOut && why.why == "rex took too long and was ended." && why.quoted == "the last"
+            assert why.fault is .TimedOut
+            std.test.assert_eq("said", why.why, "rex took too long and was ended.")
+            std.test.assert_eq("quoted", why.quoted, "the last")
             wait_until_gone("$home/parent")?
             wait_until_gone("$home/child")?
             std.sys.Fs.remove("$home/parent")?
@@ -264,6 +287,51 @@ test "at its limit a program ends with all it started, and its last line is in t
             // A command of the user's own shows more of what it said.
             let theirs = timed_out("$home/late", true, outside.Run { tool: "zsh", args: ["-lc", "echo one; echo; echo two; echo three >&2; echo > ~/late; exec sleep 86400"] })
             assert theirs.fault is .TimedOut && theirs.quoted == "one\ntwo\nthree"
+        }
+    }
+}
+
+test "the last words of a program that was ended are read from both streams, however busy the Mac is, and a talking child holds up nobody" {
+    provide { Tests } {
+        // The child has a group of its own, so it goes on.
+        for (body, output) in [("echo out; echo why >&2", "out\n"), ("echo why >&2; set -m; yes >&1 2>/dev/null & echo $! > child", "")] {
+            let h = Home.new()?
+            defer Home.close(move h)
+            let id = start(mac(h.path, "$body; echo > ready; exec sleep 86400")?, rex([]), false)?
+            while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(5)) }
+            Sys.end(id, 0)
+            let (said, errors) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+            let looks = Shared.new_mutex<u64>(0)
+            defer Shared.release_mutex<u64>(move looks)
+            let end = provide { Busy(looks) } { read(id, mut said, mut errors, LAST_WORDS_MS, 1 << 40, true)? }
+            if is_written("${h.path}/child") { std.sys.Process.kill(std.num.parse_u64(std.sys.Fs.read_text("${h.path}/child")?.trim())?, 9)? } else { assert std.text.from_utf8_lossy(said) == output }
+            Sys.forget(id)
+            assert end is .Exited { .. } && std.text.from_utf8_lossy(errors) == "why\n"
+        }
+    }
+}
+
+test "a child that is made just when its program is ended goes too" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let buffer: [u8; 4096] = [0u8; 4096]
+        // Two shells make at most 60 children each, and none lasts, so nothing stays on this Mac when the test fails.
+        for _ in 0..12 {
+            let id = start(mac(h.path, "trap '' TERM; echo > ready; for i in 1 2; do (for n in $$(seq 60); do /bin/sleep 5 & done) & done; exec sleep 5")?, rex([]), false)?
+            while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(1)) }
+            std.sys.Clock.sleep(std.time.millis(10))
+            Sys.end(id, 0)
+            // Whoever is left holds its streams.
+            let until: u64 = std.sys.Clock.now() + 3_000 * MS
+            let (kind, length, number): (i32, u64, i32) = (NOTHING, 0, 0)
+            while kind != CLOSED && std.sys.Clock.now() < until {
+                kind = Sys.take(id, mut buffer, mut length, mut number)
+                if kind == NOTHING { std.sys.Clock.sleep(std.time.millis(1)) }
+            }
+            Sys.forget(id)
+            assert kind == CLOSED
+            std.sys.Fs.remove("${h.path}/ready")?
         }
     }
 }
