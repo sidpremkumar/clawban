@@ -122,7 +122,7 @@ test "T3's command comes back in time and says what to do" {
         let system = Shared.new_mutex<outside.System>(outside.System {})
         defer Shared.release_mutex<outside.System>(move system)
         provide { std.sys.Clock.Test, outside.FakeSystem(system) } {
-            let missing = failure(try t3(["thread"], "", Due.within(1_000), false))
+            let missing = failure(try t3(["thread"], "", Due.within(1_000), .Change))
             assert missing == failed(.NotReady, "T3 Code's command isn't installed at ~/.t3/bin/t3. Open T3 Code once to install it.")
         }
     }
@@ -143,3 +143,24 @@ test "an action with many steps ends within 75 seconds and begins none it can't 
         assert failure_of(went(World { plays: [.Refuses("no")] }, "${BUSY}$sessions", "t", .Restart)?).fault == .Refused
     }
 }
+
+test "a thread is shown in T3's app, or in the browser without it" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let link = "https://app.t3.codes/threads/e/t"
+        let here = went(World { ran: [told(link)], apps: [APP] }, "", "t", .Show)?
+        assert here.failed.is_none() && here.said == ["t3 thread show --messages 1 --json t < "]
+        assert here.wishes.len() == 2 && here.wishes[1] == wish(link, .Some(APP))
+        let without = went(World { ran: [told(link)] }, "", "t", .Show)?
+        assert without.failed.is_none() && without.wishes.len() == 2 && without.wishes[1] == wish(link, .None)
+        // Nothing but a web address is opened, and a dry run opens nothing though it may look.
+        for odd in ["", "file:///etc/passwd", "t3-thread://t", "https://", "https:///x"] {
+            let no = went(World { ran: [told(odd)], apps: [APP] }, "", "t", .Show)?
+            assert failure_of(no).fault == .Refused && no.wishes.is_empty()
+        }
+        let dry = went(World { ran: [told(link)], apps: [APP], dry: true }, "", "t", .Show)?
+        assert failure_of(dry).fault == .DryRun && dry.said.len() == 1 && dry.wishes.len() == 1
+    }
+}
+
+priv fn told(link: str) -> outside.Ran { outside.Ran { status: 0, output: "{\"thread\":{\"link\":${quoted(link)}}}", errors: "" } }
+priv fn wish(what: str, app: Option<str>) -> str { "wish ${std.json.encode<data.Wish>(data.Wish.Show { what: what.clone(), app: app.clone() })}" }

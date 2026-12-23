@@ -24,6 +24,7 @@ struct World {
     token: Option<str> = .Some("sample-token")
     /// Behind the gate for dry runs.
     dry: bool = false
+    apps: Vec<str> = []
     /// One for each connection, from the front. Then `Does`.
     plays: Vec<Play> = []
     /// What each run of the `t3` command gives. Then one that never ends.
@@ -105,6 +106,7 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
         }
     }
     fn close(socket: u64) { Shared.with_mutex(world) { mut w => w.open -= 1 } }
+    fn find(tool: str) -> Option<str> { .None }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         Shared.with_mutex(world) { mut w =>
             w.said.push("${what.tool} ${std.text.join(what.args, " ")} < ${what.input}")
@@ -129,7 +131,7 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
 }
 
 /// How it went: the failure or `.None`, all that was sent, the milliseconds and the pings.
-struct Went { failed: Option<outside.Failed>, said: Vec<str>, took_ms: u64, pings: u64, token: Option<str> }
+struct Went { failed: Option<outside.Failed>, said: Vec<str>, took_ms: u64, pings: u64, token: Option<str>, wishes: Vec<str> }
 
 /// Does `what` with a thread of the sample database, after `sql`, in the world `play`.
 fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
@@ -143,7 +145,7 @@ fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
     if play.token is .Some(known) { secrets.insert(TOKEN.clone(), known.clone()) }
     let files: Map<str, Vec<u8>> = Map.new()
     files.insert("$folder/userdata/server-runtime.json", std.bytes.of_str("{\"host\":\"0.0.0.0\",\"port\":3773}"))
-    let system = Shared.new_mutex<outside.System>(outside.System { files, secrets })
+    let system = Shared.new_mutex<outside.System>(outside.System { files, secrets, apps: play.apps.clone() })
     defer Shared.release_mutex<outside.System>(move system)
     let world = Shared.new_mutex<World>(World { path: "$folder/userdata/statev2.sqlite", plays: play.plays.clone(), ran: play.ran.clone(), pauses: play.pauses.clone() })
     defer Shared.release_mutex<World>(move world)
@@ -155,10 +157,11 @@ fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
         if (try outside.Secrets.get(TOKEN)).ok() is .Some(.Some(secret)) { kept = .Some(secret.expose()) }
     } }
     let id = provide { std.sys.Random.Fixed } { (try new_id()).ok() ?? "?" }
+    let wishes = [line.clone() for line in outside.asked(system) if line.starts_with("wish ")]
     Shared.with_mutex(world) { mut w =>
         std.test.assert_eq("every connection was closed", w.open, 0)
         for asked in w.asked { std.test.assert_eq("only this Mac, with the token", asked, "ws://127.0.0.1:3773/ws?orchestrationProtocol=2 Authorization: Bearer sample-token") }
-        Went { failed: got.clone(), said: [s.replace(id, "ID") for s in w.said], took_ms: w.now / 1_000_000, pings: w.pings, token: kept.clone() }
+        Went { failed: got.clone(), said: [s.replace(id, "ID") for s in w.said], took_ms: w.now / 1_000_000, pings: w.pings, token: kept.clone(), wishes: wishes.clone() }
     }
 }
 
