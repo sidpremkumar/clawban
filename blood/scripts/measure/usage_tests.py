@@ -72,6 +72,7 @@ with tempfile.TemporaryDirectory() as place:
     ended(usage("idle 400 window 1", "try", *["-"] * 3, 1, 1, "none", "-", "--", "/usr/bin/true")[1], 2, "not for an app")
     app = subprocess.Popen(["/bin/bash", "-c", f"/bin/sleep 62.{os.getpid()} & wait"])
     file, guard = usage("idle 400", "end", app.pid)
+    assert guard.stdout.readline() == "watching\n", "usage end doesn't say that it runs"
     time.sleep(0.3)
     assert app.poll() is None and guard.poll() is None, "it didn't wait for a reason"
     file.write_text("idle 400 locked 1")
