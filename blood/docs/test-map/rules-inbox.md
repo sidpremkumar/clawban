@@ -29,8 +29,8 @@
 | `clawban-domain/src/coordinator/tests.rs` `nudges_start_after_ten_minutes_and_stop_at_three` | later: step 6: `rules`, or `monitor` for reminders |
 | `clawban-domain/src/coordinator/tests.rs` `obligations_are_dead_letters_then_stalled_items` | later: step 6: `rules`, or `monitor` for reminders |
 | `clawban-domain/src/coordinator/tests.rs` `captain_mission_mate_and_minion_keep_their_own_threads` | later: step 6: `rules`, or `monitor` for reminders |
-| `clawban-domain/src/coordinator/tests.rs` `standing_instructions_combine_every_boards_and_its_own` | later: step 6: `rules`, or `monitor` for reminders |
-| `clawban-domain/src/coordinator/tests.rs` `a_prompt_carries_the_standing_instructions` | later: step 6: `rules`, or `monitor` for reminders |
+| `clawban-domain/src/coordinator/tests.rs` `standing_instructions_combine_every_boards_and_its_own` | `prompts/sections_tests.blood` "the user's instructions come last, every board's first" |
+| `clawban-domain/src/coordinator/tests.rs` `a_prompt_carries_the_standing_instructions` | `prompts/sections_tests.blood` "the user's instructions come last, every board's first" |
 | `clawban-domain/src/coordinator/tests.rs` `version_19_tells_every_role_about_canvases_as_pictures` | later: step 6: `rules`, or `monitor` for reminders |
 | `clawban-domain/src/coordinator/tests.rs` `a_question_and_its_answer_are_each_told_once` | later: step 6: `rules`, or `monitor` for reminders |
 | `clawban-domain/src/coordinator/tests.rs` `a_merge_is_told_once_and_a_failure_is_left_to_whoever_knows_why` | later: step 6: `rules`, or `monitor` for reminders |
