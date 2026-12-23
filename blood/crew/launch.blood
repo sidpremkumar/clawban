@@ -46,6 +46,7 @@ pub fn card_launch(
     outside.Launch {
         title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", place.works_in, in_worktree, fence)
         works_in: place.works_in.clone(), model: place.model.clone(), base_branch: if in_worktree { base_branch } else { "" }
+        options: if place.works_in is .T3 { .. } { how.options.clone() } else { [] }
         branch: if in_worktree { .Some(filled(how.branch) ?? branch_for(card)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
     }
 }

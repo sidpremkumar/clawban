@@ -149,9 +149,11 @@ test "the model is the one asked for, else the board's, else the settings', else
     w.boards[0].value.models = .Some(by_agent(model("boards")))
     named.push(model_in(w, settings, how)?)
     how.model = .Some(model("given"))
+    how.options = [data.ModelOption { id: "effort", value: "high" }]
     let last: outside.Launch = start_of(w, settings, how)?
     named.push(model_in(w, settings, how)?)
     assert named == ["-", "-", "general", "settings", "boards", "given"] && last.works_in is .T3 { provider: .Some(p), .. } && p == "codex"
+    assert last.options == how.options && start_of(world(true), settings, how)?.options.is_empty()
 }
 
 test "in Rex the command line is the one asked for, else the board's, else the settings', each with its own arguments" {

@@ -33,7 +33,7 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_dry_run_starts_nothing` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_board_without_a_project_starts_nothing` | `crew/launch_tests.blood` "a start is refused while the agent works or is starting, and where there is nowhere to work" |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_thread_is_titled_after_its_board_and_card` | `crew/launch_tests.blood` "a thread is titled after its board and its card, or waits for the title T3 makes up" |
-| `clawban-engine/src/monitor/start/tests/starting.rs` `an_agent_gets_the_given_model_or_the_boards` | later: step 6: starting an agent |
+| `clawban-engine/src/monitor/start/tests/starting.rs` `an_agent_gets_the_given_model_or_the_boards` | `crew/launch_tests.blood` "the model is the one asked for, else the board's, else the settings', else the project's" |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_worktree_starts_from_the_missions_branch_or_the_boards` | `crew/launch_tests.blood` "a worktree starts from the branch asked for, else the mission's, else the board's", `crew/launch_tests.blood` "an agent works in the project's own folder only where that was chosen" |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_folder_without_git_gets_no_worktree` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_taken_branch_is_left_alone_and_the_next_name_is_used` | later: step 6: starting an agent |
