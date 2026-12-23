@@ -170,6 +170,10 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   names the `card` it is about, so the engine can drop and count what waits for a card that goes hands-off.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
+- `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
+  pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
+  answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
+  read it. So whoever carries out the pushes has to report each of them, also after a trap.
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
   `news` itself fails, only the agents whose turn it is are looked at.

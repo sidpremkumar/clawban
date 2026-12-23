@@ -1,0 +1,68 @@
+namespace engine
+
+const YARD: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
+
+/// Sends two pushes for the first card and one for the second, and refuses an answer that says "no card".
+layer Sends: data.SyncRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let next: Vec<data.Command> = []
+        match command {
+            .Noticed(.Issues { board, .. }) => { for card in [FIRST, SECOND, FIRST] { next.push(.Card(.PushIssue(pushing(board, card)))) } }
+            .Noticed(.IssuePushed { went, .. }) => {
+                boards.cards[0].value.title = std.json.encode<data.Went>(went)
+                if went == .Refused("no card") { fail data.Refused { why: "That card is gone." } }
+            }
+            _ => ()
+        }
+        data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+    }
+}
+fn pushing(board: base.Id<base.of.Board>, card: base.Id<base.of.Card>) -> data.IssuePush { data.IssuePush { board, card, sent: data.AgreedIssue { title: "Water" } } }
+fn issues(board: base.Id<base.of.Board>) -> data.Ask { noticing(.Issues { board, team: base.TextId<base.of.LinearTeam> { text: "t" }, project: .None, issues: [], states: [], milestones: .None, read_at: AT }) }
+fn answered(card: base.Id<base.of.Card>, went: data.Went) -> data.Ask { noticing(.IssuePushed { push: pushing(HOME, card), went: went.clone() }) }
+
+/// How often it was told that the list of `HOME` changed.
+fn told(o: Owner) -> u64 { o.news("one", 0).events.filter({ e => e == .Changed(.Pushes(HOME)) }).len() }
+
+test "a card is on its way to Linear from the save to the answer, whichever that is" {
+    let ways: Vec<data.Went> = [.Saved(data.SavedIssue { link: data.IssueLink { identifier: "OPS-1", issue_id: base.TextId<base.of.LinearIssue> { text: "i" }, url: "" } }), .Archived, .Refused("no"), .Refused("no card"), .NotSent, .Unknown]
+    for went in ways {
+        provide { files.Fake, TitleRules, NoMissions, Sends, Plain, OnThisMac } {
+            let o: Owner = opened("one")?
+            assert o.read(.Pushes { board: HOME })? == .Pushes([]) && told(o) == 0
+            // The engine does one batch after the other, so this is the first that anybody can read.
+            assert o.act_all([issues(HOME)], AT).after.len() == 3
+            assert o.read(.Pushes { board: HOME })? == .Pushes([FIRST, SECOND]) && told(o) == 1
+            assert o.read(.Pushes { board: YARD })? == .Pushes([])
+            // The first card has another on its way, so nothing changed.
+            let _ = o.act_all([answered(FIRST, went)], AT)
+            assert o.pushing(HOME) == [FIRST, SECOND] && told(o) == 1
+            let _ = o.act_all([answered(SECOND, went)], AT)
+            assert o.pushing(HOME) == [FIRST]
+            let _ = o.act_all([answered(FIRST, went)], AT)
+            assert o.read(.Pushes { board: HOME })? == .Pushes([]) && told(o) == 3
+            // One that nobody waits for changes nothing.
+            let _ = o.act_all([answered(FIRST, went)], AT)
+            assert told(o) == 3
+        }
+    }
+}
+
+test "a push that wasn't saved with its change isn't on its way, and an answer that can't be saved ends the wait all the same" {
+    provide { files.Fake, TitleRules, NoMissions, Sends, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let _ = o.act_all([issues(HOME)], AT)
+        std.sys.Fs.remove_tree(FOLDER)?
+        let lost: Done = o.act_all([issues(YARD), data.Ask { change: "a", by: .User, command: titled(FIRST, "Mow") }], AT)
+        assert lost.after.is_empty() && o.pushing(YARD).is_empty()
+        assert o.act_all([answered(SECOND, .Archived)], AT).answers[0].is_err() && o.pushing(HOME) == [FIRST]
+        // Another engine knows of none.
+        std.sys.Fs.make_dir_all(FOLDER)?
+        assert opened("two")?.pushing(HOME).is_empty()
+    }
+}
+
+test "only the engine's own watchers read what is on its way" {
+    for program in [data.Program.App, .Server] { assert !data.Call.Read(.Pushes { board: HOME }).may_come_from(.Some(program)) }
+    assert data.Read.Pushes { board: HOME }.shows(.Pushes(HOME)) && !data.Read.Pushes { board: HOME }.shows(.Pushes(YARD))
+}

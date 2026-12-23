@@ -33,6 +33,8 @@ pub struct Owner {
     not_before: base.Moment = base.Moment { ms: 0 }
     /// Captains, minions and mates that are being started, or couldn't be.
     starts: Vec<Begun> = []
+    /// What is on its way to Linear: a board and a card for each push without an answer.
+    pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -96,6 +98,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             let _ = moves.drop_pictures(o.home)
             let none: Vec<Result<data.Answer, data.Refused>> = []
             for i in 0..asks.len() { none.push(.Err(refused.lookup(i) ?? why.clone())) }
+            o.follow_pushes(asks, [])
             return Done { answers: none, after: [] }
         }
         let _ = moves.write(o.home)
@@ -318,6 +321,7 @@ priv fn with_paused(rows: Vec<data.BridgeRow>, paused: Vec<data.BridgeRow>) -> V
 pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
     match what {
         .Everything => return .Everything(o.boards.value.clone())
+        .Pushes { board } => return .Pushes(o.pushing(board))
         .Health => {
             let troubles: Vec<data.Trouble> = []
             if o.trouble is .Some(trouble) { troubles.push(trouble.clone()) }
