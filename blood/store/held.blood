@@ -146,7 +146,7 @@ fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
 /// One of the folders in the data folder, made for this user alone when it isn't there. A link in its place is refused, also later.
 /// `files.Folder` takes no name that leads out of it, and its files are this user's alone. It is ours only as long as the data folder is.
 pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    let name = match which { .Canvases => "canvases", .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders", .States => "rex-state", .Prompts => "rex-prompts", .Tokens => "tokens" }
+    let name = match which { .Canvases => "canvases", .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders", .States => "rex-state", .Prompts => "rex-prompts", .Tokens => "tokens", .Attachments => "attachments" }
     let path = "${h.place.path()}/$name"
     if !h.folder.is_same() { fail files.Failed { doing: .Open, name, why: .Gone } }
     files.Folder.open(path)?.known_by(h.lock.0, h.lock.1).unlinked()?
@@ -157,4 +157,6 @@ pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fa
     Canvases, Icons, Logs, Digests, Renders
     /// What the hook in Rex says of its agents (`rex.STATES`), what a new one there is told to read, and their tokens.
     States, Prompts, Tokens
+    /// What the user pasted into messages: each picture as `<name>/image.png`.
+    Attachments
 }
