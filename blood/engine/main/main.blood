@@ -50,6 +50,9 @@ fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own n
     let .Ok(folders) = found else { fail data.Refused { why: "Clawban can't open a folder in its data folder." } }
     let redactor: keys.Redactor = keys.Redactor.new()
     let tokens: engine.Tokens = engine.Tokens.open(folders[4], mut redactor)
+    // With a list that can't be read no agent at work could use Clawban's tools, and nobody would see why. One bad token stops nothing.
+    let troubles: Vec<data.Refused> = tokens.troubles()
+    if tokens.blocks().is_empty() && !troubles.is_empty() { fail troubles[0].clone() }
     let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(64)
     Own {
         folder: folders[0].clone(), logs: folders[1].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()

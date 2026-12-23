@@ -25,8 +25,25 @@ test "a dry run holds back a message, a start, a push and a key, and a GET passe
         assert outside.Web.ask(outside.Request { url: "a" })?.status == 200
         assert is_held(try outside.Sockets.send(1, "a message", false)) && is_held(try outside.Programs.run(outside.Run { tool: "rex", args: ["new"] }))
         assert is_held(try outside.Programs.run(outside.Run { tool: "git", args: ["push"] })) && is_held(try outside.RexHooks.set_hook(.Claude, true))
-        for key in [.Some(outside.Secret.new("made-up-key")), .None] { assert is_held(try outside.Secrets.set(outside.LINEAR_KEY, key)) }
+        for key in [Option<outside.Secret>.Some(outside.Secret.new("made-up-key")), .None] { assert is_held(try outside.Secrets.set(outside.LINEAR_KEY, key)) }
         assert outside.Secrets.get(outside.LINEAR_KEY)?.is_none()
     } } }
     assert outside.asked(system) == ["GET a"]
+}
+
+test "a list of tokens that can't be read stops the start with a sentence, and stays as it is" {
+    provide { std.sys.Host, engine.Codes, work.Sys } {
+        let dir = std.r#test.TempDir.with_prefix("main")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let held: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(taken(place, 0)?)
+        defer let_go(move held)
+        provide { Told(place.path(), dir.path()) } {
+            Own.of(place, held)?.release()
+            let list: str = dir.join("data/tokens/registry.json")?
+            std.sys.write_text(list, "[broken")?
+            match move (try Own.of(place, held)) { .Ok(own) => { own.release(); assert false }, .Err(why) => { assert why.why.starts_with("The list of the agents' tokens can't be read") } }
+            assert std.sys.Fs.read_text(list)? == "[broken"
+        }
+    }
 }
