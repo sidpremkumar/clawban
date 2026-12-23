@@ -136,7 +136,8 @@ answer is exit 0, or exit 1 with the reason:
 - `[T; N]` takes a number, not a named constant. A labelled argument can't skip one with a default before it.
 - No `Copy` over 64 bytes: `lint` counts it as a finding. Parameters borrow anyway.
 - `ui.app.Runner` draws before the app can place a native view, so it trails by a frame: hence our loop in `shell`.
-- The loop has one autorelease pool, emptied each turn before it waits (`shell_drain`). Native code that it calls needs none of its own.
+- The loop has one autorelease pool, emptied each turn before it waits (`shell_drain`). Native code that it calls needs none
+  of its own; what may run on another thread, such as `shell_wake`, does.
 - Blood sees no right clicks, no system dark mode, no Increase Contrast, and can't type into its own editor of several lines.
 - A moving thing redraws the whole window at the display's rate, also when hidden: a spinner took 23% of a core. Use a Core
   Animation layer.
