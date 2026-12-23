@@ -2,9 +2,10 @@
 
 What card 6b carries over, by Rust file. A row that waits says which package brings it.
 
-Two things differ from Rust on purpose. A refusal says why in Clawban's words and has the mission's title, or other text from
+Three things differ from Rust on purpose. A refusal says why in Clawban's words and has the mission's title, or other text from
 outside, in `quoted`; Rust puts both in one sentence. And the SHA-256 under a digest is Apple's, passed in, so the tests here
-compare the exact text that Rust hashes.
+compare the exact text that Rust hashes. The user approves a plan, or sends it back, by its revision: when another one came in
+meanwhile they are asked to read it again. Rust takes the newest.
 
 ## `clawban-domain/src/mission/tests/validator.rs`
 

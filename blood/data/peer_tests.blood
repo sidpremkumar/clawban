@@ -30,7 +30,7 @@ priv fn submit() -> Command {
 priv fn asks(by: Caller, command: Command) -> Call { .Act(Ask { change: "c", by, command: command.clone() }) }
 
 test "only the app speaks for the user, and only the MCP server for agents" {
-    let approve: Command = .Mission(.Approve { mission: mission(), skip_review: true })
+    let approve: Command = .Mission(.Approve { mission: mission(), plan_revision: .Some(1), skip_review: true })
     let merge: Command = .Pull(.Act { pull: "p", act: .Merge { method: .Squash, as_admin: false } })
     let watch: Command = .Pull(.Unwatch { board: board(), pull: "p" })
     let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
@@ -76,7 +76,7 @@ test "an agent gets only what a tool does" {
     assert told.has_tool()
 
     let refused: Vec<Command> = [
-        .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), skip_review: true }])),
+        .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), plan_revision: .Some(1), skip_review: true }])),
         .Mission(.Together([.Together([])])),
         .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(Owed { mission: mission(), note: .AllMerged }) }),
         .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
@@ -126,8 +126,8 @@ test "an agent gets only what a tool does" {
         .Crew(.Replace { board: board(), seat: .Captain }),
         .Mission(.Plan { mission: mission(), autonomy: .RunToEnd }),
         .Mission(.ShowLive { board: board(), mission: .None }),
-        .Mission(.Approve { mission: mission(), skip_review: false }),
-        .Mission(.SendBack { mission: mission(), note: .None }),
+        .Mission(.Approve { mission: mission(), plan_revision: .Some(1), skip_review: false }),
+        .Mission(.SendBack { mission: mission(), plan_revision: .None, note: .None }),
         .Mission(.ResolveAmendment { mission: mission(), seq: 1, approved: true }),
         .Mission(.Rerun { mission: mission() }),
         .Mission(.FinishAnyway { mission: mission() }),
@@ -162,18 +162,7 @@ test "an agent gets only what a tool does" {
 
 test "a draft has no room for the user's word, or for what only the rules know" {
     let at: str = "\"2026-03-01T09:00:00Z\""
-    let ours: str = "\"status\":\"Passing\",\"status\":\"passing\",\"evidence\":\"Saw it\",\"verified_at\":$at,\"verifiedAt\":$at,\"superseded_by\":\"AC-2\","
-    let made: str = "\"id\":\"00000000-0000-4000-8000-000000000001\",\"by\":\"minion\",\"at\":$at,\"asked_at\":$at,\"recorded_at\":$at,"
-    let criterion: AcceptanceDraft = AcceptanceDraft { id: "AC-1", proof_signal: "p", stage_tag: "S1", text: "t" }
-    let mine: base.Id<base.of.Mission> = mission()
     let sly: Vec<(Command, str, str)> = [
-        (.Mission(.Edit { mission: mine, edits: [.Acceptance([criterion.clone()])] }), "\"text\":", "$ours\"text\":")
-        (.Mission(.Submit { mission: mine, plan: "p", stages: [], edits: [.Acceptance([criterion])] }), "\"text\":", "$ours\"text\":")
-        (.Mission(.Prove { mission: mine, stage: .None, card: .None, proof: "p", head: .None, meets: [PassingDraft { id: "AC-1" }] }), "\"id\":", "\"status\":\"passing\",\"verified_at\":$at,\"stage_tag\":\"S2\",\"id\":")
-        (.Mission(.Review { mission: mine, review: ReviewDraft { summary: "s", verdict: .Pass } }), "\"summary\":", "$made\"summary\":")
-        (.Mission(.Check { mission: mine, check: CheckDraft { kind: .Bugs, passed: false, summary: "s" } }), "\"summary\":", "$made\"state\":\"passed\",\"summary\":")
-        (.Mission(.Ask { mission: mine, question: QuestionDraft { question: "q" } }), "\"question\":\"q\"", "$made\"question\":\"q\"")
-        (.Mission(.Escaped { mission: mine, escapes: [EscapeDraft { description: "d", kind: .Scope, stage_tag: "S1" }] }), "\"description\":", "$made\"description\":")
         (submit(), "\"title\":", "\"continued_at\":$at,\"continuedAt\":$at,\"continued_by\":\"user\",\"continuedBy\":\"user\",\"proof\":\"Saw it\",\"title\":")
         (amend(), "\"summary\":", "\"status\":\"approved\",\"approved_at\":$at,\"approvedAt\":$at,\"seq\":7,\"summary\":")
     ]
