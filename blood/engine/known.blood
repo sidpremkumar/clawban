@@ -38,9 +38,7 @@ fn known(boards: data.Workspace, token: Option<str>, block: Option<base.TextId<b
         for card in boards.cards {
             let .Some(agent) = card.value.agent else { continue }
             if !data.same_thread(agent.value.thread_id, id) { continue }
-            // One that the user began and put on the board stays theirs.
-            let is_ours: bool = agent.value.runs_in() == .T3 && (agent.value.launched_by_clawban ?? agent.value.title_prefixed.is_some())
-            return .Is { agent: .None, block: .None, by: .CardAgent { board: card.value.board_id, card: card.value.id }, is_confined: is_ours }
+            return .Is { agent: .None, block: .None, by: .CardAgent { board: card.value.board_id, card: card.value.id }, is_confined: agent.value.is_ours_in_t3() }
         }
     }
     .Is { agent: .None, block: block.clone(), by: .Agent, is_confined: false }
@@ -51,7 +49,7 @@ priv fn caller_in(board: base.Id<base.of.Board>, seat: data.Seat) -> data.Caller
 }
 
 /// The seat that `is_it` picks out, and who sits there. A mission's mate comes first: it may do less than a captain.
-priv fn seat_by(boards: data.Workspace, is_it: |data.Coordinator| -> bool) -> Option<(base.Id<base.of.Board>, data.Seat, data.Coordinator)> {
+fn seat_by(boards: data.Workspace, is_it: |data.Coordinator| -> bool) -> Option<(base.Id<base.of.Board>, data.Seat, data.Coordinator)> {
     for b in boards.boards {
         for m in boards.missions.lookup(b.value.id.text()) ?? [] {
             if m.value.mate is .Some(who) && is_it(who.value) { return .Some((b.value.id, .MissionMate(m.value.id), who.value.clone())) }

@@ -49,11 +49,5 @@ pub fn note_denied(what: data.Denial, state: Shared<std.sync.Mutex<Known>>, secr
 
 /// Cleaned before it is cut, or the first half of a secret would stay.
 priv fn short(text: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Option<str> {
-    let (out, count): (str, u64) = ("", 0)
-    for c in (cleaned(secrets, .Some(text.clone())) ?? "").chars() {
-        if count == MOST_SAID { break }
-        std.text.push_char(mut out, c)
-        count += 1
-    }
-    .Some(out)
+    .Some(base.first_chars(cleaned(secrets, .Some(text.clone())) ?? "", MOST_SAID))
 }
