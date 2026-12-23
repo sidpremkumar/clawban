@@ -289,6 +289,8 @@ either program works with the other app.
   `updated_at` (`2026-12-15T12:00:00Z`), `updated_at_epoch` (seconds, with a fraction).
 - `rex` reads at most 256 KB, only an ordinary file, and only when the ids in it are those of its name. It goes with its agent, or
   after a week.
+- A notification of Claude Code's whose kind nobody here knows counts as `waiting`, like an approval.
+- Only the user answers approvals: for a message the user didn't type, `rex` looks at the file, and once more right before it types.
 
 ### Opening the folder
 
