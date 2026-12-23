@@ -11,6 +11,7 @@ priv fn loaded() -> Rig {
     r.a.s.came(cv("status"), a_page("status", 2))
     assert r.a.s.heard(7, .Loaded { height: 10.0 })
     r.settle()
+    r.a.s.outs.clear()
     r
 }
 
@@ -67,7 +68,6 @@ test "a page hears of its board once it is there, and again only when that chang
 
 test "an issue's address that is none reaches the page as text and opens nothing" {
     let r = loaded()
-    let _ = r.outs()
     r.board.board.columns = [a_column(1, "To Do", false)]
     r.board.cards = [data.CardRow { board: r.board.board.id, column: r.board.board.columns[0].value.id, id: base.Id { uuid: std.Uuid { hi: 2, lo: 1 } }, issue_url: .Some("javascript:alert('x')"), order: json.Order { value: 1.0 }, title: "Fix" }]
     r.news()
@@ -77,7 +77,6 @@ test "an issue's address that is none reaches the page as text and opens nothing
 
 test "a page's link and the part the user picked go to the app, and nothing else it says or tries" {
     let r = loaded()
-    let _ = r.outs()
     for it in [kit.WebEvent.Refused { what: "https://example.com/a" }, .Said { text: "{\"type\":\"open\",\"link\":\"https://example.com/a\"}" }, .Said { text: "x" }] { assert r.a.s.heard(7, it) }
     assert r.outs() == ""
     assert r.a.s.heard(7, .Link { url: "clawban://card/7" }) && r.outs() == "follow clawban://card/7\n"
@@ -89,8 +88,7 @@ test "a page that can't be shown says why, and Tab reaches Try Again" {
     r.a.s.came(cv("status"), .Failed { why: "The file is gone" })
     r.settle()
     assert r.says().contains("Couldn't load this canvas") && r.says().contains("The file is gone")
-    let again = r.w.a11y.curr.nodes.len()
-    for _ in 0..again { if !r.w.a11y.speak(r.w.focused()).starts_with("Try Again") { r.input(.Key { key: .Tab }) } }
+    for _ in 0..60 { if !r.w.a11y.speak(r.w.focused()).starts_with("Try Again") { r.input(.Key { key: .Tab }) } }
     assert r.w.a11y.speak(r.w.focused()).starts_with("Try Again")
     r.input(.Key { key: .Enter })
     assert r.outs() == "again status\n" && r.says().contains("Loading canvas…")
