@@ -98,6 +98,21 @@ test "requests, their limits and what goes wrong" {
     }
 }
 
+// URLSession missed this on a connection it used again, about every other time.
+test "an answer cut short after a whole one doesn't wait for the time limit" {
+    provide { std.sys.Host, Sys, Trusting, web.Apple } {
+        with_server<std.tasks.NoError> { ports =>
+            let good = "https://localhost:${ports.good}"
+            for _ in 0..10 {
+                assert outcome(get("$good/big?bytes=100000&length=0")) == "200 100000 bytes"
+                let cut = get("$good/cut")
+                cut.timeout_ms = 2000
+                assert outcome(cut) == "The connection was lost."
+            }
+        }?
+    }
+}
+
 test "a post carries its headers and its body, and nothing about the user" {
     provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
         with_server<std.tasks.NoError> { ports =>
