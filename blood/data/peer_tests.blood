@@ -184,3 +184,12 @@ test "whoever adds an inbox item can't say what became of it" {
         assert forged != sent && std.json.decode<Command>(forged)? == note()
     }
 }
+
+test "whoever publishes a canvas can't say which version it is, or when" {
+    let publish: Command = .Canvas(.Publish { board: board(), canvas: CanvasDraft { id: .Some(canvas()), title: .Some("Plan") }, html: "<p>" })
+    let sent: str = std.json.encode<Command>(publish)
+    for extra in ["\"version\":7", "\"updated_at\":\"2026-03-14T12:00:00Z\"", "\"updatedAt\":\"2026-03-14T12:00:00Z\""] {
+        let forged: str = sent.replace("\"title\":", "$extra,\"title\":")
+        assert forged != sent && std.json.decode<Command>(forged)? == publish
+    }
+}
