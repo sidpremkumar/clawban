@@ -12,7 +12,7 @@ priv const MENTION: str = "[PLA-2 Mend the rope](clawban://card/22222222-2222-33
 
 /// Places are points from the message's top left. `Menu` also has them in the window.
 @derive(Copy)
-pub enum Hand { Down { x: f32, y: f32, clicks: u32, shift: bool }, Menu { x: f32, y: f32, at_x: f32, at_y: f32 }, Move { x: f32, y: f32 }, Up, Copy, All }
+pub enum Hand { Down { x: f32, y: f32, clicks: u32, shift: bool }, Menu { x: f32, y: f32, at_x: f32, at_y: f32 }, Move { x: f32, y: f32 }, Up, Copy, All, Focus, Blur }
 
 pub enum TextMsg {
     On { id: u64, hand: Hand }
@@ -36,6 +36,8 @@ pub struct TextPage {
     menu_at: Option<(f32, f32)> = .None
     /// The message and the pane whose code was copied last.
     copied: (u64, u32)
+    /// The message the keyboard is on; 0 is none.
+    focused: u64 = 0
 }
 
 pub fn TextPage.new() -> TextPage {
@@ -85,6 +87,8 @@ priv fn heard(id: u64, dragging: bool, e: ui.InputEvent) -> ui.Reply<Msg> {
         .Down { button, clicks } => if button is .Left { .Down { x: e.x, y: e.y, clicks, shift: e.mods.shift } } else { .Menu { x: e.x, y: e.y, at_x: e.rect.x + e.x, at_y: e.rect.y + e.y } }
         .Move if dragging => .Move { x: e.x, y: e.y }
         .Up { .. } | .Cancel => .Up
+        .Focus => .Focus
+        .Blur => .Blur
         .Key { key, .. } if key == .Char { ch: 'c' } && e.mods.cmd => .Copy
         .Key { key, .. } if key == .Char { ch: 'a' } && e.mods.cmd => .All
         _ => return .Pass
@@ -98,7 +102,7 @@ pub fn TextPage.draw(p: TextPage, t: kit.Theme, mut v: ui.View<Msg>) {
         for i in 0..p.talk.len() {
             let id = i + 1
             let none: Vec<kit.text.Band> = []
-            let paint = kit.text.Paint { bands: if p.sel.of == id { p.sel.bands } else { none }, top: 0.0, bottom: 2000.0, copied: if p.copied.0 == id { p.copied.1 } else { 0 } }
+            let paint = kit.text.Paint { bands: if p.sel.of == id { p.sel.bands } else { none }, top: 0.0, bottom: 2000.0, copied: if p.copied.0 == id { p.copied.1 } else { 0 }, focused: p.focused == id }
             v.col_ix(id, ui.Box { w: .Fixed { pt: width } }) { mut v =>
                 p.talk[i].laid.draw(paint, t, width, mut v, { act => .Text { it: .Did { id, act } } }, { move e => heard(id, p.sel.dragging, e) })
             }
@@ -151,6 +155,8 @@ priv fn TextPage.on_hand(mut p: TextPage, id: u64, hand: Hand) {
         .Move { x, y } => p.sel.drag(x, y)
         .Up => p.sel.release()
         .Copy => p.sel.ask_copy()
+        .Focus => p.focused = id
+        .Blur => if p.focused == id { p.focused = 0 }
         .All => {
             p.sel.all(id, p.talk[id - 1].laid)
             p.laid_for = (0.0, 0.0)
