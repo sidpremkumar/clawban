@@ -107,20 +107,21 @@ priv fn inner(root: std.json.Value, fields: Vec<str>) -> view std.json.Value fro
     root
 }
 
-/// Every page of a list, or a failure. A reply without the list isn't an empty one: taking it for that would empty a board.
-priv fn all_pages(session: Shared<std.sync.Mutex<SignedIn>>, tool: str, arguments: str, key: str, most: u64) -> Vec<std.json.Value>
+/// Every page of a list, or a failure: `full` when there are more than `most`. The list is in one of the fields `keys`, or is the whole
+/// answer where one of them is empty. A reply without it isn't an empty one: taking it for that would empty a board.
+priv fn all_pages(session: Shared<std.sync.Mutex<SignedIn>>, tool: str, arguments: str, keys: Vec<str>, most: u64, full: outside.Failed = too_long()) -> Vec<std.json.Value>
     needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
     let (pages, more): (Vec<std.json.Value>, str) = ([], "")
     for _ in 0..most {
         let page: std.json.Value = call(session, tool, "{$arguments$more}", true)?
-        let is_list: bool = if page.get_view(key) is .Some(rows) { rows.is_array() } else { false }
+        let is_list: bool = keys.any { key => if key.is_empty() { page.is_array() } else if page.get_view(key) is .Some(rows) { rows.is_array() } else { false } }
         if !is_list { fail unreadable() }
         let has_more: bool = if page.get_view("hasNextPage") is .Some(b) { b.as_bool() == .Some(true) } else { false }
         if has_more { more = ",\"cursor\":${quote(text_of(page, "cursor") ?? { fail unreadable() })}" }
         pages.push(page)
         if !has_more { return pages }
     }
-    fail too_long()
+    fail full.clone()
 }
 
 /// What `read` makes of each row of a list; `.None` leaves it out.
@@ -139,7 +140,7 @@ priv fn mcp_named(row: std.json.Value, more: str) -> Option<data.Named> {
 }
 
 priv fn mcp_teams(session: Shared<std.sync.Mutex<SignedIn>>) -> Vec<data.Named> needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
-    let teams: Vec<data.Named> = each_row<data.Named>(all_pages(session, "list_teams", "\"limit\":250", "teams", 10)?, "teams") { row => mcp_named(row, text_of(row, "key") ?? "") }
+    let teams: Vec<data.Named> = each_row<data.Named>(all_pages(session, "list_teams", "\"limit\":250", ["teams"], 10)?, "teams") { row => mcp_named(row, text_of(row, "key") ?? "") }
     teams.sort_by({ a, b => std.Ord.cmp(a.name, b.name) })
     teams
 }
@@ -172,13 +173,13 @@ priv fn mcp_names(session: Shared<std.sync.Mutex<SignedIn>>, what: data.Source) 
         .LinearTeams => mcp_teams(session)?
         .LinearStates { team } => mcp_states(session, team)?
         .LinearProjects { team: .Some(team) } => {
-            let pages: Vec<std.json.Value> = all_pages(session, "list_projects", "\"team\":${quote(team)},\"limit\":50,\"fields\":[\"uuid\",\"name\",\"status\"]", "projects", 20)?
+            let pages: Vec<std.json.Value> = all_pages(session, "list_projects", "\"team\":${quote(team)},\"limit\":50,\"fields\":[\"uuid\",\"name\",\"status\"]", ["projects"], 20)?
             each_row<data.Named>(pages, "projects") { row => if uuid_of(row).is_some() { mcp_named(row, "") } else { .None } }
         }
         // The tool goes by members only, so a project the user leads without being a member is left out.
         .LinearProjects { team: .None } => {
             let teams: Vec<data.Named> = mcp_teams(session)?
-            let pages: Vec<std.json.Value> = all_pages(session, "list_projects", "\"member\":\"me\",\"limit\":50,\"fields\":[\"uuid\",\"name\",\"url\",\"status\",\"teams\"]", "projects", 20)?
+            let pages: Vec<std.json.Value> = all_pages(session, "list_projects", "\"member\":\"me\",\"limit\":50,\"fields\":[\"uuid\",\"name\",\"url\",\"status\",\"teams\"]", ["projects"], 20)?
             each_row<data.Named>(pages, "projects") { row =>
                 let of: str = teams_of(row, teams)
                 let at: u64 = place_of(text_or(row, "status", ["type"]) ?? "")
@@ -209,25 +210,19 @@ priv fn teams_of(project: std.json.Value, teams: Vec<data.Named>) -> str {
 
 /// None at all may be a reply that wasn't understood, so that is a failure of its own: it never means that they are all gone.
 priv fn mcp_milestones(session: Shared<std.sync.Mutex<SignedIn>>, project: str) -> Vec<data.Named> needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
-    let (out, more, url): (Vec<data.Named>, str, Option<str>) = ([], "", .None)
     // To the end or not at all: one that is missing counts as deleted.
-    for _ in 0..10 {
-        let answer: std.json.Value = call(session, "list_milestones", "{\"project\":${quote(project)}$more}", true)?
-        let rows: view std.json.Value = inner(answer, ["milestones", "projectMilestones"])
-        if !rows.is_array() { fail unreadable() }
-        if url.is_none() { url = text_of(answer, "url") }
+    let pages: Vec<std.json.Value> = all_pages(session, "list_milestones", "\"project\":${quote(project)}", ["milestones", "projectMilestones", ""], MOST_MILESTONE_PAGES, too_many_milestones())?
+    let (out, url): (Vec<data.Named>, Option<str>) = ([], .None)
+    for page in pages {
+        if url.is_none() { url = text_of(page, "url") }
+        let rows: view std.json.Value = inner(page, ["milestones", "projectMilestones"])
         for i in 0..rows.len() {
             let .Some(row) = rows.at_view(i) else { break }; out.push(milestone_in(row, .None) ?? { fail unreadable() }) }
-        let has_more: bool = if answer.get_view("hasNextPage") is .Some(b) { b.as_bool() == .Some(true) } else { false }
-        if !has_more {
-            if out.is_empty() { fail failed(.NotFound, "Linear named no milestones of that project.") }
-            // Nice to have, so a failure only leaves it out.
-            if url.is_none() && (try call(session, "get_project", "{\"query\":${quote(project)}}", true)) is .Ok(page) { url = text_of(page, "url") }
-            return [data.Named { url: url.clone(), ..m.clone() } for m in out]
-        }
-        more = ",\"cursor\":${quote(text_of(answer, "cursor") ?? { fail unreadable() })}"
     }
-    fail unreadable()
+    if out.is_empty() { fail failed(.NotFound, "Linear named no milestones of that project.") }
+    // Nice to have, so a failure only leaves it out.
+    if url.is_none() && (try call(session, "get_project", "{\"query\":${quote(project)}}", true)) is .Ok(page) { url = text_of(page, "url") }
+    [data.Named { url: url.clone(), ..m.clone() } for m in out]
 }
 
 /// Bare or in a field.
@@ -284,7 +279,7 @@ priv fn mcp_issues(session: Shared<std.sync.Mutex<SignedIn>>, what: outside.Issu
             let name: str = if mcp_teams(session)?.find({ t => t.id == team && !t.more.is_empty() }) is .Some(t) { t.more } else { team.clone() }
             let me: Option<str> = viewer(session)
             let of: str = if project is .Some(p) { ",\"project\":${quote(p)}" } else { "" }
-            let pages: Vec<std.json.Value> = all_pages(session, "list_issues", "\"team\":${quote(name)},\"includeSubTeams\":false,\"limit\":250,\"includeArchived\":false,\"fields\":$ISSUE_FIELDS$of", "issues", MOST_TOOL_PAGES)?
+            let pages: Vec<std.json.Value> = all_pages(session, "list_issues", "\"team\":${quote(name)},\"includeSubTeams\":false,\"limit\":250,\"includeArchived\":false,\"fields\":$ISSUE_FIELDS$of", ["issues"], MOST_TOOL_PAGES)?
             let rows: Vec<Option<data.Issue>> = each_row<Option<data.Issue>>(pages, "issues") { row => .Some(mcp_issue(row, states, me)) }
             let out: Vec<data.Issue> = []
             for row in rows {
@@ -298,7 +293,7 @@ priv fn mcp_issues(session: Shared<std.sync.Mutex<SignedIn>>, what: outside.Issu
         .Due { day, overdue } => {
             let (me, out, known): (Option<str>, Vec<data.Issue>, Map<str, Vec<data.Named>>) = (viewer(session), [], Map.new())
             for kind in KINDS[..4] {
-                let pages: Vec<std.json.Value> = all_pages(session, "list_issues", "\"assignee\":\"me\",\"state\":\"$kind\",\"limit\":250,\"fields\":$ISSUE_FIELDS", "issues", MOST_TOOL_PAGES)?
+                let pages: Vec<std.json.Value> = all_pages(session, "list_issues", "\"assignee\":\"me\",\"state\":\"$kind\",\"limit\":250,\"fields\":$ISSUE_FIELDS", ["issues"], MOST_TOOL_PAGES)?
                 for page in pages {
                     let rows: view std.json.Value = inner(page, ["issues"])
                     for i in 0..rows.len() {

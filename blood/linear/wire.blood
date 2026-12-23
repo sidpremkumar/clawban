@@ -10,6 +10,8 @@ priv fn unreadable() -> outside.Failed { failed(.Unreadable, NOT_READABLE) }
 priv fn unavailable(status: u32) -> outside.Failed { failed(.Unreachable, "Linear returned HTTP $status.") }
 
 priv fn too_long() -> outside.Failed { failed(.Refused, "That is more than 6000 issues. Link the board to a project in Linear instead of the whole team.") }
+const MOST_MILESTONE_PAGES: u64 = 10
+priv fn too_many_milestones() -> outside.Failed { failed(.Refused, "The project has more milestones than Clawban reads.") }
 priv fn not_connected() -> outside.Failed { failed(.NotReady, "Linear isn't connected. Sign in, or add an API key, in Settings.") }
 priv fn no_issue(name: str) -> outside.Failed { failed(.NotFound, "Linear has no issue $name.") }
 

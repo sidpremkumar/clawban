@@ -90,7 +90,9 @@ fn milestone_saved(mut m: data.Mission, linear: data.MissionLinear, board: str) 
     lost
 }
 
-fn milestone_gone(mut m: data.Mission) {
+fn milestone_gone(mut m: data.Mission, milestone: base.TextId<base.of.LinearMilestone>) {
+    let is_its_own: bool = if m.linear is .Some(to) { to.value.milestone_id == milestone } else { false }
+    if !is_its_own { return }
     m.linear = .None
     m.sync_to_linear = false
     m.linear_note = .Some("The Linear milestone was deleted, so sync was turned off.")

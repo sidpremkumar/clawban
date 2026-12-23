@@ -141,8 +141,7 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
 - A name changed on both sides: the mission's title wins.
 - A milestone just like the mission that no mission has is taken instead of a second one: it was made by an earlier try whose answer
   got lost.
-- One that isn't in the list counts as deleted only when the list was whole: read to its end by the tools, and shorter than the 100
-  that come at once by the key.
+- One that isn't in the list counts as deleted only when the list was read to its end, page by page, by the key as by the tools.
 
 ### Which missions, and their cards
 
@@ -154,7 +153,7 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
 | `clawban-domain/src/mission/tests/linear.rs` `a_local_rename_is_pushed` | `monitor/milestones_tests.blood` "a goal or title goes to the side that didn't change it, and nothing is written over a goal changed in Linear" |
 | `clawban-domain/src/mission/tests/linear.rs` `a_remote_rename_is_pulled` | `monitor/milestones_tests.blood` "a goal or title goes to the side that didn't change it, and nothing is written over a goal changed in Linear" |
 | `clawban-domain/src/mission/tests/linear.rs` `when_both_changed_the_mission_wins_field_by_field` | `monitor/milestones_tests.blood` "a goal or title goes to the side that didn't change it, and nothing is written over a goal changed in Linear". The mission wins only with its title: a goal changed on both sides is written on neither |
-| `clawban-domain/src/mission/tests/linear.rs` `a_milestone_deleted_in_linear_turns_sync_off` | later: step 6: `missions`: what `MilestoneGone` does to the mission. That a sync says it is in `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_milestone_deleted_in_linear_turns_sync_off` | `missions/seats_tests.blood` "a change in Linear is taken over, unless the mission changed too". That a sync says it is in `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" |
 | `clawban-domain/src/mission/tests/linear.rs` `a_card_joining_or_leaving_a_mission_moves_its_issue` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
 | `clawban-domain/src/mission/tests/linear.rs` `an_edited_card_that_left_a_synced_mission_clears_the_milestone` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
 | `clawban-domain/src/mission/tests/linear.rs` `a_card_follows_its_issue_between_milestones` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |

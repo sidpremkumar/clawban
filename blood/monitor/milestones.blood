@@ -2,9 +2,6 @@
 /// description. The user edits both on both sides, so nothing is written over words that nobody here has read.
 namespace monitor
 
-/// Linear gives no more at once, so a list of that many may lack some.
-const MOST_MILESTONES: u64 = 100
-
 /// What became of a board's missions. `said` is for the engine, in this order and before anything else is read; `trouble` is for `Synced`.
 pub struct Missions {
     /// What `read_linear` wants. `.None` when no mission needs them or they couldn't be read.
@@ -78,7 +75,6 @@ pub fn sync_missions(boards: data.Workspace, board: base.Id<base.of.Board>) -> M
         is_whole = false
         []
     } }
-    if listed.len() >= MOST_MILESTONES { is_whole = false }
     let taken: Vec<str> = []
     for m in all { if milestone_of(m.value, project) is .Some(to) { taken.push(to.milestone_id.text.clone()) } }
     let trouble: Vec<str> = []
@@ -86,7 +82,7 @@ pub fn sync_missions(boards: data.Workspace, board: base.Id<base.of.Board>) -> M
         if milestone_of(m, project) is .Some(to) {
             let .Some(there) = listed.find({ l => l.id == to.milestone_id.text }) else {
                 if !is_whole || waits(m) { continue }
-                done.said.push(.MilestoneGone { mission: m.id })
+                done.said.push(.MilestoneGone { mission: m.id, milestone: to.milestone_id.clone() })
                 trouble.push("Mission “${m.title}”: its Linear milestone was deleted, so sync was turned off.")
                 continue
             }
