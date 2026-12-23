@@ -176,6 +176,10 @@ pub fn Agent.runs_in(agent: Agent) -> Runtime { agent.runtime ?? (if agent.rex.i
 /// Clawban began its thread in T3. One that the user began and put on a card stays theirs. Before that was written down, only a title
 /// that Clawban changed says so.
 pub fn Agent.is_ours_in_t3(agent: Agent) -> bool { agent.runs_in() == .T3 && (agent.launched_by_clawban ?? agent.title_prefixed.is_some()) }
+/// Its thread can be shown as a chat. A pane in Rex that was let go of, or that it no longer has, can't.
+pub fn Agent.can_chat(agent: Agent) -> bool {
+    agent.status != .Missing && !agent.thread_id.text.is_empty() && (agent.runs_in() == .T3 || (agent.rex.is_some() && !(agent.settled ?? false)))
+}
 pub fn Coordinator.runs_in(who: Coordinator) -> Runtime { who.runtime ?? (if who.rex.is_some() { .Rex } else { .T3 }) }
 
 /// Its run goes on, or is about to.

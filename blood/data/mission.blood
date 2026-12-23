@@ -214,3 +214,10 @@ pub fn Mission.is_synced(m: Mission) -> bool { m.sync_to_linear && m.phase != .C
 
 /// Whether a mate of its own has it. One that was settled has left it, and then the captain does.
 pub fn Mission.has_mate(m: Mission) -> bool { m.mate is .Some(mate) && !(mate.value.settled ?? false) }
+
+/// The number that the user's next decision gets: the "3" of "D3".
+pub fn Mission.next_decision_number(m: Mission) -> u32 {
+    let last: u32 = 0
+    for one in m.decisions { last = std.num.max(last, one.value.number) }
+    last + 1
+}
