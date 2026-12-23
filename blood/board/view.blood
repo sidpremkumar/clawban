@@ -91,7 +91,7 @@ priv fn draw_gap(mut v: ui.View<In>, b: Board, room: f32, open: bool, across: bo
 
 fn heard(on: Part, col: u64, e: ui.InputEvent) -> ui.Reply<In> {
     let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
-    if kit.menu_press(e) is .Some(at) && !at.by_key { return .Send(.Context { on, x, y }) }
+    if kit.menu_press(e) is .Some(at) { return .Send(.Context { on, at }) }
     match e.kind {
         .Down { button, clicks } => if button is .Left { .Send(.Down { on, x, y, clicks }) } else { .Pass }
         .Move => .Send(.Move { x, y, t_ns: e.time_ns })
@@ -99,8 +99,8 @@ fn heard(on: Part, col: u64, e: ui.InputEvent) -> ui.Reply<In> {
         .Cancel => .Send(.Lost)
         .Blur => .Send(.Blur)
         .Wheel { dx, dy, precise } => .Send(.Wheel { col, dx, dy, t_ns: e.time_ns, precise })
-        .Key { key, .. } => if e.mods.cmd || e.mods.opt || e.mods.ctrl { .Pass } else if key is .Up | .Down | .Left | .Right | .Home | .End | .Space | .Enter | .Escape | .F { n: 10 } {
-            .Send(.Key { on, key, shift: e.mods.shift })
+        .Key { key, .. } => if e.mods.cmd || e.mods.opt || e.mods.ctrl { .Pass } else if key is .Up | .Down | .Left | .Right | .Home | .End | .Space | .Enter | .Escape {
+            .Send(.Key { on, key })
         } else { .Pass }
         _ => .Pass
     }
