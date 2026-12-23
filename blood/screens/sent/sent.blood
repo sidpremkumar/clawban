@@ -91,8 +91,15 @@ pub fn Sent.typing(mut s: Sent, key: str, ask: str, secret: bool = false) -> u64
     s.typed.len() - 1
 }
 
+/// Puts these words in that draft. A field makes a space of a line break, and here it stays one, for a box of several lines.
+pub fn Sent.write(mut s: Sent, key: str, ask: str, words: str) {
+    let i = s.typing(key, ask)
+    s.typed[i].words.set(words)
+    s.typed[i].words.value = words.clone()
+}
+
 /// The words to have again when the app opens next. No secret is among them.
 pub fn Sent.unsent(s: Sent) -> Vec<Kept> { [Kept { key: t.key.clone(), ask: t.ask.clone(), words: t.words.value.clone() } for t in s.typed if !t.secret && t.words.value.trim() != ""] }
 
 /// Before anything is typed.
-pub fn Sent.bring_back(mut s: Sent, all: Vec<Kept>) { for one in all { s.typed[s.typing(one.key, one.ask)].words.set(one.words) } }
+pub fn Sent.bring_back(mut s: Sent, all: Vec<Kept>) { for one in all { s.write(one.key, one.ask, one.words) } }

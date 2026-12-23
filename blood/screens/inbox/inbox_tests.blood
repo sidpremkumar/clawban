@@ -3,14 +3,18 @@ namespace screens.inbox
 
 struct Shown { s: Inbox, t: kit.Theme, tallest: f32 = 300.0 }
 struct Rig { a: Shown, w: ui.Scene<In> }
+const SLOT: u32 = 3
 
 const NOW: i64 = 1_800_000_000_000
 const HOUR: i64 = 3_600_000
 
 fn draw_shown(a: Shown, mut v: ui.View<In>) {
-    v.row("window", ui.Box.fill()) { mut v =>
-        v.col("left", ui.Box { w: kit.pt(760.0), h: .Fill }) { mut v => draw(mut v, "tab", a.s, a.t) }
-        v.col("right", ui.Box { w: kit.pt(400.0), h: .Fill }) { mut v => draw_tray(mut v, "tray", a.s, a.tallest, a.t) }
+    v.stack("all", ui.Box.fill()) { mut v =>
+        v.row("window", ui.Box.fill()) { mut v =>
+            v.col("left", ui.Box { w: kit.pt(760.0), h: .Fill }) { mut v => draw(mut v, "tab", a.s, a.t) }
+            v.col("right", ui.Box { w: kit.pt(400.0), h: .Fill }) { mut v => draw_tray(mut v, "tray", a.s, a.tallest, a.t) }
+        }
+        draw_over(mut v, "over", a.s, a.t)
     }
 }
 
@@ -34,14 +38,14 @@ fn request(kind: data.RequestKind, choices: Vec<str> = [], url: Option<str> = .N
     data.Request { choices: choices.map({ label => data.InboxOption { label: label.clone() } }), id: "r-1", kind, text: "What the agent wants", url: url.clone() }
 }
 
-fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w) }) }
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w, 0) }) }
 fn Rig.takes(mut r: Rig, page: data.Page) { r.a.s.take(page); r.settle() }
 fn Rig.board(mut r: Rig, cards: Vec<data.CardRow>) { r.takes(.Board(data.BoardPage { board: data.Board { created_at: ago(99), id: id(1), name: "Harbour", sort_order: json.Order { value: 1.0 } }, cards: cards.clone() })) }
 fn Rig.asks(mut r: Rig, card: data.CardRow, one: data.Request) { r.takes(.Card(data.CardPage { card: data.Card { board_id: id(1), column_id: id(50), created_at: ago(9), updated_at: ago(9), id: card.id, sort_order: json.Order { value: 1.0 }, title: card.title.clone() }, requests: [one.clone()], row: card.clone() })) }
 
 fn rig(rows: Vec<data.InboxRow>, cards: Vec<data.CardRow> = []) -> Rig {
-    let at = ui.key("window")
-    let r = Rig { a: Shown { s: Inbox.new(at.child("left").child("tab"), at.child("right").child("tray")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(16384, 1160.0, 900.0) }
+    let at = ui.key("all").child("window")
+    let r = Rig { a: Shown { s: Inbox.new(at.child("left").child("tab"), at.child("right").child("tray"), SLOT), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(16384, 1160.0, 900.0) }
     r.w.prefer(.Instant)
     r.a.s.look(base.Moment { ms: NOW })
     r.a.s.show(.Some(id(1)))
@@ -217,8 +221,8 @@ test "the tray opens over the chat, has the last few settled ones, and is no tal
     let rows: Vec<data.InboxRow> = [item(1, 3, "Which colour?")]
     for n in 1..31 { rows.push(settled(n, "Done")) }
     let r = rig(rows)
-    let tray = ui.key("window").child("right").child("tray")
-    let tall: fn(Rig) -> f32 = { r => hands.rect(r.w, ui.key("window").child("right").child("tray").child("bar")).h }
+    let tray = ui.key("all").child("window").child("right").child("tray")
+    let tall: fn(Rig) -> f32 = { r => hands.rect(r.w, ui.key("all").child("window").child("right").child("tray").child("bar")).h }
     assert tall(r) == 28.0 && hands.rect(r.w, tray.child("room")).h <= 0.0
     r.press("Inbox: 1 need you")
     assert hands.rect(r.w, tray.child("room")).h > 80.0 && hands.rect(r.w, tray.child("room")).h <= 300.0

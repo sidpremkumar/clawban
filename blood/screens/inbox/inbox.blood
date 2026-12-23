@@ -3,7 +3,7 @@
 /// one goes on in the other.
 namespace screens.inbox
 
-priv const GUESS: f32 = 48.0
+const GUESS: f32 = 48.0
 /// How many settled items show, and how many in the tray, which has less room.
 const SETTLED: u64 = 25
 const SETTLED_IN_TRAY: u64 = 10
@@ -27,6 +27,8 @@ pub enum Out {
     Show(Place)
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
+    /// What to do to the box a message is written in.
+    Box { slot: u32, order: kit.composer.Order }
 }
 
 pub enum In {
@@ -44,6 +46,9 @@ pub enum In {
     Settled
     List { what: kit.ScrollIn }
     TrayList { what: kit.ScrollIn }
+    /// What waits for the user, or the message board.
+    Page { pick: kit.Pick }
+    Crew { what: CrewIn }
 }
 
 @derive(Copy, Eq) enum Group { Agents, Minion, Review }
@@ -56,6 +61,8 @@ struct List { lines: Vec<Line> = [], scroll: kit.Scroll }
 pub struct Inbox {
     /// The ids of the tab's view and of the tray's, which `draw` and `draw_tray` get the last part of as their key.
     pub at: ui.Id, pub tray_at: ui.Id
+    /// What the tab opens over the window.
+    pub layers: kit.Layers = kit.Layers.new()
     pub bars: kit.Bars = .WhenScrolling
     pub outs: Vec<Out> = []
     board: Option<base.Id<base.of.Board>> = .None
@@ -75,9 +82,15 @@ pub struct Inbox {
     tray: List
     /// By the items' keys, of every board.
     sent: screens.sent.Sent = screens.sent.Sent.new()
+    /// The tab shows the message board.
+    has_crew: bool = false
+    crew: Crew
 }
 
-pub fn Inbox.new(at: ui.Id, tray_at: ui.Id) -> Inbox { Inbox { at, tray_at, tab: List { scroll: kit.Scroll.new([]) }, tray: List { scroll: kit.Scroll.new([]) } } }
+/// `slot` is that of the box to write in on the message board.
+pub fn Inbox.new(at: ui.Id, tray_at: ui.Id, slot: u32) -> Inbox {
+    Inbox { at, tray_at, tab: List { scroll: kit.Scroll.new([]) }, tray: List { scroll: kit.Scroll.new([]) }, crew: Crew { scroll: kit.Scroll.new([]), slot } }
+}
 
 /// The board on show, or none while neither the tab nor the tray is. What is typed on a board waits there, but no secret does.
 pub fn Inbox.show(mut s: Inbox, board: Option<base.Id<base.of.Board>>) {
@@ -93,13 +106,14 @@ pub fn Inbox.show(mut s: Inbox, board: Option<base.Id<base.of.Board>>) {
     s.asks = []
     s.tab.scroll.to(0.0)
     s.tray.scroll.to(0.0)
+    s.crew_shows()
     s.relist()
 }
 
 /// The pages it needs now. The window reads them, and gives it each new one with `take`.
 pub fn Inbox.reads(s: Inbox) -> Vec<data.Read> {
     let .Some(board) = s.board else { return [] }
-    let out: Vec<data.Read> = [.Inbox(.Some(board)), .Board(board)]
+    let out: Vec<data.Read> = [.Inbox(.Some(board)), .Board(board), .Missions(board)]
     for card in s.agents { out.push(.Card(card.id)) }
     out
 }
@@ -120,6 +134,8 @@ pub fn Inbox.take(mut s: Inbox, page: data.Page) {
             s.cards = it.cards.clone()
             s.agents = [card.clone() for card in it.cards if card.needs == .Some(.Answer)]
             s.agents.sort_by { a, b => since(a).cmp(since(b)) }
+            s.crew.captain = it.board.captain.is_some()
+            s.crew_orders()
             s.sent.news("agent-")
         }
         .Card(it) => {
@@ -130,6 +146,9 @@ pub fn Inbox.take(mut s: Inbox, page: data.Page) {
     }
     s.relist()
 }
+
+/// Takes the page of the message board. It doesn't say whose it is: `of` is the board it was read for.
+pub fn Inbox.take_missions(mut s: Inbox, of: base.Id<base.of.Board>, page: data.MissionsPage) { if s.board == .Some(of) { s.crew_takes(page) } }
 
 /// The time now, for how long ago something came.
 pub fn Inbox.look(mut s: Inbox, now: base.Moment) { s.now = now }
@@ -142,7 +161,7 @@ fn agent_key(card: data.CardRow) -> str { "agent-${card.board.text()}-${card.id.
 
 fn Inbox.item(s: Inbox, key: str) -> Option<data.InboxRow> { s.rows.find { row => row.item.resolved_at.is_none() && item_key(row) == key } }
 fn Inbox.agent(s: Inbox, key: str) -> Option<data.CardRow> { s.agents.find { card => agent_key(card) == key } }
-priv fn Inbox.has(s: Inbox, key: str) -> bool { s.item(key).is_some() || s.agent(key).is_some() }
+priv fn Inbox.has(s: Inbox, key: str) -> bool { s.item(key).is_some() || s.agent(key).is_some() || key == s.crew_key() }
 
 /// What is asked there. None too for an agent whose question isn't known here.
 fn Inbox.ask(s: Inbox, key: str) -> Option<screens.sent.Ask> {
@@ -210,7 +229,7 @@ priv fn Inbox.is_elsewhere(s: Inbox, key: str) -> bool { if s.board is .Some(boa
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another form is used.
 priv fn Inbox.forget(mut s: Inbox) {
-    let gone: Vec<str> = [t.key.clone() for t in s.sent.typed if !(s.is_elsewhere(t.key) || (if s.ask(t.key) is .Some(it) { it.id == t.ask } else { s.is_unread(t.key) }))]
+    let gone: Vec<str> = [t.key.clone() for t in s.sent.typed if !(s.is_elsewhere(t.key) || t.key == s.crew_key() || (if s.ask(t.key) is .Some(it) { it.id == t.ask } else { s.is_unread(t.key) }))]
     s.sent.keep(s.used, { key, _ => !gone.contains(key) })
 }
 
@@ -235,13 +254,15 @@ priv fn Inbox.use_form(mut s: Inbox, key: str) {
 }
 
 /// Sends something about an item, once.
-priv fn Inbox.asks_for(mut s: Inbox, key: str, command: data.Command, ask: str = "", secret: bool = false) {
+fn Inbox.asks_for(mut s: Inbox, key: str, command: data.Command, ask: str = "", secret: bool = false) {
     if s.sent.asks(key, ask, secret) is .Some(n) { s.outs.push(.Do { n, command: command.clone(), secret }) }
 }
 
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
 pub fn Inbox.went(mut s: Inbox, n: u64, how: data.How) -> bool {
-    let .Some(it) = s.sent.went(n, how) else { return false }
+    let went = s.sent.went(n, how)
+    s.crew_went()
+    let .Some(it) = went else { return false }
     if !s.has(it.key) { return false }
     s.outs.push(.Say { text: it.why })
     true
@@ -264,6 +285,14 @@ pub fn Inbox.on(mut s: Inbox, move what: In, mut cmds: ui.Cmds<In>) {
         }
         .List { what } => s.tab.scroll.on(what, mut cmds, { what => In.List { what } })
         .TrayList { what } => s.tray.scroll.on(what, mut cmds, { what => In.TrayList { what } })
+        .Page { pick } => {
+            s.has_crew = pick.ix == 1
+            // Its forms aren't on show any more, so no secret waits in one.
+            s.used = ""
+            s.forget()
+            if pick.focus is .Some(at) { cmds.focus(at) }
+        }
+        .Crew { what } => s.on_crew(what, mut cmds)
     }
 }
 
@@ -287,8 +316,11 @@ priv fn Inbox.heard(mut s: Inbox, key: str, ask: str, move what: kit.FormIn) {
     s.outs.push(.Say { text: screens.sent.GONE })
 }
 
-/// After a layout. True when it has to be laid out again.
-pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>) -> bool {
-    let tab = s.tab.scroll.measured(w, s.at.child("list"))
+/// After a layout. True when it has to be laid out again; `next_due` is for a tooltip.
+pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let tab = if s.has_crew { s.crew.scroll.measured(w, s.at.child("messages")) } else { s.tab.scroll.measured(w, s.at.child("list")) }
+    if s.layers.measured(w, now_ns) { tab = true }
     s.tray.scroll.measured(w, s.tray_at.child("room").child("list")) || tab
 }
+
+pub fn Inbox.next_due(s: Inbox) -> Option<u64> { s.layers.next_due() }
