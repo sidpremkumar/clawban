@@ -8,6 +8,8 @@ namespace outside
     NotFound
     /// Refused for good: asking again changes nothing.
     Refused
+    /// Held back by `DryRun`: nothing went wrong, and it isn't tried again.
+    DryRun
     /// Too many requests; `until` when it says so.
     Busy { until: Option<base.Moment> }
     TimedOut
@@ -86,6 +88,16 @@ pub shareable service Programs {
     fn follow(what: Run) -> u64 fails { Failed };
     fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { Failed };
     fn stop(program: u64);
+}
+
+/// Files of other programs, by their whole path: `t3.json` in a repository, and where the agents' command lines keep their hooks
+/// and tools. Whatever Clawban writes outside its own folder and its worktrees goes through here.
+pub shareable service Others {
+    /// `.None` when there is no such file.
+    fn load(path: str) -> Option<Vec<u8>> fails { Failed };
+    /// Whole or not at all, and only over what `load` gave: `was`, where `.None` says there was no file. When the file has changed
+    /// or appeared since, it fails and overwrites nothing.
+    fn save(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed };
 }
 
 pub shareable service Secrets {
