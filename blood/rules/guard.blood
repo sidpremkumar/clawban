@@ -68,8 +68,8 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
             .QuickTask { .. } => false
         }
         .Crew(.Seat { thread: .Some(thread), .. }) => has_thread(card, thread)
-        .Pull(.Watch { pull, thread, .. }) => has_pull(card, pull) || has_thread(card, thread)
-        .Pull(.Unwatch { pull, .. }) | .Pull(.Act { pull, .. }) | .Canvas(.Draw { pull: .Some(pull), .. }) => has_pull(card, pull)
+        .Pull(.Watch { pull, thread, .. }) | .Pull(.Unwatch { pull, thread, .. }) => has_pull(card, pull) || (if thread is .Some(id) { has_thread(card, id) } else { false })
+        .Pull(.Act { pull, .. }) | .Canvas(.Draw { pull: .Some(pull), .. }) => has_pull(card, pull)
         _ => false
     }
 }

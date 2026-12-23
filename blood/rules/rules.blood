@@ -14,8 +14,16 @@ pub layer Rules: data.BoardRules {
             .Canvas(what) => canvas_command(mut boards, what, by, now)?
             .Crew(what) => crew_command(mut boards, what, by, now)?
             .Pull(.Act { .. }) => outside(command)
-            // Watching, missions, settings and what the watchers saw are not for these rules.
-            .Pull(.Watch { .. }) | .Pull(.Unwatch { .. }) | .Mission(_) | .App(_) | .Noticed(_) => fail no("The boards don't know that command.")
+            .Pull(.Watch { board, pull, thread, why }) => {
+                watch_pull(mut boards, board, pull, thread, why, by, now)?
+                data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+            }
+            .Pull(.Unwatch { board, pull, thread }) => {
+                unwatch_pull(mut boards, board, pull, thread, by)?
+                data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+            }
+            // Missions, settings and what the watchers saw are not for these rules.
+            .Mission(_) | .App(_) | .Noticed(_) => fail no("The boards don't know that command.")
         }
     }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }
