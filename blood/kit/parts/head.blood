@@ -14,7 +14,9 @@ pub struct HeadLook {
 /// With the rule under it. `body` is at the right of the words, or has the whole bar where there are none.
 @inline
 pub fn head<Msg>(mut v: ui.View<Msg>, key: str, h: HeadLook, t: Theme, body: |mut ui.View<Msg>| -> ()) {
-    v.row(key, ui.Box { w: .Fill, h: pt(std.num.max(t.bar(.Header), t.touch())), gap: SPACE_MD, align: .Center, pad: ui.Insets { left: h.left, right: SPACE_LG }, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+    // What a finger presses has some of the bar over and under it.
+    let least = if t.touch() > 0.0 { t.touch() + SPACE_MD } else { 0.0 }
+    v.row(key, ui.Box { w: .Fill, h: pt(std.num.max(t.bar(.Header), least)), gap: SPACE_MD, align: .Center, pad: ui.Insets { left: h.left, right: SPACE_LG }, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
         if h.icon != "" { symbol(mut v, "icon", h.icon, t.icon(.Body), t.color(.TextDim)) }
         if h.title != "" || h.says != "" { v.row("about", ui.Box { w: .Fill, align: .Center, gap: SPACE_MD, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             if h.title != "" { v.text("title", h.title, t.words(mut v, .Title, .Text)) }
