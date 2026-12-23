@@ -1,8 +1,6 @@
 /// The tools that make a board and set it up. All that a call says is looked at before anything is made.
 namespace mcp.tools
 
-const LONGEST_SLUG: u64 = 80
-
 /// The project of T3 Code that `text` means: by its id, its title or its folder.
 fn Call.t3_project(call: Call, text: str) -> data.Named needs { data.Engine } fails { data.Refused, data.Gone } {
     let all: Vec<data.Named> = choices(.Projects)?
@@ -45,8 +43,7 @@ fn Call.rex_choice(call: Call, usual: data.RexChoice) -> data.RexChoice fails { 
         choice.cli = match std.text.lower(cli) { "claude" => .Claude, "codex" => .Codex, "agy" => .Agy, _ => fail refused("Unknown `cli` \"$cli\". Use claude, codex, or agy.") }
     }
     if call.text("model")? is .Some(model) && !model.trim().is_empty() {
-        let fits: bool = std.bytes.of_str(model).all({ b => std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == ':' || b == '/' || b == '-' }) && std.text.is_ascii_alnum(model.byte(0))
-        if !fits || model.len() > LONGEST_SLUG { fail refused("Invalid model slug \"$model\". Allowed: letters, digits, ., _, :, /, - (1–80 chars, starting with alphanumeric).") }
+        if !base.is_model(model) { fail refused("Invalid model slug \"$model\". Allowed: letters, digits, ., _, :, /, - (1–80 chars, starting with alphanumeric).") }
         choice.model = .Some(model)
     }
     choice
@@ -140,7 +137,7 @@ priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
     let starts: bool = call.flag("start_mate")? ?? false
     if starts && !has_place { fail refused("`start_mate: true` requires `t3_project`.") }
     if call.text("mate_instructions")? is .Some(text) { edits.push(.CaptainInstructions(.Some(text))) }
-    if call.texts("pr_labels")? is .Some(labels) { edits.push(.PrLabels(labels_in(labels))) }
+    if call.texts("pr_labels")? is .Some(labels) { edits.push(.PrLabels(data.tidy_labels(labels))) }
     let seats: bool = !starts && (call.flag("make_me_mate")? ?? true)
     let given: Option<str> = call.words("mate_thread_id")?
     // On a Rex board a new session takes the seat, so the calling thread can't.
@@ -170,7 +167,7 @@ priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
     } else if seats { lines.push(if rex.is_some() { "No captain set: on a Rex board a new session takes the seat. Use clawban_start_mate." } else { "No captain set: the calling thread's id is unknown. Use clawban_set_mate with a thread_id." }) }
     if !has_place { lines.push("No T3 project linked, so agents can't be started on its cards yet.") }
     if kind == "linear" { lines.push("Its cards come with the first Linear sync, in a few seconds.") }
-    if starts { lines.push(call.start_crew(id)?) }
+    if starts { lines.push(call.start_crew(board_page(id)?.board)?) }
     said(std.text.join(lines, "\n"), board_info(board_page(id)?))?
 }
 
@@ -180,13 +177,19 @@ priv fn Call.tries(call: Call, word: str, command: data.Command) -> str needs { 
     ""
 }
 
-/// Asks for a captain and a minion, and says what came of it.
-fn Call.start_crew(call: Call, board: base.Id<base.of.Board>) -> str needs { data.Engine } fails { data.Gone } {
+/// Asks for whoever is missing, and says what came of it. Asking for one that is there could put another in its place.
+fn Call.start_crew(call: Call, board: data.Board) -> str needs { data.Engine } fails { data.Gone } {
     let how: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
-    let captain: str = call.tries("start captain", .Crew(.Start { board, seat: .Captain, how: how.clone() }))?
-    if !captain.is_empty() { return "The captain didn't start: $captain" }
-    let minion: str = call.tries("start minion", .Crew(.Start { board, seat: .Minion, how }))?
-    if minion.is_empty() { "A captain and a minion are starting." } else { "A captain is starting. The minion didn't start: $minion" }
+    let needs_captain: bool = board.captain.is_none()
+    if needs_captain {
+        let captain: str = call.tries("start captain", .Crew(.Start { board: board.id, seat: .Captain, how: how.clone() }))?
+        if !captain.is_empty() { return "The captain didn't start: $captain" }
+        if board.minion.is_some() { return "A captain is starting." }
+    }
+    let minion: str = call.tries("start minion", .Crew(.Start { board: board.id, seat: .Minion, how }))?
+    let said: str = if needs_captain { "A captain is starting." } else { "" }
+    if !minion.is_empty() { return "$said The minion didn't start: $minion".trim() }
+    if needs_captain { "A captain and a minion are starting." } else { "A minion is starting." }
 }
 
 priv fn place_in(project: data.Named) -> data.T3Workspace {

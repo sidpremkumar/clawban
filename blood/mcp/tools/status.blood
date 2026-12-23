@@ -49,7 +49,7 @@ priv fn board_status(call: Call) -> Said needs { data.Engine } fails { data.Refu
         if card.agent is .Some(kept) {
             let agent: view data.Agent = kept.value
             // One that waits for its pull request or a task it started is still on the job.
-            if agent.needs_input() { waiting.push("$name — ${agent.link ?? ""}") } else if agent.status.is_active() || agent.status == .Waiting { running.push(r.placed(card)) }
+            if agent.needs_input() { waiting.push("$name — ${agent.link ?? ""}") } else if agent.is_working() { running.push(r.placed(card)) }
             if agent.status is .Failed | .Interrupted | .Cancelled | .RolledBack | .Missing {
                 let why: str = if agent.failure is .Some(text) { " — ${call.fence.inline(one_line(text, 200))}" } else { "" }
                 failed.push("$name: ${std.json.encode<data.AgentStatus>(agent.status).replace("\"", "")}$why")
@@ -105,7 +105,7 @@ fn Call.crew(call: Call, r: Report, inbox: Vec<data.InboxItem>, mut lines: Vec<s
         // One whose building raised a question is back at its plan.
         let phase: str = match m.phase { .Done | .Cancelled => continue, .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Checks => "Checks", .Build => if m.questions.is_empty() { "Build" } else { "Plan" } }
         let is_waiting: bool = m.phase is .Proposed | .Approve || !m.questions.is_empty() || m.amendments.any({ one => one.value.status == .Pending })
-        let mate: str = if m.mate.is_some() { "has its own mate" } else { "no mate of its own (the board's captain runs it)" }
+        let mate: str = if m.has_mate() { "has its own mate" } else { "no mate of its own (the board's captain runs it)" }
         missions.push("\"${m.title}\" ${mission_link(m.id)} — $phase${if is_waiting { ", waiting on the user" } else { "" }}, $mate")
     }
     section(mut lines, "Missions (open)", missions)

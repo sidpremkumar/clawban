@@ -108,20 +108,22 @@ class Deps(unittest.TestCase):
 
 
 class Chosen(unittest.TestCase):
-    # `a` is what the engine's program is built from, `b` is beside it, and `shell` has native code, as has `a.c`.
-    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"])}
-    ALL = {"asan", "ubsan", "build", "engine", *facts.ABOUT}
+    # `a` is what the engine's program is built from, `b` the server's, and `shell` has native code, as has `a.c`.
+    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"])}
+    ALL = {"asan", "ubsan", "build", "engine", "mcp", *facts.ABOUT}
 
     def test_a_change_runs_what_it_can_have_broken(self):
         native = {"asan", "ubsan", "build"}
         for files, steps, names in (
-            (["docs/a.md", "b/b.blood"], set(), []),
-            (["a/x.blood"], {"engine"}, []),
+            (["docs/a.md"], set(), []),
+            (["b/b.blood"], {"mcp"}, []),
+            (["a/x.blood"], {"engine", "mcp"}, []),
             (["a/c/x.blood"], native, ["a.c"]),
-            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box"}, ["a.c", "shell"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box", "mcp"}, ["a.c", "shell"]),
             (["scripts/drive/box_tests.m"], {"hands", "box"}, []),
             (["scripts/bar_test.sh"], {"bar"}, []),
-            (["scripts/engine/check.sh"], native | {"engine"}, ["engine.rounds"]),
+            (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
+            (["scripts/mcp/check.sh"], {"mcp"}, []),
             (None, self.ALL, []),
         ):
             with self.subTest(files=files):
@@ -179,6 +181,7 @@ class Chosen(unittest.TestCase):
         have = facts.packages()
         self.assertTrue(have["shell"][1] and not have["base"][1])
         self.assertLessEqual({"engine", "store"}, set(have["engine.rounds"][2]))
+        self.assertIn("mcp", have["mcp.server"][2])
 
 
 class Colours(unittest.TestCase):

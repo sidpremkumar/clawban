@@ -34,7 +34,7 @@ priv struct Pane<Win, Msg> {
     /// How many times in a row its newest frame didn't get on screen.
     misses: u64 = 0
     /// The web pages as `native/page.m` has them.
-    pages: Vec<Page> = []
+    pages: Vec<kit.WebPage> = []
 }
 
 pub struct Loop<A, Win, Msg> {
@@ -214,7 +214,7 @@ priv fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win
         let pages = App.pages(l.seat.app, p.win)
         for page in pages {
             let slot = page.slot
-            let was: Option<Page> = .None
+            let was: Option<kit.WebPage> = .None
             for old in p.pages { if old.slot == slot { was = .Some(old) } }
             if !(was is .Some(old) && old.version == page.version) {
                 let _ = Native.page_show(host, slot, std.bytes.of_str(kit.web_document(App.page_html(l.seat.app, p.win, slot))), if page.clear { 1 } else { 0 })
@@ -452,11 +452,11 @@ priv fn covered<Msg>(w: ui.Scene<Msg>, node: u64, part: ui.Rect) -> (ui.Rect, f3
 }
 
 /// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
-pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } { l.turn_keeping({ _ => }) }
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } { l.turn_keeping({ mut _ => }) }
 
 /// A turn that also shows the app to `keep`, to save what the user would miss after a fault: once what was typed is in it and
-/// before any press is answered, and again when all is.
-pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
+/// before any press is answered, and again when all is. What `keep` takes out of the app then draws nothing anew.
+pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |mut A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
     l.refresh()
     if l.quit || l.panes.len() == 0 { return false }
     l.look_around()
@@ -493,7 +493,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         // The first one's wait ends for an event of any window.
         let n = l.poll(i, if i == 0 { wait } else { 0 }, mut events)
         l.answer(i, composed(l.panes[i].shell.host_handle()), [])
-        keep(l.seat.app)
+        keep(mut l.seat.app)
         l.answer(i, [], events[0..n])
     }
     l.hear_pictures()
@@ -504,7 +504,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         if sent_by(l.bar, line) is .Some(msg) { l.send(msg) }
     }
     l.hear_pages()
-    keep(l.seat.app)
+    keep(mut l.seat.app)
     !l.quit
 }
 

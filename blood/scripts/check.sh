@@ -87,11 +87,12 @@ for name in ${again[@]+"${again[@]}"}; do
     fi
 done
 
-# It kills its engine again and again and has the same database as the build, so it comes last.
-if runs engine; then
-    if scripts/engine/check.sh >"$logs/engine.log" 2>&1; then echo "ok    engine: $(tail -1 "$logs/engine.log")"; else
-        failed=1; echo "FAIL  engine"; tail -40 "$logs/engine.log" | sed 's/^/        /'
+# These start real programs and have the same database as the build, so they come last, one after the other.
+for name in engine mcp; do
+    runs $name || continue
+    if "scripts/$name/check.sh" >"$logs/$name.log" 2>&1; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
+        failed=1; echo "FAIL  $name"; tail -40 "$logs/$name.log" | sed 's/^/        /'
     fi
-fi
+done
 echo "      exit $failed"
 exit $failed

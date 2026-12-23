@@ -40,8 +40,9 @@ test "each event of a command line has its state" {
 
 test "only notifications that are known to ask nothing don't wait" {
     for (kind, waits) in [
-        ("permission_prompt", true), ("Idle_Prompt", true), ("elicitation_dialog", true), ("elicitation_url_dialog", true), ("agent_needs_input", true), ("made_up_kind", true), ("", true)
-        ("auth_success", false), ("Elicitation_Complete", false), ("elicitation_response", false)
+        ("permission_prompt", true), ("Idle_Prompt", true), ("elicitation_dialog", true), ("elicitation_url_dialog", true), ("agent_needs_input", true)
+        ("quota_auto_resume_stale", true), ("quota_auto_resume_disabled", true), ("plugin_notification", true), ("agent_completed_soon", true), ("made_up_kind", true), ("", true)
+        ("auth_success", false), ("Elicitation_Complete", false), ("elicitation_response", false), ("auth_storage_failure", false), ("agent_completed", false), ("quota_auto_resume_fired", false)
     ] {
         let state: Option<base.HookState> = if waits { .Some(.Waiting) } else { .None }
         std.test.assert_eq(kind, after(.Claude, "{\"event\":\"Notification\",\"notificationType\":\"$kind\"}"), state)

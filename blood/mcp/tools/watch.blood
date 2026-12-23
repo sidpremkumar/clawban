@@ -17,26 +17,6 @@ namespace mcp.tools
     @std.Json(omit_empty: true) state: Option<data.PrState> = .None
 }
 
-priv fn seen_of(pull: data.Pull) -> data.PrSeen {
-    data.PrSeen { checks: pull.checks, conflicting: pull.conflicts ?? false, in_merge_queue: pull.queued, is_draft: pull.draft, review: pull.review, state: pull.state }
-}
-
-/// "open · approved · checks passing · no conflicts"
-priv fn stands(seen: data.PrSeen) -> str {
-    match seen.state { .Merged => return "merged", .Closed => return "closed", .Open => {} }
-    let parts: Vec<str> = [if seen.is_draft { "draft" } else { "open" }]
-    match seen.review { .Approved => parts.push("approved"), .ChangesRequested => parts.push("changes requested"), .ReviewRequired => parts.push("review pending"), .None => {} }
-    match seen.checks { .Passing => parts.push("checks passing"), .Failing => parts.push("checks failing"), .Pending => parts.push("checks running"), .None => {} }
-    parts.push(if seen.conflicting { "merge conflicts" } else { "no conflicts" })
-    if seen.in_merge_queue { parts.push("in merge queue") }
-    std.text.join(parts, " · ")
-}
-
-/// Somebody can press merge.
-priv fn is_ready(seen: data.PrSeen) -> bool {
-    seen.state == .Open && !seen.is_draft && seen.review is .Approved | .None && seen.checks is .Passing | .None && !seen.conflicting && !seen.in_merge_queue
-}
-
 /// Whose watches the call is about: the caller's own, by its seat on that board. Without a seat it is the thread that calls, if that
 /// coordinates there, else the captain.
 priv fn Call.watcher(call: Call, board: data.Board) -> base.TextId<base.of.Thread> needs { data.Engine } fails { data.Refused, data.Gone } {
@@ -44,12 +24,12 @@ priv fn Call.watcher(call: Call, board: data.Board) -> base.TextId<base.of.Threa
     let own: Option<base.TextId<base.of.Thread>> = match call.by {
         .Captain { .. } => thread_of(board.captain)
         .Minion { .. } => thread_of(board.minion)
-        .MissionMate { mission, .. } => if mates.find({ m => m.id == mission }) is .Some(m) { thread_of(m.mate) } else { .None }
+        .MissionMate { mission, .. } => if mates.find({ m => m.id == mission }) is .Some(m) { mate_of(m) } else { .None }
         .CardAgent { .. } => .None
         _ => {
             if call.thread.is_none() && board.captain.is_none() { fail refused("\"${board.name}\" has no captain to tell about the PR.") }
             let all: Vec<Option<base.TextId<base.of.Thread>>> = [thread_of(board.captain), thread_of(board.minion)]
-            for m in mates { all.push(thread_of(m.mate)) }
+            for m in mates { all.push(mate_of(m)) }
             if call.thread is .Some(calling) { all.find({ one => if one is .Some(id) { data.same_thread(id, calling) } else { false } }) ?? .None } else { all[0].clone() }
         }
     }
@@ -58,6 +38,8 @@ priv fn Call.watcher(call: Call, board: data.Board) -> base.TextId<base.of.Threa
     fail refused("Only \"${board.name}\"'s captain or minion can watch PRs (Clawban messages the thread that asked).")
 }
 
+/// One that was settled has no seat any more, and a mission that is over has none.
+priv fn mate_of(m: data.Mission) -> Option<base.TextId<base.of.Thread>> { if m.has_mate() && !(m.phase is .Done | .Cancelled) { thread_of(m.mate) } else { .None } }
 priv fn thread_of(who: Option<json.Kept<data.Coordinator>>) -> Option<base.TextId<base.of.Thread>> { if who is .Some(one) { .Some(one.value.thread_id.clone()) } else { .None } }
 
 /// The address of the pull request in `pr`: a link, `owner/repo#12`, or a number in `repo`, else of the one with it on the board.
@@ -94,7 +76,7 @@ priv fn watch_pr(call: Call) -> Said needs { data.Engine } fails { data.Refused,
     let asked: Option<str> = if call.number_as_text("pr") is .Some(number) { .Some(number) } else { call.words("pr")? }
     let .Some(text) = asked else {
         let watching: Vec<WatchedInfo> = [WatchedInfo {
-            url: w.url.clone(), number: w.number, since: iso(w.since), why: w.why.clone(), state: if w.last_reported is .Some(seen) { .Some(stands(seen.value)) } else { .None }
+            url: w.url.clone(), number: w.number, since: iso(w.since), why: w.why.clone(), state: if w.last_reported is .Some(seen) { .Some(seen.value.summary()) } else { .None }
         } for w in own]
         let words: str = if own.is_empty() { "You aren't watching any PRs on \"${board.name}\"." } else { "You're watching ${own.len()} PR(s) on \"${board.name}\"." }
         return said(words, WatchesInfo { board: board.name.clone(), watching })?
@@ -112,12 +94,12 @@ priv fn watch_pr(call: Call) -> Said needs { data.Engine } fails { data.Refused,
     let now: Option<data.Pull> = pull_now(url)?
     if now.clone() is .Some(pull) && pull.state != .Open {
         if was_there { let _ = call.act("stop", stop)? }
-        return said("PR #$number is already ${stands(seen_of(pull))}: nothing to watch.", WatchOverInfo { url, state: .Some(pull.state) })?
+        return said("PR #$number is already ${pull.stands().summary()}: nothing to watch.", WatchOverInfo { url, state: .Some(pull.state) })?
     }
     let _ = call.act("watch", .Pull(.Watch { board: board.id, pull: url.clone(), thread, why: call.words("why")? }))?
-    let seen: Option<data.PrSeen> = if now.clone() is .Some(pull) { .Some(seen_of(pull)) } else { .None }
-    let state: Option<str> = if seen is .Some(it) { .Some(stands(it)) } else { .None }
-    let news: str = if seen is .Some(it) { "It's ${stands(it)} now${if is_ready(it) { ": already ready to merge" } else { "" }}." } else {
+    let seen: Option<data.PrSeen> = if now.clone() is .Some(pull) { .Some(pull.stands()) } else { .None }
+    let state: Option<str> = if seen is .Some(it) { .Some(it.summary()) } else { .None }
+    let news: str = if seen is .Some(it) { "It's ${it.summary()} now${if it.can_merge() { ": already ready to merge" } else { "" }}." } else {
         "Clawban hasn't read it from GitHub yet (gh may be missing or signed out); you'll hear what it finds."
     }
     let out: Said = said(

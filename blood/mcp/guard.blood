@@ -11,8 +11,7 @@ pub fn may_use(known: data.Known, has_pane_token: bool, asked: Request, tools: V
     let .Is { by, block, is_confined, .. } = known else {
         fail if known == .NotYet { Denied { why: NOT_YET, status: .Unavailable } } else { Denied { why: NOBODY, status: .Unauthorized } }
     }
-    // The user and Clawban itself never come through here, so a word that says so is wrong, and opens nothing.
-    if by == .User || by == .Clawban { fail Denied { why: NOBODY, reason: "not_an_agent", status: .Unauthorized } }
+    if !is_agent(known) { fail Denied { why: NOBODY, reason: "not_an_agent", status: .Unauthorized } }
     // A token works only in the pane it was made for: not beside it, and not with the pane's name taken away.
     if has_pane_token && asked.block != block {
         fail Denied { reason: "rex_block_mismatch", why: "Access denied: REX_BLOCK (${if asked.block is .Some(id) { id.text } else { "missing" }}) does not match this token's bound block." }
@@ -26,6 +25,10 @@ pub fn may_use(known: data.Known, has_pane_token: bool, asked: Request, tools: V
     if tool.is_none() { fail Denied { why: "Unknown tool \"${asked.tool}\". Call tools/list to see the clawban_* tools." } }
     Caller { by, is_confined }
 }
+
+/// The user and Clawban itself never come through here, so a word that says so is wrong, and opens nothing.
+fn is_agent(known: data.Known) -> bool { known is .Is { by, .. } && by != .User && by != .Clawban }
+
 pub const NOT_YET: str = "Agent token activation pending; retry shortly."
 pub const NOBODY: str = "Missing or wrong bearer token."
 

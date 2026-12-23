@@ -30,6 +30,8 @@ ABOUT = {
     "frame": ("scripts/frame_test.sh", "shell"),
     "box": ("scripts/drive", "shell"),
 }
+# The steps that run scripts/STEP/check.sh, and the programs that each of them starts.
+PROGRAMS = {"engine": ("engine.rounds",), "mcp": ("engine.rounds", "mcp.server")}
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 
@@ -189,21 +191,22 @@ def strangers(files, have):
 def choose(files, have):
     """The steps that a change of `files` needs, or all for None: name -> its packages, or none for all of them. And the others,
     with why not."""
-    every = {name: [] for name in ("asan", "ubsan", *ABOUT, "build", "engine")}
+    every = {name: [] for name in ("asan", "ubsan", *ABOUT, "build", *PROGRAMS)}
     if files is None:
         return every, {}
     touched = {owner(f, have) for f in files} - {None}
     native = sorted(name for name in touched if have[name][1])
-    built, more = set(), ["engine.rounds"]
-    while more:
-        name = more.pop()
-        if name in have and name not in built:
-            built.add(name)
-            more += have[name][2]
     left = {} if native else dict.fromkeys(("asan", "ubsan", "build"), "no package with native code changed")
     left |= {step: f"nothing changed in {' or '.join(about)}" for step, about in ABOUT.items() if not any(lies_in(f, a) for f in files for a in about)}
-    if not touched & built and "scripts/engine/check.sh" not in files:
-        left["engine"] = "nothing changed that its program is built from"
+    for step, more in PROGRAMS.items():
+        built, more = set(), list(more)
+        while more:
+            name = more.pop()
+            if name in have and name not in built:
+                built.add(name)
+                more += have[name][2]
+        if not touched & built and f"scripts/{step}/check.sh" not in files:
+            left[step] = "nothing changed that its programs are built from"
     return {step: native if step in ("asan", "ubsan") else [] for step in every if step not in left}, left
 
 
