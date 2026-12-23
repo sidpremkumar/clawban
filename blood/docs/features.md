@@ -52,13 +52,13 @@ line here is open**, that is until every line says "merged".
 | Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
-| Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | in PR #645 |  |
+| Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
 | Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
-| The card's page: its agent with the main button, and its pull requests | 8 | 3c | in PR #630 | |
-| The card's page: starting an agent | 8 | 3c | being built | |
+| The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
+| The card's page: starting an agent | 8 | 3c | in PR #651 | |
 | The card's page: its sheets for labels, ticket and thread | 8 | 3c | not begun | |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository, a folder or labels from | 8 | 6g | being built | 59 / 32 for places, 45 / 20 for labels |
