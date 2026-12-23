@@ -141,14 +141,21 @@ test "a pull request that appears on a thread is labelled once, and one that cam
 
 test "the user has a board's open pull requests labelled again, whether they had their labels or not" {
     let agent: data.Agent = with_pull(with_pull(an_agent("t-1", .Completed), 6, .Merged), 7, .Open)
-    let w: data.Workspace = in_done([agent.clone()])
+    // Not in Done, or it would be settled first.
+    let w: data.Workspace = boards([agent.clone()])
+    w.boards[0].value.pr_labels = ["agent"]
     w.cards[0].value.labelled_prs = ["u/7"]
-    let known: outside.Known = outside.Known { agents: [agent], pulls: [a_pull(6, .Merged, .Passing), a_pull(7, .Open, .Passing)] }
-    // The board, how it ends, and whether it was tried.
-    for (board, end, tried) in [(1u64, Option<outside.Fault>.None, true), (1, .Some(.DryRun), true), (2, .None, false)] {
-        let night: Night = Night { boards: w.clone(), ends_s: 60, later: [(10, w.clone(), .LabelNow { board: n<base.of.Board>(board) })], ends: [if end is .Some(fault) { failed(fault, "") } else { .None }] }
+    let known: outside.Known = outside.Known { agents: [agent], pulls: [a_pull(7, .Open, .Passing)] }
+    // The board, how it ends, how often it was tried by then, and the answer. A second try after ten minutes says nothing more.
+    let cases: Vec<(u64, Option<outside.Fault>, Vec<i64>, data.LabelsWent)> = [
+        (1, .None, [10], data.LabelsWent { labelled: 1 }), (1, .Some(.DryRun), [10], data.LabelsWent { failed: 1, why: .Some("No.") })
+        (1, .Some(.Unreachable), [10, 610], data.LabelsWent { failed: 1, why: .Some("No.") }), (2, .None, [], data.LabelsWent {})
+    ]
+    for (board, end, times, went) in cases {
+        let night: Night = Night { boards: w.clone(), ends_s: 700, later: [(10, w.clone(), .LabelNow { board: n<base.of.Board>(board) })], ends: [if end is .Some(fault) { failed(fault, "") } else { .None }] }
         let m: Morning = provide { std.sys.Clock.Test } { sleep_through(night, known.clone(), true) }
-        assert [when for (when, command) in m.carried if command == .Pull(.Act { pull: "u/7", act: .Labels { add: ["agent"], remove: [] } })] == (if tried { [10] } else { [] })
+        assert [when for (when, command) in m.carried if command == .Pull(.Act { pull: "u/7", act: .Labels { add: ["agent"], remove: [] } })] == times
+        assert [ask.command.clone() for ask in m.asks if ask.command is .Noticed(.PullsLabelled { .. })] == [data.Command.Noticed(.PullsLabelled { board: n<base.of.Board>(board), went: went.clone() })]
     }
 }
 

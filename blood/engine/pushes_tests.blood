@@ -83,7 +83,7 @@ test "what is for the loops in the engine's process nobody else reads, says or h
         let o: Owner = opened("one")?
         for by in callers { assert o.act_all([data.Ask { change: "a", by, command: suggested.clone() }], AT).answers[0].is_ok() == (by == clawban) }
         for (event, is_inside) in [
-            (data.Event.SyncNow { board: HOME }, true), (.LabelNow { board: HOME }, true), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
+            (data.Event.SyncNow { board: HOME }, true), (.LabelNow { board: HOME }, true), (.PullsLabelled { board: HOME, went: data.LabelsWent {} }, false), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
             (.Changed(.Boards), false), (.Changed(.Board(HOME)), false), (.Changed(.Pull("p")), false), (.Changed(.Chat(text_id("t"))), false), (.Changed(.Health), false)
         ] {
             let before: u64 = o.last()
@@ -110,6 +110,8 @@ test "whoever syncs hears once of each wish for it, and nothing is done outside"
         }
         let label: Done = o.act_all([data.Ask { change: "label", by: .User, command: .Board(.LabelPulls { board: HOME }) }], AT)
         assert label.answers[0].is_ok() && label.after.is_empty() && o.news("one", o.last() - 1, true).events == [data.Event.LabelNow { board: HOME }]
+        let went: data.LabelsWent = data.LabelsWent { labelled: 2, failed: 1, why: .Some("GitHub isn't there.") }
+        assert o.act_all([noticing(.PullsLabelled { board: HOME, went: went.clone() })], AT).after.is_empty() && o.news("one", o.last() - 1, false).events == [data.Event.PullsLabelled { board: HOME, went }]
     }
 }
 

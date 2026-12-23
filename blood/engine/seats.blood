@@ -52,6 +52,10 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
             o.say(.LabelNow { board })
             continue
         }
+        if errand.command is .Noticed(.PullsLabelled { board, went }) {
+            o.say(.PullsLabelled { board, went: went.clone() })
+            continue
+        }
         if errand.command is .Board(.Sync { board }) {
             o.say(.SyncNow { board })
             continue

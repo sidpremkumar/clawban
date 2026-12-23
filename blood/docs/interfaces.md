@@ -234,7 +234,8 @@ where its packages' rows add up to more.
   wasn't sent, may have arrived, or was answered and couldn't be taken. Both are there in the same step as the last answer, and begin
   anew when the board's next `Noticed.Issues` is taken.
 - **What only the loops in the engine's process hear** `Event.is_inside` lists; over the socket it is never said. `Event.LabelNow { board }`
-  has `monitor` label a board's open pull requests again, for `BoardCommand.LabelPulls`. `Event.SyncNow { board }`
+  has `monitor` label a board's open pull requests again, for `BoardCommand.LabelPulls`, and the app hears once what came of it as
+  `Event.PullsLabelled { board, went }`. `Event.SyncNow { board }`
   comes once for each `Board.Sync` that was accepted. `Topic.LookAtPull(url)` and `Topic.LookAtThread(thread)` come once after each act of
   Clawban's that shows only at a look: a merge, labels, a comment, an answered or resolved review thread; a message taken back or
   pushed, an answer, a stop. They come also after a time-out or an answer nobody can read, and after no other failure. If `missed` is

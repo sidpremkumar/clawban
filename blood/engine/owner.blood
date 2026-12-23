@@ -379,7 +379,8 @@ pub fn is_outside(command: data.Command) -> bool {
         }
         .Board(what) => what is .Sync { .. } || what is .LabelPulls { .. } || what.asks_first()
         .Canvas(what) => what is .Draw { .. }
-        .Mission(_) | .Inbox(_) | .Noticed(_) => false
+        .Noticed(what) => what is .PullsLabelled { .. }
+        .Mission(_) | .Inbox(_) => false
     }
 }
 
