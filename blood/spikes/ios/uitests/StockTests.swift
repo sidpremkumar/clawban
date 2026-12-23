@@ -22,7 +22,9 @@ final class StockTests: PhoneTest {
         note("stock: edit menu after a double tap: \(app.menuItems.allElementsBoundByIndex.map(\.label))")
         keep("stock-selection")
         app.descendants(matching: .any)["Add"].firstMatch.tap()
-        note("stock: card added: \(card("teh helo").waitForExistence(timeout: 3))")
+        note("stock: card added by the first tap on Add: \(app.buttons["teh helo, Added on this phone"].waitForExistence(timeout: 3))")
+        app.descendants(matching: .any)["Add"].firstMatch.tap()
+        note("stock: by the second: \(app.buttons["teh helo, Added on this phone"].waitForExistence(timeout: 3))")
         keep("stock-added")
     }
 

@@ -34,7 +34,7 @@ final class TextTests: PhoneTest {
         open()
         field.tap()
         type("teh helo ")
-        note("autocorrect: 'teh helo ' became '\typed'")
+        note("autocorrect: 'teh helo ' became '\(typed)'")
         keep("autocorrect")
         XCTAssertNotEqual(typed.lowercased(), "teh helo ")
     }
@@ -57,7 +57,7 @@ final class TextTests: PhoneTest {
         handle.press(forDuration: 0.3, thenDragTo: start.withOffset(CGVector(dx: 110, dy: field.frame.height / 2)))
         keep("handle")
         type("x")
-        note("typing over a dragged selection left '\typed'")
+        note("typing over a dragged selection left '\(typed)'")
         XCTAssertLessThan(typed.count, "x leaves".count, "the handle took in part of the second word")
         field.press(forDuration: 1)
         let paste = app.menuItems["Paste"].firstMatch
@@ -65,7 +65,7 @@ final class TextTests: PhoneTest {
         paste.tap()
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
         if allow.waitForExistence(timeout: 1) { allow.tap() }
-        note("after paste: '\typed'")
+        note("after paste: '\(typed)'")
         XCTAssertTrue(typed.lowercased().contains("rake"))
         keep("paste")
     }

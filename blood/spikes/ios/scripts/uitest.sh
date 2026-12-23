@@ -11,6 +11,7 @@ if [ "$1" = build ]; then
 fi
 sim=$1; shift
 only=(); for t in "$@"; do only+=("-only-testing:BloodSpikeUITests/$t"); done
+[ $# -gt 0 ] || only=(-skip-testing:BloodSpikeUITests/ProofTests) # scripts/proof.sh runs that one
 rm -rf build/ui.xcresult build/pictures
 status=0
 xcodebuild test-without-building -project BloodSpike.xcodeproj -scheme BloodSpike -destination "platform=iOS Simulator,id=$sim" \
