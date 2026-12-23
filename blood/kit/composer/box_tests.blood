@@ -234,6 +234,37 @@ test "return waits for pictures that are coming, and nothing else does" {
     assert b.did.len() == 1 && b.d.markdown() == "three"
 }
 
+test "a message that waits for its picture never goes to another chat" {
+    // Two chats with a slot each: the picture comes to the box it was pasted into, wherever the user is by then.
+    let (one, two) = (Box {}, Box {})
+    one.press(.PictureComing)
+    one.write("for one")
+    one.press(.Return)
+    two.write("for two")
+    one.press(.PastePicture { path: "/p/1.png" })
+    assert one.did == ["send for one"] && two.did.len() == 0 && two.d.pictures.len() == 0
+    // The window closes, or another chat takes the slot: the message stays a draft, and what still comes is nobody's.
+    let left = Box {}
+    left.press(.PictureComing)
+    left.write("a draft")
+    left.press(.Return)
+    left.d.leave()
+    left.sync()
+    for path in ["/p/2.png", ""] {
+        left.press(.PastePicture { path: path.clone() })
+        two.press(.PastePicture { path: path.clone() })
+    }
+    assert left.did.len() == 0 && left.d.markdown() == "a draft" && left.d.coming == 0 && left.d.pictures.len() == 0
+    assert two.did.len() == 0 && two.d.markdown() == "for two" && two.d.pictures.len() == 0
+    // Other text in the same draft isn't what Return was about.
+    left.press(.PictureComing)
+    left.press(.Return)
+    left.d.set("other")
+    left.sync()
+    left.press(.PastePicture { path: "/p/3.png" })
+    assert left.did.len() == 0 && left.d.markdown() == "other" && left.d.pictures.len() == 1
+}
+
 test "another theme colours the letters that are there again" {
     let d = Draft.new("- `a`")
     let _ = d.take_orders()

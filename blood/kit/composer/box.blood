@@ -154,8 +154,10 @@ pub fn Draft.set_caret(mut d: Draft, place: u64) {
     d.edit(at, at, [], at, false)
 }
 
-/// Puts other text in the box, with the caret at its end. What was undone before stays undone.
+/// Puts other text in the box, with the caret at its end. What was undone before stays undone. A Return that still waits for a
+/// picture was about the old text, so it is dropped.
 pub fn Draft.set(mut d: Draft, markdown: str) {
+    d.waiting = .None
     let end = d.text.len()
     d.edit(0, end, parts(markdown), std.u64.MAX, true)
 }
@@ -186,6 +188,15 @@ pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme) {
 
 pub fn Draft.close(mut d: Draft) {
     for path in d.take_pictures() { d.forget(path) }
+    d.leave()
+}
+
+/// The box goes and the draft stays: its window closes, or another draft takes its slot. Nothing is sent any more, and a picture
+/// that is still coming is lost. A new box gets the draft back with `dress` and `set(markdown())`. With a slot of its own for each
+/// chat none of this is needed when the user changes to another one: what was asked for in a box stays with that box.
+pub fn Draft.leave(mut d: Draft) {
+    d.coming = 0
+    d.waiting = .None
     d.orders.push(.Close)
 }
 
@@ -279,6 +290,11 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
             .Some(.Look)
         }
         .PastePicture { path } => {
+            if d.coming == 0 {
+                // It was pasted into the draft that had this slot before.
+                if !path.is_empty() { d.forget(path) }
+                return .None
+            }
             d.coming -= 1
             if path.is_empty() {
                 d.waiting = .None
