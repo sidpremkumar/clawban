@@ -47,7 +47,7 @@ fn shown(id: str, mode: base.LookMode, known: Known, system_dark: bool) -> Optio
 
 /// What T3 Code looks like now. A theme picked there for just the light or the dark comes first, if it has that look.
 fn followed(t3: data.T3Theme, known: Known, system_dark: bool) -> (kit.ThemeSource, kit.Look) {
-    let wanted = kit.Look.of(match t3.mode { .System => .System, .Light => .Light, .Dark => .Dark }, system_dark)
+    let wanted = kit.Look.of(t3.mode, system_dark)
     let half: Option<str> = if wanted is .Dark { t3.dark.clone() } else { t3.light.clone() }
     if half is .Some(id) { if find(known, id) is .Some(theme) { if theme.supports(wanted) { return (theme.clone(), wanted) } } }
     let theme = find(known, t3.id ?? "") ?? t3_default()

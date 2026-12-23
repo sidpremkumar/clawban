@@ -9,7 +9,7 @@ priv fn colours(canvas: str) -> Map<str, str> {
 priv fn picked(id: str) -> Option<str> { if id == "" { .None } else { .Some(id.clone()) } }
 
 /// T3 Code with three themes the user made: one dark only, one light only, and one in the place of a built-in.
-priv fn t3(id: str, light: str, dark: str, mode: data.ThemeMode) -> Known {
+priv fn t3(id: str, light: str, dark: str, mode: base.LookMode) -> Known {
     let made: Vec<data.MadeTheme> = [
         data.MadeTheme { id: "mine", name: "My Theme", is_light: false, dark: colours("#102030") }
         data.MadeTheme { id: "paper", name: "Paper", is_light: true, light: colours("#fffaf0") }
@@ -49,7 +49,7 @@ priv fn bare() -> Known {
 
 test "a theme that T3 Code shows by day or by night comes before the whole, if it has that look" {
     for (id, light, dark, mode, want, says) in [
-        ("mine", "", "", data.ThemeMode.System, "mine/d mine/d", "My Theme (Dark)"), ("iris", "t3-grove", "gone", .System, "grove/l iris/d", "Grove (Light)")
+        ("mine", "", "", base.LookMode.System, "mine/d mine/d", "My Theme (Dark)"), ("iris", "t3-grove", "gone", .System, "grove/l iris/d", "Grove (Light)")
         ("iris", "mine", "paper", .System, "iris/l iris/d", "Iris (Light)"), ("iris", "grove", "mine", .Light, "grove/l grove/l", "Grove (Light)"), ("", "", "ocean", .Dark, "ocean/d ocean/d", "Ocean (Dark)")
         ("gone", "", "", .System, "t3-default/l t3-default/d", "T3 Default (Light)"), ("", "", "", .Dark, "t3-default/d t3-default/d", "T3 Default (Dark)")
     ] {
