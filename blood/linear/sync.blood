@@ -71,12 +71,14 @@ priv fn pull(mut boards: data.Workspace, remote: Remote, now: data.Now, mut told
         if boards.cards[i].value.board_id != remote.board || boards.cards[i].value.local_only == .Some(true) { continue }
         let new_id: str = ""
         if boards.cards[i].value.linear.is_none() {
+            // It came from a board that had an issue made for it. That board's sync finds out, and sends the issue after it.
+            if boards.makes_issue(boards.cards[i].value.id) is .Some(other) { if other != remote.board { continue } }
             match adopt(mut boards.cards[i].value, mut look, remote, mut taken) {
                 .Go(same) => { new_id = same.clone() }
                 .Wait => continue
                 .Unsure(issue) => if !boards.cards[i].value.pending_archive {
                     boards.cards[i].value.dirty = false
-                    told.push("“${boards.cards[i].value.title}”: $issue may be the ticket Clawban asked for, and it isn't sure. Delete this card, or edit it to make a ticket of its own.")
+                    told.push(unsure(boards.cards[i].value.title, issue))
                 }
             }
         }
@@ -93,7 +95,7 @@ priv fn pull(mut boards: data.Workspace, remote: Remote, now: data.Now, mut told
                     new_id = std.text.lower(id.text())
                 }
                 push.change.id = .Some(base.TextId<base.of.LinearIssue> { text: new_id.clone() })
-                look.agreed.insert("${note_start(card.id)}${now.seen.at.ms}:$new_id", json.keep(push.sent.clone()))
+                look.agreed.insert("${data.issue_note(card.id)}${now.seen.at.ms}:$new_id", json.keep(push.sent.clone()))
                 send.push(push)
             }
             continue
@@ -130,6 +132,7 @@ priv fn pull(mut boards: data.Workspace, remote: Remote, now: data.Now, mut told
         merge(mut boards, i, b, remote.issues[at], mut push, mut look)
         if !is_empty(push.change) { send.push(push) }
     }
+    follow(mut boards, remote, mut look, mut taken, mut told)
     for at in 0..gone.len() { let _ = boards.cards.try_remove(gone[gone.len() - 1 - at]) }
 
     // Where Linear gave no order each goes on top, so the last one first.
@@ -151,7 +154,7 @@ priv fn settle(mut boards: data.Workspace, push: data.IssuePush, went: data.Went
     let agreed: Map<str, json.Kept<data.AgreedIssue>> = boards.linear_sync.get_cloned_str(push.board.text()) ?? Map.new()
     // Whoever knows how it ended needs no note any more.
     if push.issue.is_none() && went != .Unknown {
-        for key in agreed.keys() { if key.starts_with(note_start(push.card)) { let _ = agreed.shift_remove(key) } }
+        for key in agreed.keys() { if key.starts_with(data.issue_note(push.card)) { let _ = agreed.shift_remove(key) } }
     }
     let told: Option<str> = .None
     if card_at(boards, push.card) is .Some(i) {
@@ -194,7 +197,7 @@ priv fn agreed_on(look: Look, issue: str) -> Option<data.AgreedIssue> {
 priv fn card_fields(card: data.Card, board: data.Board, seen: data.Seen) -> data.AgreedIssue {
     let state: Option<base.TextId<base.of.LinearState>> = .None
     for column in board.columns { if column.value.id == card.column_id { state = column.value.linear_state_id.clone() } }
-    let due: Option<str> = if card.due_date is .Some(at) { .Some(at.plus(base.Span.minutes(seen.zone_minutes)).text()[0..10].clone()) } else { .None }
+    let due: Option<str> = if card.due_date is .Some(at) { .Some(at.plus(base.Span.minutes(seen.zone_minutes)).day()) } else { .None }
     data.AgreedIssue { description: card.notes.clone(), due, priority: card.priority, state, title: card.title.clone() }
 }
 
@@ -390,16 +393,14 @@ priv fn milestone_id(text: str) -> Option<base.TextId<base.of.LinearMilestone>> 
 
 // Issues that are being made. A note is saved before Linear is asked, so that an issue whose answer never came, after a crash
 // or a time-out, is found again instead of made twice. It stands among the agreed issues with what the card said, under
-// `new:`, the card, when it was asked for, and the id made up for the issue.
-
-priv fn note_start(card: base.Id<base.of.Card>) -> str { "new:${card.text()}:" }
+// `data.issue_note`, and stays on this board when the card moves on: this is where the issue shows up.
 
 /// `Go` has the id to ask with once more, or none. `Unsure` names an issue that may be the card's.
 priv enum Found { Go(str), Wait, Unsure(str) }
 
 /// For a card without an issue. It is given its issue when one that was asked for earlier is there.
 priv fn adopt(mut card: data.Card, mut look: Look, remote: Remote, mut taken: std.Set<str>) -> Found {
-    let start: str = note_start(card.id)
+    let start: str = data.issue_note(card.id)
     for key in look.agreed.keys() {
         if !key.starts_with(start) { continue }
         let .Some(note) = look.agreed.get_cloned_str(key) else { continue }
@@ -435,6 +436,45 @@ priv fn adopt(mut card: data.Card, mut look: Look, remote: Remote, mut taken: st
     .Go("")
 }
 
+/// The issues that were being made here for cards that are on another board now go after them.
+priv fn follow(mut boards: data.Workspace, remote: Remote, mut look: Look, mut taken: std.Set<str>, mut told: Vec<str>) {
+    for i in 0..boards.cards.len() {
+        let card: data.Card = boards.cards[i].value.clone()
+        if card.board_id == remote.board || card.linear.is_some() || boards.makes_issue(card.id) != .Some(remote.board) { continue }
+        match adopt(mut card, mut look, remote, mut taken) {
+            .Go(_) | .Wait => if card.linear.clone() is .Some(own) { boards.cards[i].value = sent_after(boards, card, own, remote.board) }
+            .Unsure(issue) => if !card.pending_archive {
+                boards.cards[i].value.dirty = false
+                told.push(unsure(card.title, issue))
+            }
+        }
+    }
+}
+
+priv fn unsure(title: str, issue: str) -> str {
+    "“$title”: $issue may be the ticket Clawban asked for, and it isn't sure. Delete this card, or edit it to make a ticket of its own."
+}
+
+/// The card with an issue that was made on the board it came from. The next sync of its own board moves the issue there; a board of
+/// the user's own only remembers it.
+priv fn sent_after(boards: data.Workspace, card: data.Card, own: json.Kept<data.IssueLink>, from: base.Id<base.of.Board>) -> data.Card {
+    let out: data.Card = card.clone()
+    out.linear = .None
+    let is_linear: bool = if board_at(boards, card.board_id) is .Some(b) { boards.boards[b].value.linear.is_some() } else { false }
+    if !is_linear {
+        out.imported_from = .Some(own.clone())
+        return out
+    }
+    out.linear = .Some(own.clone())
+    if board_at(boards, from) is .Some(b) {
+        let columns: view Vec<json.Kept<data.Column>> = boards.boards[b].value.columns
+        if !columns.is_empty() {
+            out.rehome = .Some(json.keep(data.Rehome { clear_project: true, from_board_id: from, from_column_id: columns[first_shown(columns)].value.id }))
+        }
+    }
+    out
+}
+
 // What came of a request
 
 /// `new` is what the card said, as Linear kept it.
@@ -448,21 +488,10 @@ priv fn saved(mut boards: data.Workspace, i: u64, push: data.IssuePush, link: da
     if push.change.milestone is .Some(to) { own.value.milestone_id = if to.text.is_empty() { .None } else { .Some(to.clone()) } }
     if push.change.state.is_some() { own.value.pinned_state_id = .None }
     let here: Option<u64> = board_at(boards, card.board_id)
-    let is_linear: bool = if here is .Some(b) { boards.boards[b].value.linear.is_some() } else { false }
     if card.board_id != push.board {
         // The card has moved on. A new issue goes after it; one that was there already has gone with it.
         if push.issue.is_none() && card.linear.is_none() && card.imported_from.is_none() {
-            if is_linear {
-                let from: Option<u64> = board_at(boards, push.board)
-                card.linear = .Some(own)
-                if from is .Some(b) {
-                    let columns: view Vec<json.Kept<data.Column>> = boards.boards[b].value.columns
-                    if !columns.is_empty() {
-                        card.rehome = .Some(json.keep(data.Rehome { clear_project: true, from_board_id: push.board, from_column_id: columns[first_shown(columns)].value.id }))
-                    }
-                }
-            } else { card.imported_from = .Some(own) }
-            boards.cards[i].value = card
+            boards.cards[i].value = sent_after(boards, card, own, push.board)
         }
         return
     }
@@ -549,13 +578,14 @@ priv fn agree(mut agreed: Map<str, json.Kept<data.AgreedIssue>>, issue: str, fie
     agreed.insert(issue.clone(), kept)
 }
 
-/// Saves what was agreed on, without the issues no card here has any more.
+/// Saves what was agreed on, without the issues no card here has any more, and with the notes of cards that wait for their issue.
 priv fn keep_agreed(mut boards: data.Workspace, board: base.Id<base.of.Board>, agreed: Map<str, json.Kept<data.AgreedIssue>>) {
     let wanted: std.Set<str> = std.Set.new()
     let starts: Vec<str> = []
     for card in boards.cards {
-        if card.value.board_id != board { continue }
-        if card.value.linear is .Some(link) { let _ = wanted.insert(link.value.issue_id.text.clone()) } else { starts.push(note_start(card.value.id)) }
+        if card.value.linear.is_none() { starts.push(data.issue_note(card.value.id)) } else if card.value.board_id == board {
+            if card.value.linear is .Some(link) { let _ = wanted.insert(link.value.issue_id.text.clone()) }
+        }
     }
     let left: Map<str, json.Kept<data.AgreedIssue>> = Map.new()
     for key in agreed.keys() {
@@ -591,7 +621,7 @@ priv fn top(boards: data.Workspace, column: base.Id<base.of.Column>) -> json.Ord
 
 /// Noon of a day such as `2026-03-14` on this Mac, so that it stays that day when the clocks change.
 priv fn noon(day: str, seen: data.Seen) -> Option<base.Moment> {
-    let .Some(at) = base.Moment.parse("${day}T12:00:00Z") else { return .None }
+    let .Some(at) = base.Moment.of_day(day) else { return .None }
     .Some(at.minus(base.Span.minutes(seen.zone_minutes)))
 }
 

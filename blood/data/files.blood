@@ -65,3 +65,19 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub schema: u32 = SCHEMA
     pub sections: Vec<json.Kept<Section>> = []
 }
+
+/// How the key of a note begins that a sync keeps in `linear_sync`, among the issues, while it has an issue made for that card:
+/// `new:`, the card, when Linear was asked, and the id made up for the issue.
+pub fn issue_note(card: base.Id<base.of.Card>) -> str { "new:${card.text()}:" }
+
+/// The board whose sync had an issue made for the card and doesn't know yet how that went: there may be one in Linear. Until it
+/// knows, the card isn't just taken away, and no other board has one made.
+pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Option<base.Id<base.of.Board>> {
+    let start: str = issue_note(card)
+    for board in w.boards[..] {
+        if board.value.linear.is_none() { continue }
+        let .Some(kept) = w.linear_sync.get_view_str(board.value.id.text()) else { continue }
+        for key in kept.keys() { if key.starts_with(start) { return .Some(board.value.id) } }
+    }
+    .None
+}

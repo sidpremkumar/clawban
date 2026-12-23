@@ -53,6 +53,15 @@ fn Side.does(mut s: Side, command: data.Command) -> data.Outcome fails { data.Re
     provide { Sync } { data.SyncRules.apply(mut s.w, data.Settings {}, command, .Clawban, now)? }
 }
 
+/// What the user does in the app, through the boards' own rules.
+fn Side.asks(mut s: Side, command: data.CardCommand) -> str {
+    let now: data.Now = s.now()
+    provide { rules.Rules } {
+        let _ = data.BoardRules.apply(mut s.w, data.Settings {}, .Card(command.clone()), .User, now) catch { data.Refused { why, .. } => return why }
+    }
+    ""
+}
+
 /// Ten minutes later: reads Linear and gives what is to be sent.
 fn Side.reads(mut s: Side, mut told: Vec<str>) -> Vec<data.IssuePush> {
     s.at = s.at.plus(base.Span.minutes(10))
