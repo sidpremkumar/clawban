@@ -8,7 +8,7 @@ pub enum BadPlace {
     NotAbsolute
     /// The installed Clawban's own folder, or something in it.
     InstalledApp
-    /// The program lies in an app whose `Info.plist` can't be read, so nobody knows whether that is the installed one.
+    /// The program lies nobody knows where, or in an app whose `Info.plist` can't be read, which may be the installed one.
     NoInfo
     /// It can't be looked at.
     Disk { why: str }
@@ -63,7 +63,9 @@ pub fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } fails { B
 
 /// Where `program` really lies, past every link, and the `Info.plist` of the bundle whose program it is. `.None` when it is none's.
 fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } fails { BadPlace } {
-    // Blood says so of a program that is gone too, as in the middle of an update.
+    // macOS may not say where a program lies that was taken away while it ran, as an update does.
+    if program.is_empty() { fail .NoInfo }
+    // Blood says so of a program that is gone too.
     let real = std.sys.Fs.resolve(program) ?? program.clone()
     let programs = std.path.parent(real) ?? return .None
     if !programs.ends_with(".app/Contents/MacOS") { return .None }
