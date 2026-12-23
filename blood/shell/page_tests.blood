@@ -480,6 +480,27 @@ priv fn press_return(to: u64, repeats: u8 = 0) needs { Objects, RunLoop } {
     Objects.give(to, Objects.selector(c"keyDown:"), Objects.key(Objects.class(c"NSEvent"), make, 10, 0.0, 0.0, 0, 0.0, 0, 0, text, text, repeats, 36))
 }
 
+/// Whether the shell keeps a key from what has the keyboard.
+priv extern service Keys { fn drops(event: u64, first: u64) -> u64 = "shell_drops"; }
+
+test "Return that is held down presses nothing, and makes its lines in a box or a page" {
+    provide { RunLoop, Objects, Keys } {
+        let make = Objects.selector(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+        let text = RunLoop.text(0, c"\r", 0x0800_0100)
+        let (view, box, page) = (Objects.ask(Objects.class(c"NSView"), Objects.selector(c"new")), Objects.ask(Objects.class(c"NSTextView"), Objects.selector(c"new")), Objects.ask(Objects.class(c"WKWebView"), Objects.selector(c"new")))
+        let (down, up) = (10u64, 11u64)
+        // Return, Enter and the down arrow: the kind of event, whether it repeats, the key, what has the keyboard, and whether it is kept back.
+        let cases: [(u64, u8, u16, u64, u64); 9] = [
+            (down, 0, 36, view, 0), (down, 1, 36, view, 1), (down, 1, 76, view, 1), (down, 1, 36, 0, 1), (up, 0, 36, view, 0)
+            (down, 1, 125, view, 0), (down, 1, 36, box, 0), (down, 1, 76, box, 0), (down, 1, 36, page, 0)
+        ]
+        for (kind, repeats, code, first, kept) in cases {
+            let event = Objects.key(Objects.class(c"NSEvent"), make, kind, 0.0, 0.0, 0, 0.0, 0, 0, text, text, repeats, code)
+            assert Keys.drops(event, first) == kept
+        }
+    }
+}
+
 test "Return in a page opens one link, and holding it opens no more" {
     provide { Native, RunLoop, Objects } {
         let again = "https://example.com/again"

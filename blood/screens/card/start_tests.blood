@@ -56,6 +56,22 @@ test "what is typed and picked under the start options starts the agent" {
     assert !r.says().contains("New worktree") && r.went(.Refused(data.Refused { why: "No." })) && r.a.s.has_draft()
 }
 
+test "two quick presses start one agent, and so does one more before the page shows it" {
+    let r = ticketed()
+    for ev in [ui.Input.Key { key: .Enter }, .Key { key: .Enter }, .Key { key: .Char { ch: ' ' } }] { r.w.input_with(mut r.a, ev, draw_shown, hear) }
+    for _ in 0..2 { r.a.s.on(.Start { what: .Go }, mut ui.Cmds.new<In>()) }
+    r.settle()
+    assert r.outs() == started(data.Start { from_ticket: true })
+    // It went well, and the page from before that is still on show; then the board says that it starts.
+    assert !r.went(.Done)
+    r.a.s.on(.Start { what: .Go }, mut ui.Cmds.new<In>())
+    assert r.outs() == ""
+    r.board.starting = [id(2)]
+    r.news()
+    r.a.s.on(.Start { what: .Go }, mut ui.Cmds.new<In>())
+    assert r.outs() == "" && r.says().contains("Starting thread")
+}
+
 test "an agent starts with the model and the thinking that are picked" {
     let r = ticketed()
     assert r.reads == [.Models(.T3), .StartsWith { project: "p1" }]
