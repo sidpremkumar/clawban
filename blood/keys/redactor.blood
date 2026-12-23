@@ -10,13 +10,13 @@ pub struct Redactor { priv known: Vec<str> = [] }
 
 /// Takes `secret` out of everything from now on, and of a sign-in kept as JSON also the tokens in it.
 pub fn Redactor.register(mut r: Redactor, secret: str) {
-    let secret = secret.trim().to_owned()
-    if secret.len() >= SHORTEST && !r.known.contains(secret) {
-        r.known.push(secret.clone())
+    let known = secret.trim()
+    if known.len() >= SHORTEST && !r.known.contains(known) {
+        r.known.push(known.clone())
         // A long one first, or one that is part of it would leave the rest behind.
         r.known.sort_by { a, b => b.len().cmp(a.len()) }
     }
-    let inside = std.json.Doc.parse(secret) catch { std.json.Bad { .. } => return }
+    let inside = std.json.Doc.parse(known) catch { std.json.Bad { .. } => return }
     let fields = inside.root().fields()
     while fields.next(inside.root()) is .Some(field) {
         if std.text.lower(field.key_str()).contains("token") && field.value.as_str() is .Some(token) { r.register(token) }
@@ -79,7 +79,7 @@ priv fn is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' || std.text.is_ascii_digi
 priv fn is_space(c: u8) -> bool { c == ' ' || c >= 9 && c <= 13 }
 
 /// The end of the letters, digits and characters of `also` from `at`.
-priv fn word(text: str, at: u64, also: [u8]) -> u64 { text.skip_bytes(at) { c => std.text.is_ascii_alnum(c) || also.contains(c) } }
+priv fn word(text: str, at: u64, also: [u8]) -> u64 { text.skip_bytes(at) { c => std.text.is_ascii_alnum(c) || std.bytes.find_byte(also, 0, also.len(), c) < also.len() } }
 
 /// The byte before isn't part of the same word.
 priv fn starts_word(text: str, at: u64) -> bool {
@@ -157,16 +157,16 @@ priv fn bearer(text: str, at: u64) -> Option<Found> {
 /// and digits, and how many characters come after the start, exactly for the first three and at least for the others.
 priv fn token(text: str, at: u64) -> Option<Found> {
     if !starts_word(text, at) { return .None }
-    for (i, (start, also, count)) in [
+    for (start, also, count) in [
         ("AKIA", "", 16u64), ("ASIA", "", 16), ("AIza", "_-", 35), ("ghp_", "_", 20), ("gho_", "_", 20), ("ghu_", "_", 20), ("ghs_", "_", 20)
         ("ghr_", "_", 20), ("github_pat_", "_", 20), ("sk-", "_-", 20), ("xoxb-", "-", 10), ("xoxa-", "-", 10), ("xoxp-", "-", 10)
         ("xoxr-", "-", 10), ("xoxs-", "-", 10), ("lin_api_", "", 20), ("lin_oauth_", "", 20), ("glsa_", "_", 20)
-    ].enumerate() {
+    ] {
         if !stands(text, at, start) { continue }
         let from = at + start.len()
         // AWS has capitals only.
-        let end = if i < 2 { text.skip_bytes(from) { c => is_upper(c) } } else { word(text, from, also) }
-        if end == from + count || i > 2 && end > from + count { return .Some(Found { end, keep: at }) }
+        let end = if start.ends_with("IA") { text.skip_bytes(from) { c => is_upper(c) } } else { word(text, from, also) }
+        if end == from + count || !start.starts_with("A") && end > from + count { return .Some(Found { end, keep: at }) }
     }
     .None
 }

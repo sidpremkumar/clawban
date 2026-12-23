@@ -4,11 +4,12 @@ namespace keys
 test "secrets, keys, logins and terminal codes go, and the name of a value stays" {
     let scoped = "f4e3d2c1b0a9f8e7d6c5b4a39281706f"
     let redactor = Redactor {}
-    for secret in ["lin-secret-1", scoped, "lin-secret-1-long", "short"] { redactor.register(secret) }
+    for secret in ["lin-secret-1", scoped.clone(), "lin-secret-1-long", "short"] { redactor.register(secret) }
     let e = "\u{1b}"
     let wrong: Vec<u64> = []
     // The tokens are in two parts, so that no scanner of the repository takes them for real ones.
-    for (row, (text, wanted)) in [
+    let row: u64 = 0
+    for (text, wanted) in [
         ("$e[32mToken:$e[0m $scoped", "Token: [REDACTED]"), ("AWS=$e[31mAKIA${"IOSFODNN7EXAMPLE"}$e[0m", "AWS=[REDACTED]")
         ("f4e3d2c1$e[1mb0a9f8e7d6c5b4a39281706f", "[REDACTED]"), ("x lin-secret-1-long y lin-secret-1", "x [REDACTED] y [REDACTED]")
         ("GH=ghp_${"1234567890abcdefghijklmnopQRSTUV"}\nend", "GH=[REDACTED]\nend"), ("ANT=sk-ant-${"api03-abcdefghijklmnopqrstuvwx123456"}", "ANT=[REDACTED]")
@@ -19,7 +20,10 @@ test "secrets, keys, logins and terminal codes go, and the name of a value stays
         ("a $e]0;title\u{7}b$e]8;;x$e\\c -----BEGIN PRIVATE KEY-----\nabc", "a bc [REDACTED PEM PRIVATE KEY]")
         ("AWS_SECRET_ACCESS_KEY = \"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\"", "AWS_SECRET_ACCESS_KEY = \"[REDACTED]\"")
         ("authorization: Bearer abcdefghijklmnop.1", "authorization: Bearer [REDACTED]")
-    ].enumerate() { if redactor.clean(text) != wanted { wrong.push(row) } }
+    ] {
+        if redactor.clean(text) != wanted { wrong.push(row) }
+        row += 1
+    }
     assert wrong == []
     redactor.forget(scoped)
     let is_forgotten = redactor.clean(scoped) == scoped
@@ -30,21 +34,32 @@ test "what only looks like a secret stays" {
     let redactor = Redactor {}
     redactor.register("short")
     let wrong: Vec<u64> = []
-    for (row, text) in [
+    let row: u64 = 0
+    for text in [
         "a short word", "task-force and risk-abcdefghijklmnopqrstuvwxyz", "AKIAIOSFODNN7EXAMPLE1", "xAKIAIOSFODNN7EXAMPLE", "https://example.com:443/a@b"
         "https://user@example.com", "bearer of news", "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----", "é 🦞 ghp_short", "\u{1b}[", "\u{1b}]0;open"
         "-----BEGIN -----", "-----END ", "https://", "aws_secret_access_key=", "bearer ", ""
-    ].enumerate() { if redactor.clean(text) != text { wrong.push(row) } }
+    ] {
+        if redactor.clean(text) != text { wrong.push(row) }
+        row += 1
+    }
     assert wrong == []
 }
 
-test "any text is fine, and what stays of it is still text" (mut t: std.Tape) {
+test "any text is fine, and what stays of it is still text" (seed: u64) {
     let parts = [
         "\u{1b}", "[", "]", "-----BEGIN ", "-----END ", "PRIVATE KEY", "-----", "https://", "@", ":", "bearer ", "é", "🦞", "aws_secret_access_key", "=", "\""
         "sk-", "abcdefghijklmnopqrstuvwxyz", "\u{7}"
     ]
-    let text = ""
-    for _ in 0..t.pick(40) { text.push(parts[t.pick(parts.len())]) }
-    let is_whole = !Redactor {}.clean(text).contains("\u{fffd}")
-    assert is_whole
+    let n = seed + 1
+    for _ in 0..300u64 {
+        let text = ""
+        for _ in 0..n / 65_536 % 40 {
+            n = (n * 1_103_515_245 + 12_345) % 2_147_483_648
+            text.push(parts[n / 65_536 % parts.len()])
+        }
+        n = (n * 1_103_515_245 + 12_345) % 2_147_483_648
+        let is_whole = !Redactor {}.clean(text).contains("\u{fffd}")
+        assert is_whole
+    }
 }
