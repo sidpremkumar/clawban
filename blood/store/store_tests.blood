@@ -351,6 +351,53 @@ test "a save that fails says so, leaves the file, and can be tried again" {
     }
 }
 
+/// Takes a folder with `text` as its boards, and opens it if `is_opened`. Then the folder is moved away, and another put in its
+/// place if `is_replaced`. Says whether `act` left everything as it was, in both places and beside them.
+priv fn is_left_alone(text: str, is_opened: bool, is_replaced: bool, act: (mut Held) -> ()) -> bool
+    needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, BadPlace, NotHeld } {
+    let dir = std.r#test.TempDir.with_prefix("store")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let place = Place.new(dir.join("data")?)?
+    if !text.is_empty() {
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text("${place.path()}/workspace.json", text)?
+    }
+    let held = Held.take(place, .Engine)?
+    defer held.release()
+    if is_opened { let _ = held.open() }
+    std.sys.Fs.rename(place.path(), dir.join("moved")?)?
+    if is_replaced {
+        std.sys.Fs.make_dir_all(place.path())?
+        for name in ["store.lock", "settings.json", "workspace.json"] { std.sys.write_text("${place.path()}/$name", if name == "workspace.json" { FILE } else { "{ not json" })? }
+    }
+    let was = all_of(dir.path())?
+    act(mut held)
+    all_of(dir.path())? == was
+}
+
+test "a folder that was moved away, and one put in its place, get nothing" {
+    provide { std.sys.Host } {
+        for is_replaced in [false, true] {
+            for text in ["", FILE] {
+                let said = ""
+                // Before the first save, which makes the backup too.
+                assert is_left_alone(text, true, is_replaced) { mut h => said = why(try h.save(json.keep(data.Workspace {}))) }?
+                assert said.contains("was moved")
+                // Before the settings are read, of which it keeps a copy when they don't.
+                assert is_left_alone(text, true, is_replaced) { mut h => said = try { let _ = h.prefs<data.Settings>("settings", now())?; "read" } catch { e => e.text() } }?
+                assert said == "settings.json can't be read: its folder is gone."
+                for which in [Inner.Canvases, Inner.Icons] {
+                    assert is_left_alone(text, true, is_replaced) { mut h => said = try { let _ = h.inner(which)?; "opened" } catch { e => e.text() } }?
+                    assert said.contains("its folder is gone")
+                }
+                // Before the boards are opened: another folder's aren't ours, and no folder isn't a new user's.
+                assert is_left_alone(text, false, is_replaced) { mut h => said = case_of(h.open()) }?
+                assert said == "unreadable"
+            }
+        }
+    }
+}
+
 test "boards that turn up after none were found are never written over" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("store")?

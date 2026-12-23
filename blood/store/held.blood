@@ -17,6 +17,7 @@ pub linear struct Held {
     priv lock: str
     priv who: Who
     priv place: Place
+    /// Only to read from. Whatever writes asks `ours` for it.
     folder: files.Folder
     boards: Boards
     /// What the file that `open` read looked like.
@@ -124,6 +125,13 @@ fn Held.is_ours(h: Held) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.lstat(h.lock)?.file_id() == std.sys.Fs.stat_fd(h.fd)?.file_id() } catch { std.sys.IoError { .. } => false }
 }
 
+/// The folder to write in or to make something in. Each write asks here for it, just before: by now its path may lead to another
+/// folder, or nowhere, and then opening one inside would make it anew.
+fn Held.ours(h: Held, doing: files.Doing, name: str) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
+    if !h.is_ours() { fail files.Failed { doing, name: name.clone(), why: .Gone } }
+    h.folder.clone()
+}
+
 /// Without the sign the boards are as safe, and the next save tries again.
 fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
     let path = sign(h.place)
@@ -137,10 +145,11 @@ fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
 }
 
 /// The folder of the canvases' pages or the icons, made when it isn't there. A link in its place is refused. `files.Folder`
-/// takes no name that leads out of it.
+/// takes no name that leads out of it. Ask for it again for each piece of work: it doesn't notice itself when the data folder is moved.
 pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
     let name = if which is .Canvases { "canvases" } else { "icons" }
     let path = "${h.place.path()}/$name"
+    let _ = h.ours(.Open, name)?
     let is_link = try { std.sys.Fs.lstat(path)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
     if is_link { fail files.Failed { doing: .Open, name, why: .NotAFile } }
     files.Folder.open(path)?
