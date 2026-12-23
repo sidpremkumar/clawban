@@ -10,10 +10,11 @@ priv fn washed(tone: kit.Tone, by: Option<(kit.Srgb, f64)>, t: kit.Theme) -> ui.
 }
 
 @derive(Copy)
-struct FaceLook { selected: bool = false, floats: bool = false, tint: bool = false }
+/// With `lit` a light runs round on its edge.
+struct FaceLook { selected: bool = false, floats: bool = false, tint: bool = false, lit: bool = false }
 
 priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit.Theme) -> ui.Style {
-    let works = card.agent is .Starting | .Working { .. }
+    let works = card.agent.works()
     let wash: Option<(kit.Srgb, f64)> = if works { .Some((t.shade(.Purple), 0.06)) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
     let (edge, hover, wide): (ui.Color, ui.Color, f32) = match card.agent {
         .Waiting { .. } => (t.laid(t.shade(.Amber), 0.8), t.laid(t.shade(.Amber), 0.8), 1.5)
@@ -26,7 +27,7 @@ priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit
     // The claw draws the surface of what it has.
     if look.floats { return ui.Style { radius: kit.RADIUS_LG, focus_for: id } }
     ui.Style {
-        bg: .Some(washed(.Card, wash, t)), hover_bg: .Some(washed(.CardHover, wash, t)), border: .Some(edge), hover_border: .Some(hover), border_w: wide, inherit_hover: true
+        bg: .Some(washed(.Card, wash, t)), hover_bg: .Some(washed(.CardHover, wash, t)), border: .Some(edge), hover_border: .Some(hover), border_w: if look.lit { 0.0 } else { wide }, inherit_hover: true
         radius: kit.RADIUS_LG, focus_for: id
     }
 }
@@ -100,6 +101,23 @@ priv fn draw_meta(mut v: ui.View<In>, card: Card, done: bool, t: kit.Theme) {
             kit.symbol(mut v, "hands-off", "hand.raised", t.icon(.Micro), t.color(.TextDim))
             v.describe(0, "Hands-off: you handle this card")
         }
+        if card.issue != "" { draw_who(mut v, card.who, t) }
+    }
+}
+
+/// Whose its issue is: their initials, or an outline of nobody.
+priv fn draw_who(mut v: ui.View<In>, who: Option<Person>, t: kit.Theme) {
+    let (side, ink) = (kit.pt(t.scaled(16.0)), t.shade(.Indigo))
+    let round = if who is .Some(_) { v.style(ui.Style { bg: .Some(t.laid(ink, 0.22)), radius: t.scaled(8.0) }) } else { ui.StyleId.none() }
+    v.row("who", ui.Box { w: side, h: side, align: .Center, justify: .Center, style: round }) { mut v =>
+        if who is .Some(one) {
+            v.describe(0, if one.you { "Assigned to you in Linear" } else { "Assigned to ${one.name} in Linear" })
+            v.text("initials", one.initials(), v.style(ui.Style { font: ui.Font.sized(t.scaled(16.0 * 0.42), ui.FACE_SEMIBOLD), color: .Some(ink.color()) }))
+            v.decorative()
+        } else {
+            v.describe(0, "Unassigned in Linear")
+            kit.symbol(mut v, "nobody", "person.crop.circle.dashed", t.icon(.Meta), t.color(.TextFaint))
+        }
     }
 }
 
@@ -125,6 +143,7 @@ priv fn draw_status(mut v: ui.View<In>, card: Card, t: kit.Theme) {
         .None { .. } => {}
         .Starting => at_work(mut v, "Starting agent…", "", t)
         .Working { since } => at_work(mut v, "Agent working", since, t)
+        .Holding { says } => at_rest(mut v, says, t)
         .Waiting { asks, detail } => wants(mut v, card, asks, detail, .Text, t)
         .Failed { why, detail } => wants(mut v, card, why, detail, .RedText, t)
         .Quiet { says } => if says != "" { v.text_box("quiet", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
@@ -133,9 +152,20 @@ priv fn draw_status(mut v: ui.View<In>, card: Card, t: kit.Theme) {
 
 priv fn at_work(mut v: ui.View<In>, words: str, since: str, t: kit.Theme) {
     v.row("works", ui.Box { gap: kit.SPACE_SM, align: .Center }) { mut v =>
-        kit.spinner(mut v, "busy", .Purple, t.icon(.Meta))
+        let side = t.scaled(SMALL)
+        kit.moving(mut v, "claw", .Claw, .Purple, kit.pt(side), kit.pt(side))
         v.text("words", words, t.strong(mut v, .Meta, .Purple))
         if since != "" { v.text("since", "· $since", t.words(mut v, .Mono, .Purple)) }
+    }
+}
+
+/// Its run is over, but it still has the card: something it started goes on.
+priv fn at_rest(mut v: ui.View<In>, words: str, t: kit.Theme) {
+    v.row("holds", ui.Box { gap: kit.SPACE_SM, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let side = t.scaled(SMALL)
+        v.canvas_static("claw", ui.Size { w: side, h: side }) { mut c => paint_small(mut c, side, t.color(.TextDim)) }
+        v.decorative()
+        v.text("words", words, t.words(mut v, .Meta, .TextDim))
     }
 }
 

@@ -23,8 +23,8 @@ test "a message is news after none, and not when it may have been there before" 
 
 test "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is" {
     let (a, b): (data.Typed, data.Typed) = (.Last { said: data.Said { id: "m-1", text: "Water them." } }, .Last { said: data.Said { id: "m-2", text: "" } })
-    let answer: data.Typed = .Last { said: data.Said { id: "turn-item:message:async-answer:r-1", text: "Which bed?\nThe left one." } }
-    let feedback: data.Typed = .Last { said: data.Said { id: "turn-item:message:approval-feedback:r-2", text: "Not that one." } }
+    let answer: data.Typed = .Last { said: data.Said { id: "turn-item:message:async-answer%3Ar-1", is_answer: true, text: "Which bed?\nThe left one." } }
+    let feedback: data.Typed = .Last { said: data.Said { id: "turn-item:message:approval-feedback%3Ar-2", is_answer: true, text: "Not that one." } }
     // Round by round: when, whether its card says that it asks, what T3 says was typed, and what was said by then.
     let cases: Vec<Vec<(i64, bool, Option<data.Typed>, Vec<str>)>> = [
         // The second one is only a picture.
@@ -51,6 +51,14 @@ test "what the user types to an agent in T3 is said once, and an answer isn't, b
             let another: Watcher = Watcher.new(true, [.T3])
             let _ = another.round(seated, at(0))?
             assert Shared.with_mutex(known) { mut k => !(k.asked.any { line => line.starts_with("agents.said") }) }
+            // Nor is it for an answer, when it was an agent's before and what the user typed to it is known.
+            seated.cards[0].value.agent = .Some(json.keep(asks.clone()))
+            let _ = another.heard.put(n<base.of.Card>(1).text(), Heard { last: .Some(.Nothing), thread: "t-1" })
+            Shared.with_mutex(night) { mut n => n.boards = seated.clone() }
+            let _ = another.round(seated, at(50))?
+            assert Shared.with_mutex(night) { mut n => n.asks.any { ask => ask.command is .Noticed(.Agent { happened, .. }) && happened == [.Answered { text: .None }] } }
+            assert Shared.with_mutex(known) { mut k => !(k.asked.any { line => line.starts_with("agents.said") }) }
+            Shared.with_mutex(night) { mut n => n.asks = [] }
             for (when, is_asking, typed, want) in rounds {
                 let there: data.Workspace = boards([if is_asking { asks.clone() } else { runs.clone() }])
                 Shared.with_mutex(night) { mut n => n.boards = there.clone() }

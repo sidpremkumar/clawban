@@ -54,16 +54,13 @@ priv fn edits_of(what: data.BoardCommand) -> Vec<data.BoardEdit> {
     match what { .CreateForProject { edits, .. } | .Create { edits, .. } | .Edit { edits, .. } => edits.clone(), _ => [] }
 }
 
-/// The last icon counts, as in the rules, so only that one is fetched.
+/// Of the icons only the one that counts is left. It is fetched when it is from the web, and else the engine reads it.
 priv fn with_picture(edits: Vec<data.BoardEdit>) -> (Vec<data.BoardEdit>, Option<str>) needs { outside.Web, Pocket } fails { outside.Failed } {
-    let last: Option<str> = .None
-    for edit in edits { if edit is .IconFrom { path } { last = .Some(path.clone()) } }
-    let .Some(address) = last else { return (edits.clone(), .None) }
-    if !data.is_web(address) { return (edits.clone(), .None) }
-    let name: str = Pocket.put(downloaded(address)?)
+    let .Some(path) = data.icon_from(edits) else { return (edits.clone(), .None) }
+    let fetched: Option<str> = if data.is_web(path) { .Some(Pocket.put(downloaded(path)?)) } else { .None }
     let out: Vec<data.BoardEdit> = [edit.clone() for edit in edits if !(edit is .IconFrom { .. })]
-    out.push(.IconFrom { path: name.clone() })
-    (out, .Some(name))
+    out.push(.IconFrom { path: (fetched ?? path).clone() })
+    (out, fetched)
 }
 
 /// Only a picture, by its first bytes, and only from where anybody could have it.

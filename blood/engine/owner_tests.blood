@@ -15,6 +15,7 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
 /// there, "complete" completes the board, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside. What a thread heard is in the board's name, except an "untold" pull request.
 layer TitleRules: data.BoardRules {
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         if command is .Agent(.Answer { .. } | .Send { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
         if command is .Board(.Edit { board, edits }) {
@@ -351,6 +352,7 @@ layer Rewrites: data.BoardRules {
         let next: Vec<data.Command> = [.Agent(.Start { card: SECOND, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Agent(.Start { card: FIRST, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Minion, how: how.clone() }), .App(.Open { at: .Card(SECOND) })]
         data.Outcome { answer: data.Answer { made: if command is .Agent(_) { [.Card(SECOND)] } else { [] }, notes: [] }, next }
     }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }

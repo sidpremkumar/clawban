@@ -2,8 +2,6 @@
 /// rules first, then starts what [[card_launch]] gives.
 namespace crew
 
-/// How the titles begin that Clawban gives the threads of cards, as in `rules`.
-const CARD_MARK: str = "[🦞"
 /// How much of a card's title goes into the name of its branch.
 const BRANCH_TITLE: u64 = 40
 
@@ -25,13 +23,14 @@ pub fn card_launch(
 ) -> outside.Launch fails { data.Refused } {
     let .Some(c) = boards.cards.find_index { one => one.value.id == id } else { fail no("That card no longer exists.") }
     let card: data.Card = boards.cards[c].value.clone()
+    if card.pending_archive { fail no("That card is being deleted.") }
     let .Some(b) = boards.boards.find_index { one => one.value.id == card.board_id } else { fail no("That board no longer exists.") }
     let board: data.Board = boards.boards[b].value.clone()
     let runtime: data.Runtime = how.runtime ?? runs_in(card, board)
     // Nobody knows here in which app that one starts.
     if seen.starting.contains(id) { fail no("This card's agent is already starting; open it once it's up.") }
     if card.agent is .Some(agent) {
-        if !how.replace && is_live(agent.value) { fail no("This card's agent is already running; open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.") }
+        if !how.replace && agent.value.is_live() { fail no("This card's agent is already running; open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.") }
     }
 
     if how.from_ticket && ticket.is_none() {
@@ -64,11 +63,6 @@ priv fn runs_in(card: data.Card, board: data.Board) -> data.Runtime {
     if card.rex.is_some() { return .Rex }
     if card.t3.is_some() { return .T3 }
     if board.rex.is_some() { .Rex } else { .T3 }
-}
-
-/// At work, or it waits, for the user or for something it started, also after its run is over.
-priv fn is_live(agent: data.Agent) -> bool {
-    agent.status is .Preparing | .Queued | .Starting | .Running | .Waiting || agent.background_work.is_some() || agent.pending_request_count > 0 || agent.waiting_request.is_some()
 }
 
 priv fn filled(text: Option<str>) -> Option<str> {
@@ -153,13 +147,7 @@ priv fn issue_of(card: data.Card) -> Option<data.IssueLink> {
 fn marked(title: str, board: str) -> str {
     let words: Vec<str> = []
     for word in board.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\t", " ").split(" ") { if !word.trim().is_empty() { words.push(word.trim().clone()) } }
-    let rest: str = title.trim()
-    while rest.starts_with(CARD_MARK) {
-        let at: Option<u64> = try rest.find("]")
-        let .Some(end) = at else { break }
-        rest = rest[end + 1..].trim()
-    }
-    "$CARD_MARK ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] $rest"
+    "${data.CARD_MARK} ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] ${data.without_mark(title)}"
 }
 
 /// The card's own branch. Linear links a branch to its issue when the name has the issue's id in it.

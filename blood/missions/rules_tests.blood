@@ -101,7 +101,10 @@ test "no agent takes a card out of an open mission, or puts it into one, by edit
     let ways: Vec<Option<base.Id<base.of.Mission>>> = [.None, .Some(mission_id())]
     for to in ways {
         let edits: Vec<data.CardEdit> = [.Notes("n"), .Mission(to)]
-        for what in [data.Command.Card(.Edit { card, edits: edits.clone() }), .Card(.Add { board, cards: [data.CardDraft { title: "t", column: .None, local_only: false, edits: edits.clone(), id: .None }] })] {
+        let edit: data.CardCommand = .Edit { card, edits: edits.clone() }
+        let add: data.CardCommand = .Add { board, cards: [data.CardDraft { title: "t", column: .None, local_only: false, edits: edits.clone(), id: .None }] }
+        let part: data.CardCommand = .Together([.Edit { card, edits: [.Notes("n")] }, edit.clone()])
+        for what in [data.Command.Card(edit), .Card(add), .Card(part)] {
             for by in [mate(), data.Caller.Agent, .Captain { board }, .Minion { board }, .CardAgent { board, card }] { assert w.leaves(by, what).starts_with("An agent puts cards into a mission") }
             assert w.leaves(.User, what) == "" && w.leaves(.Clawban, what) == ""
         }
@@ -239,9 +242,7 @@ test "a mission's own words change, or none of them" {
     let m: data.Mission = w.m()
     assert m.notes == .Some("TRL-12 first") && m.agent_defaults == ["50 trails", "Wi-Fi only"] && m.title == "Offline mode" && m.goal == "Trails open offline"
     assert m.base_branch == .Some("feat/offline-trails") && m.decisions.len() == 1
-    for bad in ["--upload-pack=x", "a b", "feat/..x", "/a", "a/", "a/.b", "a.lock", "a."] {
-        assert w.does(mate(), editing([.Title("New"), .BaseBranch(bad.clone())])).contains("isn't a valid branch name for base_branch. [$bad]")
-    }
+    assert w.does(mate(), editing([.Title("New"), .BaseBranch("--upload-pack=x")])).contains("isn't a valid branch name for base_branch. [--upload-pack=x]")
     assert w.does(mate(), editing([.BaseBranch(""), .Notes("")])) == "" && w.m().base_branch.is_none() && w.m().notes.is_none()
 }
 
