@@ -96,11 +96,10 @@ fn same_thread(one: base.TextId<base.of.Thread>, other: base.TextId<base.of.Thre
 
 /// A thread is on one card, or a coordinator's. A card on its way out holds none; Rex's ids are its own.
 priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, but: Option<base.Id<base.of.Card>>) fails { data.Refused } {
-    let key: str = thread_key(thread)
     for board in boards.boards {
         for seat in [board.value.captain.clone(), board.value.minion.clone()] {
             let .Some(one) = seat else { continue }
-            if (one.value.runtime ?? .T3) == .T3 && thread_key(one.value.thread_id) == key {
+            if one.value.runs_in() == .T3 && same_thread(one.value.thread_id, thread) {
                 fail no_for("That thread coordinates a board, so it can't be on a card.", board.value.name)
             }
         }
@@ -108,7 +107,7 @@ priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, 
     for card in boards.cards {
         if card.value.pending_archive || but == .Some(card.value.id) { continue }
         let .Some(agent) = card.value.agent.clone() else { continue }
-        if runtime_of(agent.value) == .T3 && thread_key(agent.value.thread_id) == key { fail no_for("That thread is on a card already.", card.value.title) }
+        if agent.value.runs_in() == .T3 && same_thread(agent.value.thread_id, thread) { fail no_for("That thread is on a card already.", card.value.title) }
     }
 }
 
@@ -157,7 +156,7 @@ priv fn agent_of(thread: data.Thread, old: Option<data.Agent>, at: base.Moment) 
     let ours: bool = false
     if old is .Some(last) {
         if last.title_prefixed.is_some() { prefixed = .Some(true) }
-        ours = runtime_of(last) == .T3 && (last.launched_by_clawban ?? last.title_prefixed.is_some())
+        ours = last.runs_in() == .T3 && (last.launched_by_clawban ?? last.title_prefixed.is_some())
     }
     data.Agent {
         launched_by_clawban: .Some(ours), link: thread.link.clone(), pull_requests: [json.keep(pull.clone()) for pull in thread.pulls]
