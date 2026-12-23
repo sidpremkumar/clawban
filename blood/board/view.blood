@@ -59,10 +59,10 @@ priv fn gap_room(mut v: ui.View<In>, b: Board, row: str, open: bool) -> f32 {
 priv fn draw_gap(mut v: ui.View<In>, b: Board, room: f32, open: bool, across: bool, t: kit.Theme) {
     if b.drag.floats() is .None { return }
     let size = if across { ui.Box { w: kit.pt(room), min_w: room, h: .Fill } } else { ui.Box { h: kit.pt(room) } }
-    let (accent, under) = (t.shade(.Accent), t.shade(if across { .Canvas } else { .Column }))
+    let accent = t.shade(.Accent)
     v.col(GAP, ui.Box { style: v.style(ui.Style { clip_children: true }), pad: if across { ui.Insets { right: std.num.min(room, COLUMN_GAP) } } else { ui.Insets.xy(0.0, HALF_GAP) }, ..size }) { mut v =>
         if open && room > HALF_GAP * 2.0 {
-            let mark = ui.Style { radius: kit.RADIUS_LG, bg: .Some(laid(under, accent, 0.08)), border_w: 1.0, border: .Some(laid(under, accent, 0.45)) }
+            let mark = ui.Style { radius: kit.RADIUS_LG, bg: .Some(t.laid(accent, 0.08)), border_w: 1.0, border: .Some(t.laid(accent, 0.45)) }
             v.rect("place", ui.Box { w: .Fill, h: .Fill, style: v.style(mark) })
         }
     }
@@ -94,9 +94,9 @@ fn heard(on: Part, col: u64, e: ui.InputEvent) -> ui.Reply<In> {
 priv fn draw_column(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit.Theme) {
     let c = b.cols[col]
     let over = if b.drag.floats() is .Some(h) && !h.column && b.drag.gap() is .Some(at) { at.col == col } else { false }
-    let fill = if b.tint { t.shade(.Column).blended(c.color, 0.06) } else { t.shade(.Column) }
+    let fill = if b.tint { t.shade(.Column).blended(c.color, 0.06).color() } else { t.color(.Column) }
     let style = ui.Style {
-        bg: .Some(fill.color()), radius: kit.RADIUS_LG, border: .Some(laid(fill, t.shade(if over { .FocusRing } else { .Hairline }))), border_w: 1.0, clip_children: !floats
+        bg: .Some(fill), radius: kit.RADIUS_LG, border: .Some(t.color(if over { .FocusRing } else { .Hairline })), border_w: 1.0, clip_children: !floats
         shadow_blur: if floats { 22.0 } else { 0.0 }, shadow_dy: if floats { 10.0 } else { 0.0 }, shadow_alpha: if floats { 0.5 } else { 0.0 }, focus_for: b.header_id(col)
     }
     v.col("body", ui.Box { w: .Fill, h: .Fill, style: v.style(style) }) { mut v =>
@@ -181,7 +181,7 @@ priv fn draw_cards(mut v: ui.View<In>, b: Board, col: u64, t: kit.Theme) {
 priv fn draw_foot(mut v: ui.View<In>, b: Board, col: u64, empty: bool, t: kit.Theme) {
     v.spacer("above", .Fill, kit.pt(HALF_GAP))
     if empty {
-        let edge = v.style(ui.Style { radius: kit.RADIUS_LG, border_w: 1.0, border: .Some(laid(t.shade(.Column), t.shade(.Hairline))) })
+        let edge = v.style(ui.Style { radius: kit.RADIUS_LG, border_w: 1.0, border: .Some(t.color(.Hairline)) })
         v.row("empty", ui.Box { h: kit.pt(t.scaled(50.0)), align: .Center, justify: .Center, style: edge }) { mut v => v.text("words", "No cards", t.words(mut v, .Meta, .TextFaint)) }
         v.spacer("under", .Fill, kit.pt(kit.SPACE_MD))
     }

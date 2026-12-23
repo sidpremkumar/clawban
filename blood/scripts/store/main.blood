@@ -1,0 +1,74 @@
+/// Works on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
+namespace store.rounds
+
+const USAGE: str = "open | copy | edit CARD COLUMN BOARD NAME | prefs | hold | churn | time RUNS"
+
+struct Stop { why: str }
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    let args = std.os.args()
+    try {
+        let told = std.sys.Env.var("CLAWBAN_HOME") ?? ""
+        let place = store.Place.new(told) catch { e => fail Stop { why: e.text() } }
+        let held = store.Held.take(place, .Engine) catch { e => { let no = e.refusal(place); fail Stop { why: "${no.why} ${no.quoted}" } } }
+        defer held.release()
+        let found = held.open()
+        if found.refusal(place.path()) is .Some(no) { fail Stop { why: "${no.why} ${no.quoted}" } }
+        let .Boards(boards) = found else { fail Stop { why: "no boards" } }
+        run(mut held, boards, args)?
+        0
+    } catch { Stop { why } => { std.sys.Stdio.eprintln(why); 1 } }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { Stop } {
+    std.sys.Stdio.write_out("$line\n") catch { _ => fail Stop { why: "nobody listens" } }
+}
+
+priv fn save(mut held: store.Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random } fails { Stop } {
+    held.save(boards) catch { e => fail Stop { why: e.text() } }
+}
+
+priv fn run(mut held: store.Held, boards: json.Kept<data.Workspace>, args: Vec<str>)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { Stop } {
+    let what = if args.is_empty() { "" } else { args[0].clone() }
+    let next = boards.clone()
+    if what == "open" {
+        say("${boards.value.boards.len()} boards, ${boards.value.cards.len()} cards; first: ${boards.value.boards[0].value.name}")?
+    } else if what == "copy" {
+        save(mut held, boards)?
+    } else if what == "edit" && args.len() == 5 {
+        for card in mut next.value.cards {
+            if card.value.id.text() == args[1] { card.value.column_id = base.Id.parse<base.of.Column>(args[2]) ?? fail Stop { why: USAGE } }
+        }
+        for board in mut next.value.boards { if board.value.id.text() == args[3] { board.value.name = args[4].clone() } }
+        save(mut held, next)?
+    } else if what == "prefs" {
+        let settings = held.prefs<data.Settings>("settings", base.Moment.at(std.sys.Clock.wall())) catch { e => fail Stop { why: e.text() } }
+        held.save_prefs<data.Settings>(settings) catch { e => fail Stop { why: e.text() } }
+    } else if what == "hold" {
+        say("held by ${std.os.current_pid()}")?
+        let ignored = std.bytes.Bytes.new()
+        while (std.sys.Stdio.read_in(mut ignored) ?? 0) > 0 { ignored.clear() }
+    } else if what == "churn" {
+        // Each number is said only once its save is confirmed. Whoever started this kills it.
+        for n in 1..1_000_000u64 {
+            next.value.boards[0].value.name = "save $n"
+            save(mut held, next)?
+            say("$n")?
+        }
+    } else if what == "time" && args.len() == 2 {
+        let loads: Vec<u64> = []
+        let saves: Vec<u64> = []
+        for _ in 0..(std.num.parse_u64(args[1]) ?? 1) {
+            let start = std.sys.Clock.now()
+            let .Boards(read) = held.open() else { fail Stop { why: "not readable any more" } }
+            let loaded = std.sys.Clock.now()
+            save(mut held, read)?
+            loads.push(loaded - start)
+            saves.push(std.sys.Clock.now() - loaded)
+        }
+        loads.sort()
+        saves.sort()
+        say("blood: load ${loads[loads.len() / 2] / 1000} us, save ${saves[saves.len() / 2] / 1000} us (middle of ${loads.len()})")?
+    } else { fail Stop { why: USAGE } }
+}
