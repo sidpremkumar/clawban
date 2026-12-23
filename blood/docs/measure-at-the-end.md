@@ -19,6 +19,9 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
 - **3b, a table that is still being written:** it is laid out whole for each word that comes in. One more word cost 0.3 ms at 50 rows of
   four cells, 0.9 ms at 200 and 1.7 to 1.9 ms at 400 (release, the whole frame without a window, on a busy Mac, 24 words each).
   To see at the end: whether a frame drops while a table of 200 rows is written in a window.
+- **3b, the last step of a drag over text:** at a load of 47 it was missing 0.1 s after the drag, and there 1.5 s after it without another
+  event. To take on a calm Mac: the case `chat drag` of [`scripts/drive`](../scripts/drive/cases/chat/drag.txt) (a release build, pictures
+  after about 0.1, 0.4 and 0.8 s), and the same drag in 2c's text window, without the chat.
 - **4a, engine and MCP server:** `quick`, `extra` and `idle`, three rounds, 75 seconds to 2.5 minutes, no window. At 200% of a core or more
   for the rest of the Mac a case is spoiled and repeated once. How: [the proof's README](../proofs/engine-mcp/README.md#still-to-measure).
 - **6c, the engine with 5,000 cards:** its memory, and the time and CPU of reads and changes, beside the same with 200 cards. No window, about half a minute.
