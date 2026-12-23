@@ -54,6 +54,7 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
         // What Clawban tells goes as it is, with its notes.
         .Tell { board, seat, card, text, .. } => { next = if by == .Clawban { [.Crew(command.clone())] } else { tell(mut boards, board, seat, card, text, by, now)? } }
         .NotifyUser { .. } => { next = notify_user(boards, command, by)? }
+        .SendInbox { board } => { next = send_inbox(boards, board, by, now)? }
         // The messages that wait are the engine's own, and it never asks the rules about them.
         .SendAgain { .. } => fail no("Only the engine sends messages again.")
     }
@@ -92,7 +93,7 @@ fn take_seat(mut board: data.Board, seat: data.Seat, new: data.Coordinator, hand
             taken.value.instructions_version = if new.instructions_version.is_some() { new.instructions_version } else { old.value.instructions_version }
             taken.value.link = if new.link.is_some() { new.link.clone() } else { old.value.link.clone() }
             taken.extras = old.extras.clone()
-        } else if handoff.is_some() { hand_watches(mut board, old.value.thread_id, new.thread_id) }
+        } else if handoff.is_some() { board.hand_watches(old.value.thread_id, new.thread_id) }
     }
     if seat == .Captain {
         board.captain = .Some(taken)
@@ -104,22 +105,6 @@ fn take_seat(mut board: data.Board, seat: data.Seat, new: data.Coordinator, hand
     if held.is_some() || board.captain.is_none() { return [] }
     // One that is replaced before this is sent leaves it to the next, whose prompt said it already. Twice does no harm.
     [.Crew(.Tell { board: board.id, seat: .Captain, card: .None, text: HAS_MINION, notes: [] })]
-}
-
-/// Each pull request once, also when the new one watches it already.
-priv fn hand_watches(mut board: data.Board, old: base.TextId<base.of.Thread>, new: base.TextId<base.of.Thread>) {
-    let kept: Vec<json.Kept<data.PrWatch>> = []
-    let has: std.Set<str> = std.Set.new()
-    for watch in board.watched_prs { if data.same_thread(watch.value.thread_id, new) { let _ = has.insert(data.pull_key(watch.value.url)) } }
-    for watch in board.watched_prs {
-        let own: json.Kept<data.PrWatch> = watch.clone()
-        if data.same_thread(own.value.thread_id, old) {
-            if !has.insert(data.pull_key(own.value.url)) { continue }
-            own.value.thread_id = new.clone()
-        }
-        kept.push(own)
-    }
-    board.watched_prs = kept
 }
 
 /// What a mission's mate leaves on the board, about its own mission and in its own name. The captain hears of it. What Clawban

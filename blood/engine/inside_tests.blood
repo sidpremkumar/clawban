@@ -35,7 +35,7 @@ fn watched(path: str) -> u64 needs { data.Engine, std.sys.Unix, std.sys.Net } {
 }
 
 test "what runs beside the engine asks it from its own thread, and hears when the engine is gone" {
-    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, std.tasks.PoolTasks } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -77,7 +77,7 @@ fn crowd(path: str) -> bool needs { data.Engine, std.tasks.Tasks, std.sys.Unix, 
 const MOVES: u64 = 25
 
 test "whoever asks at once, one thread writes the log: every move has its line, whole and once" {
-    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, std.tasks.PoolTasks } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

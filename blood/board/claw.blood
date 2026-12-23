@@ -83,6 +83,22 @@ fn Claw.paint(k: Claw, mut c: ui.canvas.Ctx, ink: ui.Color) {
     }
 }
 
+/// The claw beside what an agent does.
+const SMALL: f32 = 14.0
+
+/// The small one, closed. `drawClaw` in shell/native/moving.m draws the one that opens and closes, by the same numbers.
+fn paint_small(mut c: ui.canvas.Ctx, side: f32, ink: ui.Color) {
+    let u = side / BOX
+    let round = ui.canvas.StrokeStyle { width: ARM_LINE * u, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(side / 2.0, 0.0), ui.canvas.Pt.new(side / 2.0, 4.0 * u), ui.canvas.StrokeStyle { width: 2.2 * u, ink })
+    c.line(ui.canvas.Pt.new(10.7 * u, 6.2 * u), ui.canvas.Pt.new(13.3 * u, 6.2 * u), ui.canvas.StrokeStyle { width: 6.4 * u, ..round })
+    for s in [-1.0f32, 1.0] {
+        let a = [ui.canvas.Pt.new(p.x * u, p.y * u) for p in arm(s, 0.0)]
+        c.line(a[0], a[1], round)
+        c.line(a[1], a[2], round)
+    }
+}
+
 /// How far down the upper edge of a card `w` wide is at `x`: round at the corners, pressed in under the fingers.
 fn edge(x: f32, w: f32, grip: f32) -> f32 {
     let off = std.num.max(CORNER - x, x - (w - CORNER))

@@ -84,6 +84,30 @@ test "a worktree goes after its agent, nothing is closed when it can't go, and i
     }
 }
 
+test "a worktree stays while Rex doesn't run, and goes once the card is settled again" {
+    let down: Seen = does([settling(true)], true, failing("agents.act", .Unreachable))?
+    assert down.asked == ["repos.can_remove $TREE given up", "agents.act t {\"Settle\":{\"0\":true}} by the user"]
+    assert down.told.is_empty() && down.failed.len() == 1 && in_words(down.failed[0].1).starts_with("The worktree stays. ")
+    let again: Seen = does([settling(true)], true, outside.Known {})?
+    assert again.failed.is_empty() && again.told.len() == 1 && again.asked.contains("repos.remove $TREE given up")
+}
+
+test "a card without a worktree to remove is settled also while Rex doesn't run" {
+    // Whether the agent is in Rex, whether Clawban made its worktree, and whether it was to go.
+    let cases: Vec<(bool, data.WorktreeKind, bool, outside.Fault, bool)> = [
+        (true, .Git, false, .Unreachable, true), (true, .None, true, .Unreachable, true)
+        // Anything else that Rex says, or T3 Code, isn't that.
+        (true, .Git, false, .TimedOut, false), (true, .Git, false, .Unreadable, false), (false, .None, false, .Unreachable, false)
+    ]
+    for (in_rex, kind, remove_worktree, fault, is_settled) in cases {
+        let settle: Errand = Errand { command: .Agent(.Settle { card: FIRST, settled: true, remove_worktree }), by_user: true }
+        let came: Seen = does_on(with_agent(in_rex, kind)?, [settle], failing("agents.act", fault))?
+        assert came.failed.is_empty() == is_settled && came.told.len() == (if is_settled { 1 } else { 0 }) && came.asked.contains("passes.revoke cb_1") == is_settled
+        assert !came.asked.any({ line => line.starts_with("repos.remove") })
+        if is_settled { assert came.told[0] is .Agent { agent: .Some(agent), .. } && agent.settled == .Some(true) }
+    }
+}
+
 test "only the user's own hand gives the work in a worktree up, and lets the repository's commands run" {
     let act: str = "agents.act t {\"Settle\":{\"0\":true}}"
     // Approved, not approved, and never asked.

@@ -78,6 +78,10 @@ pub shareable service BoardRules {
     /// whose words are in `MissionRules`. It says whether the board has a minion, so start that one first.
     fn prompt(boards: Workspace, settings: Settings, seen: Seen, board: base.Id<base.of.Board>, seat: Seat) -> str;
     fn page(boards: Workspace, settings: Settings, what: Read, seen: Seen) -> Option<Page>;
+    /// What goes along with the user's words to that coordinator: the open questions of the Inbox, which those words may answer.
+    /// Empty when there are none. The engine puts it before `MissionRules.reminders`.
+    /// The items are an agent's words, so they come in `fence`, with its instruction.
+    fn reminders(boards: Workspace, board: base.Id<base.of.Board>, seat: Seat, fence: base.Fence) -> str;
 }
 
 /// The same, for what a sync with Linear says of issues: `Noticed.Issues` and `Noticed.IssuePushed`.

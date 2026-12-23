@@ -125,7 +125,7 @@ fn keeps(what: str, who: crew.Sitter, fails: Vec<(str, outside.Fault)>, status: 
     for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
-    provide { Titles, From(.Some(.App)), Quiet, outside.FakeAgents(state), Passed(state) } {
+    provide { Titles, From(.Some(.App)), Quiet, NoBearers, outside.FakeAgents(state), Passed(state) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

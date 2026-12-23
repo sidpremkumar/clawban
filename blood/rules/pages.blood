@@ -10,6 +10,10 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             .Some(.Board(board_page(boards, boards.boards[b].value, seen)))
         }
         .Card(id) => card_page(boards, id, seen)
+        .Cards { board } => {
+            let .Ok(b) = try board_at(boards, board) else { return .None }
+            .Some(.Cards(whole_cards(boards, boards.boards[b].value)))
+        }
         .Inbox(id) => .Some(.Inbox(inbox_rows(boards, id)))
         .Bridge => .Some(.Bridge(bridge_rows(boards, seen)))
         .Pulls(id) => {
@@ -116,7 +120,7 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, known)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
-    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), seats: seat_rows(boards, board), starting }
+    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), seats: seat_rows(boards, board), starting, stuck: stuck_on(boards, board) }
 }
 
 /// Who has a seat. How their thread is and who is on the way only the engine sees, and it adds that.
@@ -124,6 +128,17 @@ priv fn seat_rows(boards: data.Workspace, board: data.Board) -> Vec<data.SeatRow
     let seats: Vec<data.Seat> = [.Captain, .Minion]
     for mission in boards.missions.lookup(board.id.text()) ?? [] { seats.push(.MissionMate(mission.value.id)) }
     [data.SeatRow { seat } for seat in seats if sits(boards, board.id, seat).is_some()]
+}
+
+/// In the order of the board's page. Of a card the user handles nobody hears what its agent does.
+priv fn whole_cards(boards: data.Workspace, board: data.Board) -> Vec<data.Card> {
+    let cards: Vec<data.Card> = []
+    for column in board.columns { for i in in_column(boards, column.value.id) {
+        let card: data.Card = boards.cards[i].value.clone()
+        if card.hands_off ?? false { card.agent = .None }
+        cards.push(card)
+    } }
+    cards
 }
 
 priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.Seen) -> Option<data.Page> {
@@ -232,32 +247,10 @@ priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) 
     if turn.needs == .Some(.Failed) { return if is_paused(agent) { paused_words(agent) } else { failure_words(agent.failure) ?? "Agent failed" } }
     if turn.needs == .Some(.Answer) { return one_line(agent.waiting_request.clone() ?? "Needs input") }
     if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(without_tag(item.summary)), 70) } }
-    if agent.status.is_active() { return "Running" }
-    if agent.background_work is .Some(work) { return work.clone() }
-    if agent.is_all_merged() { return "PR merged" }
-    let open: u64 = agent.pull_requests.count { pull => pull.value.state == .Some(.Open) }
-    if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
-    match agent.status {
-        .Completed | .Idle => "Finished"
-        .Failed => "Failed"
-        .Interrupted | .Cancelled | .RolledBack => "Stopped"
-        .Missing => if agent.runs_in() == .Rex { "Pane missing" } else { "Thread missing" }
-        .Waiting => "Waiting"
-        _ => "Unknown"
-    }
+    agent.state()
 }
 
-priv fn paused_words(agent: data.Agent) -> str {
-    let Some(guard) = agent.loop_guard.clone() else { return "Agent failed" }
-    let n: u32 = guard.value.bounce_count
-    match guard.value.kind {
-        .CiLoop => "Loop paused · ${n}x CI"
-        .SteerLoop => "Loop paused · ${n}x steer"
-        .AuthExpired => "Auth expired"
-        .MissingExe => "Missing CLI"
-        .BadArgs => "Bad CLI args"
-    }
-}
+priv fn paused_words(agent: data.Agent) -> str { if agent.loop_guard is .Some(guard) { guard.value.badge() } else { "Agent failed" } }
 
 /// A failure in a few words; `.None` when the agent's host gave no reason.
 priv fn failure_words(failure: Option<str>) -> Option<str> {
