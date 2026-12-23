@@ -56,6 +56,17 @@ test "agents of one app are looked at together, and those of the other beside th
     }
 }
 
+test "an agent that can't be read isn't gone, and hides no other" {
+    let agents: Vec<data.Agent> = [in_rex(an_agent("r-1", .Running)), in_rex(an_agent("r-2", .Running))]
+    let known: outside.Known = outside.Known { agents: agents.clone() }
+    known.fails.push(("agents.sees r-1", outside.Failed { fault: .TimedOut, why: "Rex took too long." }))
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 8 }, known, true)
+        assert noticed(m) == [.Agent { card: n<base.of.Card>(2), agent: .Some(agents[1].clone()) }]
+        assert m.count("agents.look [\"r-1\",\"r-2\"]") == 2
+    }
+}
+
 test "an agent that is gone is said once, also when the engine refuses" {
     for refuses in [false, true] {
         provide { std.sys.Clock.Test } {

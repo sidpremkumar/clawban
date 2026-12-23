@@ -9,7 +9,7 @@ test "a redraw with the same revision asks for nothing" {
     let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Boards, row("Garden"))] })
     defer Shared.release_mutex<Pretend>(move state)
     provide { FakeEngine(state) } {
-        let pages: Pages = Pages {}
+        let pages = Pages.new()
         pages.refresh([.Boards])?
         assert pages.find(.Boards) == .Some(0) && pages.held[0].revision == 1 && asked(state) == 1
         let list: Made<u64> = Made<u64> { revision: 1, minute: 0, value: 1 }
