@@ -3,8 +3,8 @@ namespace outside
 
 priv fn stopped(what: str) -> Failed { Failed { fault: .DryRun, why: "This is a dry run, so Clawban didn't $what." } }
 
-/// Lies over the real services. It lets through a `GET`, `HasApp`, reading a file, and what says that it only `reads`; all else is refused.
-/// So whoever forgets to say it is refused as well, and nothing slips out.
+/// Lies over the real services. It lets through a `GET`, `HasApp`, reading a file, and what says that it only `reads`; all
+/// else fails with `Fault.DryRun`. So whoever forgets to say it is held back as well, and nothing slips out.
 pub layer DryRun: Web, Sockets, Programs, Others, Desktop needs { Web, Sockets, Programs, Others, Desktop } {
     fn ask(request: Request) -> Response fails { Failed } {
         if request.method != "GET" && !request.reads { fail stopped("send a request") }
