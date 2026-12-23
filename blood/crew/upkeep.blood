@@ -59,6 +59,8 @@ pub struct Upkeep {
     /// The board that the user saw last. Its coordinators hear of new instructions, also once the user looks elsewhere.
     priv shown: Option<base.Id<base.of.Board>> = .None
     priv looked_at: Option<base.Moment> = .None
+    /// When T3 was last asked for news. The engine has many events, and most of them are none of T3's.
+    priv heard_at: Option<base.Moment> = .None
     priv found: Vec<Found> = []
     priv said: u64 = 0
 }
@@ -126,9 +128,10 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
         u.shown = shown
         u.looked_at = .None
     }
-    let is_time: bool = if u.looked_at is .Some(at) { now.since(at).ms >= EVERY.ms || at.ms > now.ms } else { true }
+    let is_time: bool = is_due(u.looked_at, EVERY, now)
     let seen: Vec<Worker> = [one.clone() for one in all if shown == .Some(one.board)]
-    if is_time || !seen.is_empty() { u.hear_news(all) }
+    let asks: bool = is_time || (!seen.is_empty() && is_due(u.heard_at, MEASURED, now))
+    if asks { u.hear_news(all, now) }
     if is_time {
         u.looked_at = .Some(now)
         u.look(all, shown, now)
@@ -136,11 +139,17 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
         u.recover(all, now)
         for (board, mission, mate) in mates { u.let_go(board, mission, mate, now)? }
     }
-    u.measure(seen, is_time)
+    if asks { u.measure(seen, is_time) }
     u.report(all)
     if keys.is_empty() { return .None }
     let next: base.Moment = (u.looked_at ?? now).plus(EVERY)
-    .Some(if seen.is_empty() || next.ms < now.plus(MEASURED).ms { next } else { now.plus(MEASURED) })
+    let soon: base.Moment = (u.heard_at ?? now).plus(MEASURED)
+    .Some(if seen.is_empty() || next.ms < soon.ms { next } else { soon })
+}
+
+/// A clock that was set back must not hold it.
+priv fn is_due(last: Option<base.Moment>, every: base.Span, now: base.Moment) -> bool {
+    if last is .Some(at) { now.since(at).ms >= every.ms || at.ms > now.ms } else { true }
 }
 
 fn Upkeep.desk(u: Upkeep, key: str) -> Desk { u.desks.lookup(key) ?? Desk {} }
@@ -156,7 +165,8 @@ fn Upkeep.ended(mut u: Upkeep, key: str, what: Try, how: Went, now: base.Moment,
 }
 
 /// Marks the threads that T3 wrote something of. When it doesn't answer nothing is new.
-fn Upkeep.hear_news(mut u: Upkeep, all: Vec<Worker>) needs { outside.Agents } {
+fn Upkeep.hear_news(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { outside.Agents } {
+    u.heard_at = .Some(now)
     if !(all.any { one => one.in_t3() }) { return }
     let news: outside.AgentNews = try { outside.Agents.news(u.stamp)? } catch { outside.Failed { .. } => { return } }
     u.stamp = news.stamp.clone()

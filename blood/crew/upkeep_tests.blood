@@ -337,6 +337,25 @@ test "a mission's own mate hears of new instructions, and coordinators in Rex ar
     assert e.house.did.is_empty() && e.asked.len() == 3 && e.count("agents.filled") == 3
 }
 
+test "what the user clicks asks nobody outside anything, but another board is looked at right away" {
+    // T3 has something new of the captain all the while. The engine has ten events between two questions, and the next isn't put off by them.
+    let writes: Vec<(i64, Step)> = [(80, .Writes("cap"))]
+    let clicks: Vec<(i64, Step)> = writes.clone()
+    for i in 91i64..101 { clicks.push((i, .Shows(true))) }
+    let evenings: Vec<Evening> = []
+    for later in [writes, clicks] {
+        let known: outside.Known = outside.Known { agents: both(), filled: by_key([("cap", size(9))]) }
+        evenings.push(provide { std.sys.Clock.Test } { live(House { boards: at_rest(), ends_s: 110, later: later.clone() }, known, current()) })
+    }
+    assert evenings[1].house.wakes == evenings[0].house.wakes + 10 && evenings[1].count("agents.news") == 8
+    std.test.assert_eq("what it asked", evenings[1].asked, evenings[0].asked)
+    // The last question was five seconds ago.
+    let opened: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), shown: false, ends_s: 70, later: [(65, .Shows(true))] }, outside.Known { agents: both(), filled: by_key([("cap", size(9))]) }, current()) }
+    assert opened.house.saw.len() == 1 && opened.house.saw[0].0 == 65
+    let at: base.Moment = base.Moment { ms: 100_000 }
+    for (now_ms, due) in [(100_000i64, false), (114_999, false), (115_000, true), (99_999, true)] { assert is_due(.Some(at), MEASURED, base.Moment { ms: now_ms }) == due }
+}
+
 test "at rest an hour costs a cheap question a minute, and nothing at all without coordinators" {
     let hidden: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), shown: false }, outside.Known { agents: both(), chats: [chat_of("cap", .Idle, "Fine", 0), chat_of("min", .Idle, "Fine", 0)] }, current()) }
     assert hidden.house.wakes == 59 && hidden.house.reads == 1 && hidden.count("agents.news") == 60 && hidden.asked.len() == 63
