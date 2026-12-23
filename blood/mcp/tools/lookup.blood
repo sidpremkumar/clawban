@@ -45,6 +45,16 @@ priv fn missions_on(board: base.Id<base.of.Board>) -> Vec<data.Mission> needs { 
     if data.Engine.read(.Missions(board))? is .Missions(page) { [row.mission.clone() for row in page.missions] } else { fail unexpected() }
 }
 
+/// There is no secret in them.
+pub fn settings() -> data.Settings needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Settings)? is .Settings(page) { page.settings } else { fail unexpected() }
+}
+
+/// What there is to choose from, outside or in the settings.
+pub fn choices(what: data.Source) -> Vec<data.Named> needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Sources(what.clone()))? is .Named(found) { found } else { fail unexpected() }
+}
+
 /// The card with that id, wherever it is; `.None` when there is none.
 priv fn card_by_id(id: base.Id<base.of.Card>) -> Option<data.Card> needs { data.Engine } fails { data.Gone } {
     let page = data.Engine.read(.Card(id)) catch { data.Refused { .. } => return .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }

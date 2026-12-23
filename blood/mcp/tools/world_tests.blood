@@ -16,6 +16,12 @@ struct World {
     missions: Vec<(u64, data.Mission)> = []
     /// The number of the board that is open in the app.
     open: Option<u64> = .None
+    /// Said of a card in place of its plain row.
+    rows: Vec<data.CardRow> = []
+    /// On the first board.
+    crew: Vec<data.CrewMessage> = []
+    names: Vec<(data.Source, Vec<data.Named>)> = []
+    settings: data.Settings = data.Settings {}
 }
 
 /// The columns have the numbers 0 To Do, 1 Doing, 2 In Review, 3 Done, 4 Dropped, and 5 Old, which is hidden.
@@ -59,15 +65,17 @@ fn World.pages(w: World) -> Vec<(data.Read, data.Page)> {
     let pages: Vec<(data.Read, data.Page)> = [(.Boards, .Boards(data.BoardsPage { boards: rows })), (.Looking, .Looking { at: .None, board: open, chat: .None, since: .None })]
     for board in w.boards {
         let here: Vec<data.Card> = w.cards.filter({ card => card.board_id == board.id && !card.pending_archive })
-        pages.push((.Board(board.id), .Board(data.BoardPage { board: board.clone(), cards: [row_of(card) for card in here] })))
+        pages.push((.Board(board.id), .Board(data.BoardPage { board: board.clone(), cards: [w.rows.find({ row => row.id == card.id }) ?? row_of(card) for card in here] })))
         let whole: Vec<data.Card> = here.clone()
         for i in 0..whole.len() { if whole[i].hands_off ?? false { whole[i].agent = .None } }
         pages.push((.Cards { board: board.id }, .Cards(whole)))
         pages.push((.Inbox(.Some(board.id)), .Inbox(w.inbox.filter({ row => row.board == board.id }))))
         let missions: Vec<data.MissionRow> = [data.MissionRow { done: 0, mission: one.1.clone() } for one in w.missions if n<base.of.Board>(one.0) == board.id]
-        pages.push((.Missions(board.id), .Missions(data.MissionsPage { missions })))
+        pages.push((.Missions(board.id), .Missions(data.MissionsPage { crew: if board.id == n<base.of.Board>(GARDEN) { w.crew.clone() } else { [] }, missions })))
     }
     for card in w.cards { pages.push((.Card(card.id), .Card(data.CardPage { card: card.clone(), row: row_of(card) }))) }
+    pages.push((.Settings, .Settings(data.SettingsPage { settings: w.settings.clone() })))
+    for (what, named) in w.names { pages.push((.Sources(what.clone()), .Named(named.clone()))) }
     pages
 }
 

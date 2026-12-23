@@ -38,13 +38,28 @@
 | `clawban-mcp/src/tools/tests.rs` `a_hands_off_card_shows_nothing_of_its_agent` | `mcp/tools/boards_tests.blood` "a card says what its agent does, and nothing of it when the user handles the card" |
 | `clawban-mcp/src/tools/tests.rs` `a_card_says_what_is_set_on_it` | `mcp/tools/boards_tests.blood` "a card says what is set on it"; its parent and subtasks in "a board shows whose subtasks are whose" |
 | `clawban-mcp/src/tools/tests.rs` `a_card_is_found_as_agents_name_it` | `mcp/tools/lookup_tests.blood` "a card is found as agents name it" |
-| `clawban-mcp/src/tools/tests.rs` `opening_nothing_in_particular_opens_whats_the_callers_own` | later: step 7: `mcp.tools`: `open` |
-| `clawban-mcp/src/tools/tests.rs` `repos_come_from_the_settings` | later: step 7: `mcp.tools`: `list_repos` |
+| `clawban-mcp/src/tools/tests.rs` `opening_nothing_in_particular_opens_whats_the_callers_own` | `mcp/tools/page_tests.blood` "opening nothing in particular opens what is the caller's own" |
+| `clawban-mcp/src/tools/tests.rs` `repos_come_from_the_settings` | `mcp/tools/page_tests.blood` "repos come from the settings, and what can be linked from where it is" |
 | `clawban-mcp/src/tools/tests.rs` `a_link_is_read_as_it_is_written` | `mcp/tools/lookup_tests.blood` "a board is found as agents name it" |
 | `clawban-mcp/src/tools/show.rs` `an_issue_says_whose_it_is` | `mcp/tools/boards_tests.blood` "a card says which issue it syncs with, whose that is, and when it has none" |
 | `clawban-mcp/src/tools/tests/subtasks.rs` `a_board_shows_whose_subtasks_are_whose` | `mcp/tools/boards_tests.blood` "a board shows whose subtasks are whose" |
 | `clawban-mcp/src/tools/tests/subtasks.rs` `a_parent_that_is_not_on_the_board_is_only_named` | `mcp/tools/boards_tests.blood` "a board shows whose subtasks are whose". Setting one comes with `update_card` |
-| `clawban-mcp/src/tools/tests/subtasks.rs` `the_status_counts_subtasks_and_says_whose_they_are` | later: step 7: `mcp.tools`: `board_status` |
+| `clawban-mcp/src/tools/tests/subtasks.rs` `the_status_counts_subtasks_and_says_whose_they_are` | `mcp/tools/status_tests.blood` "the status counts subtasks and says whose they are" |
+| `clawban-mcp/src/tools/tests/status.rs` `the_status_counts_and_sorts_the_cards` | `mcp/tools/status_tests.blood` "the status counts and sorts the cards" |
+| `clawban-mcp/src/tools/tests/status.rs` `a_finished_agent_is_the_users_turn` | `mcp/tools/status_tests.blood` "a finished agent is the user's turn, or its captain's" |
+| `clawban-mcp/src/tools/tests/status.rs` `a_hands_off_card_is_named_and_not_reported_as_waiting` | `mcp/tools/status_tests.blood` "a card the user handles is only named" |
+| `clawban-mcp/src/tools/tests/status.rs` `only_prose_is_fenced` | `mcp/tools/status_tests.blood` "only what others wrote is marked" |
+| `clawban-mcp/src/tools/tests/status.rs` `open_items_are_listed_in_short_and_the_board_has_them_whole` | `mcp/tools/status_tests.blood` "the inbox, the missions and the last messages are in the status"; the whole items in `mcp/tools/boards_tests.blood` "a board in full has its columns, their cards and what is open in the inbox" |
+| `clawban-mcp/src/tools/tests/status.rs` `missions_and_the_last_messages_are_in_the_status` | `mcp/tools/status_tests.blood` "the inbox, the missions and the last messages are in the status" |
+| `clawban-mcp/src/tools/tests/status.rs` `the_reminder_fits_the_caller` | `mcp/tools/status_tests.blood` "the reminder at the end fits the caller" |
+| `clawban-mcp/src/tools/page/tests.rs` `it_shows_what_needs_the_user_with_links_and_escapes` | `mcp/tools/page_tests.blood` "the page shows what needs the user, with web links, and escapes everything" |
+| `clawban-mcp/src/tools/page/tests.rs` `what_the_captain_hasnt_looked_at_isnt_the_users_yet` | `mcp/tools/page_tests.blood` "what the captain hasn't looked at isn't the user's yet" |
+| `clawban-mcp/src/tools/page/tests.rs` `a_pull_request_says_what_github_says` | `mcp/tools/page_tests.blood` "a pull request says what GitHub said of it last" |
+| `clawban-mcp/src/tools/page/tests.rs` `a_long_column_folds_and_a_hidden_one_stays_out` | `mcp/tools/page_tests.blood` "a long column folds, and a hidden one stays out" |
+| `clawban-mcp/src/tools/page/tests.rs` `only_web_links_are_linked` | `mcp/tools/page_tests.blood` "only addresses of the web are linked" |
+| `clawban-mcp/src/tools/page/tests.rs` `a_captain_gets_its_own_board_in_a_private_file` | `mcp/tools/page_tests.blood` "the page is of the caller's own board". The private file is `mcp`'s, in step 7 |
+| `clawban-mcp/src/tools/page/tests.rs` `the_demo_board_has_a_page` | `mcp/tools/page_tests.blood` "the page shows what needs the user, with web links, and escapes everything", on a made-up board |
+| `clawban-mcp/src/tools/page/tests.rs` `captains_learn_to_show_the_board_and_minions_dont` | `rules/captain_tests.blood` "each seat is told its own part": the text with `html_render` goes to a captain and not to a minion |
 | `clawban-mcp/src/tools/tests/subtasks.rs` `only_a_parent_with_subtasks_here_refuses_an_agent` | later: step 7: `mcp.tools`: `start_agent` |
 | `clawban-mcp/src/tools/tests/subtasks.rs` `a_parent_is_set_once_and_never_in_a_circle` | later: step 7: `mcp.tools`: `update_card` |
 | `clawban-mcp/src/tools/tests/subtasks.rs` `the_parent_of_a_synced_card_is_linears` | later: step 7: `mcp.tools`: `update_card` |
