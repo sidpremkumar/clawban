@@ -12,6 +12,7 @@ struct House {
     fails: Vec<(str, outside.Fault)> = []
     /// What was done, a line each that begins with the second.
     did: Vec<str> = []
+    told: Vec<str> = [], prompt: str = "Do it."
     saw: Vec<(i64, Vec<Found>)> = []
     events: u64 = 0, wakes: u64 = 0, reads: u64 = 0
 }
@@ -19,8 +20,12 @@ struct House {
 layer FakeKeeps(house: Shared<std.sync.Mutex<House>>): Keeps needs { std.sys.Clock } {
     fn shown() -> Option<base.Id<base.of.Board>> { Shared.with_mutex(house) { mut h => if h.shown { .Some(id_of<base.of.Board>(1)) } else { .None } } }
     fn rename(who: Sitter, title: str) fails { outside.Failed } { did(house, who, "rename", title)? }
+    fn prompt(who: Sitter) -> str { Shared.with_mutex(house) { mut h => h.prompt.clone() } }
     fn restart(who: Sitter) fails { outside.Failed } { did(house, who, "restart", "")? }
-    fn tell(who: Sitter, text: str) fails { outside.Failed } { did(house, who, "tell", if text == RESTARTED { "restarted" } else { "changes" })? }
+    fn tell(who: Sitter, text: str) fails { outside.Failed } {
+        Shared.with_mutex(house) { mut h => h.told.push(text.clone()) }
+        did(house, who, "tell", if text == RESTARTED { "restarted" } else { "all" })?
+    }
     fn let_go(who: Sitter) fails { outside.Failed } { did(house, who, "let go", "")? }
     fn saw(all: Vec<Found>) {
         let now: i64 = moment().ms / 1000
@@ -48,6 +53,7 @@ layer FakeEngine(house: Shared<std.sync.Mutex<House>>, known: Shared<std.sync.Mu
         Shared.with_mutex(house) { mut h =>
             if ask.command is .Noticed(.Instructed { seat, thread, version, .. }) {
                 h.did.push("$now knows ${thread.text}")
+                if (h.fails.any { one => one.0 == "knows" }) { fail data.Refused { why: "No." } }
                 let kept: Option<json.Kept<data.Coordinator>> = if seat == .Captain { h.boards.boards[0].value.captain.clone() } else { h.boards.boards[0].value.minion.clone() }
                 if kept is .Some(one) {
                     one.value.instructions_version = .Some(version)
@@ -145,7 +151,7 @@ priv fn crewed(captain: Option<u32>, minion: Option<u32>) -> data.Workspace {
     w
 }
 /// Both know all, and their sessions have the tools of this build.
-priv fn at_rest() -> data.Workspace { crewed(.Some(INSTRUCTIONS), .Some(INSTRUCTIONS)) }
+priv fn at_rest() -> data.Workspace { crewed(.Some(data.INSTRUCTIONS), .Some(data.INSTRUCTIONS)) }
 priv fn current() -> Sessions {
     let known: data.Restarted = data.Restarted { build: .Some("100") }
     Sessions { restarts: by_key([("cap", known.clone()), ("min", known.clone()), ("mm", known.clone())]) }
@@ -159,35 +165,56 @@ priv fn chat_of(id: str, status: data.AgentStatus, text: str, at_s: i64) -> data
 priv const LOST: str = "MCP server \"clawban\" timed out"
 
 test "the coordinators of the board that the user opens get a new session once, then hear what changed" {
-    let told: Vec<str> = ["restart cap", "tell cap changes", "knows cap", "restart min", "tell min changes", "knows min"]
+    let told: Vec<str> = ["restart cap", "tell cap all", "knows cap", "restart min", "tell min all", "knows min"]
     let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(3)), shown: false, later: [(100, .Shows(true)), (200, .Shows(false)), (300, .Shows(true))] }, outside.Known { agents: both() }, Sessions {}) }
     std.test.assert_eq("what it did", e.house.did, ["100 $line" for line in told])
     assert e.restarts.lookup("cap") == .Some(data.Restarted { build: .Some("100"), last: .Some(base.Moment { ms: 100_000 }) })
     // One at work isn't cut off, and hears it once it is done, also when the user looks elsewhere by then.
     let busy: Vec<data.Agent> = [thread("cap", .Running), thread("min", .Idle)]
-    let later: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(INSTRUCTIONS)), later: [(50, .Shows(false)), (100, .Threads(both()))] }, outside.Known { agents: busy }, Sessions {}) }
-    std.test.assert_eq("what it did", later.house.did, ["0 restart min", "120 restart cap", "120 tell cap changes", "120 knows cap"])
+    let later: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(data.INSTRUCTIONS)), later: [(50, .Shows(false)), (100, .Threads(both()))] }, outside.Known { agents: busy }, Sessions {}) }
+    std.test.assert_eq("what it did", later.house.did, ["0 restart min", "120 restart cap", "120 tell cap all", "120 knows cap"])
     // A completed board hears nothing.
     let w: data.Workspace = crewed(.None, .None)
     w.boards[0].value.completed_at = .Some(NOW)
     assert (provide { std.sys.Clock.Test } { live(House { boards: w }, outside.Known { agents: both() }, Sessions {}) }).house.did.is_empty()
 }
 
+test "one version below, a coordinator hears all of its instructions, and at the version or above nothing" {
+    let begins: str = "have changed. These are all of them, and they replace what you were told when you started. Your work goes on from where it is: don't start anything over."
+    for (known, tells) in [(Option<u32>.None, true), (.Some(data.INSTRUCTIONS - 1), true), (.Some(data.INSTRUCTIONS), false), (.Some(data.INSTRUCTIONS + 1), false)] {
+        let w: data.Workspace = crewed(known, known)
+        w.missions.insert(w.boards[0].value.id.text(), [json.keep(data.Mission { goal: "Sow", id: id_of<base.of.Mission>(7), phase: .Build, title: "Sow", mate: knows("mm", known) })])
+        let agents: Vec<data.Agent> = [thread("cap", .Idle), thread("min", .Idle), thread("mm", .Idle)]
+        let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: w.clone(), ends_s: 50 }, outside.Known { agents: agents.clone() }, current()) }
+        let wanted: Vec<str> = if tells { ["[Clawban] Your instructions as this $who $begins\n\nDo it.\n\nReply in one line to confirm." for who in ["board's captain", "board's minion", "mission's mate"]] } else { [] }
+        assert e.house.told == wanted
+        // Without a prompt nothing is told, nor noted as told.
+        assert (provide { std.sys.Clock.Test } { live(House { boards: w, ends_s: 50, prompt: " " }, outside.Known { agents }, current()) }).house.did.is_empty()
+    }
+}
+
 test "a message that may have arrived counts as told, and only a sure failure is tried again" {
     let tells: Vec<(outside.Fault, Vec<str>)> = [
-        (.TimedOut, ["0 tell cap changes", "0 knows cap"]), (.Unreachable, ["0 tell cap changes", "300 tell cap changes", "600 tell cap changes"])
-        (.DryRun, ["0 tell cap changes"]), (.Busy { until: .None }, ["$i tell cap changes" for i in [0u64, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600]]), (.NotReady, ["$i tell cap changes" for i in [0u64, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600]])
+        (.TimedOut, ["0 tell cap all", "0 knows cap"]), (.Unreachable, ["0 tell cap all", "300 tell cap all", "600 tell cap all"])
+        (.DryRun, ["0 tell cap all"]), (.Busy { until: .None }, ["$i tell cap all" for i in [0u64, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600]]), (.NotReady, ["$i tell cap all" for i in [0u64, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600]])
     ]
     for (fault, did) in tells {
-        let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(INSTRUCTIONS)), ends_s: 650, fails: [("tell", fault)] }, outside.Known { agents: both() }, current()) }
+        let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(data.INSTRUCTIONS)), ends_s: 650, fails: [("tell", fault)] }, outside.Known { agents: both() }, current()) }
         std.test.assert_eq("what it did", e.house.did, did)
     }
+    // Nor is it told twice when the engine doesn't take the note.
+    let unnoted: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(data.INSTRUCTIONS)), ends_s: 650, fails: [("knows", .Refused)] }, outside.Known { agents: both() }, current()) }
+    std.test.assert_eq("what it did", unnoted.house.did, ["0 tell cap all", "0 knows cap"])
+    // Each thing that failed is held for itself.
+    let both_fail: House = House { boards: crewed(.None, .Some(data.INSTRUCTIONS)), ends_s: 350, fails: [("restart", .Unreachable), ("tell", .Unreachable)] }
+    let two: Evening = provide { std.sys.Clock.Test } { live(both_fail, outside.Known { agents: [thread("cap", .Idle)] }, Sessions {}) }
+    std.test.assert_eq("what it did", two.house.did, ["0 restart cap", "0 tell cap all", "300 restart cap", "300 tell cap all"])
     // What was tried goes with the board: once that is opened again, nothing holds.
-    let (old, done): (data.Workspace, data.Workspace) = (crewed(.None, .Some(INSTRUCTIONS)), crewed(.None, .Some(INSTRUCTIONS)))
+    let (old, done): (data.Workspace, data.Workspace) = (crewed(.None, .Some(data.INSTRUCTIONS)), crewed(.None, .Some(data.INSTRUCTIONS)))
     done.boards[0].value.completed_at = .Some(NOW)
     let house: House = House { boards: old.clone(), ends_s: 200, later: [(100, .Boards(done)), (130, .Boards(old))], fails: [("tell", .Unreachable)] }
     let e: Evening = provide { std.sys.Clock.Test } { live(house, outside.Known { agents: both() }, current()) }
-    std.test.assert_eq("what it did", e.house.did, ["0 tell cap changes", "130 tell cap changes"])
+    std.test.assert_eq("what it did", e.house.did, ["0 tell cap all", "130 tell cap all"])
 }
 
 test "a captain's thread gets its mark and keeps its name, and nobody fights over it" {
@@ -241,8 +268,9 @@ test "a thread is gone once T3 said so twice, later when it knows none of them, 
         (alone.clone(), [], joined, [(360, "cap"), (600, "min")]), (at_rest(), [], [(290, .Threads(both()))], [])
         (at_rest(), both(), [], [])
     ]
+    // They were measured before, which must not make the first look count.
     for (boards, agents, later, gone) in cases {
-        let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: boards.clone(), later: later.clone() }, outside.Known { agents: agents.clone() }, Sessions {}) }
+        let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: boards.clone(), later: later.clone() }, outside.Known { filled: by_key([("cap", size(9)), ("min", size(9))]), agents: agents.clone() }, Sessions {}) }
         std.test.assert_eq("gone", gone_since(e), gone)
         assert !(e.asked.any { line => line.starts_with("agents.start") }) && (!agents.is_empty() || gone.is_empty() || e.house.did.is_empty())
     }
@@ -291,7 +319,7 @@ test "the mate of a finished mission goes after ten minutes, once it is done, an
     on_card.cards = [json.keep(card)]
     let seated: data.Workspace = w.clone()
     seated.boards[0].value.completed_at = .None
-    seated.boards[0].value.captain = knows("mm", .Some(INSTRUCTIONS))
+    seated.boards[0].value.captain = knows("mm", .Some(data.INSTRUCTIONS))
     for boards in [on_card, seated] { assert (provide { std.sys.Clock.Test } { live(House { boards: boards.clone(), shown: false }, outside.Known { agents: [thread("mm", .Idle)] }, current()) }).house.did.is_empty() }
 }
 
@@ -299,8 +327,8 @@ test "a mission's own mate hears of new instructions, and coordinators in Rex ar
     let w: data.Workspace = at_rest()
     let mission: data.Mission = data.Mission { goal: "Sow", id: id_of<base.of.Mission>(7), phase: .Build, title: "Sow", mate: knows("mm", .Some(17)) }
     w.missions = by_key([(w.boards[0].value.id.text(), [json.keep(mission)])])
-    let agents: Vec<data.Agent> = [thread("cap", .Idle), thread("min", .Idle), thread("mm", .Running)]
-    assert (provide { std.sys.Clock.Test } { live(House { boards: w, ends_s: 50 }, outside.Known { agents }, current()) }).house.did == ["0 tell mm changes", "0 knows mm"]
+    let agents: Vec<data.Agent> = [thread("cap", .Idle), thread("min", .Idle), thread("mm", .Idle)]
+    assert (provide { std.sys.Clock.Test } { live(House { boards: w, ends_s: 50 }, outside.Known { agents }, current()) }).house.did == ["0 tell mm all", "0 knows mm"]
     let rex: data.Workspace = crewed(.None, .None)
     rex.boards[0].value.minion = .None
     let pane: data.Coordinator = data.Coordinator { runtime: .Some(.Rex), started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "rex:block:1" } }

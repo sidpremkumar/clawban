@@ -342,7 +342,7 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/crew/tests.rs` `whoever_runs_the_agents_knows_of_subtasks` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_captain_knows_how_missions_run` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `whoever_talks_to_the_user_keeps_it_to_two_sentences` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/tests.rs` `version_10_tells_every_role_about_descriptions_and_favorites` | later: step 6: starting and keeping coordinators |
+| `clawban-engine/src/crew/tests.rs` `version_10_tells_every_role_about_descriptions_and_favorites` | `crew/upkeep_tests.blood` "one version below, a coordinator hears all of its instructions, and at the version or above nothing", `rules/captain_tests.blood` "each seat is told its own part" |
 | `clawban-engine/src/crew/tests.rs` `each_role_is_told_what_it_is` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `captains_ask_with_a_picker_and_the_minion_never_does` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `captains_brief_the_user_before_a_question` | later: step 6: starting and keeping coordinators |

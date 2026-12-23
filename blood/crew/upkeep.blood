@@ -40,13 +40,8 @@ fn Desk.is_held(d: Desk, what: Try, now: base.Moment) -> bool {
     d.held.any { one => one.0 == what && (one.1 == NEVER || (one.1.ms > now.ms && one.1.since(now).ms <= TITLE_RETRY.ms)) }
 }
 
-fn Desk.hold(mut d: Desk, what: Try, until: base.Moment) {
-    d.held.retain { one => one.0 != what }
-    d.held.push((what, until))
-}
-
 /// Somebody at work in a seat.
-struct Worker { board: base.Id<base.of.Board>, name: str, seat: data.Seat, part: Part, who: data.Coordinator }
+struct Worker { board: base.Id<base.of.Board>, name: str, seat: data.Seat, who: data.Coordinator }
 
 /// A pane's id only as it stands.
 fn key_of(who: data.Coordinator) -> str { if who.runs_in() == .Rex { who.thread_id.text.clone() } else { data.thread_key(who.thread_id) } }
@@ -78,10 +73,10 @@ priv fn workers(boards: data.Workspace) -> Vec<Worker> {
     for kept in boards.boards {
         let board: view data.Board = kept.value
         if board.completed_at.is_some() { continue }
-        let seats: Vec<(data.Seat, Part)> = [(.Captain, if board.minion.is_some() { .WithMinion } else { .Alone }), (.Minion, .Minion)]
-        for mission in missions_for(boards, board.id, .Captain) { seats.push((.MissionMate(mission.id), .Mate)) }
-        for (seat, part) in seats {
-            if sitting(board, missions_for(boards, board.id, seat), seat) is .Some(who) { out.push(Worker { board: board.id, name: board.name.clone(), seat, part, who }) }
+        let seats: Vec<data.Seat> = [.Captain, .Minion]
+        for mission in missions_for(boards, board.id, .Captain) { seats.push(.MissionMate(mission.id)) }
+        for seat in seats {
+            if sitting(board, missions_for(boards, board.id, seat), seat) is .Some(who) { out.push(Worker { board: board.id, name: board.name.clone(), seat, who }) }
         }
     }
     out
@@ -89,9 +84,8 @@ priv fn workers(boards: data.Workspace) -> Vec<Worker> {
 
 /// The mates of missions that are over, on finished boards too. One whose thread has other work stays.
 priv fn leaving(boards: data.Workspace, at_work: Vec<Worker>) -> Vec<(base.Id<base.of.Board>, data.Mission, data.Coordinator)> {
-    let busy: std.Set<str> = std.Set.new()
-    for one in at_work { let _ = busy.insert(one.key()) }
-    for card in boards.cards { if card.value.agent is .Some(agent) { let _ = busy.insert(if agent.value.runs_in() == .Rex { agent.value.thread_id.text.clone() } else { data.thread_key(agent.value.thread_id) }) } }
+    let busy: Vec<str> = [one.key() for one in at_work]
+    for card in boards.cards { if card.value.agent is .Some(agent) { busy.push(if agent.value.runs_in() == .Rex { agent.value.thread_id.text.clone() } else { data.thread_key(agent.value.thread_id) }) } }
     let out: Vec<(base.Id<base.of.Board>, data.Mission, data.Coordinator)> = []
     for board in boards.boards {
         for mission in boards.missions.lookup(board.value.id.text()) ?? [] {
@@ -153,7 +147,11 @@ fn Upkeep.desk(u: Upkeep, key: str) -> Desk { u.desks.lookup(key) ?? Desk {} }
 
 /// Whether it was done. If not, it is held for `wait`, for good, or not at all.
 fn Upkeep.ended(mut u: Upkeep, key: str, what: Try, how: Went, now: base.Moment, wait: base.Span) -> bool {
-    if how is .Later | .Never { let _ = u.desks.modify(key, { mut desk => desk.hold(what, if how == .Never { NEVER } else { now.plus(wait) }) }) }
+    if how is .Later | .Never {
+        let held: Vec<(Try, base.Moment)> = [one for one in u.desk(key).held if one.0 != what]
+        held.push((what, if how == .Never { NEVER } else { now.plus(wait) }))
+        let _ = u.desks.modify(key, { mut desk => desk.held = held.clone() })
+    }
     how == .Done
 }
 
@@ -175,7 +173,7 @@ fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Bo
     let asked: Vec<Worker> = []
     for one in there {
         let desk: Desk = u.desk(one.key())
-        let is_behind: bool = u.shown == .Some(one.board) && (one.who.instructions_version ?? 0) < INSTRUCTIONS
+        let is_behind: bool = u.shown == .Some(one.board) && (one.who.instructions_version ?? 0) < data.INSTRUCTIONS
         if shown == .Some(one.board) || is_behind || (one.seat == .Captain && desk.new_title && !desk.is_held(.Title, now)) { asked.push(one.clone()) }
     }
     if asked.is_empty() { return }
@@ -215,32 +213,33 @@ fn Upkeep.mark(mut u: Upkeep, one: Worker, title: str, now: base.Moment) needs {
     let _ = u.desks.modify(key, { mut desk => desk.new_title = false })
 }
 
-/// Tells the coordinators of a board what is new in their instructions, those that were seen just now.
+/// Sends the coordinators of a board their instructions when they know older ones, those that were seen just now and are done.
 fn Upkeep.instruct(mut u: Upkeep, of_board: Vec<Worker>, now: base.Moment) needs { Tends } fails { data.Gone } {
     for one in of_board {
         let key: str = one.key()
-        let .Some(at_work) = u.desk(key).at_work else { continue }
-        if one.seat is .Captain | .Minion { if !u.renew(one, at_work, now) { continue } }
-        let known: u32 = one.who.instructions_version ?? 0
-        if known >= INSTRUCTIONS || u.desk(key).is_held(.Tell, now) { continue }
-        if what_changed(known, one.part) is .Some(text) {
-            let how: Went = try { Keeps.tell(one.sitter(), text)?; .Done } catch { outside.Failed { fault, .. } => went(fault) }
-            if !u.ended(key, .Tell, how, now, RETRY) { continue }
-        }
+        if u.desk(key).at_work != .Some(false) { continue }
+        if one.seat is .Captain | .Minion { u.renew(one, now) }
+        if (one.who.instructions_version ?? 0) >= data.INSTRUCTIONS || u.desk(key).is_held(.Tell, now) { continue }
+        let prompt: str = Keeps.prompt(one.sitter())
+        if prompt.trim().is_empty() { continue }
+        let how: Went = try { Keeps.tell(one.sitter(), all_anew(one.seat, prompt))?; .Done } catch { outside.Failed { fault, .. } => went(fault) }
+        if !u.ended(key, .Tell, how, now, RETRY) { continue }
         // Whatever becomes of the note, it isn't told twice.
         let _ = u.ended(key, .Tell, .Never, now, RETRY)
-        let _ = u.say(.Instructed { board: one.board, seat: one.seat, thread: one.who.thread_id.clone(), version: INSTRUCTIONS })?
+        let _ = u.say(.Instructed { board: one.board, seat: one.seat, thread: one.who.thread_id.clone(), version: data.INSTRUCTIONS })?
     }
 }
 
+/// They replace what the thread began with, so that nobody goes by a sentence that a newer one took back.
+priv fn all_anew(seat: data.Seat, prompt: str) -> str {
+    let whose: str = match seat { .Captain => "board's captain", .Minion => "board's minion", .MissionMate(_) => "mission's mate" }
+    "[Clawban] Your instructions as this $whose have changed. These are all of them, and they replace what you were told when you started. Your work goes on from where it is: don't start anything over.\n\n${prompt.trim()}\n\nReply in one line to confirm."
+}
+
 /// Starts a session anew that knows the tools of another build, once. That goes before the message, which then starts the new one.
-/// False when the message has to wait, as the session is in the middle of something.
-fn Upkeep.renew(mut u: Upkeep, one: Worker, at_work: bool, now: base.Moment) -> bool needs { outside.Restarts, Keeps } {
-    let known: data.Restarted = try { outside.Restarts.of(one.who.thread_id)? } catch { outside.Failed { .. } => { return true } }
-    if known.build == .Some(u.build.clone()) || u.desk(one.key()).is_held(.Restart, now) { return true }
-    if at_work { return false }
-    let _ = u.restart(one, renewed(known, u.build, now), now)
-    true
+fn Upkeep.renew(mut u: Upkeep, one: Worker, now: base.Moment) needs { outside.Restarts, Keeps } {
+    let known: data.Restarted = try { outside.Restarts.of(one.who.thread_id)? } catch { outside.Failed { .. } => { return } }
+    if known.build != .Some(u.build.clone()) && !u.desk(one.key()).is_held(.Restart, now) { let _ = u.restart(one, renewed(known, u.build, now), now) }
 }
 
 /// `then` is what is known of the thread's restarts once this one went well, made from what `Restarts.of` just gave.
@@ -273,15 +272,12 @@ fn Upkeep.recover(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { out
 fn Upkeep.let_go(mut u: Upkeep, board: base.Id<base.of.Board>, mission: data.Mission, mate: data.Coordinator, now: base.Moment) needs { data.Engine, Keeps } fails { data.Gone } {
     let key: str = key_of(mate)
     if now.since(mission.updated_at).ms < MATE_STAYS.ms || u.desk(key).is_held(.Go, now) { return }
-    let how: Went = try { Keeps.let_go(Sitter { board, seat: .MissionMate(mission.id), thread: mate.thread_id.clone() })?; .Done } catch { outside.Failed { fault, .. } =>
-        // It may still be there, and doing it twice does no harm.
-        if fault == .TimedOut { .Later } else { went(fault) }
-    }
+    // After a time-out it may still be there, and doing it twice does no harm.
+    let how: Went = try { Keeps.let_go(Sitter { board, seat: .MissionMate(mission.id), thread: mate.thread_id.clone() })?; .Done } catch { outside.Failed { fault, .. } => if fault == .TimedOut { .Later } else { went(fault) } }
     if !u.ended(key, .Go, how, now, RETRY) { return }
     let _ = u.ended(key, .Go, .Never, now, RETRY)
     // It stays the mission's, so that nobody takes its thread for one that has no place.
-    let gone: data.Coordinator = data.Coordinator { settled: .Some(true), ..mate.clone() }
-    let _ = u.say(.Crew { board, seat: .MissionMate(mission.id), was: .None, now: gone, handoff: .None })?
+    let _ = u.say(.Crew { board, seat: .MissionMate(mission.id), was: .None, now: data.Coordinator { settled: .Some(true), ..mate.clone() }, handoff: .None })?
 }
 
 /// Rex has no news to go by, so its sessions are measured less often.
@@ -302,8 +298,7 @@ fn Upkeep.report(mut u: Upkeep, all: Vec<Worker>) needs { Keeps } {
     let found: Vec<Found> = []
     for one in all {
         let desk: Desk = u.desk(one.key())
-        let gone: bool = desk.missed > 1
-        if desk.filled.is_some() || gone { found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, gone }) }
+        if desk.filled.is_some() || desk.missed > 1 { found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, gone: desk.missed > 1 }) }
     }
     if found == u.found { return }
     Keeps.saw(found)
@@ -326,8 +321,7 @@ pub fn Upkeep.run(mut u: Upkeep) needs { Tends, std.sys.Clock } fails { data.Gon
             let page: Option<data.Page> = try { .Some(data.Engine.read(.Everything)?) } catch { data.Refused { .. } => .None, _ => ? }
             if page is .Some(.Everything(all)) { boards = .Some(all.clone()) }
         }
-        let next: Option<base.Moment> = .Some(moment().plus(EVERY))
-        if boards is .Some(all) { next = u.round(all, moment())? }
+        let next: Option<base.Moment> = if boards is .Some(all) { u.round(all, moment())? } else { .Some(moment().plus(EVERY)) }
         let wait: u64 = if next is .Some(at) { std.num.max<i64>(at.since(moment()).ms, 0).to_u64() } else { FOR_EVER_MS }
         let news: data.News = data.Engine.news(engine, last, wait)?
         engine = news.engine.clone()
