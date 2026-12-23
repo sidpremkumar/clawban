@@ -28,7 +28,7 @@ pub enum Wish {
     Acted(data.Topic)
     SendEnded(base.TextId<base.of.Thread>)
     /// For `InPosts`: something couldn't be done outside.
-    Failed(str)
+    Failed(str), HeldBack
 }
 
 pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Done, Not(outside.Failed) }
@@ -153,8 +153,14 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Acted(on) => { o.tell([on.clone()]); .Done }
         .SendEnded(thread) => { o.send_ended(thread); .Done }
         .Failed(why) => { o.failed(why, at); .Done }
+        .HeldBack => { o.held_back(at); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }
     }
+}
+
+fn Owner.held_back(mut o: Owner, at: base.Moment) {
+    if o.dry_run is .None { o.dry_run = .Some(at) }
+    o.tell([.Health])
 }
 
 /// The same again is said once, as of now.
