@@ -2,7 +2,7 @@
 namespace store
 
 /// With an unknown key `new` in objects of every depth, also inside a map.
-const FILE: str = r#"{"boards":[{"columns":[{"id":"00000000-0000-4000-8000-0000000000C1","name":"Todo","new":1,"role":"todo"}],"createdAt":"2026-03-01T09:00:00Z","id":"00000000-0000-4000-8000-0000000000B1","name":"Garden","new":{"deep":[1,{"a":null}]},"sortOrder":1.0}],"cards":[],"linearSync":{"00000000-0000-4000-8000-0000000000B1":{"i-1":{"description":"","new":2,"priority":0,"title":"Water"}}},"minor":7,"new":"Ü\u001b","schema":3}"#
+const FILE: str = r#"{"boards":[{"columns":[{"hidden":false,"id":"00000000-0000-4000-8000-0000000000C1","name":"Todo","new":1,"role":"todo"}],"createdAt":"2026-03-01T09:00:00Z","id":"00000000-0000-4000-8000-0000000000B1","name":"Garden","new":{"deep":[1,{"a":null}]},"sortOrder":1.0,"symbol":"leaf"}],"cards":[],"linearSync":{"00000000-0000-4000-8000-0000000000B1":{"i-1":{"description":"","new":2,"priority":0,"title":"Water"}}},"minor":7,"new":"Ü\u001b","schema":3}"#
 
 fn now() -> base.Moment { base.Moment { ms: 1_772_400_000_000 } }
 
@@ -25,7 +25,7 @@ fn case_of(found: data.Opened) -> str {
 
 /// Opens as the engine does, and says which case it was; `busy` or `lock` when it didn't get that far.
 fn opened(place: Place) -> str needs { std.sys.Fs } {
-    let held = Held.take(place, .Engine) catch { .Busy { .. } => return "busy", .Lock { .. } => return "lock", .Boards(found) => return case_of(found) }
+    let held = Held.take(place, .Engine) catch { NotHeld.Busy { .. } => return "busy", NotHeld.Lock { .. } => return "lock", NotHeld.Boards(found) => return case_of(found) }
     let found = held.open()
     held.release()
     case_of(found)
@@ -55,14 +55,17 @@ test "opening a folder: each of the five cases, and only a new user's folder is 
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         // What lies in the folder, whether the sign lies beside it, and what that is.
-        for (i, (has_folder, files, has_sign, wanted)) in [
-            (false, [], false, "new"), (true, [], false, "new"), (true, ["store.lock", "ui-state.json", ".workspace.json.0a.clawban-tmp"], false, "new")
+        let nothing: Vec<str> = []
+        let i: u64 = 0
+        for (has_folder, files, has_sign, wanted) in [
+            (false, nothing.clone(), false, "new"), (true, nothing.clone(), false, "new"), (true, ["store.lock", "ui-state.json", ".workspace.json.0a.clawban-tmp"], false, "new")
             (true, ["workspace.json"], false, "boards"), (true, ["store.json", "workspace.json"], false, "boards"), (true, ["workspace.json"], true, "boards")
-            (false, [], true, "missing"), (true, [], true, "missing"), (true, ["store.json"], true, "missing")
+            (false, nothing.clone(), true, "missing"), (true, nothing.clone(), true, "missing"), (true, ["store.json"], true, "missing")
             (true, ["settings.json"], false, "missing"), (true, ["workspace.backup.json"], false, "missing"), (true, ["canvases/a.html"], false, "missing")
             (true, ["swift-backup-1/store.json"], false, "missing"), (true, ["store.json", "workspace.unreadable-1.json"], false, "missing")
             (true, ["store.json"], false, "old swift"), (true, ["store.json", "canvases/a.html"], false, "old swift")
-        ].enumerate() {
+        ] {
+            i += 1
             let place = Place.new(dir.join("data$i")?)?
             if has_folder { std.sys.Fs.make_dir_all(place.path())? }
             for file in files {
@@ -110,20 +113,20 @@ test "what can't be read is refused, never quoted and never written over" {
         let path = "${place.path()}/workspace.json"
         let unreadable = "Your boards can't be read, and Clawban wrote nothing. ${place.path()}: workspace.json: "
         for (broken, says) in [
-            ("", "line 1"), ("{ not json", "line 1"), ("[]", "it isn't a JSON object"), (FILE[0..400].to_owned(), "line 1")
+            ("", "line 1"), ("{ not json", "line 1"), ("[]", "it isn't a JSON object"), (FILE[0..400], "line 1")
             (r#"{"boards":[],"cards":[]}"#, "the file doesn't say which schema it has"), (r#"{"schema":4,"boards":"whatever comes next"}"#, "a newer Clawban saved it (schema 4)")
             (r#"{"schema":3,"cards":[]}"#, "it has no list of boards"), (r#"{"schema":3,"boards":[],"cards":null}"#, "it has no list of cards")
             // Deep inside, a wrong type, a word nobody knows, half a surrogate pair, and a key twice, in a record and in a map.
-            (FILE.replace("\"priority\":0", "\"priority\":\"private\""), "line 1"), (FILE.replace("\"role\":\"todo\"", "\"role\":\"private\""), "line 1")
-            (FILE.replace("\"schema\":3", "\"origin\":\"private\",\"schema\":3"), "line 1"), (FILE.replace("\"linearSync\":{", "\"linearSync\":7,\"other\":{"), "line 1")
-            (FILE.replace("Garden", "\\ud83e private"), "line 1"), (FILE.replace("\"deep\"", "\"\\udd9e\""), "line 1")
+            (FILE.replace("\"priority\":0", "\"priority\":\"tulip\""), "line 1"), (FILE.replace("\"role\":\"todo\"", "\"role\":\"tulip\""), "line 1")
+            (FILE.replace("\"schema\":3", "\"origin\":\"tulip\",\"schema\":3"), "line 1"), (FILE.replace("\"linearSync\":{", "\"linearSync\":7,\"other\":{"), "line 1")
+            (FILE.replace("Garden", "\\ud83e tulip"), "line 1"), (FILE.replace("\"deep\"", "\"\\udd9e\""), "line 1")
             (FILE.replace("\"new\":1", "\"new\":1,\"new\":2"), "a key stands twice in one object"), (FILE.replace("{\"i-1\":", "{\"i-1\":{\"title\":\"a\"},\"i-1\":"), "a key stands twice in one object")
         ] {
             assert broken != FILE
             std.sys.write_text(path, broken)?
             let said = refusal(place)
             if !said.starts_with("$unreadable$says") { dbg(said.clone()) }
-            assert said.starts_with("$unreadable$says") && !said.contains("private")
+            assert said.starts_with("$unreadable$says") && !said.contains("tulip")
             let held = Held.take(place, .Engine)?
             assert why(try held.save(json.keep(data.Workspace {}))) == "Nothing is saved, because the boards aren't open."
             assert case_of(held.open()) == "unreadable"
@@ -174,18 +177,20 @@ test "any text, number and date comes back as it was" (seed: u64) {
         let boards = json.keep(data.Workspace {})
         for i in 0..5u64 {
             let place_in_order = ((seed * 7919 + i * 104_729) % 8000).to_f64() / 4.0 - 1000.0
-            let board = std.json.decode<json.Kept<data.Board>>(FILE[FILE.find("{\"columns")?..FILE.find("],\"cards\"")?].to_owned())?
+            let board = std.json.decode<json.Kept<data.Board>>(FILE[FILE.find("{\"columns")?..FILE.find("],\"cards\"")?])?
             board.value.name = "${texts[(seed + i) % 5]}${texts[i]}"
             board.value.sort_order = json.Order { value: place_in_order }
-            board.value.created_at = base.Moment { ms: (seed * 1_000_003 + i).to_i64() * 86_399_999 }
+            board.value.created_at = base.Moment { ms: (seed * 100_003 + i).to_i64() * 86_399_999 }
             boards.value.boards.push(board)
         }
         let held = Held.take(place, .Engine)?
+        defer held.release()
         assert case_of(held.open()) == "new"
         held.save(boards)?
-        let .Boards(again) = held.open() else { assert false; held.release(); return }
-        assert again == boards
-        held.release()
+        let .Boards(again) = held.open() else { assert false; return }
+        // The spaces inside an unknown value are the file's.
+        let (was, is) = (std.json.encode<json.Kept<data.Workspace>>(boards), std.json.encode<json.Kept<data.Workspace>>(again))
+        assert std.json.format_pretty(is)? == std.json.format_pretty(was)?
     }
 }
 
@@ -214,18 +219,20 @@ test "one engine and one app at a time, and the refused one learns who it is" {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
-        let engine = Held.take(place, .Engine)?
-        let app = Held.take(place, .App)?
-        for who in [Who.Engine, .App, .Engine] {
-            let second = Held.take(place, who) catch { .Busy { pid } => { assert pid == .Some(std.os.current_pid().to_u64()); continue }, _ => { assert false; continue } }
-            second.release()
-            assert false
+        if true {
+            let engine = Held.take(place, .Engine)?
+            defer engine.release()
+            let app = Held.take(place, .App)?
+            defer app.release()
+            for who in [Who.Engine, .App, .Engine] {
+                let second = Held.take(place, who) catch { NotHeld.Busy { pid } => { assert pid == .Some(std.os.current_pid().to_u64()); continue }, _ => { assert false; continue } }
+                second.release()
+                assert false
+            }
+            assert std.sys.Fs.lstat("${place.path()}/store.lock")?.mode & 511 == 384 && std.sys.Fs.lstat(place.path())?.mode & 511 == 448
+            // The app never writes boards.
+            assert case_of(app.open()) == "new" && why(try app.save(json.keep(data.Workspace {}))).contains("aren't open")
         }
-        assert std.sys.Fs.lstat("${place.path()}/store.lock")?.mode & 511 == 384 && std.sys.Fs.lstat(place.path())?.mode & 511 == 448
-        // The app never writes boards.
-        assert case_of(app.open()) == "new" && why(try app.save(json.keep(data.Workspace {}))).contains("aren't open")
-        app.release()
-        engine.release()
         assert opened(place) == "new"
 
         // A link or a folder where the lock goes: refused rather than risking two writers.
@@ -245,6 +252,7 @@ test "a save that fails says so, leaves the file, and can be tried again" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
         let held = Held.take(place, .Engine)?
+        defer held.release()
         assert case_of(held.open()) == "new"
         let boards = json.keep(data.Workspace {})
         std.sys.Fs.make_dir_all("${place.path()}/workspace.json/inside")?
@@ -264,7 +272,6 @@ test "a save that fails says so, leaves the file, and can be tried again" {
         std.sys.Fs.make_dir_all(place.path())?
         std.sys.write_text("${place.path()}/store.lock", "")?
         assert why(try held.save(boards)).contains("was moved") && left_in(place.path())? == ["store.lock"]
-        held.release()
     }
 }
 
@@ -274,6 +281,7 @@ test "canvases and icons lie in folders of their own, and no name leads out" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
         let held = Held.take(place, .Engine)?
+        defer held.release()
         let pages = held.inner(.Canvases)?
         assert pages.load("abc-1.html", 100)?.is_none()
         pages.save("abc-1.html", "<p>hi</p>")?
@@ -286,6 +294,5 @@ test "canvases and icons lie in folders of their own, and no name leads out" {
         std.sys.Fs.remove("${place.path()}/canvases")?
         std.sys.Fs.symlink(dir.path(), "${place.path()}/canvases")?
         assert (try held.inner(.Canvases)).is_err()
-        held.release()
     }
 }

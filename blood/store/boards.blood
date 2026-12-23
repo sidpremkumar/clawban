@@ -28,10 +28,11 @@ pub fn NotSaved.text(e: NotSaved) -> str {
     }
 }
 
-/// The boards. Only the engine asks, once, right after `take`. After any answer but `New` and `Boards`, `save` refuses.
+/// The boards. Only the engine asks, once, right after `take`. After any answer but `New` and `Boards`, `save` refuses, and always
+/// to the app.
 pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs } {
     let found = look(h.place) ?? read_boards(h.folder)
-    h.boards = match found { .New => .New, .Boards(_) => .Open, _ => .Closed }
+    h.boards = match found { .New if h.who is .Engine => .New, .Boards(_) if h.who is .Engine => .Open, _ => .Closed }
     if h.boards is .Open { let _ = h.has_sign() }
     found
 }

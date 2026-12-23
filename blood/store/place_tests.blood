@@ -2,7 +2,7 @@ namespace store
 
 /// The case's name, to compare: `Place` is only made by `Place.new`.
 priv fn refused(path: str) -> str needs { std.sys.Fs } {
-    try { let _ = Place.new(path)?; "taken" } catch { .NotAbsolute => "not absolute", .InstalledApp => "installed", .Disk { .. } => "disk" }
+    try { let _ = Place.new(path)?; "taken" } catch { BadPlace.NotAbsolute => "not absolute", BadPlace.InstalledApp => "installed", BadPlace.Disk { .. } => "disk" }
 }
 
 test "the installed app's folder is refused however it is written" {
