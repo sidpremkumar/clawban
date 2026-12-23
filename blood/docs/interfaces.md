@@ -112,10 +112,10 @@ where its packages' rows add up to more.
 | `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |
 | `screens.bridge` | The Bridge | the same | 8 | 900 | 281 |
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
-| `screens.pick` | The menu of models, and the list of rows of which one is picked, for the other screens | `data`, `kit` | 8 | with those | – |
+| `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 167 |
-| `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
+| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
@@ -659,6 +659,13 @@ same pages: `ios` gets a layer for `data.Engine` that answers from made-up ones.
 `Tell` of the crew, `Answer`, `Dismiss` and `Discuss` of the inbox, and `Approve`, `SendBack`, `Answer` and `Continue` of a
 mission. A connection later is one more layer that carries `Call` and `Reply`, with its own sign-in: `engine.sock` never
 leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since the phone heads them differently.
+
+`ios` leaves out `shell` and `board`, which are for a Mac's window. The made-up engine is `ios/made_up.blood` and stays in that
+package, so that the Mac app never has it. Only `ios/host.blood` and the tests name it, which `scripts/facts.py deps`
+checks, so the real connection takes its place there. Until then no build of the phone app goes to users.
+
+Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
+Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.
 
 ## The tools
 

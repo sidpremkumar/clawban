@@ -27,16 +27,9 @@ pub enum Out { Show(Place), Close }
 @derive(Copy, Eq) pub enum Way { Open, OnBoard, InApp }
 
 pub enum In {
-    Field { what: kit.FieldIn }
-    Clear
-    Pick { key: str }
-    /// To the next one, or the one before.
-    Step { down: bool }
+    Find { what: screens.pick.FindIn }
     Go { way: Way }
-    /// A double click.
-    GoTo { key: str }
     More
-    List { what: kit.ScrollIn }
     Close
 }
 
@@ -49,13 +42,12 @@ pub struct Known { pub id: base.Id<base.of.Board>, pub name: str, pub icon: kit.
 
 pub struct Search {
     pub at: ui.Id
-    pub bars: kit.Bars = .WhenScrolling
     pub boards: Vec<Known> = []
     /// The board on show: its cards without an agent come first.
     pub on_show: Option<base.Id<base.of.Board>> = .None
     pub now: base.Moment
     pub outs: Vec<Out> = []
-    field: ui.TextField = ui.TextField {}
+    pub find: screens.pick.Finder
     /// What `hits` were found for.
     found_for: Option<str> = .None
     hits: Vec<Hit> = []
@@ -63,23 +55,23 @@ pub struct Search {
     limit: u64 = STEP
     /// Asked for before what was typed last had been looked for. It is done with what that finds.
     waits: Option<Way> = .None
-    rows: screens.pick.Rows
 }
 
 /// `at` is where the window draws it. It opens with these words in its field.
 pub fn Search.new(at: ui.Id, words: str, now: base.Moment) -> Search {
-    let s = Search { at, now, rows: screens.pick.Rows.new() }
-    s.field.set(words)
-    s.field.select_all()
+    let s = Search { at, now, find: screens.pick.Finder.new(at.child("place").child("raised").child("panel").child("body").child("all")) }
+    s.find.clears = true
+    s.find.field.set(words)
+    s.find.field.select_all()
     s
 }
 
 /// The page it needs now. The window reads it, and gives it each new one with `take`.
-pub fn Search.reads(s: Search) -> data.Read { .Search(s.field.value.clone()) }
+pub fn Search.reads(s: Search) -> data.Read { .Search(s.find.field.value.clone()) }
 
 /// Takes the page for a query. One for words that have changed since is late, and nobody wants it.
 pub fn Search.take(mut s: Search, query: str, page: data.SearchPage) {
-    if query != s.field.value { return }
+    if query != s.find.field.value { return }
     let is_new = s.found_for != .Some(query.clone())
     s.found_for = .Some(query.clone())
     s.hits = [Hit.Agent(card.clone()) for card in page.cards]
@@ -87,14 +79,14 @@ pub fn Search.take(mut s: Search, query: str, page: data.SearchPage) {
     for card in page.plain { if s.on_show != .Some(card.board) { cards.push(.Card(card.clone())) } }
     for i in 0..std.num.min(cards.len(), CARDS) { s.hits.push(cards[i].clone()) }
     for i in 0..std.num.min(page.boards.len(), BOARDS) { s.hits.push(.Board(page.boards[i].clone())) }
-    let on = s.rows.on.clone()
+    let on = s.find.rows.on.clone()
     if is_new {
         s.limit = STEP
-        s.rows = screens.pick.Rows.new()
+        s.find.rows = screens.pick.Rows.new()
     }
     s.relist()
     // Other words start at the top, with what was picked when they find it too.
-    if s.rows.on == "" && !s.rows.pick(on) && s.hits.len() > 0 { let _ = s.rows.pick(key_of(s.hits[0])) }
+    if s.find.rows.on == "" && !s.find.rows.pick(on) && s.hits.len() > 0 { let _ = s.find.rows.pick(key_of(s.hits[0])) }
     if std.mem.replace(mut s.waits, .None) is .Some(way) { s.go(way) }
 }
 
@@ -109,17 +101,14 @@ priv fn Search.relist(mut s: Search) {
         if at + 1 == agents && agents > s.limit { s.lines.push(.More { hidden: agents - s.limit }) }
     }
     let keys: Vec<Option<str>> = [if line is .Found { at } { Option<str>.Some(key_of(s.hits[at])) } else { .None } for line in s.lines]
-    s.rows.lay(keys, GUESS)
+    s.find.rows.lay(keys, GUESS)
 }
 
 priv fn title_of_part(hit: Hit) -> str { match hit { .Agent(_) => "Agents", .Card(_) => "Cards", .Board(_) => "Boards" } }
 fn key_of(hit: Hit) -> str { match hit { .Agent(card) | .Card(card) => "found-${card.id.text()}", .Board(board) => "found-board-${board.id.text()}" } }
 
 /// The place in `hits` of the one Return opens.
-fn Search.current(s: Search) -> Option<u64> { s.hits.view_of().find_index({ hit => key_of(hit) == s.rows.on }) }
-
-fn Search.field_id(s: Search) -> ui.Id { s.body_id().child("ask").child("field").child("text") }
-fn Search.body_id(s: Search) -> ui.Id { s.at.child("place").child("raised").child("panel").child("body").child("all") }
+fn Search.current(s: Search) -> Option<u64> { s.hits.view_of().find_index({ hit => key_of(hit) == s.find.rows.on }) }
 
 /// Where that leads. `.None` when there is nothing: only an agent has an app it runs in.
 fn place_of(hit: Hit, way: Way) -> Option<Place> {
@@ -135,7 +124,7 @@ fn place_of(hit: Hit, way: Way) -> Option<Place> {
 }
 
 priv fn Search.go(mut s: Search, way: Way) {
-    if s.found_for != .Some(s.field.value.clone()) {
+    if s.found_for != .Some(s.find.field.value.clone()) {
         s.waits = .Some(way)
         return
     }
@@ -143,48 +132,30 @@ priv fn Search.go(mut s: Search, way: Way) {
 }
 
 /// Puts the keyboard in the field. The window calls it when it shows the search.
-pub fn Search.to_field(s: Search, mut cmds: ui.Cmds<In>) { cmds.focus(s.field_id()) }
+pub fn Search.to_field(s: Search, mut cmds: ui.Cmds<In>) { s.find.to_field(mut cmds) }
 
 pub fn Search.on(mut s: Search, what: In, mut cmds: ui.Cmds<In>) {
     match what {
-        .Field { what: .Change { change } } => {
-            let was = s.field.value.clone()
-            let _ = s.field.apply_change(change)
-            if s.field.value != was { s.waits = .None }
-        }
-        .Field { what: .Submit } => s.go(.Open)
-        .Field { .. } => {}
-        .Clear => {
-            s.field.set("")
-            s.waits = .None
-            s.to_field(mut cmds)
-        }
-        // The field keeps the keyboard, so Return opens what was clicked.
-        .Pick { key } => {
-            let _ = s.rows.pick(key)
-            s.to_field(mut cmds)
-        }
-        .Step { down } => {
+        .Find { what } => {
             // Below the last agent that is listed comes the next one.
-            if down && s.current() is .Some(at) && at + 1 == s.limit && at + 1 < s.hits.len() && s.hits[at + 1] is .Agent(_) {
+            if what is .Step { by: .Down } && s.current() is .Some(at) && at + 1 == s.limit && at + 1 < s.hits.len() && s.hits[at + 1] is .Agent(_) {
                 s.limit += 1
                 s.relist()
             }
-            let _ = s.rows.step(if down { .Down } else { .Up })
+            match s.find.on(what, mut cmds, finds) {
+                .Typed => s.waits = .None
+                .Take => s.go(.Open)
+                _ => {}
+            }
         }
         .Go { way } => s.go(way)
-        .GoTo { key } => {
-            let _ = s.rows.pick(key)
-            s.go(.Open)
-        }
         .More => {
             s.limit += STEP
             s.relist()
         }
-        .List { what } => s.rows.list.on(what, mut cmds, { what => In.List { what } })
         .Close => s.outs.push(.Close)
     }
 }
 
 /// After a layout. True when it has to be laid out again.
-pub fn Search.measured<Msg>(mut s: Search, w: ui.Scene<Msg>) -> bool { s.rows.list.measured(w, s.body_id().child("list")) }
+pub fn Search.measured<Msg>(mut s: Search, w: ui.Scene<Msg>) -> bool { s.find.measured(w) }

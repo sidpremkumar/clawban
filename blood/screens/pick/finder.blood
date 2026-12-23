@@ -1,0 +1,81 @@
+/// A field with what it finds in a list under it. The keyboard stays in the field: typing looks, the arrows go through the lines, Return
+/// or a double click takes the one that is picked. What there is to find, and what taking it means, is the screen's.
+namespace screens.pick
+
+/// What someone does in it, for `Finder.on`.
+pub enum FindIn {
+    Field { what: kit.FieldIn }
+    List { what: kit.ScrollIn }
+    Step { by: Step }
+    Line { key: str, takes: bool }
+    Tick { key: str }
+    Clear
+    Again
+}
+
+/// What that leaves for the screen to do.
+@derive(Copy, Eq) pub enum Did {
+    Nothing
+    /// The field has other words.
+    Typed
+    /// Another line is picked.
+    Picked
+    /// Return, or a line that was pressed to take it: it is `rows.on` then.
+    Take
+    Ticked
+    /// What failed is to be tried again.
+    Again
+}
+
+/// What stands under the field.
+pub enum Found { Here, Looking { title: str }, Nothing { icon: str, title: str }, Failed { title: str, why: str } }
+
+pub struct Finder {
+    /// The box that `keys`, `ask` and `found` are drawn in.
+    pub at: ui.Id
+    pub bars: kit.Bars = .WhenScrolling
+    pub field: ui.TextField = ui.TextField {}
+    pub rows: Rows
+    /// The keys of the lines that are ticked, where several can be.
+    pub ticked: Set<str> = Set.new()
+}
+
+pub fn Finder.new(at: ui.Id) -> Finder { Finder { at, rows: Rows.new() } }
+
+pub fn Finder.on<Msg>(mut f: Finder, what: FindIn, mut cmds: ui.Cmds<Msg>, wrap: |move FindIn| -> Msg from {}) -> Did {
+    match what {
+        .Field { what: .Change { change } } => {
+            let was = f.field.value.clone()
+            let _ = f.field.apply_change(change)
+            if f.field.value == was { .Nothing } else { .Typed }
+        }
+        .Field { what: .Submit } => .Take
+        .Field { .. } => .Nothing
+        .List { what } => {
+            f.rows.list.on(what, mut cmds, { what => wrap(.List { what }) })
+            .Nothing
+        }
+        .Step { by } => if f.rows.step(by) { .Picked } else { .Nothing }
+        .Line { key, takes } => {
+            let went = f.rows.pick(key)
+            f.to_field(mut cmds)
+            if takes && f.rows.on == key { .Take } else if went { .Picked } else { .Nothing }
+        }
+        .Tick { key } => {
+            if !f.ticked.remove(key) { let _ = f.ticked.insert(key.clone()) }
+            .Ticked
+        }
+        .Clear => {
+            f.field.set("")
+            f.to_field(mut cmds)
+            .Typed
+        }
+        .Again => .Again
+    }
+}
+
+pub fn Finder.field_id(f: Finder) -> ui.Id { f.at.child("ask").child("field").child("text") }
+pub fn Finder.to_field<Msg>(f: Finder, mut cmds: ui.Cmds<Msg>) { cmds.focus(f.field_id()) }
+
+/// After a layout. True when it has to be laid out again.
+pub fn Finder.measured<Msg>(mut f: Finder, w: ui.Scene<Msg>) -> bool { f.rows.list.measured(w, f.at.child("found").child("list")) }
