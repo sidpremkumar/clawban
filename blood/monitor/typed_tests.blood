@@ -39,46 +39,36 @@ test "what the user types to an agent in T3 is said once, and an answer isn't, b
     for rounds in cases {
         let runs: data.Agent = an_agent("t-1", .Running)
         let asks: data.Agent = data.Agent { pending_request_count: 1, status: .Waiting, ..runs.clone() }
-        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([runs.clone()]), ends_s: 60 })
-        defer Shared.release_mutex<Night>(move night)
-        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [runs.clone()] })
-        defer Shared.release_mutex<outside.Known>(move known)
-        provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-            let w: Watcher = Watcher.new(true, [.T3])
-            // The captain's own thread isn't asked for.
-            let seated: data.Workspace = boards([runs.clone()])
-            seated.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: at(0), thread_id: runs.thread_id.clone() }))
-            let another: Watcher = Watcher.new(true, [.T3])
-            let _ = another.round(seated, at(0))?
-            assert Shared.with_mutex(known) { mut k => !(k.asked.any { line => line.starts_with("agents.said") }) }
-            // Nor is it for an answer, when it was an agent's before and what the user typed to it is known.
-            seated.cards[0].value.agent = .Some(json.keep(asks.clone()))
-            let _ = another.heard.put(n<base.of.Card>(1).text(), Heard { last: .Some(.Nothing), thread: "t-1" })
-            Shared.with_mutex(night) { mut n => n.boards = seated.clone() }
-            let _ = another.round(seated, at(50))?
-            assert Shared.with_mutex(night) { mut n => n.asks.any { ask => ask.command is .Noticed(.Agent { happened, .. }) && happened == [.Answered { text: .None }] } }
-            assert Shared.with_mutex(known) { mut k => !(k.asked.any { line => line.starts_with("agents.said") }) }
-            Shared.with_mutex(night) { mut n => n.asks = [] }
-            for (when, is_asking, typed, want) in rounds {
-                let there: data.Workspace = boards([if is_asking { asks.clone() } else { runs.clone() }])
-                // Once the mate of an open mission, which it has left.
-                let left: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: at(0), thread_id: runs.thread_id.clone() }
-                let _ = there.missions.put(there.boards[0].value.id.text(), [json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: .Some(json.keep(left)), phase: .Build, title: "Grow" })])
-                Shared.with_mutex(night) { mut n => n.boards = there.clone() }
-                Shared.with_mutex(known) { mut k =>
-                    k.said = Map.new()
-                    if typed is .Some(last) { let _ = k.said.put("t-1", last.clone()) }
-                }
-                // A round in which T3 can't say it loses nothing.
-                Shared.with_mutex(known) { mut k => k.fails = [("agents.said", outside.Failed { fault: .TimedOut, why: "T3 took too long." })] }
-                let _ = w.round(there, at(when))?
-                Shared.with_mutex(known) { mut k => k.fails = [] }
-                let _ = w.round(there, at(when))?
-                let asked: Vec<data.Ask> = Shared.with_mutex(night) { mut n => n.asks.clone() }
-                let said: Vec<str> = []
-                for ask in asked { if ask.command is .Noticed(.UserWrote { text, .. }) { said.push(text.clone()) } }
-                std.test.assert_eq("said by $when", said, want)
-            }
-        } }
+        let h: ByHand = by_hand(Watcher.new(true, [.T3]), boards([runs.clone()]), outside.Known { agents: [runs.clone()] })
+        // The captain's own thread isn't asked for.
+        let seated: data.Workspace = boards([runs.clone()])
+        seated.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: at(0), thread_id: runs.thread_id.clone() }))
+        let another: ByHand = by_hand(Watcher.new(true, [.T3]), seated, outside.Known { agents: [runs.clone()] })
+        provide { std.sys.Clock.Test } { let _ = another.round(seated, 0)? }
+        assert !(another.known.asked.any { line => line.starts_with("agents.said") })
+        // Nor is it for an answer, when it was an agent's before and what the user typed to it is known.
+        seated.cards[0].value.agent = .Some(json.keep(asks.clone()))
+        let _ = another.w.heard.put(n<base.of.Card>(1).text(), Heard { last: .Some(.Nothing), thread: "t-1" })
+        another.night.boards = seated.clone()
+        provide { std.sys.Clock.Test } { let _ = another.round(seated, 50)? }
+        assert another.night.asks.any { ask => ask.command is .Noticed(.Agent { happened, .. }) && happened == [.Answered { text: .None }] }
+        assert !(another.known.asked.any { line => line.starts_with("agents.said") })
+        for (when, is_asking, typed, want) in rounds {
+            let there: data.Workspace = boards([if is_asking { asks.clone() } else { runs.clone() }])
+            // Once the mate of an open mission, which it has left.
+            let left: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: at(0), thread_id: runs.thread_id.clone() }
+            let _ = there.missions.put(there.boards[0].value.id.text(), [json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: .Some(json.keep(left)), phase: .Build, title: "Grow" })])
+            h.night.boards = there.clone()
+            h.known.said = Map.new()
+            if typed is .Some(last) { let _ = h.known.said.put("t-1", last.clone()) }
+            // A round in which T3 can't say it loses nothing.
+            h.known.fails = [("agents.said", outside.Failed { fault: .TimedOut, why: "T3 took too long." })]
+            provide { std.sys.Clock.Test } { let _ = h.round(there, when)? }
+            h.known.fails = []
+            provide { std.sys.Clock.Test } { let _ = h.round(there, when)? }
+            let said: Vec<str> = []
+            for ask in h.night.asks { if ask.command is .Noticed(.UserWrote { text, .. }) { said.push(text.clone()) } }
+            std.test.assert_eq("said by $when", said, want)
+        }
     }
 }

@@ -102,7 +102,7 @@ priv fn hears(what: str) -> str needs { data.Engine } {
             // The engine keeps what came of this one, so it may be asked again.
             "answer" => { let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: .Agent(.Answer { thread: thread_id("t"), request: "r", picked: [], text: .None }) })? }
             "start" => {
-                let how: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+                let how: data.Start = data.Start {}
                 let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: .Agent(.Start { card: FIRST, how }) })?
             }
             "key" => { let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.SetSecret { name: data.LINEAR_KEY.clone(), value: .Some("made-up") }) })? }
