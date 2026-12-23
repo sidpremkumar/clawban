@@ -592,7 +592,7 @@ fn everything() -> Option<data.Workspace> needs { data.Engine } fails { data.Gon
 /// Whether an event is a reason to read the boards again.
 fn is_of_boards(event: data.Event) -> bool { event is .Changed(.Boards | .Board(_) | .Card(_)) }
 
-/// Runs a loop for each source, one for the clock, one that listens to Rex and one that syncs with Linear, until the engine is gone and what still waits for an
+/// Runs a loop for each source, one for the clock, two for what Rex tells and one that syncs with Linear, until the engine is gone and what still waits for an
 /// answer has it or gives up. How long a call may take is for the live services to say: nobody can call one off from here.
 pub fn watch() needs { Watches, Syncs, outside.RexStirs, std.tasks.Tasks } {
     // From before anybody looks, so that no pull request can appear unseen.
@@ -602,12 +602,14 @@ pub fn watch() needs { Watches, Syncs, outside.RexStirs, std.tasks.Tasks } {
         let rex = fork { watch_one(.Rex, .None) }
         let clock = fork { keep_time() }
         let stirs = fork { keep_listening() }
+        let turned = fork { keep_letting_go() }
         let linear = fork { keep_synced() }
         watch_one(.GitHub, first)
         std.tasks.Task.join_ok(move t3)
         std.tasks.Task.join_ok(move rex)
         std.tasks.Task.join_ok(move clock)
         std.tasks.Task.join_ok(move stirs)
+        std.tasks.Task.join_ok(move turned)
         std.tasks.Task.join_ok(move linear)
     }
 }

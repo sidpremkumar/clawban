@@ -65,7 +65,8 @@ pub layer Stirring(state: Shared<std.sync.Mutex<Known>>, ear: Shared<std.sync.Mu
             heard = own.hear(state, left_ms)
             Shared.with_mutex(ear) { mut e => e = own }
             if heard.trouble.clone() is .Some(why) { fail why }
-            if heard.missed || !heard.events.is_empty() || left_ms == 0 { break }
+            // Whoever waits says each time anew whether it is to begin again.
+            if heard.missed || !heard.events.is_empty() || own.program.is_none() || left_ms == 0 { break }
         }
         outside.Stirs { missed: heard.missed, all: [match event { .Ended { block, .. } => outside.Stir { block: block.clone(), closed: false }, .Closed { block } => outside.Stir { block: block.clone(), closed: true } } for event in heard.events] }
     }

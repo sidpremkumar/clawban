@@ -12,6 +12,8 @@ pub struct Night {
     pub asks: Vec<data.Ask> = []
     pub refuses: bool = false
     pub settings: data.SettingsPage = data.SettingsPage { settings: data.Settings {} }
+    /// Whether Rex is turned on, from which second on, in order.
+    pub rex: Vec<(i64, bool)> = []
     /// What is on its way to Linear, from which second on, in order.
     pub pushes: Vec<(i64, Vec<base.Id<base.of.Card>>)> = []
     pub refused: Vec<str> = []
@@ -51,7 +53,11 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.
         Shared.with_mutex(night) { mut n =>
             n.reads += 1
             match what {
-                .Settings => data.Page.Settings(n.settings.clone())
+                .Settings => {
+                    let page: data.SettingsPage = n.settings.clone()
+                    for (from, on) in n.rex { if from <= now { page.settings.rex.value.enabled = on } }
+                    data.Page.Settings(page)
+                }
                 .Pushes { .. } => {
                     let there: Vec<base.Id<base.of.Card>> = []
                     for (from, cards) in n.pushes { if from <= now { there = cards.clone() } }

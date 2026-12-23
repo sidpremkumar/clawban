@@ -55,7 +55,7 @@ test "listening goes on after the stream ends, and an end is known at once" {
         provide { Stirring(known, own) } {
             let stir: fn(bool) -> outside.Stirs = { closed => outside.Stirs { all: [outside.Stir { block: BLOCK.clone(), closed }] } }
             assert outside.RexStirs.next(0)? == outside.Stirs { missed: true } && outside.RexStirs.next(0)? == stir(false) && outside.RexStirs.next(0)? == stir(true)
-            assert (try outside.RexStirs.next(0)).is_err() && outside.RexStirs.next(1_000)?.missed
+            assert (try outside.RexStirs.next(0)).is_err() && outside.RexStirs.next(60_000)? == outside.Stirs {} && outside.RexStirs.next(60_000)?.missed
             // However many titles come, only what counts ends the wait, or its time.
             Shared.with_mutex(left) { mut l => for i in 0..300 { l.push(if i == 200 { ended.clone() } else { TITLE.clone() }) } }
             for (wait_ms, stirs, took_ms) in [(3_600_000u64, stir(false), 200_000u64), (10_000, outside.Stirs {}, 10_000), (0, outside.Stirs {}, 0)] {
