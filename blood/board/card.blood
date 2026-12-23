@@ -191,6 +191,7 @@ priv fn draw_actions(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: ki
         }
         return
     }
+    if !card.agent.is_there() && card.pulls.is_empty() { return }
     v.row("actions", ui.Box { align: .Center, gap: kit.SPACE_SM }) { mut v =>
         let asks = card.agent is .Waiting { .. }
         if asks { kit.button(mut v, "answer", "Answer", kit.ButtonLook { tint: .Some(t.shade(.AmberText)) }, t, .Pressed { at, what: .Answer }) }
@@ -200,8 +201,10 @@ priv fn draw_actions(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: ki
             draw_pulls(mut v, pull_words(card.pulls, asks), icon, t.color(tone), review, card.pulls.len(), t, .Pressed { at, what: .Pulls })
         }
         v.space()
-        kit.icon_button(mut v, "chat", "Open the agent's chat here", "bubble.left", kit.ButtonLook {}, t, .Pressed { at, what: .Chat })
-        kit.icon_button(mut v, "app", "Open in T3", "arrow.up.forward.square", kit.ButtonLook {}, t, .Pressed { at, what: .OpenApp })
+        if card.agent.is_there() {
+            kit.icon_button(mut v, "chat", "Open the agent's chat here", "bubble.left", kit.ButtonLook {}, t, .Pressed { at, what: .Chat })
+            kit.icon_button(mut v, "app", "Open in T3", "arrow.up.forward.square", kit.ButtonLook {}, t, .Pressed { at, what: .OpenApp })
+        }
     }
 }
 

@@ -27,7 +27,7 @@ priv fn about(card: u64) -> Vec<data.Command> {
     let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t-$card" }
     let other: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "other" }
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
-    let nothing: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+    let nothing: data.Start = data.Start {}
     [
         .Card(.Edit { card: id, edits: [.Title("New")] }), .Card(.Move { card: id, column: col(GARDEN, 1), before: .None })
         .Card(.MoveToBoard { card: id, board: n<base.of.Board>(HOUSE) }), .Card(.Delete { card: id }), .Card(.CreateTicket { card: id })
@@ -186,7 +186,7 @@ test "an agent starts without a worktree only where the user chose the project's
         if card_rex is .Some(on) { w.cards[1].value.rex = .Some(json.keep(a_rex_folder("trail", on))) }
         if board_rex is .Some(on) { w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", on))) }
         for worktree in [Option<bool>.Some(false), .Some(true), .None] {
-            let how: data.Start = NOTHING_CHOSEN.clone()
+            let how: data.Start = data.Start {}
             how.prompt = .Some("Water")
             how.runtime = runtime
             how.worktree = worktree
@@ -280,6 +280,44 @@ test "only the user answers an agent's approval, sign-in or secret, and nobody b
             let said: str = run(mut w, answer, by)
             if by is .Minion { .. } | .CardAgent { .. } { assert said.starts_with("Only the captain") } else if kind is .None | .Some(.Question) { assert said == "" } else { assert said.starts_with("Only the user answers that, in Clawban or T3.") }
             assert run(mut w, answer, .User) == ""
+        }
+    }
+}
+
+/// Card 2's agent, waiting for the user in T3 Code or in Rex, or only for its checks.
+priv fn that_waits(runtime: data.Runtime, asks: bool) -> data.Workspace {
+    let w: data.Workspace = shared_garden()
+    if w.cards[1].value.agent is .Some(kept) {
+        let agent: json.Kept<data.Agent> = kept.clone()
+        agent.value.runtime = .Some(runtime)
+        agent.value.status = if asks || runtime == .T3 { .Waiting } else { .Running }
+        if asks && runtime == .T3 { agent.value.pending_request_count = 1 }
+        w.cards[1].value.agent = .Some(agent)
+    }
+    w
+}
+
+test "an agent that waits for the user's answer gets no message from any other agent, however it is to be delivered" {
+    let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "mcp:t-2" }
+    let ways: Vec<data.Command> = []
+    for deliver in [data.Deliver.AfterTurn, .Steer, .Interrupt] {
+        for reset_loop in [false, true] { ways.push(.Agent(.Send { thread: thread.clone(), text: "Go on", deliver, reset_loop })) }
+        ways.push(.Agent(.Push { thread: thread.clone(), message: "m-1", deliver }))
+    }
+    for (runtime, said) in [(data.Runtime.T3, "The agent on that card is waiting for the user's answer to its question, so it can't take messages now."), (.Rex, "The Rex agent on that card is waiting for the user's answer in Rex.")] {
+        for way in ways {
+            for by in agents() {
+                // A card's agent resets no loop, whoever waits.
+                if by is .CardAgent { .. } && way is .Agent(.Send { reset_loop: true, .. }) { continue }
+                let (waits, watches): (data.Workspace, data.Workspace) = (that_waits(runtime, true), that_waits(runtime, false))
+                let why: str = run(mut waits, way, by)
+                assert why.starts_with(said) && why.ends_with("[Theirs]")
+                assert run(mut watches, way, by) == ""
+            }
+            for by in [data.Caller.User, .Clawban] {
+                let w: data.Workspace = that_waits(runtime, true)
+                assert run(mut w, way, by) == ""
+            }
         }
     }
 }

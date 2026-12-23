@@ -156,13 +156,18 @@ test "the user may finish without the checks, but only then" {
 }
 
 test "cancelling stops nothing that runs, and deletes only what nothing was started on" {
-    for delete in [true, false] {
+    for (delete, pull, open_prs) in [(true, data.PrState.Open, 1u32), (false, .Merged, 0), (false, .Closed, 0)] {
         let w: World = World.building(numbered(5), .RunToEnd, [])?
         w.agent(1, .Running)
-        w.pr(2, .Open)
+        w.pr(2, pull)
         w.boards.cards[3].value.hands_off = .Some(true)
         w.finish(4)
         assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Which edit wins?" } }) == ""
+        // The page says it before the user decides. Only a synced card's issue is archived along with it.
+        w.boards.cards[0].value.linear = .Some(json.keep(data.IssueLink { identifier: "ENG-1", issue_id: base.TextId<base.of.LinearIssue> { text: "i-1" }, url: "" }))
+        w.boards.cards[0].value.local_only = .Some(!delete)
+        let seen: data.Seen = w.seen()
+        assert touched_by_cancel(w.m(), site_of(w.boards, 0, w.settings, seen)).1 == data.CancelPreview { unstarted: [w.card_id(0)], in_linear: if delete { 1 } else { 0 }, running: ["Stage 2", "Stage 3"], open_prs }
         assert w.does(.User, .Cancel { mission: mission_id(), delete_unstarted: delete }) == ""
         let deleted: Vec<data.Command> = w.last.next.filter { c => c is .Card(.Delete { .. }) }
         assert deleted == (if delete { [.Card(.Delete { card: w.card_id(0) })] } else { [] })

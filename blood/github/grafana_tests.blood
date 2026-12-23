@@ -27,6 +27,7 @@ layer Wires(net: Shared<std.sync.Mutex<Net>>): outside.Web, outside.Secrets {
         let key: Option<str> = Shared.with_mutex(net) { mut n => if name == outside.GRAFANA_TOKEN { n.key.clone() } else { .None } }
         if key is .Some(text) { .Some(outside.Secret.new(text)) } else { .None }
     }
+    fn may_set() fails { outside.Failed } {}
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {}
 }
 
@@ -102,7 +103,7 @@ test "without an address or a token Grafana isn't asked" {
     provide { std.sys.Clock.Test, Wires(s.net), OwnGrafana(s.address) } {
         for (address, key) in [("", Option<str>.Some(KEY)), ("ftp://x", .Some(KEY)), ("g.example.com", .None), ("g.example.com", .Some("  "))] {
             s.is_set(address, key)
-            for why in [failure(try outside.Grafana.names(.GrafanaSources)), failure(try outside.Grafana.query(metrics("up"), 60))] { assert why.fault is .NotReady && why.why.starts_with("Grafana isn't set up.") }
+            for why in [failure(try outside.Grafana.names(.GrafanaSources)), failure(try outside.Grafana.query(metrics("up"), 60))] { assert why.fault is .NotReady && why.why.starts_with("${data.GRAFANA_UNSET} Add") }
         }
         assert s.sent().is_empty()
     }
@@ -199,7 +200,8 @@ test "a query that can't run says why, and one that isn't allowed isn't sent" {
         }
         let _ = s.sent()
         s.says(200, .None)
-        assert failure(try outside.Grafana.query(metrics("up"), 60)).fault is .TimedOut && s.sent().len() == 2
+        let late = failure(try outside.Grafana.query(metrics("up"), 60))
+        assert late.fault is .TimedOut && late.why == "The server took too long to answer." && s.sent().len() == 2
     }
 }
 

@@ -1,0 +1,21 @@
+namespace engine
+
+test "the zone is what macOS says of that very moment" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // Before 1970, and a winter and a summer: `date` says `+0200`.
+        let moments: Vec<i64> = [-15_000_000, 1_768_000_000, 1_784_000_000]
+        let script: str = "for at in ${std.text.join(["$m" for m in moments], " ")}; do /bin/date -r $$at +%z; done > part; mv part zones"
+        let shell: std.sys.IoChild = started(dir.path(), "/bin/sh", ["-c", script])?
+        defer std.sys.IoChild.abort(move shell)
+        wait_for(dir.join("zones")?)?
+        let said: Vec<str> = std.text.from_utf8_lossy(std.sys.Fs.read(dir.join("zones")?)?).trim().split("\n")
+        assert said.len() == 3
+        for i in 0..3u64 {
+            let ahead: i64 = zone_at(base.Moment { ms: moments[i] * 1_000 })
+            let (hours, minutes): (i64, i64) = (ahead.abs() / 60, ahead.abs() % 60)
+            assert said[i] == "${if ahead < 0 { "-" } else { "+" }}${hours / 10}${hours % 10}${minutes / 10}${minutes % 10}"
+        }
+    }
+}

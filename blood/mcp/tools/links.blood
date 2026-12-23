@@ -2,27 +2,32 @@
 namespace mcp.tools
 
 pub fn board_link(id: base.Id<base.of.Board>) -> str { "clawban://board/${id.text()}" }
+pub fn inbox_link(id: base.Id<base.of.Board>) -> str { "${board_link(id)}/inbox" }
 pub fn card_link(id: base.Id<base.of.Card>) -> str { "clawban://card/${id.text()}" }
 pub fn mission_link(id: base.Id<base.of.Mission>) -> str { "clawban://mission/${id.text()}" }
-
-/// Where canvases are shown outside Clawban.
-pub fn canvas_link(id: base.TextId<base.of.Canvas>) -> str { "https://studio.vitalize.build/c/${id.text}" }
 
 pub fn open_in_clawban(link: str) -> str { "[Open in Clawban]($link)" }
 
 /// The parts of an address between slashes, without what is asked of it.
 priv fn parts_of(address: str) -> Vec<str> { [part.clone() for part in address.split("?")[0].split("#")[0].split("/") if !part.is_empty()] }
 
-/// What a `clawban://` link leads to: a board, also by its captain or its inbox, a card or a mission.
+/// What a `clawban://` link leads to: a board, also by its captain, its inbox or a canvas on it, a card or a mission.
 priv fn linked(text: str) -> Option<data.Place> {
     let parts: Vec<str> = parts_of(text.trim())
     if parts.len() < 3 || std.text.lower(parts[0]) != "clawban:" { return .None }
     match std.text.lower(parts[1]) {
-        "board" => .Some(.Board(base.Id.parse<base.of.Board>(parts[2])?))
+        "board" | "canvas" => .Some(.Board(base.Id.parse<base.of.Board>(parts[2])?))
         "card" => .Some(.Card(base.Id.parse<base.of.Card>(parts[2])?))
         "mission" => .Some(.Mission(base.Id.parse<base.of.Mission>(parts[2])?))
         _ => .None
     }
+}
+
+/// `clawban://canvas/<board>/<id>` names the board too.
+fn canvas_link(text: str) -> Option<(base.Id<base.of.Board>, base.TextId<base.of.Canvas>)> {
+    let parts: Vec<str> = parts_of(text.trim())
+    if parts.len() != 4 || std.text.lower(parts[0]) != "clawban:" || std.text.lower(parts[1]) != "canvas" { return .None }
+    .Some((base.Id.parse<base.of.Board>(parts[2])?, base.TextId<base.of.Canvas> { text: parts[3].clone() }))
 }
 
 /// A pull request or a branch, to find the card whose agent has it. `repo` may lack its owner.
@@ -56,21 +61,4 @@ fn OnGitHub.is_of(it: OnGitHub, agent: data.Agent) -> bool {
             pull.value.number == number && (have == want || !want.contains("/") && have.ends_with("/$want"))
         }
     }
-}
-
-/// The name of a Linear issue, such as `ENG-123`, from that name in any case or from a link to the issue. In capitals.
-priv fn issue_named(text: str) -> Option<str> {
-    let bare: str = text.trim()
-    if !bare.contains("/") { return if is_issue(bare) { .Some(std.text.upper(bare)) } else { .None } }
-    let parts: Vec<str> = parts_of(if bare.contains("://") { bare } else { "https://$bare" })
-    let host: str = std.text.lower(parts.get_cloned(1)?)
-    if host != "linear.app" && !host.ends_with(".linear.app") { return .None }
-    for i in 2..parts.len() - 1 { if parts[i] == "issue" { return if is_issue(parts[i + 1]) { .Some(std.text.upper(parts[i + 1])) } else { .None } } }
-    .None
-}
-
-priv fn is_issue(text: str) -> bool {
-    let parts: Vec<str> = text.split("-")
-    if parts.len() != 2 || parts[0].is_empty() || parts[0].len() > 10 || parts[1].is_empty() || !std.text.is_ascii_alpha(parts[0].byte(0)) { return false }
-    std.bytes.of_str(parts[0]).all({ b => std.text.is_ascii_alnum(b) || b == '_' }) && std.bytes.of_str(parts[1]).all({ b => std.text.is_ascii_digit(b) })
 }

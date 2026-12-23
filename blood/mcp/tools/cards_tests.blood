@@ -27,10 +27,7 @@ test "cards are added all or none, in one change" {
         (r#"{"title":"x","priority":5}"#, "Card 1 (\"x\"): Unknown priority \"5\"."), (r#"{"title":"x","priority":true}"#, "Card 1 (\"x\"): clawban_add_cards: `priority` must be")
         (r#"{"title":"ok"},{"title":" "}"#, "Card 2 has no title."), (r#"{"title":"x","column":"nowhere"}"#, "Card 1 (\"x\"): No column")
         (r#"{"title":"x","due_date":"2020-02-30"}"#, "Card 1 (\"x\"): due_date \"2020-02-30\" isn't"), ("", "`cards` must be a non-empty array"), (many, "At most 50 cards per call (got 51).")
-    ] {
-        let no: Did = does(w, "add_cards", "{\"board\":\"Garden\",\"cards\":[$cards]}")
-        assert no.why.starts_with(why) && no.asks.is_empty()
-    }
+    ] { assert does(w, "add_cards", "{\"board\":\"Garden\",\"cards\":[$cards]}").is_no(why) }
 }
 
 test "a whole brief isn't called thin" {
@@ -73,10 +70,8 @@ test "a parent is set by title or kept by name, and cleared" {
 test "a card the user handles is left alone by everybody, and what the rules refuse is passed on" {
     let w: World = world()
     w.cards[0].hands_off = .Some(true)
-    for by in roles(GARDEN) {
-        let did: Did = held(w, "update_card", "{\"card\":\"${card_id(11)}\",\"title\":\"Changed\"}", by)
-        assert did.asks.is_empty() && did.why.contains("hands-off: The user handles this card themselves") && did.why.contains("clawban_update_card is not allowed")
-    }
+    let change: fn(World, data.Caller) -> Did = { w, by => held(w, "update_card", "{\"card\":\"${card_id(11)}\",\"title\":\"Changed\"}", by) }
+    for by in roles(GARDEN) { assert change(w, by).is_no() && change(w, by).why.contains("hands-off: The user handles this card themselves") && change(w, by).why.contains("clawban_update_card is not allowed") }
     let no: data.Pretend = data.Pretend { refuses: .Some(data.Refused { why: "Not that." }) }
     assert with_engine(w, a_call("update_card", r#"{"card":"Plant beans","title":"New"}"#, .Agent, false), no).why == "Not that."
 }
@@ -87,17 +82,13 @@ test "nobody who is held to a board adds to, changes, labels or deletes another 
         for (tool, args) in [
             ("add_cards", "{\"board\":\"House\",\"cards\":[{\"title\":\"x\"}]}"), ("update_card", "{\"card\":\"${card_id(21)}\",\"title\":\"x\"}"), ("update_card", r#"{"card":"Paint the door","board":"House","title":"x"}"#)
             ("set_pr_labels", "{\"board\":\"${board_id(HOUSE)}\",\"labels\":[]}"), ("delete_board", r#"{"board":"House","confirm_name":"House"}"#)
-        ] {
-            let did: Did = held(w, tool, args, by)
-            assert did.said.is_none() && did.asks.is_empty() && !did.why.contains("Garden, House")
-        }
+        ] { assert held(w, tool, args, by).is_no() && !held(w, tool, args, by).why.contains("Garden, House") }
         // Its own it may, and it is asked for in its own name.
         let own: Did = held(w, "update_card", "{\"card\":\"${card_id(11)}\",\"title\":\"x\"}", by)
         assert own.asks.len() == 1 && own.asks[0].by == by
     }
     // A card's agent changes no other card on its board.
-    let agent: Did = held(w, "update_card", "{\"card\":\"${card_id(12)}\",\"title\":\"x\"}", roles(GARDEN)[3])
-    assert agent.asks.is_empty() && agent.why == "Access denied: a card agent can only access its own card."
+    assert held(w, "update_card", "{\"card\":\"${card_id(12)}\",\"title\":\"x\"}", roles(GARDEN)[3]).is_no("Access denied: a card agent can only access its own card.")
 }
 
 test "labels for pull requests are set and turned off" {
@@ -110,18 +101,15 @@ test "labels for pull requests are set and turned off" {
     assert does(w, "set_pr_labels", r#"{"board":"Garden"}"#).why.starts_with("Missing `labels`.")
 }
 
-test "a board is deleted only by its exact name, and when no agent is at work on it" {
+test "a board is deleted only by its exact name, and the rules' refusal is passed on" {
     let w: World = world()
     let delete: fn(World, str) -> Did = { w, name => does(w, "delete_board", "{\"board\":\"Garden\",\"confirm_name\":\"$name\"}") }
     assert delete(w, "garden").why.contains("must be exactly \"Garden\"")
     let done: Did = delete(w, " Garden ")
     assert done.words() == "Deleted board \"Garden\" and its 2 card(s)." && done.commands() == [.Board(.Delete { board: n<base.of.Board>(GARDEN) })]
-    // Also one on a card that the user handles.
-    for (agent, needs, stops) in [(data.AgentStatus.Running, Option<data.Needs>.None, true), (.Waiting, .None, true), (.Completed, .Some(.Answer), true), (.Completed, .Some(.Review), false)] {
-        w.rows = [data.CardRow { agent: .Some(agent), needs, hands_off: true, ..row_of(w.cards[0]) }]
-        let did: Did = delete(w, "Garden")
-        assert did.asks.is_empty() == stops && did.why.contains("still working on \"Mend the fence\"") == stops
-    }
-    w.boards[0] = linear_board(w)
-    assert delete(w, "Garden").why.contains("is a Linear board") && delete(w, "Garden").asks.is_empty()
+    // Whether an agent is still at work there, and whose board it is, the rules say.
+    let why: str = "An agent is still at work on a card of that board. Stop it before you delete the board."
+    let call: Call = a_call("delete_board", r#"{"board":"Garden","confirm_name":"Garden"}"#, .Agent, false)
+    let kept: Did = with_engine(w, call, data.Pretend { refuses: .Some(data.Refused { why: why.clone(), quoted: "Mend the fence" }) })
+    assert kept.said.is_none() && kept.why == why
 }

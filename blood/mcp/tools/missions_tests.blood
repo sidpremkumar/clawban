@@ -1,0 +1,255 @@
+/// The tools for missions, on a made-up board whose missions look different once something was changed.
+namespace mcp.tools
+
+const CAPTAIN: data.Caller = .Captain { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: GARDEN } } }
+const MATE: data.Caller = .MissionMate { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: GARDEN } }, mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0, lo: 1 } } }
+
+fn who(thread: str) -> json.Kept<data.Coordinator> { json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }) }
+fn planned(number: u64, title: str) -> data.Mission { data.Mission { goal: "$title for good", id: n<base.of.Mission>(number), phase: .Planning, title: title.clone() } }
+fn a_waiting_question(number: u64, text: str) -> json.Kept<data.Question> { json.keep(data.Question { id: n<base.of.Question>(number), question: text.clone() }) }
+fn a_decision(number: u32, question: str, answer: str) -> json.Kept<data.Decision> { json.keep(data.Decision { answer: answer.clone(), number, question: question.clone() }) }
+fn row(mission: data.Mission) -> data.MissionRow { data.MissionRow { done: 0, mission: mission.clone() } }
+
+/// Garden with a captain, and the missions there before and after a change.
+struct Plot { w: World, before: Vec<data.MissionRow> = [], after: Vec<data.MissionRow> = [], answer: data.Answer = data.Answer { made: [], notes: [] } }
+
+fn plot(rows: Vec<data.MissionRow>) -> Plot {
+    let w: World = world()
+    w.boards[0].captain = .Some(who("t-captain"))
+    Plot { w, before: rows.clone(), after: rows.clone() }
+}
+
+fn on_garden(rows: Vec<data.MissionRow>) -> Vec<(data.Read, data.Page)> { [(.Missions(n<base.of.Board>(GARDEN)), .Missions(data.MissionsPage { missions: rows.clone() }))] }
+
+/// Shows `after` from the first change on.
+layer Turning(state: Shared<std.sync.Mutex<data.Pretend>>, after: Vec<(data.Read, data.Page)>): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        Shared.with_mutex(state) { mut s =>
+            s.asks.push(ask.clone())
+            for i in 0..after.len() { s.pages[i] = after[i].clone() }
+            s.answers.remove(0) ?? data.Answer { made: [], notes: [] }
+        }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        Shared.with_mutex(state) { mut s =>
+            for (when, page) in s.pages { if when == what { return page.clone() } }
+            fail data.Refused { why: "There is no such page." }
+        }
+    }
+    fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+
+fn Plot.does(p: Plot, call: Call) -> Did {
+    let pages: Vec<(data.Read, data.Page)> = on_garden(p.before)
+    for page in p.w.pages() { pages.push(page.clone()) }
+    let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages, answers: [p.answer.clone()] })
+    defer Shared.release_mutex<data.Pretend>(move state)
+    let did: Did = Did {}
+    provide { Turning(state, on_garden(p.after)), std.sys.Clock.Test } {
+        did.said = try { .Some(run(call)?) } catch { data.Refused { why, .. } => { did.why = why; .None }, data.Gone { .. } => .None }
+    }
+    did.asks = Shared.with_mutex(state) { mut s => s.asks.clone() }
+    did
+}
+fn Plot.by(p: Plot, by: data.Caller, tool: str, args: str) -> Did { p.does(a_call(tool, args, by, false)) }
+fn Plot.captain(p: Plot, tool: str, args: str) -> Did { p.by(CAPTAIN, tool, args) }
+
+/// What the one call asked the engine for.
+fn Did.asked(did: Did) -> Vec<data.MissionCommand> {
+    if did.asks.len() != 1 { return [] }
+    match did.asks[0].command { .Mission(.Together(all)) => all.clone(), .Mission(one) => [one.clone()], _ => [] }
+}
+
+test "a mission is proposed once, and the user starts it" {
+    let p: Plot = plot([])
+    p.after = [row(data.Mission { phase: .Proposed, ..planned(1, "Beds") })]
+    p.answer.made = [.Mission(n<base.of.Mission>(1))]
+    let did: Did = p.captain("start_mission", r#"{"goal":"Beds for good","autonomy":"Run_To_End","title":" "}"#)
+    assert did.words().starts_with("Proposed mission \"Beds\". The user sees a card in the chat with Start planning and Not now;")
+    assert did.at("id") == n<base.of.Mission>(1).text() && did.at("phase") == "proposed" && did.at("link") == mission_link(n<base.of.Mission>(1))
+    assert did.asked() == [.Propose { board: n<base.of.Board>(GARDEN), goal: "Beds for good", title: .None, autonomy: .Some(.RunToEnd), milestone: .None }]
+    p.answer.notes = ["That mission is already proposed or open."]
+    assert p.captain("start_mission", r#"{"goal":"beds for good!"}"#).words() == "That mission already exists (Proposed); the user answers it in the chat."
+    let wrong: Did = p.captain("start_mission", r#"{"goal":"x","autonomy":"always"}"#)
+    assert wrong.why.starts_with("clawban_start_mission: `autonomy` must be one of pause_each_stage, run_to_end.") && wrong.asks.is_empty()
+}
+
+test "only a board's captain, a mission's mate and the user's own chat run missions" {
+    let p: Plot = plot([row(planned(1, "Beds"))])
+    p.answer.made = [.Mission(n<base.of.Mission>(1))]
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let others: Vec<data.Caller> = [.Minion { board: garden }, .CardAgent { board: garden, card: n<base.of.Card>(11) }, .Captain { board: n<base.of.Board>(HOUSE) }]
+    for tool in ["start_mission", "mission_ask", "update_mission", "submit_plan"] {
+        let args: str = r#"{"board":"Garden","goal":"g","question":"q","title":"t","summary":"s"}"#
+        for by in others {
+            let did: Did = p.by(by, tool, args)
+            assert did.why == "clawban_$tool is for \"Garden\"'s captain: the thread the user talks to." && did.asks.is_empty()
+        }
+        // A thread that no board knows is no captain. Outside of T3 it is the user's own chat.
+        let call: Call = a_call(tool, args, .Agent, false)
+        assert p.does(call).asks.len() == 1
+        let threaded: Did = p.does(Call { thread: .Some(base.TextId<base.of.Thread> { text: "t-9" }), ..call })
+        assert threaded.why.contains("'s captain") && threaded.asks.is_empty()
+        assert p.captain(tool, args).asks.len() == 1
+        let alone: Did = p.by(.Agent, tool, r#"{"board":"House","goal":"g"}"#)
+        assert alone.why == "\"House\" has no captain; missions run through it." && alone.asks.is_empty()
+        if tool != "start_mission" { assert p.by(MATE, tool, args).asks.len() == 1 }
+    }
+    let mate: Did = p.by(MATE, "start_mission", r#"{"goal":"g"}"#)
+    assert mate.why.starts_with("clawban_start_mission is for the board's captain. You own one mission;") && mate.asks.is_empty()
+}
+
+test "a mission's mate reaches its own mission and no other" {
+    let p: Plot = plot([row(planned(1, "Beds")), row(planned(2, "Pond"))])
+    for tool in ["mission_ask", "update_mission", "submit_plan"] {
+        let did: Did = p.by(MATE, tool, r#"{"mission":"Pond","question":"q","notes":"mine"}"#)
+        assert did.why.starts_with("You are the mate for \"Beds\" only;") && did.asks.is_empty()
+    }
+    assert p.by(MATE, "update_mission", r#"{"notes":"dig"}"#).asked() == [.Edit { mission: n<base.of.Mission>(1), edits: [.Notes("dig")] }]
+    assert p.captain("update_mission", r#"{"mission":"pond","notes":"dig"}"#).asked() == [.Edit { mission: n<base.of.Mission>(2), edits: [.Notes("dig")] }]
+}
+
+test "the user is asked one decision, and once" {
+    let m: data.Mission = planned(1, "Beds")
+    m.decisions = [a_decision(1, "Wood?", "Yes"), a_decision(4, "Paint?", "No")]
+    let p: Plot = plot([row(m)])
+    let did: Did = p.captain("mission_ask", r#"{"question":" How deep? ","context":"Roots.","options":["30 cm","50 cm"],"blocks":"S2"}"#)
+    assert did.words() == "Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D5\" message. Don't continue past it on a guess."
+    assert did.at("mission") == "Beds" && did.at("question") == "How deep?"
+    assert did.asked() == [.Ask { mission: m.id, question: data.QuestionDraft { question: "How deep?", context: .Some("Roots."), blocks: .Some("S2"), options: ["30 cm", "50 cm"] } }]
+    p.answer.notes = ["That question already waits on the user."]
+    let again: Did = p.captain("mission_ask", r#"{"question":"how deep"}"#)
+    assert again.words() == "The user already has that question to answer." && again.at("title") == "Beds"
+}
+
+test "without a change an update only shows the mission" {
+    let did: Did = plot([row(planned(1, "Beds"))]).captain("update_mission", r#"{"continue":" ","add_cards":[""],"escapes":[],"decided":[]}"#)
+    assert did.words() == "Mission \"Beds\"." && did.at("goal") == "Beds for good" && did.asks.is_empty()
+}
+
+test "everything an update brings goes to the engine as one change, the Continue first" {
+    let m: data.Mission = planned(1, "Beds")
+    m.questions = [a_waiting_question(5, "How deep?"), a_waiting_question(6, "Which wood?")]
+    let p: Plot = plot([row(m)])
+    p.w.cards[1].mission_id = .Some(m.id)
+    let did: Did = p.captain("update_mission", r#"{
+        "title":"Raised beds","goal":"g","notes":"","agent_defaults":[],"base_branch":" feat/beds ","continue":"W2","add_cards":["mend the fence"],"remove_cards":["Plant beans"],
+        "scoping":[{"lens":"code","status":"covered","citations":["a.txt"]},{"lens":"history","status":"not_searched","limit_reason":"None."}],
+        "acceptance":[{"id":"AC-1","text":"It holds","stage":"S1","proof_signal":"Seen","status":"failing"}],
+        "pending_amendment":{"reason":"r","summary":"s","affected_stages":["S2"],"supersedes_ac":[{"id":"AC-1","replacement_id":"AC-1b","replacement_text":"t","stage_tag":"S2","proof_signal":"p"}],"updated_briefs":[{"stage":"S2","brief":"b"}]},
+        "escapes":[{"stage":"S1","kind":"scope","description":"d"}],"decided":[{"question":"Q2","answer":" Oak "}]}"#)
+    let id: base.Id<base.of.Mission> = m.id
+    let wanted: Vec<data.MissionCommand> = [
+        .Continue { mission: id, stage: .Some("W2") }
+        .Edit { mission: id, edits: [
+            .Title("Raised beds"), .Goal("g"), .Notes(""), .AgentDefaults([]), .BaseBranch(" feat/beds ")
+            .Scoping([data.Scoping { lens: .Code, status: .Covered, citations: ["a.txt"] }, data.Scoping { lens: .History, status: .NotSearched, limit_reason: .Some("None.") }])
+            .Acceptance([data.AcceptanceDraft { id: "AC-1", text: "It holds", stage_tag: "S1", proof_signal: "Seen" }])
+        ] }
+        .Amend { mission: id, amendment: data.AmendmentDraft {
+            reason: "r", summary: "s", affected_stages: ["S2"], updated_briefs: [data.StageBrief { stage_tag: "S2", brief: "b" }]
+            supersedes: [data.Supersession { id: "AC-1", replacement_id: "AC-1b", replacement_text: "t", stage_tag: "S2", proof_signal: "p" }]
+        } }
+        .Escaped { mission: id, escapes: [data.EscapeDraft { kind: .Scope, stage_tag: "S1", description: "d" }] }
+        .Answer { mission: id, question: n<base.of.Question>(6), answer: "Oak" }
+        .Cards { mission: id, add: [n<base.of.Card>(11)], remove: [n<base.of.Card>(12)] }
+    ]
+    std.test.assert_eq("commands", did.asked().len(), wanted.len())
+    for i in 0..wanted.len() { assert did.asked()[i] == wanted[i] }
+}
+
+test "what only the user decides, and what Clawban writes itself, no agent sets" {
+    let p: Plot = plot([row(planned(1, "Beds"))])
+    for by in [CAPTAIN, MATE, .Agent] {
+        for key in ["approve_amendment", "resolve_amendment", "amendment_approval", "amendments"] {
+            let did: Did = p.by(by, "update_mission", "{\"board\":\"Garden\",\"$key\":1,\"title\":\"Changed\"}")
+            assert did.why == "Plan amendments can only be approved or rejected by the user in the Clawban UI, never via MCP." && did.asks.is_empty()
+        }
+        for key in ["original_plan_digest", "effective_plan_digest", "frozen_at"] {
+            let did: Did = p.by(by, "update_mission", "{\"board\":\"Garden\",\"$key\":1,\"title\":\"Changed\"}")
+            assert did.why == "Plan digests and freeze timestamps are managed exclusively by Clawban upon human approval." && did.asks.is_empty()
+        }
+        for tool in ["update_mission", "submit_plan"] {
+            let did: Did = p.by(by, tool, r#"{"board":"Garden","acceptance":[{"id":"AC-1","status":"passing"}]}"#)
+            assert did.why == "Acceptance item AC-1 must start with status `failing` (got \"passing\")." && did.asks.is_empty()
+        }
+    }
+}
+
+test "a question the user answered in the chat is named by its place, its id or its text" {
+    let m: data.Mission = planned(1, "Beds")
+    m.questions = [a_waiting_question(5, "How deep?"), a_waiting_question(6, "Which wood?")]
+    let p: Plot = plot([row(m)])
+    for (name, id) in [("\"q2\"", 6u64), ("2", 6), ("2.0", 6), ("\"which WOOD\"", 6), ("\"${n<base.of.Question>(5).text()}\"", 5), ("\" Q1 \"", 5)] {
+        assert p.captain("update_mission", "{\"decided\":[{\"question\":$name,\"answer\":\"Yes\"},{\"question\":$name,\"answer\":\"No\"}]}").asked() == [.Answer { mission: m.id, question: n<base.of.Question>(id), answer: "Yes" }]
+    }
+    for name in ["\"Q3\"", "0", "\"?\""] {
+        let did: Did = p.captain("update_mission", "{\"decided\":[{\"question\":$name,\"answer\":\"Yes\"}]}")
+        // The questions are an agent's words, so they are marked.
+        assert did.why.starts_with("No waiting question \"") && did.why.contains("Waiting: Q1 <") && did.why.contains("How deep?") && did.asks.is_empty()
+    }
+    let part: Did = p.captain("update_mission", r#"{"decided":[{"question":2.5,"answer":"Yes"}]}"#)
+    assert part.why.contains("`question` must be") && part.asks.is_empty()
+    assert p.captain("update_mission", r#"{"decided":[{"question":"Q1","answer":" "}]}"#).why == "Each of `decided` needs the user's `answer`."
+    assert plot([row(planned(1, "Beds"))]).captain("update_mission", r#"{"decided":[{"question":"Q1","answer":"a"}]}"#).why == "No question cards wait on the user for \"Beds\"."
+}
+
+test "an update says what was recorded and who hears of it" {
+    let m: data.Mission = planned(1, "Beds")
+    m.questions = [a_waiting_question(5, "How deep?")]
+    let p: Plot = plot([data.MissionRow { next: [.Continue { wave: 2, stages: ["S2"], shared: true }, .Cancel(data.CancelPreview {})], ..row(m) }])
+    p.after[0].mission.decisions = [a_decision(1, "How deep?", "30 cm")]
+    let args: str = r#"{"continue":"s2","decided":[{"question":"Q1","answer":"30 cm"}],"pending_amendment":{"reason":"r","summary":"s"},"escapes":[{"stage":"S1","kind":"plan","description":"d"}]}"#
+    p.answer.notes = ["Start S2 now.", "Proposed pending Amendment #1.", "Recorded 1 escape.", "[Clawban] Decision D1"]
+    let own: str = p.captain("update_mission", args).words()
+    assert own.starts_with("Updated mission \"Beds\". Recorded D1 (<") && own.contains("How deep? -> 30 cm")
+    assert own.ends_with("their cards are gone. Proposed pending Amendment #1. Recorded 1 escape. Pressed Continue to S2. Start S2 now.")
+
+    // With a mate of its own the mission's mate is told, and the notes are only those for whoever asked.
+    p.after[0].mission.mate = .Some(who("t-mate"))
+    p.answer.notes = ["Proposed pending Amendment #1.", "Recorded 1 escape."]
+    let passed: str = p.captain("update_mission", args).words()
+    assert passed.ends_with("Proposed pending Amendment #1. Recorded 1 escape. Passed on to the mission's mate. Pressed Continue to S2; the mission's mate has been told to start it.")
+    p.answer.dry_run = .Some(true)
+    let dry: str = p.captain("update_mission", args).words()
+    assert dry.ends_with("Recorded 1 escape. Pressed Continue to S2. This is a dry run, so nobody was told.") && !dry.contains("Passed on") && !dry.contains("has been told")
+    p.answer = data.Answer { made: [], notes: ["Start S2 now."] }
+    assert p.by(MATE, "update_mission", r#"{"continue":"S2"}"#).words().ends_with("Pressed Continue to S2. Start S2 now.")
+
+    // A mate that was settled has it no longer.
+    let settled: data.Coordinator = data.Coordinator { settled: .Some(true), ..who("t-mate").value }
+    p.after[0].mission.mate = .Some(json.keep(settled))
+    p.answer.notes = []
+    assert p.by(MATE, "update_mission", r#"{"continue":"S2"}"#).words().ends_with("Pressed Continue to S2; the board's captain has been told to start it.")
+    p.before[0].next = [.Continue { wave: 2, stages: ["S2", "S3"], shared: true }]
+    assert p.by(MATE, "update_mission", r#"{"continue":"S2"}"#).words().ends_with("Pressed Continue to Wave 2 (S2, S3); the board's captain has been told to start it.")
+}
+
+test "a plan goes in with its stages in order, and names what it builds on" {
+    let m: data.Mission = planned(1, "Beds")
+    let p: Plot = plot([row(m)])
+    p.after[0].mission.phase = .Approve
+    p.answer.notes = ["Submitted the plan for \"Beds\"."]
+    let args: str = r#"{"summary":"Dig (D1).","agent_defaults":["Oak"],"stages":[{"title":"Dig","brief":"b1","deps":[],"write_scopes":["beds/**"],"size":"xl"},{"title":"Fill","brief":"b2","deps":[" s1 "]},{"title":"Plant","brief":"b3"}]}"#
+    let did: Did = p.captain("submit_plan", args)
+    assert did.words() == "Submitted the plan for \"Beds\"." && did.at("phase") == "approve"
+    let .Some(.Submit { mission, plan, stages, edits }) = did.asked().get_cloned(0) else { assert false; return }
+    assert mission == m.id && plan == "Dig (D1)." && edits == [.AgentDefaults(["Oak"])] && stages.len() == 3
+    assert stages[0] == (data.StageDraft { id: stages[0].id, title: "Dig", brief: "b1", deps: .Some([]), size: .Some(.Xl), write_scopes: .Some(["beds/**"]) })
+    assert stages[1].deps == .Some([stages[0].id]) && stages[2].deps.is_none() && stages[0].id != stages[1].id && stages[1].id != stages[2].id
+    assert p.captain("submit_plan", args).asks == did.asks
+
+    p.answer.dry_run = .Some(true)
+    assert p.captain("submit_plan", args).words() == "Submitted the plan for \"Beds\"."
+    p.w.boards[0].minion = .Some(who("t-minion"))
+    assert p.captain("submit_plan", args).words().contains("This is a dry run, and nothing is sent, so the minion doesn't vet it")
+
+    for (stage, why) in [
+        (r#"{"title":"A","deps":["S2"]}"#, "PKT-GRAPH-001: Stage S1 depends on unknown stage \"S2\" (valid stages: S1..S1).")
+        (r#"{"title":"A","size":"huge"}"#, "clawban_submit_plan: `size` must be one of XS, S, M, L, XL. See the tool's schema for what it takes.")
+    ] {
+        let wrong: Did = p.captain("submit_plan", "{\"summary\":\"s\",\"stages\":[$stage]}")
+        assert wrong.why == why && wrong.asks.is_empty()
+    }
+    assert p.captain("submit_plan", r#"{"scoping":[{"lens":"code"}]}"#).why == "Missing `status`."
+}
