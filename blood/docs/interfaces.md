@@ -269,6 +269,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Other programs' files: `t3.json`, the command lines' hooks and tools | `outside.Others` | `work` | `FakeSystem` |
 | Keys and tokens | `outside.Secrets` | `keys` | `FakeSystem` |
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
+| SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
 | GitHub | `outside.GitHub` | `github` | `FakeGitHub` |
