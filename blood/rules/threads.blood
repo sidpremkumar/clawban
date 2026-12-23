@@ -6,7 +6,6 @@ const PAST_THREADS: u64 = 20
 /// How the titles begin that Clawban gives threads.
 const CARD_MARK: str = "[🦞"
 
-/// The rest of an agent's commands are the engine's: they happen outside.
 priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, now: data.Now) -> data.Outcome fails { data.Refused } {
     match command {
         .QuickTask { board, column, ticket, hands_off, how } => quick_task(mut boards, board, column, ticket, hands_off, how, now)?
@@ -15,7 +14,11 @@ priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, no
             switch_thread(mut boards, board, card, now.seen.thread(thread)?, now.seen.at)?
             data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
         }
-        _ => fail no("The boards don't know that command.")
+        .Start { card, .. } | .Settle { card, .. } | .Detach { card } => {
+            let _ = card_at(boards, card)?
+            outside(.Agent(command.clone()))
+        }
+        .Send { .. } | .Unsend { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } => outside(.Agent(command.clone()))
     }
 }
 

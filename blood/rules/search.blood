@@ -57,8 +57,8 @@ priv fn is_named(card: data.Card, agent: data.Agent, query: str) -> bool {
     if is_address(query) {
         let parts: Vec<str> = lower.split("/issue/")
         if !identifier.is_empty() && lower.contains("linear.app/") && parts.len() == 2 { return parts[1].split("/")[0] == identifier }
-        let link: str = pull_name(if lower.starts_with("http") { lower } else { "https://$lower" })
-        return agent.pull_requests.any({ pull => std.text.lower(pull_name(pull.value.url)) == link })
+        let link: str = pull_key(lower)
+        return agent.pull_requests.any({ pull => pull_key(pull.value.url) == link })
     }
     if identifier == lower { return true }
     let digits: str = if lower.starts_with("#") { lower[1..].clone() } else { lower }
@@ -162,7 +162,7 @@ priv fn pull_rows(boards: data.Workspace, board: data.Board, seen: data.Seen) ->
         let .Some(agent) = card.agent.clone() else { continue }
         for pull in agent.value.pull_requests {
             let .Some(known) = pull_row(pull.value, seen) else { continue }
-            if names.insert(pull_name(pull.value.url)) { rows.push(data.PullRow { card: .Some(card.id), pull: known }) }
+            if names.insert(pull_key(pull.value.url)) { rows.push(data.PullRow { card: .Some(card.id), pull: known }) }
         }
     }
     rows

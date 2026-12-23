@@ -23,9 +23,9 @@
 | `clawban-engine/src/crew/tests.rs` `the_chosen_number_of_stages_at_once_is_said_everywhere` | `rules/captain_tests.blood` "the captain hears what the board is linked to, how many stages run at once and what the user wants" |
 | `clawban-engine/src/crew/tests.rs` `the_users_instructions_come_last` | `rules/captain_tests.blood` "the captain hears what the board is linked to, how many stages run at once and what the user wants" |
 | `clawban-engine/src/crew/tests.rs` `a_new_captain_takes_the_seat_and_knows_the_instructions` | later: step 6: starting and settling coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_board_without_a_project_gets_no_captain` | `rules/crew_tests.blood` "a coordinator starts where there is a project, and only the user puts a new one in a seat that is taken" |
+| `clawban-engine/src/crew/tests.rs` `a_board_without_a_project_gets_no_captain` | `rules/crew_tests.blood` "a coordinator starts where there is a project, and no agent of a board puts a new one in a seat that is taken" |
 | `clawban-engine/src/crew/tests.rs` `a_dry_run_seats_nobody` | later: step 6: starting and settling coordinators |
-| `clawban-engine/src/crew/tests.rs` `the_minion_starts_first_so_the_captain_knows_of_it` | later: step 6: starting and settling coordinators |
+| `clawban-engine/src/crew/tests.rs` `the_minion_starts_first_so_the_captain_knows_of_it` | later: step 6: starting and settling coordinators. Wanted difference: on a board that lacks only its minion, the captain that runs stays, where the Rust app starts a new one |
 | `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | later: step 6: starting and settling coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_captain_that_runs_is_told_of_its_new_minion` | `rules/crew_tests.blood` "a captain that runs is told of the board's first minion, and of no other" |
 | `clawban-engine/src/crew/tests.rs` `a_rex_captain_is_let_go_of_only_once_its_successor_runs` | later: step 6: starting and settling coordinators |

@@ -1,0 +1,149 @@
+/// The page of `windows boxes`: a box to write in, and another one in a dialog, a popover or a toast over it.
+namespace windows
+
+@derive(Copy, Eq)
+pub enum Over { Nothing, Dialog, Popover, Toast }
+
+priv fn word(over: Over) -> str { match over { .Nothing => "Nothing", .Dialog => "Dialog", .Popover => "Popover", .Toast => "Toast" } }
+
+/// What comes over the dialog.
+@derive(Copy, Eq)
+pub enum Higher { Nothing, List, Menu, Dialog }
+
+@derive(Copy)
+pub enum BoxesMsg {
+    Show { over: Over }
+    Higher { is: Higher }
+    Focus { slot: u32 }
+    Click
+    Scroll { what: kit.ScrollIn }
+}
+
+priv const UNDER: u32 = 1
+priv const ABOVE: u32 = 2
+
+pub struct Boxes {
+    over: Over = .Nothing
+    higher: Higher = .Nothing
+    clicks: u64 = 0
+    under: kit.composer.Draft
+    above: kit.composer.Draft
+    list: kit.Scroll
+    /// Where Blood's focus is while someone types in each box, and the list's own id.
+    stops: Vec<(u32, ui.Id)> = []
+    rows: ui.Id = ui.Id.none()
+}
+
+/// The box is the second row of a list that scrolls.
+priv fn body(p: Boxes, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.col("body", ui.Box { w: .Fill, h: .Fixed { pt: 150.0 } }) { mut v =>
+        v.text("title", "In the ${word(p.over)}, ${p.clicks} clicks", t.words(mut v, .Body, .Text))
+        kit.scroll(mut v, "list", "Rows", p.list, kit.ScrollLook {}, t, { what => .Boxes { it: .Scroll { what } } }) { mut v, i =>
+            v.col_ix(i, ui.Box { w: .Fill, min_h: if i == 1 { 0.0 } else { 30.0 } }) { mut v =>
+                if i == 1 { draft(p.above, ABOVE, t, mut v) } else { v.text("row", "Row $i", t.words(mut v, .Body, .TextDim)) }
+            }
+        }
+    }
+}
+
+priv fn draft(d: kit.composer.Draft, slot: u32, t: kit.Theme, mut v: ui.View<Msg>) {
+    d.draw("write", kit.composer.Dress { slot }, t, mut v, { _on => .Boxes { it: .Focus { slot } } }) { _ => }
+}
+
+fn Boxes.draw(p: Boxes, t: kit.Theme, mut v: ui.View<Msg>) {
+    let close: Msg = .Boxes { it: .Show { over: .Nothing } }
+    v.stack("all", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        v.col("window", ui.Box { w: .Fill, h: .Fill, gap: 20.0, pad: ui.Insets { left: 20.0, top: 40.0, right: 20.0 } }) { mut v =>
+            v.row("open", ui.Box { h: .Fixed { pt: 30.0 }, gap: 10.0 }) { mut v =>
+                for over in [Over.Dialog, .Popover, .Toast] { v.button(word(over), "Open ${word(over)}", .Boxes { it: .Show { over } }) }
+            }
+            v.space()
+            draft(p.under, UNDER, t, mut v)
+            v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: 180.0 } }) { mut v =>
+                v.on_click(.Boxes { it: .Click })
+                v.text("says", "The row has ${p.clicks} clicks", t.words(mut v, .Title, .Text))
+            }
+        }
+        match p.over {
+            .Nothing => {}
+            .Dialog => ui.kit.dialog(mut v, "dialog", true, "", .Dark, close) { mut v => body(p, t, mut v) }
+            .Popover => {
+                let at = ui.Rect { x: 40.0, y: 100.0, w: 100.0, h: 30.0 }
+                kit.popover(mut v, "popover", "Popover", kit.Layer { from: ui.Id.none(), at }, 420.0, t, close) { mut v => body(p, t, mut v) }
+            }
+            .Toast => v.col("toast", ui.Box { w: .Fill, pad: ui.Insets { left: 40.0, top: 150.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+                let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.color(.Card)), pad: ui.Insets.all(10.0) })
+                v.col("card", ui.Box { w: .Fixed { pt: 420.0 }, style: card }) { mut v => body(p, t, mut v) }
+            }
+        }
+        let close: Msg = .Boxes { it: .Higher { is: .Nothing } }
+        let at = ui.Rect { x: 200.0, y: 190.0, w: 100.0, h: 30.0 }
+        let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.color(.Column)) })
+        match p.higher {
+            .Nothing => {}
+            .List => v.col("names", ui.Box { pad: ui.Insets { left: 200.0, top: 226.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+                v.col("card", ui.Box { style: card, w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 60.0 } }) { mut v => v.button("name", "Pick a name", .Boxes { it: .Click }) }
+            }
+            .Menu => kit.popover(mut v, "menu", "Menu", kit.Layer { from: ui.Id.none(), at }, 200.0, t, close) { mut v => v.text("item", "Pick a menu item", t.words(mut v, .Body, .Text)) }
+            .Dialog => ui.kit.dialog(mut v, "second", true, "Second dialog", .Dark, close) { mut v => v.text("words", "Nothing to write", t.words(mut v, .Body, .Text)) }
+        }
+    }
+}
+
+fn Boxes.new(t: kit.Theme) -> Boxes {
+    let p = Boxes { under: kit.composer.Draft.new(""), above: kit.composer.Draft.new(""), list: kit.Scroll.new([30.0, 80.0, 60.0, 60.0, 60.0]) }
+    p.under.dress("Behind", t)
+    p.above.dress("In front", t)
+    p
+}
+
+fn Boxes.update(mut p: Boxes, it: BoxesMsg, mut cmds: ui.Cmds<Msg>) {
+    match it {
+        .Show { over } => {
+            p.over = over
+            p.list.to(0.0)
+            if !(over is .Nothing) { p.above.focus() }
+        }
+        .Higher { is } => p.higher = is
+        .Focus { slot } => if slot == UNDER { p.under.focus() } else { p.above.focus() }
+        .Click => {
+            p.clicks += 1
+            // A click on what Blood draws in front takes the keyboard, so the app gives it back to the box, as after a mention.
+            if p.higher is .List { p.above.focus() }
+        }
+        .Scroll { what } => p.list.on(what, mut cmds, { what => .Boxes { it: .Scroll { what } } })
+    }
+}
+
+/// Return in the box behind opens the dialog, and Escape in the other closes it. There "@" at the end opens a list over half of
+/// the box, Return a menu there, and ⌘⇧Return a second dialog.
+fn Boxes.typed(mut p: Boxes, slot: u32, move heard: kit.composer.Heard, mut cmds: ui.Cmds<Msg>) {
+    if heard is .Focus { for s in p.stops { if s.0 == slot { cmds.focus(s.1) } } }
+    if heard is .Return && slot == UNDER { p.update(.Show { over: .Dialog }, mut cmds) }
+    if heard is .Return && slot == ABOVE { p.higher = .Menu }
+    if heard is .Steer && slot == ABOVE { p.higher = .Dialog }
+    if slot == ABOVE && heard is .Text { text, .. } { if (p.higher is .List) != text.ends_with("@") && !(p.higher is .Menu | .Dialog) { p.higher = if p.higher is .List { .Nothing } else { .List } } }
+    if heard is .Escape && slot == ABOVE { p.update(.Show { over: .Nothing }, mut cmds) }
+    let _ = if slot == UNDER { p.under.hear(move heard, false) } else { p.above.hear(move heard, false) }
+}
+
+fn Boxes.asks(mut p: Boxes) -> Vec<shell.Ask<Win, Msg>> {
+    let out: Vec<shell.Ask<Win, Msg>> = []
+    for order in move p.under.take_orders() { out.push(.Box { win: .First, slot: UNDER, order: move order }) }
+    for order in move p.above.take_orders() { out.push(.Box { win: .First, slot: ABOVE, order: move order }) }
+    out
+}
+
+fn Boxes.laid_out(mut p: Boxes, w: ui.Scene<Msg>) -> bool {
+    let d = w.slab.v.decl
+    p.stops = [(s.slot_id, d.id[s.node.to_u64()]) for s in d.surfaces]
+    // The box is in a row of the list, two boxes up from it.
+    for s in d.surfaces { if s.slot_id == ABOVE { p.rows = list_around(d, s.node) } }
+    p.list.measured(w, p.rows)
+}
+
+priv fn list_around(d: ui.engine.Decl, node: u32) -> ui.Id {
+    let at = node
+    while at > 0 && !(d.kind[at.to_u64()] is .List { .. }) { at = d.parent[at.to_u64()] }
+    d.id[d.parent[d.parent[at.to_u64()].to_u64()].to_u64()]
+}

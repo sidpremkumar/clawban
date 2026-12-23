@@ -224,3 +224,48 @@ test "the sidebar has the completed boards last, the latest first" {
     let .Some(.Boards(page)) = page_for(w, .Boards, now().seen) else { assert false; return }
     assert std.text.join([row.name.clone() for row in page.boards], ",") == "House,Ops,Away,Eng,Garden"
 }
+
+test "a card is in the first group that fits, and in one that asks only while it asks" {
+    let until: i64 = base.Span.days(3).ms
+    // It fits every group; then the first is taken away, and the next one shows.
+    let row: data.CardRow = data.CardRow {
+        agent: .Some(.Running), background: true, board: n<base.of.Board>(GARDEN), column: col(GARDEN, 1), finished_at: .Some(NOW.plus(base.Span { ms: until }))
+        id: c(1), needs: .Some(.Failed), order: json.Order { value: 1.0 }, title: "Water", to_review: true
+    }
+    let at: base.Moment = NOW.plus(base.Span { ms: until })
+    for step in 0..9 {
+        let wanted: Option<data.AgentGroup> = match step {
+            0 => .Some(.Failed), 1 => .Some(.NeedsInput), 2 => .Some(.YourTurn), 3 => .Some(.ToReview), 4 => .Some(.WithCaptain)
+            5 => .Some(.Running), 6 => .Some(.Background), 7 => .Some(.RecentlyFinished), _ => .None
+        }
+        if step == 1 { row.needs = .Some(.Answer) }
+        if step == 2 { row.needs = .Some(.Look) }
+        if step == 3 { row.held_until = .Some(at) }
+        if step == 4 { row.to_review = false }
+        if step == 5 { row.held_until = .None; row.needs = .None }
+        if step == 6 { row.agent = .Some(.Completed) }
+        if step == 7 { row.background = false }
+        if step == 8 { row.finished_at = .None }
+        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3)
+    }
+    // One that a coordinator has goes to the user when its time is over.
+    row.needs = .Some(.Look)
+    row.held_until = .Some(at)
+    assert row.group(at) == .Some(.WithCaptain) && row.group(NOW.plus(base.Span { ms: until + 1 })) == .Some(.YourTurn)
+    row.agent = .None
+    assert row.group(at).is_none()
+}
+
+test "the sidebar hears which review board it is, and why the last sync failed" {
+    let presets: Vec<Option<data.ReviewPreset>> = [.Some(.NeedsReview), .Some(.Mine), .None]
+    for preset in presets {
+        let w: data.Workspace = world()
+        w.boards[0].value.review = .Some(json.keep(data.ReviewConfig { preset }))
+        if w.boards[2].value.linear.clone() is .Some(link) {
+            link.value.last_sync_error = .Some("no network")
+            w.boards[2].value.linear = .Some(link)
+        }
+        let rows: Vec<data.BoardRow> = [board_row(w, board.value) for board in w.boards]
+        assert rows[0].review == preset && rows[0].trouble.is_none() && rows[2].trouble == .Some("no network") && rows[2].review.is_none() && rows[3].trouble.is_none()
+    }
+}

@@ -6,8 +6,7 @@ namespace base
 
 /// Randomness is I/O, so whoever has it passes in a new `std.Uuid.v4()`.
 pub fn Fence.new(random: std.Uuid) -> Fence {
-    let digits: str = std.text.ascii_lower_str(Id<of.Message> { uuid: random }.text().replace("-", ""))
-    Fence { mark: digits[digits.len() - 16..].clone() }
+    Fence { mark: last_digits(random, 16) }
 }
 
 pub fn Fence.instruction(fence: Fence) -> str {
