@@ -59,14 +59,18 @@ Put a new colour or size in those tables, never in a screen.
 
 ## Line budget
 
-`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Tests are
-`*_tests.blood` and `scripts/`. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
+`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
+comment says what counts as a test. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
 not by dense code or less error handling. If you will go over, say why before you write it.
+**Only the captain lets a step go over.** After their yes, and not before, it gets an `accepted` line in `budget.txt`, and the
+PR text says that they agreed. `check.sh` prints it every time. It is no room for more code: the plan's total stays.
 
 ## Tests
 
 - `foo_tests.blood` beside `foo.blood`. Use a table where cases are alike.
 - Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
+  `not covered: why` means never, `later: step 6: why` means then.
+- **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.
