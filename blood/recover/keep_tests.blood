@@ -125,6 +125,9 @@ test "it keeps to the data folder, and only the installed app to that app's" {
             assert (try folder_in(program, .Some("/me/Library/Application Support/clawban/x"), "/me")).is_err()
         }
         assert folder_in("", .None, "/me")? == "$own-BloodDev/recovery"
+        // An app that can't say which one it is keeps nothing.
+        std.sys.Fs.remove("/A.app/Contents/Info.plist")?
+        assert (try folder_in("/A.app/Contents/MacOS/Clawban", .None, "/me")) is .Err(.NoInfo)
     }
 }
 

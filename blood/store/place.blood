@@ -8,6 +8,8 @@ pub enum BadPlace {
     NotAbsolute
     /// The installed Clawban's own folder, or something in it.
     InstalledApp
+    /// The program lies in an app whose `Info.plist` can't be read, so nobody knows whether that is the installed one.
+    NoInfo
     /// It can't be looked at.
     Disk { why: str }
 }
@@ -16,6 +18,7 @@ pub fn BadPlace.text(e: BadPlace) -> str {
     match e {
         .NotAbsolute => "The data folder has to be a full path without \"..\"."
         .InstalledApp => "The data folder is the installed Clawban's own, which this build must not write to."
+        .NoInfo => "Clawban can't read its own Info.plist, so it doesn't know which data folder is its own. Open Clawban again. If that doesn't help, install it again."
         .Disk { why } => "The data folder can't be looked at: $why."
     }
 }
@@ -39,11 +42,11 @@ pub fn Place.for_development(told: Option<str>, home: str) -> Place needs { std.
     Place.new(if path.is_empty() { "$home/$SUPPORT/Clawban-BloodDev" } else { path.clone() })?
 }
 
-/// The one rule for the engine, the MCP server and the bridge. `program` is the running program's whole path as macOS says it. Only one
-/// that lies directly in `Contents/MacOS` of the installed app gets that app's folder, which it also has when nothing is `told`
-/// (`CLAWBAN_HOME`). Whatever is told, no other program ever gets it.
+/// The one rule for all programs. `program` is the running program's whole path as macOS says it. Only one that lies directly in
+/// `Contents/MacOS` of the installed app gets that app's folder, which it also has when nothing is `told` (`CLAWBAN_HOME`). Whatever
+/// is told, no other program ever gets it, and one of an app that can't say which one it is gets no folder at all.
 pub fn Place.for_program(program: str, told: Option<str>, home: str) -> Place needs { std.sys.Fs } fails { BadPlace } {
-    if installed_app(program).is_none() { return Place.for_development(told, home)? }
+    if installed_app(program)?.is_none() { return Place.for_development(told, home)? }
     let own = Place.of_the_installed_app(home)?
     let path = told ?? ""
     if path.is_empty() || path == own.path { own } else { Place.new(path)? }
@@ -52,25 +55,38 @@ pub fn Place.for_program(program: str, told: Option<str>, home: str) -> Place ne
 pub fn Place.of_the_installed_app(home: str) -> Place fails { BadPlace } { plain("${plain(home)?.path}/$SUPPORT/Clawban")? }
 
 /// The installed app's bundle, if `program` is one of its programs.
-pub fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } {
-    let (real, info) = bundle_of(program)?
+pub fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } fails { BadPlace } {
+    let (real, info) = bundle_of(program)? ?? return .None
     app_of(real, info)
 }
 
-/// Where `program` really lies, past every link, and the `Info.plist` beside it.
-fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } {
-    let real = std.sys.Fs.resolve(program) ?? return .None
-    let folder = std.path.join(std.path.parent(std.path.parent(real) ?? return .None) ?? return .None, "")
-    let bytes: Option<Vec<u8>> = try { files.Folder.open(folder)?.load("Info.plist", 65_536)? } catch { files.Failed { .. } => .None }
-    .Some((real, std.text.from_utf8(bytes?) ?? return .None))
+/// Where `program` really lies, past every link, and the `Info.plist` of the bundle whose program it is. `.None` when it is none's.
+fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } fails { BadPlace } {
+    // Blood says so of a program that is gone too, as in the middle of an update.
+    let real = std.sys.Fs.resolve(program) ?? program.clone()
+    let programs = std.path.parent(real) ?? return .None
+    if !programs.ends_with(".app/Contents/MacOS") { return .None }
+    // To open a folder that isn't there would make it.
+    if !(std.sys.Fs.exists(programs) ?? false) { fail .NoInfo }
+    let bytes: Option<Vec<u8>> = try { files.Folder.open(std.path.parent(programs) ?? "")?.load("Info.plist", 65_536)? } catch { files.Failed { .. } => .None }
+    let info: str = std.text.from_utf8(bytes ?? fail .NoInfo) ?? fail .NoInfo
+    if id_in(info).is_none() { fail .NoInfo }
+    .Some((real, info))
+}
+
+/// The id in an `Info.plist`, which has to be there once and whole: half a file can be text too.
+priv fn id_in(info: str) -> Option<str> {
+    let after = info.split("<key>CFBundleIdentifier</key>")
+    if after.len() != 2 || !after[1].trim_start().starts_with("<string>") { return .None }
+    let id = after[1].trim_start()[8..].clone()
+    .Some(id[..id.find("</string>") ?? return .None].clone())
 }
 
 /// The bundle that `program` lies in, if `info`, its `Info.plist`, says that it is the installed app.
 fn app_of(program: str, info: str) -> Option<str> {
     let parts = program.split("/Contents/MacOS/")
     if parts.len() != 2 || !parts[0].ends_with(".app") || parts[1].is_empty() || parts[1].contains("/") { return .None }
-    let after = info.split("<key>CFBundleIdentifier</key>")
-    if after.len() == 2 && after[1].trim_start().starts_with("<string>$INSTALLED</string>") { .Some(parts[0].clone()) } else { .None }
+    if id_in(info) is .Some(id) && id == INSTALLED { .Some(parts[0].clone()) } else { .None }
 }
 pub const INSTALLED: str = "com.sidpremkumar.clawban"
 

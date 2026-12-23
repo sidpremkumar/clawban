@@ -33,8 +33,9 @@ test "the hook of any other app writes only where it is told to" {
         defer home.close_quiet()
         let app = "${home.path()}/A.app/Contents"
         files.Folder.open("$app/MacOS")?.save("clawban-rex-hook", "")?
-        files.Folder.open(app)?.save("Info.plist", "<key>CFBundleIdentifier</key><string>com.example.made-up</string>")?
-        for (more, is_told) in [("-v", false), ("--state-dir=~/told", true)] {
+        // Without an id the app can't say which one it is.
+        for (more, id, is_told) in [("-v", "", false), ("-v", "<string>com.example.made-up</string>", false), ("--state-dir=~/told", "", true)] {
+            files.Folder.open(app)?.save("Info.plist", "<key>CFBundleIdentifier</key>$id")?
             provide { std.sys.Stdio.Capture } {
                 std.sys.Stdio.Capture.feed_text("{\"hook_event_name\":\"UserPromptSubmit\"}")
                 Start { args: ["--provider", "claude", more.clone()], agent: ID, block: "block:1", home: home.path(), program: "$app/MacOS/clawban-rex-hook" }.run()

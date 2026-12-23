@@ -21,7 +21,7 @@ pub fn watched() -> Keep needs { Native, std.sys.Env, std.sys.Fs, std.sys.Proces
     let program = std.sys.Process.self_path() ?? ""
     if (std.sys.Env.var("CLAWBAN_REOPEN") ?? "") == "off" || bundle_of(program).is_empty() { return Keep { folder: .None } }
     let path = folder_in(program, std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
-        store.BadPlace.NotAbsolute | store.BadPlace.InstalledApp | store.BadPlace.Disk { .. } => return Keep { folder: .None }
+        store.BadPlace.NotAbsolute | store.BadPlace.InstalledApp | store.BadPlace.NoInfo | store.BadPlace.Disk { .. } => return Keep { folder: .None }
     }
     Native.guard_start(std.bytes.of_str(path))
     Keep.at(path)
@@ -49,7 +49,9 @@ pub fn guard(folder: str, pid: str) needs { Native, std.sys.Clock, std.sys.Env, 
     if next is .Nothing { return }
     let home = std.sys.Env.var("CLAWBAN_HOME") ?? ""
     let program = std.sys.Process.self_path() ?? ""
-    let open = std.sys.command(opener(store.installed_app(program).is_some(), std.sys.Env.var("CLAWBAN_REOPEN")))
+    // One that can't say which app it is may be the installed one.
+    let is_installed = (store.installed_app(program) ?? .Some("")).is_some()
+    let open = std.sys.command(opener(is_installed, std.sys.Env.var("CLAWBAN_REOPEN")))
     // `-g`: the app comes to the front by itself.
     for arg in opening(bundle_of(program), home, next) { std.sys.arg(mut open, arg) }
     let _ = (try std.sys.Process.run_status(open)).is_ok()
