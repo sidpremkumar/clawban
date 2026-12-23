@@ -88,6 +88,31 @@ test "signing in trades the browser's code for tokens, and only the one who open
     } }
 }
 
+test "every sign-in has a check value and a verifier of its own, and nothing listens any more however it ends" {
+    let (state, browser): (Shared<std.sync.Mutex<Server>>, Shared<std.sync.Mutex<Browser>>) = (Shared.new_mutex<Server>(signed_in("old", HOUR)), Shared.new_mutex<Browser>(Browser {}))
+    let clock: Shared<std.sync.Mutex<Wait>> = Shared.new_mutex<Wait>(Wait {})
+    defer Shared.release_mutex<Server>(move state)
+    defer Shared.release_mutex<Browser>(move browser)
+    defer Shared.release_mutex<Wait>(move clock)
+    // The last browser asks without the check value, so the wait goes on until its end.
+    for (goes_on, extra, takes, wanted) in [(true, "code=abc", TICK, "Ada"), (false, "code=abc", TICK, "NotReady: The Linear sign-in was called off."), (true, "code=abc HTTP/1.1\r\nX: ", PATIENCE_NS, LATE_NOW)] {
+        provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, Waits(clock), Made(state) } { provide { Opens(browser) } {
+            Shared.with_mutex(clock) { mut w => w = Wait { takes } }
+            Shared.with_mutex(browser) { mut b => b.extra = extra.clone() }
+            let got: str = match (try sign_in({ => goes_on })) { .Ok(end) => end.1, .Err(why) => told_failure(why) }
+            let (shown, fd): (str, i32) = Shared.with_mutex(browser) { mut b => (b.shown[b.shown.len() - 1].clone(), b.fds.pop() ?? -1) }
+            std.sys.Net.close_quiet(std.os.from_raw(fd))
+            let redirect: str = field(shown, "redirect_uri")
+            assert got == wanted && dial((std.num.parse_i64(redirect[17..redirect.len() - 9]) ?? 0).to_u16(), "") == -1
+        } }
+    }
+    let pages: Vec<str> = Shared.with_mutex(browser) { mut b => b.shown.clone() }
+    for name in ["state", "code_challenge"] {
+        let (a, b, c): (str, str, str) = (field(pages[0], name), field(pages[1], name), field(pages[2], name))
+        assert a.len() >= 22 && a != b && b != c && a != c
+    }
+}
+
 test "a server that won't register Clawban or trade the code says why, and nothing secret with it" {
     let (state, browser): (Shared<std.sync.Mutex<Server>>, Shared<std.sync.Mutex<Browser>>) = (Shared.new_mutex<Server>(a_server()), Shared.new_mutex<Browser>(Browser { extra: "code=tops%2B3cret" }))
     defer Shared.release_mutex<Server>(move state)
@@ -204,7 +229,7 @@ test "a dry run asks with a sign-in that still holds, renews none and changes no
         for (sign_in, asks) in [(saved, 1u64), (old, 0)] {
             Shared.with_mutex(state) { mut s => { s.secrets.insert("linear-oauth", sign_in.clone()); s.asked = [] } }
             let read: str = told_who()
-            assert read.starts_with("DryRun: This is a dry run, and the Linear sign-in would have to be renewed first.") == (asks == 0)
+            assert read.starts_with("DryRun: The Linear sign-in has run out, and a dry run doesn't renew it.") == (asks == 0)
             let whys: Vec<outside.Failed> = [
                 (try outside.Linear.save(.None, data.IssueChange { title: .Some("x") })).error()?, (try outside.Linear.save(an_id("i"), data.IssueChange {})).error()?
                 (try outside.Linear.save_milestone("p", .None, "n", "")).error()?, (try outside.Linear.new_project("n", .None, ["t"])).error()?
@@ -257,6 +282,15 @@ test "only a request with the right check value ends the wait, and the page repe
         let two: std.os.Fd = listen()?
         defer std.sys.Net.close_quiet(move two)
         assert redirect_to(one)?.starts_with("http://127.0.0.1:") && redirect_to(one)? != redirect_to(two)?
+        // From this Mac's other addresses, as from another computer, nobody gets in.
+        let port: u16 = std.sys.Net.local_port(one)?
+        let others: Vec<std.sys.SocketAddr> = [std.sys.SocketAddr.v4(ip, port) for ip in std.sys.Net.local_addrs()? if std.sys.SocketAddr.v4(ip, port) != std.sys.SocketAddr.localhost(port)]
+        others.push(std.sys.SocketAddr.localhost_v6(port))
+        for other in others {
+            let .Ok(fd) = try std.sys.Net.connect(other, .None) else { continue }
+            std.sys.Net.close_quiet(move fd)
+            assert false
+        }
         for (target, wanted, shows) in [
             ("/callback?code=abc&state=xyz", "abc", "Signed in to Linear"), ("/callback?state=xyz", "Refused: Linear sign-in failed: the reply didn't match the request.", "didn't finish")
             ("/callback?error=access_denied&error_description=You+said+%3Cno%3E+xyz.&state=xyz", "Refused: Linear sign-in failed. | You said <no> [redacted].", "didn't finish")
@@ -267,7 +301,7 @@ test "only a request with the right check value ends the wait, and the page repe
         // Each gets a short no, and the right one after it still counts.
         let good: str = get("/callback?code=abc&state=xyz")
         for forged in [
-            get("/callback?code=bad&state=other"), get("/callback?code=bad"), get("/callback?code=bad&state=other&state=xyz"), get("/callback?code=bad&state="), get("/callback?error=no&state=other")
+            get("/callback?code=bad&state=other"), get("/callback?code=bad"), get("/callback?code=bad&state=other&state=xyz"), get("/callback?code=bad&state="), get("/callback?code=bad&state=xy"), get("/callback?code=bad&state=xyzz"), get("/callback?code=bad&state=XYZ"), get("/callback?error=no&state=other")
             get("/elsewhere?code=bad&state=xyz"), get(""), "POST /callback?code=bad&state=xyz HTTP/1.1\r\n\r\n"
         ] {
             let (pages, got): (Vec<str>, str) = catches(clock, [forged.clone(), good.clone()], TICK, true)

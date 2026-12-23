@@ -116,7 +116,7 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 - A request without the right check value gets a short no and the wait goes on; in Rust the first request ends the sign-in, so any
   page in the browser could break it off. A connection has ten seconds for its request.
 - A dry run doesn't renew a sign-in whose token has run out, since a refresh token works once. It says `DryRun` and that the sign-in
-  would have to be renewed. Rust renews it.
+  has run out. Rust renews it.
 - A refresh doesn't write back a sign-in that was taken away while it ran.
 - By the tools, a list with a row that can't be read is a failure, as by the key; Rust shows the rest and removes no card. A list may
   have 6,000 issues either way, where Rust stops at 2,000 by the tools.
