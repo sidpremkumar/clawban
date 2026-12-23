@@ -50,6 +50,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `missions` | `base`, `data`, `json`, `outside`, `prompts` | no | The rules for missions, from the proposal to the closing checks: `data.MissionRules` |
 | `rules` | `base`, `data`, `json`, `prompts` | no | What a command does to boards, cards, the inbox and canvases, what their pages say, and what a captain and a minion are told when they start: `rules.Rules` |
 | `engine` | `base`, `data`, `files`, `json`, `keys`, `missions`, `outside`, `rules`, `store` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `rules` and `missions` only for its tests |
+| `engine.main` | `base`, `data`, `files`, `json`, `keys`, `outside`, `rex` | no | `clawban-engine`, the program in the bundle, where the live parts are put together: T3 Code and Rex as one `outside.Agents` and `outside.Restarts` in its file |
 | `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
 | `rex` | `base`, `data`, `files`, `json`, `keys`, `outside` | no | Rex: its panes, events and the state files its hook writes. Its words and JSON stay in here |
