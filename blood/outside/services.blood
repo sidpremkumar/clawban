@@ -30,8 +30,10 @@ pub struct Launch {
 
 pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str>, owner: PaneOwner } }
 
-/// Who runs in a pane, which decides what it may do in Clawban.
-@derive(Copy, Eq) pub enum PaneRole { Card, Captain, Minion }
+/// Who runs in a pane, which decides what it may do in Clawban. A mission's mate may do more than a card's agent and less than a
+/// captain. The Rust app gives its token the captain's role and finds the mission by the pane at each call; here it is said.
+/// `CLAWBAN_ROLE` in the pane is `mate` for both, as in Rust.
+@derive(Copy, Eq) pub enum PaneRole { Card(base.Id<base.of.Card>), Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
 
 /// Whom a new pane is for. The engine makes the id and the token first. The token does nothing until `start` has given the pane.
 @derive(Eq) pub struct PaneOwner {
@@ -42,15 +44,24 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     pub board_name: str
     /// The board's session in Rex, if it has one already. A new window goes there.
     pub session: Option<str> = .None
-    /// Of a card's agent.
-    pub card: Option<base.Id<base.of.Card>> = .None
     pub seat: PaneRole
+}
+
+/// What T3 has written since a mark it gave.
+@derive(Eq) pub struct AgentNews {
+    /// The mark to ask with the next time.
+    pub stamp: str
+    /// The threads that something is new of; an empty list means that nothing is. `.None` is "I don't know since when": the mark
+    /// is empty, too old, or from before T3 started again. Then any thread may have changed, and the caller looks at all once.
+    pub threads: Option<Vec<base.TextId<base.of.Thread>>>
 }
 
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
 pub shareable service Agents {
     /// What can be seen of each now; `.None` for one that is gone. Only what the agent's app knows is filled in.
     fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { Failed };
+    /// One cheap question, so that threads nothing happened to needn't be looked at. Rex has no such mark and always says `.None`.
+    fn news(since: str) -> AgentNews fails { Failed };
     fn start(launch: Launch) -> data.Agent fails { Failed };
     fn act(thread: base.TextId<base.of.Thread>, what: AgentAct) fails { Failed };
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
@@ -66,15 +77,16 @@ pub shareable service RexHooks {
     fn set_hook(cli: data.RexCli, on: bool) fails { Failed };
 }
 
-@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { overdue: bool } }
+/// `One` goes by an identifier or an id. `Due` is of the user's own open issues, `day` such as `2026-03-14` as the Mac has it.
+@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { day: str, overdue: bool } }
 
 pub shareable service Linear {
     /// Teams, projects, states and milestones.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     /// All of them or a failure, never a part: a missing issue would take its card away.
     fn issues(what: IssueQuery) -> Vec<data.Issue> fails { Failed };
-    /// `.None` makes a new one.
-    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.IssueLink fails { Failed };
+    /// `.None` makes a new one. After `Fault.TimedOut` nobody knows whether it was saved.
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { Failed };
     fn archive(issue: base.TextId<base.of.LinearIssue>) fails { Failed };
     fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { Failed };
     fn new_project(name: str, teams: Vec<str>) -> data.Named fails { Failed };

@@ -18,7 +18,8 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   No figure yet: tried only with a stand-in app. It is commit `bdc630ae3456c23e8e7daeb4f9eea64319cd6c1c` on the local branch
   `clawban/blood-build-2d-scrolling-and-the-basic-s-71c4`, which adds only `spikes/list-sweep/`, with a README on how to run it.
 - **2e, the web view for canvases:** five rounds of memory, with the web view's own processes counted, on both sides.
-  The branch of 2e has the view (`shell/page.blood`); no script for this is on it yet.
+  The view is `shell/page.blood`; there is no script for this yet. Then also film `scripts/drive/cases/mac/canvas-scroll.txt` once more on a
+  calm Mac, for its frame rate.
 - **3b, a table that is still being written:** it is laid out whole for each word that comes in. One more word cost 0.3 ms at 50 rows of
   four cells, 0.9 ms at 200 and 1.7 to 1.9 ms at 400 (release, the whole frame without a window, on a busy Mac, 24 words each).
   To see at the end: whether a frame drops while a table of 200 rows is written in a window.
@@ -33,6 +34,9 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   The script is `scripts/engine/measure.py` on the branch of 6c. Every save copies, compares and writes all boards: see what that takes.
 - **6h, waiting for a program** (`work`): each wait opens a poller and copies a descriptor. One poller kept for all programs would save
   both. Whether it is worth it shows with the event streams of a dozen agents at once.
+- **6a, the pages with 5,000 cards:** `Read.Boards` and `Read.Board` with 5,000 cards on 50 boards, and a search at each key press.
+  Suspects in `rules`: `board_row` goes through all cards for each board, `is_heard` copies the board's missions for each card, and
+  `pull_row` goes through all pull requests for each one. 6c's script can take it; no script of its own.
 
 **CPU only on a calm Mac:** the rest of the Mac under 150% of a core on average, and never over 200%. This comes on top of the limits
 in the scripts. Memory and frames at rest can be taken on a busy Mac, with `measure.sh --memory`.

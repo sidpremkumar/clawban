@@ -53,7 +53,9 @@ namespace data
 
 /// A card as boards, the Bridge and search show it.
 @derive(std.Json, Eq) pub struct CardRow {
-    pub agent: Option<AgentStatus> = .None, pub board: base.Id<base.of.Board>, pub canvases: Vec<base.TextId<base.of.Canvas>> = []
+    pub agent: Option<AgentStatus> = .None
+    /// Its agent's run is over, but work it started goes on.
+    pub background: bool = false, pub board: base.Id<base.of.Board>
     pub column: base.Id<base.of.Column>, pub due: Option<base.Moment> = .None
     /// When its agent finished, as long as the user hasn't looked. It counts as news for `UNREAD_FINISH_MS`.
     pub finished_at: Option<base.Moment> = .None, pub hands_off: bool = false
@@ -65,7 +67,9 @@ namespace data
     /// What the card's face says of its agent, or what the captain asks.
     pub says: Option<str> = .None
     /// How many of its subtasks are done, and how many there are.
-    pub subtasks: Vec<u32> = [], pub title: str, pub waiting_since: Option<base.Moment> = .None
+    pub subtasks: Vec<u32> = [], pub title: str
+    /// Its agent is done and has a pull request open, in a column where work goes on.
+    pub to_review: bool = false, pub waiting_since: Option<base.Moment> = .None
 }
 
 /// For how long an agent that finished is news.
@@ -82,6 +86,22 @@ pub fn CardRow.asks(row: CardRow, at: base.Moment) -> Option<Needs> { if row.is_
 /// Whether its agent finished lately and the user hasn't seen it.
 pub fn CardRow.has_news(row: CardRow, at: base.Moment) -> bool {
     if row.finished_at is .Some(finished) { at.since(finished).ms < UNREAD_FINISH_MS } else { false }
+}
+
+/// What an agent is up to, the most urgent first: the groups of the sidebar and the Shipping Yard.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
+pub enum AgentGroup { Failed, NeedsInput, YourTurn, ToReview, WithCaptain, Running, Background, RecentlyFinished }
+
+/// The first group that fits at that moment; `.None` for a card without an agent, or one that is filed away. Lists show this
+/// one, and "Clear All" reads the cards of `.RecentlyFinished`.
+pub fn CardRow.group(row: CardRow, at: base.Moment) -> Option<AgentGroup> {
+    let Some(status) = row.agent else { return .None }
+    if row.asks(at) is .Some(needs) { return .Some(match needs { .Failed => .Failed, .Answer => .NeedsInput, .Look | .Review => .YourTurn }) }
+    if row.to_review { return .Some(.ToReview) }
+    if row.is_held(at) { return .Some(.WithCaptain) }
+    if status is .Preparing | .Queued | .Starting | .Running { return .Some(.Running) }
+    if row.background { return .Some(.Background) }
+    if row.has_news(at) { .Some(.RecentlyFinished) } else { .None }
 }
 
 @derive(std.Json, Eq) pub struct BoardRow {
