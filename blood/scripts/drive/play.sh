@@ -42,7 +42,7 @@ for j in ${jobs[@]+"${jobs[@]}"}; do wait "$j"; done
 
 # A development id, never the real Clawban's, and a folder of its own.
 app="$out/Clawban Blood.app"
-rm -rf "$app"
+rm -rf "$app" "$out/home"
 mkdir -p "$app/Contents/MacOS" "$out/home"
 cp "${DRIVE_BIN:-$root/build/$package}" "$app/Contents/MacOS/app"
 if grep -qx engine "$script"; then
