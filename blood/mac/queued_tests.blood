@@ -1,0 +1,19 @@
+/// A waiting message of the captain's chat, from the button to the engine and back.
+namespace mac
+
+test "what the user does with a message that waits goes to its chat, and its words come back once it is taken back" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let acts: [(chat.Queue, data.AgentCommand); 3] = [
+        (.Steer, .Push { thread: chat_of("captain-1"), message: "q1", deliver: .Steer }), (.Now, .Push { thread: chat_of("captain-1"), message: "q1", deliver: .Interrupt }), (.TakeBack, .Unsend { thread: chat_of("captain-1"), message: "q1" })
+    ]
+    for (what, command) in acts {
+        r.chat(1, [entry("a", .Agent, "On it")], [], .None, [entry("q1", .User, "Light the lamp")])
+        r.hear(.Chat { it: .Queue { item: "q1", what } })
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 == .Agent(command.clone())
+        r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        assert r.draft() == if what is .TakeBack { "Light the lamp" } else { "" }
+    }
+}
