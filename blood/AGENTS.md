@@ -110,7 +110,8 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 - Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
   `not covered: why` means never, `later: step 6: why` means then.
 - **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.
-- A case whose app opens again by itself has parts named `again` or `updated`: see the top of `play.sh`.
+- A case whose app opens again by itself has parts named `again` or `updated`, and runs only when nobody is at the Mac: see the
+  top of `play.sh`.
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.

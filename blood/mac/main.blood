@@ -89,8 +89,10 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
-        if a.shows_text { a.page.draw(a.theme, mut v) } else { draw_rows(a, mut v) }
-        kit.toasts(mut v, a.toasts, a.theme, { what => .Toasts { what } })
+        v.stack("mac", ui.Box.fill()) { mut v =>
+            if a.shows_text { a.page.draw(a.theme, mut v) } else { draw_rows(a, mut v) }
+            kit.toasts(mut v, a.toasts, a.theme, { what => .Toasts { what } })
+        }
     }
 
     fn typed(_a: Self, _win: Win, _slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Text { it: .Typed { heard: move heard } }) }
