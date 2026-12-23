@@ -124,6 +124,20 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 - A list or an answer that comes after the board was unlinked, or linked to something else, changes nothing.
 - An empty list of milestones by the tools is a failure of its own (`NotFound`), as it may be a reply that wasn't understood.
 
+### Missions' milestones, still to build
+
+A plan waits in `Approve`, and while an amendment is pending. Each point has its cases in a table:
+
+- A milestone is made and written only in `Build`, `Checks` and `Done`. In `Planning` one that is there already is only read, so a goal
+  changed in Linear while a plan waited is seen as soon as the plan is sent back or approved.
+- Each read compares Linear's name and description with the mission's `pushed_name` and `pushed_goal`, never with something the sync
+  remembers itself. Changed only in Linear: `MilestoneSaved` with Linear's words, and nothing is written there. Changed only in the
+  mission: it is written. Goals that differ only in spaces and line ends count as the same.
+- While a plan waits nothing is taken over or written, neither goal nor title, since the user is reading it, and `pushed_goal` stays.
+- A goal changed on both sides: none of the two is written and `pushed_goal` stays. `Synced.trouble` names the mission and says that
+  its goal was changed in both places, until the two are the same again.
+- A name changed on both sides: the mission's title wins.
+
 ## Links and Donzo
 
 | Rust test | Blood |
@@ -141,10 +155,10 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-integrations/src/linear/sync/schedule.rs` `it_runs_at_once_then_a_minute_after_each_pass` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-integrations/src/linear/sync/schedule.rs` `a_burst_of_edits_is_sent_together` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-integrations/src/linear/sync/schedule.rs` `an_edit_during_a_pass_needs_another` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-integrations/src/linear/sync/schedule.rs` `it_leaves_linear_alone_for_as_long_as_it_asked` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-integrations/src/linear/sync/schedule.rs` `it_runs_at_once_then_a_minute_after_each_pass` | `monitor/linear_tests.blood` "a board syncs at once, then a minute after each pass, and soon after an edit" |
+| `clawban-integrations/src/linear/sync/schedule.rs` `a_burst_of_edits_is_sent_together` | `monitor/linear_tests.blood` "a board syncs at once, then a minute after each pass, and soon after an edit" |
+| `clawban-integrations/src/linear/sync/schedule.rs` `an_edit_during_a_pass_needs_another` | `monitor/linear_tests.blood` "an edit during a pass, or the user's word, means another one after it and never one beside it" |
+| `clawban-integrations/src/linear/sync/schedule.rs` `it_leaves_linear_alone_for_as_long_as_it_asked` | `monitor/linear_tests.blood` "a pass that fails is over, says why, and the next one runs when Linear lets it" |
 | `clawban-engine/src/sync/suggest.rs` `projects_without_a_board_are_suggested_until_they_are_dismissed` | later: step 6: `monitor`: the loop that runs a sync |
 | `clawban-engine/src/sync/suggest.rs` `a_failure_keeps_the_last_ones_and_no_key_clears_them` | later: step 6: `monitor`: the loop that runs a sync |
 | `clawban-engine/src/sync/suggest.rs` `a_new_board_takes_the_workspace_of_the_newest_board_on_the_projects_team` | later: step 6: `monitor`: the loop that runs a sync |

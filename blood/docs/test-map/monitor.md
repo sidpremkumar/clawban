@@ -289,13 +289,13 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/sync/suggest.rs` `a_failure_keeps_the_last_ones_and_no_key_clears_them` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/suggest.rs` `a_new_board_takes_the_workspace_of_the_newest_board_on_the_projects_team` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/suggest.rs` `a_repo_for_rex_is_taken_over_only_while_rex_is_turned_on` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `it_syncs_at_once_then_a_minute_later_and_soon_after_an_edit` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `a_pass_that_panics_is_over_and_the_next_one_runs` | later: step 6: the pace of Linear, due today and suggestions |
+| `clawban-engine/src/sync/tests.rs` `it_syncs_at_once_then_a_minute_later_and_soon_after_an_edit` | `monitor/linear_tests.blood` "a board syncs at once, then a minute after each pass, and soon after an edit" |
+| `clawban-engine/src/sync/tests.rs` `a_pass_that_panics_is_over_and_the_next_one_runs` | `monitor/linear_tests.blood` "a pass that fails is over, says why, and the next one runs when Linear lets it", `monitor/linear_tests.blood` "a pass is over with the last answer, or when none comes for ten minutes". Blood can't catch a trap, so what is tested is a failure, which ends the pass, and changes nobody answers, which end it after ten minutes |
 | `clawban-engine/src/sync/tests.rs` `whoever_shows_the_sync_hears_when_it_starts_and_ends` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/tests.rs` `a_dry_run_follows_linear_and_writes_down_once_what_it_would_send` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/tests.rs` `what_linear_refuses_is_shown_until_the_next_clean_pass` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `a_board_that_cant_be_read_says_why_and_keeps_its_cards` | later: step 6: the pace of Linear, due today and suggestions |
-| `clawban-engine/src/sync/tests.rs` `it_leaves_linear_alone_for_as_long_as_linear_asked` | later: step 6: the pace of Linear, due today and suggestions |
+| `clawban-engine/src/sync/tests.rs` `a_board_that_cant_be_read_says_why_and_keeps_its_cards` | `monitor/linear_tests.blood` "a pass that fails is over, says why, and the next one runs when Linear lets it", `monitor/linear_tests.blood` "a board is read whole or not at all, but for its milestones": without a whole list nothing is said of the issues |
+| `clawban-engine/src/sync/tests.rs` `it_leaves_linear_alone_for_as_long_as_linear_asked` | `monitor/linear_tests.blood` "a pass that fails is over, says why, and the next one runs when Linear lets it" |
 | `clawban-engine/src/sync/tests.rs` `a_teams_key_is_remembered` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/tests.rs` `nothing_is_synced_while_linear_isnt_connected` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/tests.rs` `a_mission_gets_a_milestone_once_and_both_follow_each_others_edits` | later: step 6: the pace of Linear, due today and suggestions |
