@@ -18,11 +18,11 @@
 | `clawban-domain/src/card/tests.rs` `old_card_agent_json_decodes` | later: step 6: `rules` |
 | `clawban-domain/src/card/tests.rs` `followed_title_ignores_mark` | later: step 6: `rules` |
 | `clawban-domain/src/card/tests.rs` `captain_titles_replace_older_marks` | later: step 6: `rules` |
-| `clawban-domain/src/card/tests.rs` `failure_classifier_detects_environmental_and_loop_kinds` | later: step 6: `monitor`: the loop guard |
-| `clawban-domain/src/card/tests.rs` `signature_normalization_collapses_volatile_tokens` | later: step 6: `monitor`: the loop guard |
+| `clawban-domain/src/card/tests.rs` `failure_classifier_detects_environmental_and_loop_kinds` | `rules/noticed_tests.blood` "what a failure is about is read from its words, and another time or commit is the same failure" |
+| `clawban-domain/src/card/tests.rs` `signature_normalization_collapses_volatile_tokens` | `rules/noticed_tests.blood` "what a failure is about is read from its words, and another time or commit is the same failure" |
 | `clawban-domain/src/card/tests.rs` `nudger_suppressed_while_loop_paused` | later: step 6: `monitor`: the loop guard |
 | `clawban-domain/src/card/tests.rs` `backward_compatible_card_agent_decoding_without_loop_state` | later: step 6: `rules` |
-| `clawban-domain/src/card/tests.rs` `three_distinct_failures_trip_the_breaker_once` | later: step 6: `monitor`: the loop guard |
+| `clawban-domain/src/card/tests.rs` `three_distinct_failures_trip_the_breaker_once` | `rules/noticed_tests.blood` "three failures pause a card and tell the user once" |
 | `clawban-domain/src/card/tests.rs` `needs_you_matches_the_boards_own_rule` | later: step 6: `rules` |
 | `clawban-domain/src/card/tests.rs` `needs_you_says_what_the_agent_asked` | `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
 | `clawban-domain/src/card/tests.rs` `details_line` | later: step 6: `rules` |

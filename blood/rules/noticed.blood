@@ -1,0 +1,169 @@
+/// What follows when somebody looked outside: the agent on its card, its loop guard, the card's title and its column. Nothing here
+/// moves a hands-off card. What would have happened to it is a line in `Outcome.log`.
+namespace rules
+
+priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    match what {
+        .Agent { card, agent } => agent_seen(mut boards, card_at(boards, card)?, agent, now.seen.at, mut out)?
+        .Pulls(pulls) => pulls_read(mut boards, pulls, now, mut out)?
+        _ => fail no("The boards don't know that command.")
+    }
+    out
+}
+
+priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>, at: base.Moment, mut out: data.Outcome) fails { data.Refused } {
+    let .Some(kept) = boards.cards[i].value.agent.clone() else { return }
+    let old: data.Agent = kept.value.clone()
+    // The card has another agent by now.
+    if seen is .Some(there) { if there.thread_id != old.thread_id { return } }
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    let .Some(new) = after_look(old, seen, at) else {
+        boards.cards[i].value.agent = .None
+        return
+    }
+    count_run(mut new, boards.cards[i].value, mut boards.boards[b].value, at)
+    kept.value = new.clone()
+    boards.cards[i].value.agent = .Some(kept)
+    if seen is .Some(there) { follow_title(mut boards.cards[i].value, boards.boards[b].value, old.thread_title, there.thread_title, at) }
+    move_after(mut boards, i, old, new, at, mut out)?
+}
+
+priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now, mut out: data.Outcome) fails { data.Refused } {
+    // What was read just now comes first.
+    let known: Vec<data.Pull> = [pull.clone() for pull in pulls]
+    for pull in now.seen.pulls { if !(pulls.any { p => p.url == pull.url }) { known.push(pull.clone()) } }
+    let by_url: std.Map<str, u64> = std.Map.new()
+    for p in 0..pulls.len() { let _ = by_url.put(pulls[p].url.clone(), p) }
+    for i in 0..boards.cards.len() {
+        let mine: Vec<u64> = []
+        if boards.cards[i].value.agent is .Some(agent) {
+            for pull in agent.value.pull_requests { if by_url.get_view(pull.value.url) is .Some(p) { mine.push(p.to_owned()) } }
+        }
+        // One card without its board must not hold back what the others hear.
+        if mine.is_empty() { continue }
+        let b: u64 = board_at(boards, boards.cards[i].value.board_id) ?? { continue }
+        for p in mine {
+            let .Some(kept) = boards.cards[i].value.agent.clone() else { continue }
+            let old: data.Agent = kept.value.clone()
+            // T3 looks after the pull requests of its own threads.
+            if runtime_of(old) == .Rex {
+                for n in 0..old.pull_requests.len() { if old.pull_requests[n].value.url == pulls[p].url { kept.value.pull_requests[n].value.state = .Some(pulls[p].state) } }
+            }
+            after_checks(mut kept.value, boards.cards[i].value, mut boards.boards[b].value, pulls[p], known, now.seen.at)
+            if kept.value == old { continue }
+            let new: data.Agent = kept.value.clone()
+            boards.cards[i].value.agent = .Some(kept)
+            move_after(mut boards, i, old, new, now.seen.at, mut out)?
+        }
+    }
+}
+
+/// A card that has its thread's title gets the new one when the thread was renamed. One the user named keeps its own.
+priv fn follow_title(mut card: data.Card, board: data.Board, last: Option<str>, thread: Option<str>, at: base.Moment) {
+    if !(card.title_follows_thread ?? false) { return }
+    let .Some(there) = thread else { return }
+    // Without the board's mark, as adding that is no new name.
+    let .Some(new) = typed(without_mark(there)) else { return }
+    if new == card.title { return }
+    if last is .Some(before) { if without_mark(before) == new || without_mark(before) != card.title { return } }
+    card.title = new
+    card.updated_at = at
+    if syncs(card, board) { card.dirty = true }
+}
+
+/// Where a card goes, and why. `stops`: from then on only the user puts it in Done.
+priv struct Way { role: data.ColumnRole, why: str, stops: bool = false }
+
+priv fn has_open(agent: data.Agent) -> bool { agent.pull_requests.any { pull => pull.value.state == .Some(.Open) } }
+/// At least one is merged, and none is open or unknown.
+priv fn is_all_done(agent: data.Agent) -> bool {
+    agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
+}
+
+priv fn step_of(role: data.ColumnRole) -> u64 {
+    match role { .Triage => 0, .Backlog => 1, .Todo => 2, .InProgress => 3, .Review => 4, .Done => 5, .Canceled => 6 }
+}
+
+/// Whether cards move with their agents where this one works, and whether one that ends well without a pull request goes to In
+/// Review. A card's own project says the first, its board's too the second.
+priv fn moves_there(card: data.Card, board: data.Board, agent: data.Agent) -> (bool, bool) {
+    if runtime_of(agent) == .T3 {
+        let .Some(place) = (if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() }) else { return (false, false) }
+        let on_board: bool = if board.t3 is .Some(own) { own.value.move_to_review_on_finish ?? false } else { false }
+        return (place.value.auto_move_cards, on_board || (place.value.move_to_review_on_finish ?? false))
+    }
+    let .Some(place) = (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }) else { return (false, false) }
+    let on_board: bool = if board.rex is .Some(own) { own.value.move_to_review_on_finish ?? false } else { false }
+    (place.value.auto_move_cards, on_board || (place.value.move_to_review_on_finish ?? false))
+}
+
+/// The columns the card goes through when its agent goes from `old` to `new`. Forward only, but for work that begins again.
+priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agent) -> Vec<Way> {
+    let out: Vec<Way> = []
+    let (moves, reviews): (bool, bool) = moves_there(card, board, new)
+    let .Some(here) = column_at(board, card.column_id) else { return out }
+    if !moves { return out }
+    let at: data.ColumnRole = board.columns[here].value.role
+    let follows: bool = card.auto_move ?? true
+    if follows && is_active(new.status) && !is_active(old.status) && step_of(at) < step_of(.InProgress) {
+        go(mut out, mut at, board, .InProgress, "its agent started running")
+    }
+    // The user did that, so the card's own switch doesn't hold it.
+    if (old.settled ?? false) && !(new.settled ?? false) && at != .InProgress {
+        if go(mut out, mut at, board, .InProgress, "its thread was unsettled in T3") {
+            out[out.len() - 1].stops = true
+            follows = false
+        }
+    }
+    if !follows { return out }
+    if is_all_done(old) && has_open(new) && at == .Done {
+        let role: data.ColumnRole = if column_for(board, .Review).is_some() { .Review } else { .InProgress }
+        go(mut out, mut at, board, role, "its agent opened another PR after its work merged")
+    }
+    // It stays where it is until the work ends.
+    if is_working(new) { return out }
+    let stopped: bool = is_working(old)
+    if is_all_done(new) && (stopped || !is_all_done(old)) {
+        if step_of(at) < step_of(.Done) { go(mut out, mut at, board, .Done, "all its PRs merged or closed") }
+    } else if step_of(at) < step_of(.Review) {
+        let ended: bool = stopped && new.status is .Completed | .Idle && new.pull_requests.is_empty() && !needs_input(new)
+        if has_open(new) && (stopped || !has_open(old)) { go(mut out, mut at, board, .Review, "its agent opened a PR") }
+        else if ended && reviews { go(mut out, mut at, board, .Review, "its agent finished") }
+    }
+    out
+}
+
+/// A board without such a column leaves the card where it is.
+priv fn go(mut out: Vec<Way>, mut at: data.ColumnRole, board: data.Board, role: data.ColumnRole, why: str) -> bool {
+    if column_for(board, role).is_none() { return false }
+    at = role
+    out.push(Way { role, why: why.clone() })
+    true
+}
+
+priv fn move_after(mut boards: data.Workspace, i: u64, old: data.Agent, new: data.Agent, at: base.Moment, mut out: data.Outcome) fails { data.Refused } {
+    if new == old { return }
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    let steps: Vec<Way> = ways(boards.cards[i].value, boards.boards[b].value, old, new)
+    if steps.is_empty() { return }
+    if boards.cards[i].value.hands_off ?? false {
+        out.log.push(left_out(boards.cards[i].value, boards.boards[b].value, "auto-move", "agent transition"))
+        return
+    }
+    for step in steps {
+        let .Some(to) = column_for(boards.boards[b].value, step.role) else { continue }
+        let column: base.Id<base.of.Column> = boards.boards[b].value.columns[to].value.id
+        if shift(mut boards, i, column, .Top, "auto-move: ${step.why}", at)? is .Some(follows) { out.next.push(follows) }
+        if step.stops {
+            boards.cards[i].value.auto_move = .Some(false)
+            boards.cards[i].value.auto_move_off_by_move = .Some(true)
+        }
+    }
+}
+
+/// The line for `moves.log` about something that a hands-off card was spared.
+priv fn left_out(card: data.Card, board: data.Board, what: str, why: str) -> str {
+    let issue: str = if card.linear is .Some(link) { "${link.value.identifier} " } else { "" }
+    "${board.name}: $issue“${first_chars(one_line(card.title), 60)}” suppressed $what ($why) — hands-off"
+}
