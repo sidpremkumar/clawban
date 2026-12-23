@@ -64,6 +64,12 @@ priv fn added(saved: data.Answer, more: data.Answer) -> data.Answer {
 /// Whether that change is answered here: it is under way, or it is over and its answer still known.
 fn Server.is_late(s: Server, change: str) -> bool { !change.is_empty() && s.late.any({ l => l.change == change }) }
 
+/// For a change whose end nobody saw.
+pub fn not_known(command: data.Command) -> data.Reply {
+    let why: str = if command is .Canvas(.Draw { .. }) { NOT_KNOWN } else { "Clawban doesn't know whether that was done. Look before you ask for it again." }
+    .Refused(data.Refused { why, may_have_happened: true })
+}
+
 /// For the thread that did it: says what came of the command that `change` names, or what was read for it.
 pub shareable service Lates { fn over(change: str, reply: data.Reply); fn found(change: str, seen: data.Seen); }
 

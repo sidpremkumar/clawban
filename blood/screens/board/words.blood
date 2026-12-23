@@ -1,0 +1,17 @@
+/// Times as the board says them.
+namespace screens.board
+
+/// The moment the board is drawn at, and how far the user's clock is ahead of UTC.
+@derive(Copy, Eq)
+pub struct Now { pub at: base.Moment, pub zone: base.Span = base.Span { ms: 0 } }
+
+/// "5 minutes ago", "yesterday".
+fn Now.ago(now: Now, at: base.Moment) -> str {
+    let s: u64 = std.num.max(now.at.since(at).ms / 1000, 0).to_u64()
+    let day: u64 = 86_400
+    let said = if s < 1 { return "now" } else if s < 60 { kit.counted(s, "second") } else if s < 3600 { kit.counted(s / 60, "minute") }
+        else if s < day { kit.counted(s / 3600, "hour") } else if s < 2 * day { return "yesterday" } else if s < 7 * day { kit.counted(s / day, "day") }
+        else if s < 14 * day { return "last week" } else if s < 30 * day { kit.counted(s / (7 * day), "week") } else if s < 60 * day { return "last month" }
+        else if s < 365 * day { kit.counted(s / (30 * day), "month") } else if s < 730 * day { return "last year" } else { kit.counted(s / (365 * day), "year") }
+    "$said ago"
+}
