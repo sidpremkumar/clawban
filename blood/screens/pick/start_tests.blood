@@ -41,6 +41,8 @@ test "a start says what was picked, and Rex gets no model of T3's" {
     let c = Choices { runtime: .Some(.Rex), model: model("one", "big-1"), options: [sets("effort", "low")], worktree: .Some(false) }
     assert c.start(.Rex, true, " Mind the tide. ") == data.Start { runtime: .Some(.Rex), worktree: .Some(false), from_ticket: true, prompt: .Some("Mind the tide.") }
     assert c.start(.T3, true, "").options == [sets("effort", "low")]
+    c.rex = .Some(data.RexChoice { cli: .Codex, model: .Some("deep") })
+    assert c.start(.Rex, true, "").rex == c.rex && c.start(.T3, true, "").rex is .None
     c.skips_ticket = true
     assert !c.start(.T3, true, "").from_ticket && !Choices {}.start(.T3, false, "").from_ticket
 }

@@ -9,6 +9,8 @@ pub struct Offer { pub models: Vec<data.Named> = [], pub set: Option<data.T3Mode
 @derive(Eq) pub struct Choices {
     pub runtime: Option<data.Runtime> = .None, pub model: Option<data.T3Model> = .None, pub options: Vec<data.ModelOption> = []
     pub worktree: Option<bool> = .None, pub skips_ticket: bool = false
+    /// Which command line runs in Rex, and its model.
+    pub rex: Option<data.RexChoice> = .None
 }
 
 /// The model it would start with now, and what is set on that. `.None` when only T3 knows.
@@ -44,12 +46,12 @@ pub fn Choices.think(mut c: Choices, o: Offer, id: str) {
     c.model = model
 }
 
-/// `extra` are the user's own words for the agent. Only T3 takes a model from here.
+/// `extra` are the user's own words for the agent. What was picked for the other app stays out of it.
 pub fn Choices.start(c: Choices, runtime: data.Runtime, has_ticket: bool, extra: str) -> data.Start {
     let in_t3 = runtime == .T3
     data.Start {
         prompt: if extra.trim() == "" { .None } else { .Some(extra.trim().clone()) }, runtime: c.runtime, worktree: c.worktree, from_ticket: has_ticket && !c.skips_ticket
-        model: if in_t3 { c.model.clone() } else { .None }, options: if in_t3 { c.options.clone() } else { [] }
+        model: if in_t3 { c.model.clone() } else { .None }, options: if in_t3 { c.options.clone() } else { [] }, rex: if in_t3 { .None } else { c.rex.clone() }
     }
 }
 
