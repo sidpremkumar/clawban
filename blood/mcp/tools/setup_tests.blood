@@ -14,7 +14,9 @@ fn equipped() -> World {
         (.Projects, [one("g", "garden", "/code/garden"), one("s", "shed", "/code/shed")]), (.LinearTeams, [one("t-1", "Gardeners", "GAR")])
         (.LinearProjects { team: .Some("t-1") }, [one("p-1", "Beds", "started")])
         (.LinearStates { team: "t-1" }, [one("a", "Todo", "unstarted"), one("b", "Going", "started"), one("c", "In Review", "started"), one("d", "Done", "completed")])
-        (.Models(.T3), [one("claude/big-1", "Big One", "Claude"), one("claude/small-1", "Small One", "Claude"), one("other/small-1", "Small One", "Other")])
+        // T3 finds a model by another name too.
+        (.Model { name: "claude/big-1", provider: .None }, [one("claude/big-1", "big-1", "")]), (.Model { name: "big one", provider: .None }, [one("claude/big-1", "big-1", "")])
+        (.Model { name: "small-1", provider: .Some("claude") }, [one("claude/small-1", "small-1", "")])
         (.Branches { folder: "/code/garden" }, [one("trunk", "trunk", "default")])
     ]
     w.settings.rex.value.enabled = true
@@ -74,8 +76,8 @@ test "a mistake leaves no board behind" {
         (r#"{"name":"N","repo":"beds","base_branch":"--upload-pack=x"}"#, "Invalid `base_branch`"), (r#"{"name":"N","repo":"beds","cli":"vim"}"#, "Unknown `cli` \"vim\".")
         (r#"{"name":"N","repo":"beds","model":"--dangerous"}"#, "Invalid model slug"), (r#"{"name":"N","repo":"beds","model":"bad model\n"}"#, "Invalid model slug")
         (r#"{"name":"N","start_mate":true}"#, "`start_mate: true` requires"), (r#"{"name":"N","t3_project":"nope"}"#, "No T3 Code project \"nope\". Projects: garden (g), shed (s).")
-        (r#"{"name":"N","models":{"crew":"x"}}"#, "Unknown key \"crew\" in `models`."), (r#"{"name":"N","models":{"agent":"x-9"}}"#, "models.agent: T3 Code has no model \"x-9\". Available: claude/big-1")
-        (r#"{"name":"N","models":{"agent":"small-1"}}"#, "models.agent: Several providers offer \"small-1\": pass `provider` as one of claude, other."), (r#"{"name":"N","models":{"agent":{"provider":"claude"}}}"#, "models.agent object requires `model`.")
+        (r#"{"name":"N","models":{"crew":"x"}}"#, "Unknown key \"crew\" in `models`."), (r#"{"name":"N","models":{"agent":"x-9"}}"#, "The fake has no such page.")
+        (r#"{"name":"N","models":{"agent":{"provider":"claude"}}}"#, "models.agent object requires `model`.")
         (r#"{"name":"N","kind":"linear"}"#, "Missing `linear_team`."), (r#"{"name":"N","kind":"linear","linear_team":"NOPE"}"#, "No Linear team \"NOPE\". Teams: GAR (Gardeners).")
         (r#"{"name":"N","kind":"linear","linear_team":"GAR","linear_project_id":"nope"}"#, "No project \"nope\" in team Gardeners."), (r#"{"name":"N","kind":"linear","linear_team":"GAR","create_linear_project":{"name":" "}}"#, "create_linear_project needs a `name`.")
     ] {

@@ -59,6 +59,10 @@ pub layer T3(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mute
         match what {
             .Projects => with_db(state, folder) { mut db => try db.projects() } catch { why => fail quietly(secrets, why) },
             .Models(.T3) => model_names(folder) catch { why => fail quietly(secrets, why) },
+            .Model { name, provider } => {
+                let found = named((try models(folder)).ok() ?? [], name, provider) catch { why => fail quietly(secrets, why) }
+                [data.Named { id: "${found.provider}/${found.model}", name: found.model.clone() }]
+            },
             _ => fail failed(.Refused, "T3 Code has no such list."),
         }
     }

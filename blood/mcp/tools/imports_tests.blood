@@ -64,8 +64,18 @@ test "a thread becomes a card the user keeps, or one left to the captain" {
         let no: Did = brings(w, "import_t3_thread", args)
         assert no.why.starts_with(why) && no.asks.is_empty()
     }
-    let taken: data.Pretend = data.Pretend { refuses: .Some(data.Refused { why: "That thread is on a card already." }) }
-    assert with_engine(w, a_call("import_t3_thread", r#"{"thread":"t-agent","board":"garden"}"#, .Agent, false), taken).why == "That thread is on a card already."
+}
+
+// The rules know who has it; a tool asks once, for a new card, and passes their word on.
+test "a thread or a pane that a card has already, on whichever board, stays where it is" {
+    for by in [data.Caller.Agent, .Captain { board: n<base.of.Board>(GARDEN) }] {
+        for (tool, args, why) in [
+            ("import_t3_thread", r#"{"thread":"t-agent","board":"garden"}"#, "That thread is on a card already."), ("import_rex_session", r#"{"session_id":"session:a","board":"garden"}"#, "That Rex pane is on a card already.")
+        ] {
+            let no: Did = with_engine(with_panes(), a_call(tool, args, by, false), data.Pretend { refuses: .Some(data.Refused { why: why.clone() }) })
+            assert no.why == why && no.said.is_none() && no.asks.len() == 1 && no.asks[0].command is .Agent(.Import { card: .None, .. })
+        }
+    }
 }
 
 test "a pane of a session becomes a card when Rex is on" {

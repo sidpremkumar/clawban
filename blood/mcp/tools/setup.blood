@@ -15,28 +15,10 @@ fn Call.t3_project(call: Call, text: str) -> data.Named needs { data.Engine } fa
 /// With the user's own folder for a `~/` at the start.
 fn Call.in_home(call: Call, path: str) -> str { if path.starts_with("~/") { "${call.home}${path[1..]}" } else { path.clone() } }
 
-/// What a model in T3 Code is named by: its id or its name, with its provider before a slash or apart.
-priv fn t3_model(key: str, name: str, provider: Option<str>, all: Vec<data.Named>) -> data.T3Model fails { data.Refused } {
-    let known: Vec<(data.T3Model, data.Named)> = []
-    for one in all { if (try one.id.split_once("/")) is .Ok(both) { known.push((data.T3Model { model: both.after, provider: both.before }, one.clone())) } }
-    let (model, from): (str, Option<str>) = (name.clone(), provider.clone())
-    if provider.is_none() && (try name.split_once("/")) is .Ok(both) && known.any({ k => is_same(k.0.provider, both.before) }) { model = both.after; from = .Some(both.before) }
-    let of: Vec<(data.T3Model, data.Named)> = known.filter({ k => if from is .Some(p) { is_same(k.0.provider, p) || is_same(k.1.more, p) } else { true } })
-    let found: Vec<data.T3Model> = [k.0.clone() for k in of if is_same(k.0.model, model)]
-    // An id goes before a name, with each provider.
-    for k in of { if is_same(k.1.name, model) && !found.any({ f => f.provider == k.0.provider }) { found.push(k.0.clone()) } }
-    if found.len() > 1 { fail refused("models.$key: Several providers offer \"$model\": pass `provider` as one of ${listed([f.provider.clone() for f in found])}.") }
-    found.get_cloned(0) ?? {
-        let where: str = if from is .Some(p) { " from provider \"$p\"" } else { "" }
-        fail refused("models.$key: T3 Code has no model \"$model\"$where. Available: ${listed([k.1.id.clone() for k in known])}.")
-    }
-}
-
 /// The board's models after what `models` says. One that is set to nothing goes back to the settings.
 priv fn Call.models(call: Call, now: data.ByRole<data.T3Model>) -> Option<data.ByRole<data.T3Model>> needs { data.Engine } fails { data.Refused, data.Gone } {
     let .Some(asked) = call.record("models")? else { return .None }
     if asked.args is .Object { keys, .. } { for i in 0..keys.len() { let key: str = keys[i].clone();  if !(key is "all" | "captain" | "mate" | "minion" | "agent") { fail refused("Unknown key \"$key\" in `models`. Use mate (the captain), minion, agent or all.") } } }
-    let all: Vec<data.Named> = choices(.Models(.T3))?
     let models: data.ByRole<data.T3Model> = now.clone()
     // "mate" is the captain, and counts when both are there.
     for key in ["all", if asked.args.get_view("mate").is_some() { "mate" } else { "captain" }, "minion", "agent"] {
@@ -44,10 +26,10 @@ priv fn Call.models(call: Call, now: data.ByRole<data.T3Model>) -> Option<data.B
         let model: Option<json.Kept<data.T3Model>> = .None
         if said.is_object() {
             let apart: Call = call.with(said.to_owned())
-            model = .Some(json.keep(t3_model(key, apart.words("model")? ?? { fail refused("models.$key object requires `model`.") }, apart.words("provider")?, all)?))
+            model = .Some(json.keep(t3_model(apart.words("model")? ?? { fail refused("models.$key object requires `model`.") }, apart.words("provider")?)?))
         } else if !(said is .Null) {
             let name: str = (said.as_str() ?? { fail refused("models.$key: a model must be a string (\"provider/model\" or model name), {\"provider\", \"model\"}, or empty string.") }).trim()
-            if !name.is_empty() { model = .Some(json.keep(t3_model(key, name, .None, all)?)) }
+            if !name.is_empty() { model = .Some(json.keep(t3_model(name, .None)?)) }
         }
         if key is "all" | "mate" | "captain" { models.captain = model.clone() }
         if key is "all" | "minion" { models.minion = model.clone() }
