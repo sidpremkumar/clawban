@@ -84,7 +84,7 @@ test "a hook that isn't as it should be is outdated until it is put in again" {
             let good = read(system, path)
             // Not told where to write, at all events or one; told another folder; told that it is another command line's.
             let cut = good.find(told)?
-            for bad in [good.replace(told, ""), "${good[..cut]}${good[cut + told.len()..]}", good.replace(TOLD, "/elsewhere/rex-state"), good.replace("--provider ", "--provider x")] {
+            for bad in [good.replace(told, ""), "${good[..cut]}${good[cut + told.len()..]}", good.replace(TOLD, "/elsewhere/rex-state"), good.replace("$HOOK' --provider ", "$HOOK' --provider x")] {
                 write(system, path, bad)
                 assert bad != good && status(system, ours(), cli)? == .Outdated
                 set(system, ours(), cli, true)?
