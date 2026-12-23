@@ -164,7 +164,7 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
     let .Some((board, seat)) = seat_for(command) else { fail data.Refused { why: "That starts nobody." } }
     let was: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
     let has_minion: bool = seated(o.boards.value, board, .Minion).0.is_some()
-    let prompt: str = if seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings, o.seen, board, seat).clone() }
+    let prompt: str = if seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, board, seat).clone() }
     let how: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
     let handoff: Option<data.HandoffDigest> = .None
     if command is .Crew(.Start { how: wanted, .. }) {
@@ -191,7 +191,7 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
             }
         }
     } else if command is .Crew(.Replace { .. }) && was.is_none() { fail data.Refused { why: "Nobody sits there any more whose work a new one could take over." } }
-    .Free { launch: crew.seat_launch(o.boards.value, o.settings, board, seat, how, prompt)?, was, handoff, has_minion }
+    .Free { launch: crew.seat_launch(o.boards.value, o.settings.value, board, seat, how, prompt)?, was, handoff, has_minion }
 }
 
 /// The handoff in `digests/`, whoever wrote it there.
