@@ -40,8 +40,8 @@
 | `clawban-domain/src/search/tests.rs` `mentions_are_the_cards_and_boards_that_were_given_and_no_copies` | later: step 8: `screens.captain`: the composer's mentions |
 | `clawban-domain/src/search/tests.rs` `mentions_find_other_boards_and_canvases` | later: step 8: `screens.captain`: the composer's mentions |
 | `clawban-domain/src/search/tests.rs` `mentions_find_captains_and_mates_by_their_handle` | later: step 8: `screens.captain`: the composer's mentions |
-| `clawban-domain/src/search/tests.rs` `settings_are_found_by_words_and_by_claudes_answer` | later: step 8: `screens.settings`: finding a setting |
-| `clawban-domain/src/search/tests.rs` `a_search_wants_every_word_and_puts_titles_first` | later: step 8: `screens.settings`: finding a setting |
+| `clawban-domain/src/search/tests.rs` `settings_are_found_by_words_and_by_claudes_answer` | later: step 8: `screens.settings`: asking Claude where a setting is |
+| `clawban-domain/src/search/tests.rs` `a_search_wants_every_word_and_puts_titles_first` | `screens/settings/settings_tests.blood` "a search wants every word and puts titles first" |
 | `clawban-domain/src/search/tests.rs` `claudes_answer_is_read_even_wrapped_in_prose` | later: step 8: `screens.settings`: finding a setting |
 | `clawban-domain/src/search/tests.rs` `claude_is_told_every_section_and_the_question` | later: step 8: `screens.settings`: finding a setting |
 | `clawban-domain/src/yard/tests.rs` `questions_then_approvals_then_cards` | later: step 8: `screens.captain`: the next steps over the chat |

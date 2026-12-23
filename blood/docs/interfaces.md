@@ -501,7 +501,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   the live `Accounts.sign_in` goes on only while its number is the last. A key goes nowhere before `may_set` passed, and is
   taken out of every failure.
 - **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
-  after one is taken away. `data.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
+  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
   calls `engine.note_grafana` once, which gives a token from before its address the first time and does nothing ever after.
 
 ## What the screens read
@@ -606,7 +606,8 @@ agent can start that program too; the engine decides what they may do. Neither t
 
 ## The settings
 
-A row in `tables/settings.blood` has a setting's key, kind, first value, title and words. `blood run tables.make.main` writes
+A row in `tables/settings.blood` has a setting's key, kind, first value, title and words, the section of the Settings window it
+is in (none when it is set elsewhere) and what its menu offers. The sections stand there too. `blood run tables.make.main` writes
 `data/generated/settings.blood` from it, and the docs. Of the 57 keys in `rust/docs/settings-keys.md`
 
 - 41 are choices and have a row; `t3.models` is one row for three of them;

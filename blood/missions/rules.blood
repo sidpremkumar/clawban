@@ -130,7 +130,7 @@ priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fail
 priv fn missions_on(boards: data.Workspace, board: base.Id<base.of.Board>) -> Vec<json.Kept<data.Mission>> { boards.missions.get_cloned_str(board.text()) ?? [] }
 
 fn site_of(boards: data.Workspace, board: u64, settings: data.Settings, seen: data.Seen) -> Site {
-    Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, most: side_by_side(settings) }
+    Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, most: data.stages_at_once(settings.missions.value.max_parallel_stages) }
 }
 
 /// Whether an agent may start on a card, for its mission's sake: asked before, and again when it has its thread, `new`, as others may
