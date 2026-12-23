@@ -25,7 +25,7 @@ namespace engine
     pub looks: Vec<Lookup> = []
 }
 
-pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, Pocket, Passes, Chairs, Lates, Drawer }
+pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, outside.Desktop, Pocket, Passes, Chairs, Lates, Drawer }
 
 /// Does them in their order, and gives what failed, by its place.
 ///
@@ -116,6 +116,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
             .Ok(())
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
+        .Crew(.NotifyUser { .. }) => if errand.command is .Crew(what) { notify(what)? } else { .Ok(()) }
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
         .Canvas(.Draw { .. }) => match (try Drawer.draw(errand)) {
             .Ok(drawn) => { more.drawn = .Some(drawn.clone()); .Ok(()) }

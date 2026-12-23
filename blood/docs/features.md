@@ -17,7 +17,7 @@ line here is open**, that is until every line says "merged".
 | A board that comes to the front is looked at right away | 6 | 6d | merged |  |
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
-| A notification is taken back once it no longer holds | 6 | 6c | being built | – |
+| A notification is taken back once it no longer holds | 6 | 6c | in PR #619 | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
@@ -69,8 +69,11 @@ line here is open**, that is until every line says "merged".
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | in PR #607 | 110 / 60 |
+| Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
+| Pull requests: files, threads, what the user does, a review board's queue and the chat beside it | 8 | 6d | not begun | 3,140 / 2,050 |
+| In a list, the keys of a picked row that is scrolled out of sight: they don't arrive in the Bridge and the pull requests | 8 | 6f, in the shared `Rows` | being built | – |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
-| Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
+| Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
@@ -83,9 +86,9 @@ line here is open**, that is until every line says "merged".
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | in PR #626 | 351 / 184, without its agents |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
-| Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | being built | 250 / 80 |
+| Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | in PR #619 | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
-| Where a `clawban://` link and Back and Forward lead | 8 | 6c | in PR #600 | 120 / 40 |
+| Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
