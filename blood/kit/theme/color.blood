@@ -20,15 +20,35 @@ priv fn linear(part: f64) -> f64 {
     if part <= 0.04045 { part / 12.92 } else { std.f64.pow((part + 0.055) / 1.055, 2.4) }
 }
 
-/// For drawing.
+/// For drawing one without opacity. Blood would mix a see-through one too strongly: `Theme.laid` draws those.
 pub fn Srgb.color(c: Srgb) -> ui.Color {
     ui.Color { r: linear(c.r).to_f32(), g: linear(c.g).to_f32(), b: linear(c.b).to_f32(), a: c.a.to_f32() }
 }
 
 priv fn clamp01(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
 
-/// With its opacity multiplied by `by`.
-pub fn Srgb.thinned(c: Srgb, by: f64) -> Srgb { Srgb { a: clamp01(c.a * by), ..c } }
+fn Srgb.faded(c: Srgb, by: f64) -> Srgb { Srgb { a: clamp01(c.a * by), ..c } }
+
+/// How `c` with its opacity looks over `ground`, mixed in sRGB as Rust does.
+fn Srgb.seen_over(c: Srgb, ground: Srgb) -> Srgb { ground.blended(Srgb { a: 1.0, ..c }, c.a) }
+
+/// What to draw so that `c` looks over `ground` as if it were mixed in sRGB, though Blood mixes in linear light.
+/// Of the colours that do it this has the least opacity, which keeps it right over grounds that are a little darker or lighter.
+fn Srgb.over(c: Srgb, ground: Srgb) -> ui.Color {
+    let (own, under) = (c.color(), ground.color())
+    if c.a <= 0.0 || c.a >= 1.0 { return own }
+    let want = c.seen_over(ground).color()
+    let a = std.num.max(needs(under.r, want.r), std.num.max(needs(under.g, want.g), needs(under.b, want.b)))
+    if a <= 0.0 { return own }
+    ui.Color { r: part_of(under.r, want.r, a), g: part_of(under.g, want.g, a), b: part_of(under.b, want.b, a), a }
+}
+
+/// The least opacity that takes one part of a colour from `under` to `want`.
+priv fn needs(under: f32, want: f32) -> f32 {
+    if want > under { (want - under) / (1.0 - under) } else if want < under { (under - want) / under } else { 0.0 }
+}
+
+priv fn part_of(under: f32, want: f32, a: f32) -> f32 { std.num.clamp(under + (want - under) / a, 0.0, 1.0) }
 
 /// Mixes towards `other` by `t`: 0 is this colour, 1 the other.
 pub fn Srgb.blended(c: Srgb, other: Srgb, t: f64) -> Srgb {
