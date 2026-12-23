@@ -1,0 +1,138 @@
+# Pages: what waits on the user, search, the yard
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-domain/src/bridge/tests.rs` `an_agent_watching_its_pr_is_not_on_the_bridge` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/bridge/tests.rs` `blocking_comes_before_review_and_a_stopped_agent_before_a_mission_before_the_minion` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
+| `clawban-domain/src/bridge/tests.rs` `the_longest_wait_comes_first_across_boards` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
+| `clawban-domain/src/bridge/tests.rs` `an_item_waits_for_the_captains_review_as_on_the_board` | `rules/pages_tests.blood` "an ask stands in for its card, and reaches the user after the captain" |
+| `clawban-domain/src/bridge/tests.rs` `the_captains_ask_stands_in_for_its_finished_card` | `rules/pages_tests.blood` "an ask stands in for its card, and reaches the user after the captain" |
+| `clawban-domain/src/bridge/tests.rs` `a_completed_board_has_nothing_on_the_bridge` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
+| `clawban-domain/src/bridge/tests.rs` `stepping_through_the_list_stops_at_the_ends` | later: step 8: `screens.bridge`: moving through the list |
+| `clawban-domain/src/bridge/tests.rs` `selection_initializes_to_first_and_auto_advances_on_resolution` | later: step 8: `screens.bridge`: moving through the list |
+| `clawban-domain/src/bridge/tests.rs` `a_paused_mission_offers_its_continue` | later: step 6: `rules` |
+| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 6: `rules` |
+| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 6: `rules` |
+| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 6: `rules` |
+| `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | later: step 6: `monitor`: reminders to the user |
+| `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | later: step 6: `monitor`: reminders to the user |
+| `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | later: step 6: `monitor`: reminders to the user |
+| `clawban-domain/src/bridge/tests.rs` `reminder_waits_while_the_mate_has_it` | later: step 6: `monitor`: reminders to the user |
+| `clawban-domain/src/bridge/tests.rs` `the_mate_lets_go_when_its_nudges_are_spent_or_the_wait_is_old` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
+| `clawban-domain/src/bridge/tests.rs` `nobody_has_it_without_a_mate_or_when_hands_off_or_busy` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
+| `clawban-domain/src/bridge/tests.rs` `only_an_agent_with_a_request_on_a_card_still_open_waits` | later: step 6: `rules` |
+| `clawban-domain/src/search/tests.rs` `ranking_tiers` | `rules/search_tests.blood` "a text is found by the whole of it, its start, a word, a part, all words, then its letters" |
+| `clawban-domain/src/search/tests.rs` `scattered_match_prefers_word_starts` | `rules/search_tests.blood` "a text is found by the whole of it, its start, a word, a part, all words, then its letters" |
+| `clawban-domain/src/search/tests.rs` `fuzzy_results_ranked_and_no_agent_cards_excluded` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
+| `clawban-domain/src/search/tests.rs` `linear_identifier_and_board_name` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
+| `clawban-domain/src/search/tests.rs` `pr_query_parsing` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
+| `clawban-domain/src/search/tests.rs` `pr_number_finds_card` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
+| `clawban-domain/src/search/tests.rs` `pr_number_ranks_above_title_digits` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
+| `clawban-domain/src/search/tests.rs` `linear_number_parsing` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
+| `clawban-domain/src/search/tests.rs` `bare_number_matches_linear_identifier_number` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
+| `clawban-domain/src/search/tests.rs` `linear_number_ranks_with_pr_hits_above_fuzzy` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
+| `clawban-domain/src/search/tests.rs` `pr_url_matches_owner_and_repo` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
+| `clawban-domain/src/search/tests.rs` `empty_query_lists_in_flight_first_then_recent` | `rules/search_tests.blood` "without a query the agents that want the user come first, then those at work, then the latest" |
+| `clawban-domain/src/search/tests.rs` `unattached_linear_references` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-domain/src/search/tests.rs` `suggestions_are_the_named_tickets_then_similar_titles` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-domain/src/search/tests.rs` `mentions_find_the_token_and_replace_it` | later: step 8: `screens.captain`: the composer's mentions |
+| `clawban-domain/src/search/tests.rs` `mentions_list_home_cards_first` | later: step 8: `screens.captain`: the composer's mentions |
+| `clawban-domain/src/search/tests.rs` `mentions_are_the_cards_and_boards_that_were_given_and_no_copies` | later: step 8: `screens.captain`: the composer's mentions |
+| `clawban-domain/src/search/tests.rs` `mentions_find_other_boards_and_canvases` | later: step 8: `screens.captain`: the composer's mentions |
+| `clawban-domain/src/search/tests.rs` `mentions_find_captains_and_mates_by_their_handle` | later: step 8: `screens.captain`: the composer's mentions |
+| `clawban-domain/src/search/tests.rs` `settings_are_found_by_words_and_by_claudes_answer` | later: step 8: `screens.settings`: finding a setting |
+| `clawban-domain/src/search/tests.rs` `a_search_wants_every_word_and_puts_titles_first` | later: step 8: `screens.settings`: finding a setting |
+| `clawban-domain/src/search/tests.rs` `claudes_answer_is_read_even_wrapped_in_prose` | later: step 8: `screens.settings`: finding a setting |
+| `clawban-domain/src/search/tests.rs` `claude_is_told_every_section_and_the_question` | later: step 8: `screens.settings`: finding a setting |
+| `clawban-domain/src/yard/tests.rs` `questions_then_approvals_then_cards` | later: step 6: `rules` |
+| `clawban-domain/src/yard/tests.rs` `nothing_waiting_is_empty` | later: step 6: `rules` |
+| `clawban-domain/src/yard/tests.rs` `inbox_decisions_wait_on_you_but_fyis_do_not` | later: step 6: `rules` |
+| `clawban-domain/src/yard/tests.rs` `missions_waiting_on_you_come_first_in_board_order` | later: step 6: `rules` |
+| `clawban-domain/src/yard/tests.rs` `one_question_reads_singular` | later: step 6: `rules` |
+| `clawban-domain/src/yard/tests.rs` `only_in_motion_and_finished_sections_start_folded` | later: step 8: `screens.captain`: which groups start folded |
+| `clawban-domain/src/yard/tests.rs` `section_openness` | later: step 8: `screens.captain`: which groups start folded |
+| `clawban-domain/src/yard/tests.rs` `unread_finished_card_is_grouped_until_read` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
+| `clawban-domain/src/yard/tests.rs` `a_visit_in_the_runtime_clears_it` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
+| `clawban-domain/src/yard/tests.rs` `other_groups_win` | `data/rules_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks", `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
+| `clawban-domain/src/yard/tests.rs` `an_agent_watching_its_pr_works_in_the_background` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/yard/tests.rs` `every_group_has_its_cards` | `data/rules_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks", `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
+| `clawban-engine/src/query/pages.rs` `a_page_whose_reading_panics_says_so_and_can_be_tried_again` | later: step 6: `rules` |
+| `clawban-engine/src/query/tests.rs` `agents_are_grouped_with_the_urgent_ones_first` | `data/rules_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks", `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-engine/src/query/tests.rs` `an_open_pr_waits_for_review_unless_its_agent_works_or_asks` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `data/rules_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks" |
+| `clawban-engine/src/query/tests.rs` `a_captains_finished_card_is_the_users_only_once_it_asks` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
+| `clawban-engine/src/query/tests.rs` `without_a_captain_a_finished_card_is_the_users` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
+| `clawban-engine/src/query/tests.rs` `the_bridge_covers_every_open_board` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
+| `clawban-engine/src/query/tests.rs` `boards_are_listed_where_they_belong` | `rules/pages_tests.blood` "the sidebar has the completed boards last, the latest first". Which part of the sidebar a board is in, the screen reads from `BoardRow.section` and `.linear` |
+| `clawban-engine/src/query/tests.rs` `a_board_shows_its_cards_in_columns_and_who_belongs_to_whom` | `rules/pages_tests.blood` "a board's page has its cards by column, with their family and pull requests" |
+| `clawban-engine/src/query/tests.rs` `a_mission_narrows_its_board_and_says_how_far_it_is` | later: step 6: `rules` |
+| `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | later: step 6: `rules` |
+| `clawban-engine/src/query/tests.rs` `cards_are_found_by_thread_issue_and_pull_request` | later: step 6: `rules` |
+| `clawban-engine/src/query/tests.rs` `canvases_are_listed_with_the_boards_own_first` | later: step 6: `rules` |
+| `clawban-engine/src/query/tests.rs` `a_ticket_in_a_prompt_finds_its_session_on_any_board` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `only_sessions_in_progress_are_found` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `similar_titles_need_a_strong_match` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `a_ticket_found_is_not_repeated_as_similar` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `a_pasted_pr_finds_the_session_that_opened_it` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `agents_are_searched_in_flight_first` | `rules/search_tests.blood` "without a query the agents that want the user come first, then those at work, then the latest" |
+| `clawban-domain/src/no_io_tests.rs` `the_crate_does_no_io` | later: step 6: `rules` |
+| `clawban-domain/src/no_io_tests.rs` `grouped_imports_are_fine_unless_they_do_io` | later: step 6: `rules` |
+| `clawban-domain/src/agent_runtime.rs` `rex_is_reachable_only_once_turned_on` | later: step 6: `t3` and `rex` |
+| `clawban-domain/src/agent_runtime.rs` `a_new_session_runs_where_its_board_works_and_else_where_the_setting_says` | later: step 6: `t3` and `rex` |
+| `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `every_spelling_becomes_a_quoted_reference` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `preview_writes_each_value_single_quoted` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `variables_carry_the_values_on_one_line` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `values_never_appear_in_the_command` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `preview_of_placeholder_text_stays_literal` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `a_reference_suits_the_quotes_around_it` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `quoting_keeps_awkward_values_one_word_on_one_line` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `the_longest_dollar_name_wins` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `a_bare_dollar_name_needs_a_word_boundary` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `unknown_placeholders_are_left_alone` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `review_action_quotes_placeholders` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `action_placeholders_both_styles` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/board_list.rs` `aggregates` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/board_list.rs` `filters` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/board_list.rs` `sort_puts_failing_then_needs_review_first` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/board_list.rs` `groups_follow_the_most_urgent_pr` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/board_list.rs` `badges_of_open_prs` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `mixed_open_and_merged_is_not_fully_merged` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `all_merged_is_fully_merged` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `merged_plus_closed_is_fully_merged` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `no_prs_or_no_merge_or_unknown_state_is_not_done` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `counts_offer_only_filters_that_narrow_the_list` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `all_open_with_some_failing_offers_only_all_and_failing` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `query_matches_number_title_repo_branch_and_every_word` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `deduplicated_preserves_first_seen_order` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `refresh_order_puts_live_prs_first` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `has_multiple_repos` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `closed_pr_card_line_fallback` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `filtering_and_sorting_five_hundred_prs` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/card_list.rs` `the_review_line_is_about_the_most_urgent_pr` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/ids.rs` `key_from_link_and_shorthand` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/ids.rs` `a_pull_request_link_names_its_repo` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/ids.rs` `remote_parsing_rejects_crafted_urls` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `card_repos_are_one_per_folder_most_recent_first` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `a_rex_card_uses_its_rex_repo` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `card_repos_put_the_boards_last_task_project_first` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `other_repos_and_text_color` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `parse_trims_dedupes_and_drops_empty` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `labels_section_shows_when_agents_can_open_prs` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `a_missing_label_is_named_with_its_repo` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `changes` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `message` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `first_sighting_tells_only_what_needs_acting` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `ready_to_merge` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `card_pr_ready_to_merge_goes_to_the_events_thread` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `is_due` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `a_fenced_reason_brings_its_instruction` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `messages_match_swift` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `canonical_url` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/watches.rs` `the_log_reports_each_role_newest_first` | later: step 6: `github`, which reads pull requests |

@@ -263,6 +263,7 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
   too, and so is the user's word inside a record: an amendment that says it is approved. A new inbox item is an `InboxDraft`, which
   has no room for what became of it. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
+  The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead` without a card reads by the same.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. The engine checks
   that `Ask.by` is one of the two, refuses all other agents, and its record says who passed it on. `Approve`, `SendBack`,
   `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.

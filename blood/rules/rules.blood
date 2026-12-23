@@ -7,11 +7,14 @@ pub layer Rules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         match command {
             .Card(what) => card_command(mut boards, what, by, now)?
+            .Agent(what) => agent_command(mut boards, what, now)?
             .Board(what) => board_command(mut boards, settings, what, by, now)?
+            .Inbox(what) => inbox_command(mut boards, what, by, now)?
+            .Canvas(what) => canvas_command(mut boards, what, by, now)?
             _ => fail no("The boards don't know that command.")
         }
     }
-    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { page_of(boards, what, seen) }
 }
 
 priv fn no(why: str) -> data.Refused { data.Refused { why: why.clone() } }

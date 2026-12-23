@@ -1,0 +1,200 @@
+/// Cards for agents: a new one for a quick task, and threads that are there already, put on a card.
+namespace rules
+
+/// The most past threads a card keeps.
+const PAST_THREADS: u64 = 20
+/// How the titles begin that Clawban gives threads.
+const CARD_MARK: str = "[🦞"
+
+/// The rest of an agent's commands are the engine's: they happen outside.
+priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, now: data.Now) -> data.Outcome fails { data.Refused } {
+    match command {
+        .QuickTask { board, column, ticket, hands_off, how } => quick_task(mut boards, board, column, ticket, hands_off, how, now)?
+        .Import { board, thread, card: .None, column, ticket, hands_off } => import_thread(mut boards, board, now.seen.thread(thread)?, column, ticket, hands_off, now)?
+        .Import { board, thread, card: .Some(card), .. } => {
+            switch_thread(mut boards, board, card, now.seen.thread(thread)?, now.seen.at)?
+            data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+        }
+        _ => fail no("The boards don't know that command.")
+    }
+}
+
+/// Makes the card, and then its agent is started like any other.
+priv fn quick_task(
+    mut boards: data.Workspace, id: base.Id<base.of.Board>, asked: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: data.Start, now: data.Now
+) -> data.Outcome fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    let prompt: str = (how.prompt ?? "").trim()
+    if prompt.is_empty() { fail no("Say what the agent should do.") }
+    let project: Option<base.TextId<base.of.Project>> = .None
+    if boards.boards[b].value.rex is .Some(rex) { project = .Some(base.TextId<base.of.Project> { text: rex.value.repo_path.clone() }) }
+    if boards.boards[b].value.t3 is .Some(t3) { if project.is_none() || how.runtime == .Some(.T3) { project = .Some(t3.value.project_id.clone()) } }
+    if project.is_none() { fail no_for("Choose where that board's agents work first.", boards.boards[b].value.name) }
+    let in_t3: bool = (how.runtime ?? (if boards.boards[b].value.rex.is_some() { .Rex } else { .T3 })) == .T3
+
+    let column: base.Id<base.of.Column> = column_among(boards.boards[b].value, asked, [.InProgress, .Todo])?
+    let card: data.Card = new_card(boards, b, column, task_title(prompt), ticket, now)?
+    card.notes = prompt.clone()
+    card.hands_off = flag(hands_off)
+    card.title_follows_thread = flag(in_t3)
+    card.allow_slash_passthrough = flag(!in_t3 || prompt.starts_with("/"))
+    boards.boards[b].value.last_task_project_id = project
+    let made: base.Id<base.of.Card> = card.id
+    boards.cards.push(json.keep(card))
+    data.Outcome { answer: data.Answer { made: [.Card(made)], notes: [] }, next: [.Agent(.Start { card: made, how: how.clone() })] }
+}
+
+/// A prompt's first line with a letter or number in it, else its first line: a pasted block opens with a bare ```.
+priv fn task_title(prompt: str) -> str {
+    let first: str = ""
+    for line in prompt.lines() {
+        let text: str = line.trim()
+        if text.is_empty() { continue }
+        if has_word(text) { return cap(text, 80) }
+        if first.is_empty() { first = text }
+    }
+    cap(first, 80)
+}
+
+priv fn has_word(text: str) -> bool {
+    for c in text.chars() { if is_word(c) { return true } }
+    false
+}
+
+/// The column asked for, else the first of these kinds there is, else the first on show.
+priv fn column_among(board: data.Board, asked: Option<base.Id<base.of.Column>>, roles: Vec<data.ColumnRole>) -> base.Id<base.of.Column> fails { data.Refused } {
+    if asked is .Some(id) { if column_at(board, id).is_some() { return id } else { fail gone("column") } }
+    for role in roles { if column_for(board, role) is .Some(c) { return board.columns[c].value.id } }
+    usual_column(board)?
+}
+
+/// A card for an agent. On a Linear board it gets an issue if that was asked for, else if the board says so.
+priv fn new_card(boards: data.Workspace, b: u64, column: base.Id<base.of.Column>, title: str, ticket: Option<bool>, now: data.Now) -> data.Card fails { data.Refused } {
+    let board: view data.Board = boards.boards[b].value
+    let card: data.Card = data.Card {
+        board_id: board.id, column_id: column, created_at: now.seen.at, id: fresh<base.of.Card>(now, 0)?, sort_order: bottom(boards, column), title: title.clone()
+        updated_at: now.seen.at
+    }
+    card.local_only = flag(board.linear.is_some() && !(ticket ?? board.create_ticket_for_sessions ?? true))
+    card.dirty = syncs(card, board)
+    card
+}
+
+/// A thread's id without what is before the last colon in some, and in lowercase, to compare two.
+priv fn thread_key(id: base.TextId<base.of.Thread>) -> str {
+    let parts: Vec<str> = [part.clone() for part in id.text.trim().split(":") if !part.is_empty()]
+    std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
+}
+
+/// A thread is on one card, or a coordinator's. A card on its way out holds none; Rex's ids are its own.
+priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, but: Option<base.Id<base.of.Card>>) fails { data.Refused } {
+    let key: str = thread_key(thread)
+    for board in boards.boards {
+        for seat in [board.value.captain.clone(), board.value.minion.clone()] {
+            let .Some(one) = seat else { continue }
+            if (one.value.runtime ?? .T3) == .T3 && thread_key(one.value.thread_id) == key {
+                fail no_for("That thread coordinates a board, so it can't be on a card.", board.value.name)
+            }
+        }
+    }
+    for card in boards.cards {
+        if card.value.pending_archive || but == .Some(card.value.id) { continue }
+        let .Some(agent) = card.value.agent.clone() else { continue }
+        if runtime_of(agent.value) == .T3 && thread_key(agent.value.thread_id) == key { fail no_for("That thread is on a card already.", card.value.title) }
+    }
+}
+
+priv fn check_t3(thread: data.Thread) fails { data.Refused } {
+    if thread.runtime != .T3 { fail no("Clawban hasn't read that Rex pane, so nothing was changed.") }
+}
+
+priv fn import_thread(
+    mut boards: data.Workspace, id: base.Id<base.of.Board>, thread: data.Thread, asked: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, now: data.Now
+) -> data.Outcome fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    check_t3(thread)?
+    check_free(boards, thread.id, .None)?
+    let agent: data.Agent = agent_of(thread, .None, now.seen.at)
+    let column: base.Id<base.of.Column> = column_among(boards.boards[b].value, asked, roles_of(agent))?
+    let title: str = without_mark(thread.title)
+    let card: data.Card = new_card(boards, b, column, if title.is_empty() { "Untitled T3 session" } else { title }, ticket, now)?
+    card.notes = if thread.link is .Some(link) { "Imported from T3: $link" } else { "Imported from T3: thread ${thread.id.text}" }
+    card.t3 = place_of(thread, boards.boards[b].value, now.seen)?
+    card.agent = .Some(json.keep(agent))
+    card.title_follows_thread = .Some(true)
+    card.hands_off = flag(hands_off)
+    let made: data.Place = .Card(card.id)
+    boards.cards.push(json.keep(card))
+    data.Outcome { answer: data.Answer { made: [made], notes: [] }, next: [] }
+}
+
+/// Where the thread works. The board's own project keeps the board's settings.
+priv fn place_of(thread: data.Thread, board: data.Board, seen: data.Seen) -> Option<json.Kept<data.T3Workspace>> fails { data.Refused } {
+    let .Some(project) = thread.project.clone() else { return .None }
+    let i: u64 = seen.projects.find_index({ p => p.project_id == project }) ?? { fail no("Clawban hasn't read that thread's project, so nothing was changed.") }
+    let place: json.Kept<data.T3Workspace> = json.keep(seen.projects[i].clone())
+    if board.t3 is .Some(own) {
+        if own.value.project_id == project {
+            place = own.clone()
+            place.value.project_title = seen.projects[i].project_title.clone()
+            place.value.workspace_root = seen.projects[i].workspace_root.clone()
+        }
+    }
+    .Some(place)
+}
+
+/// The card's agent, once it is this thread. Clawban renames no thread the user started, and goes on with one it did.
+priv fn agent_of(thread: data.Thread, old: Option<data.Agent>, at: base.Moment) -> data.Agent {
+    let prefixed: Option<bool> = .None
+    let ours: bool = false
+    if old is .Some(last) {
+        if last.title_prefixed.is_some() { prefixed = .Some(true) }
+        ours = runtime_of(last) == .T3 && (last.launched_by_clawban ?? last.title_prefixed.is_some())
+    }
+    data.Agent {
+        launched_by_clawban: .Some(ours), link: thread.link.clone(), pull_requests: [json.keep(pull.clone()) for pull in thread.pulls]
+        settled: flag(thread.settled), started_at: thread.created_at ?? at, status: thread.status, thread_id: thread.id.clone(), thread_title: .Some(thread.title.clone())
+        title_prefixed: prefixed, updated_at: thread.updated_at
+    }
+}
+
+/// The kinds of column a thread's card may go in, the best first. A settled thread that still runs is at work too.
+priv fn roles_of(agent: data.Agent) -> Vec<data.ColumnRole> {
+    if is_active(agent.status) || agent.status == .Waiting { return [.InProgress, .Todo] }
+    if agent.pull_requests.any({ pull => pull.value.state == .Some(.Open) }) { return [.Review, .InProgress, .Todo] }
+    let merged: bool = agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) })
+    if merged && agent.pull_requests.all({ pull => pull.value.state.is_some() }) { return [.Done, .Todo] }
+    [.Todo]
+}
+
+/// The title without the marks Clawban put before it, or the `#` of a heading.
+priv fn without_mark(title: str) -> str {
+    let rest: str = title.trim()
+    while rest.starts_with(CARD_MARK) {
+        let at: Option<u64> = try rest.find("]")
+        let .Some(end) = at else { break }
+        rest = rest[end + 1..].trim()
+    }
+    let bare: str = rest.clone()
+    while bare.starts_with("#") { bare = bare[1..].clone() }
+    if bare.len() < rest.len() && bare.trim_start().len() < bare.len() { bare.trim() } else { rest }
+}
+
+/// Puts another thread on a card, which stays where it is and remembers the one it had.
+priv fn switch_thread(mut boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Card>, thread: data.Thread, at: base.Moment) fails { data.Refused } {
+    let i: u64 = card_at(boards, id)?
+    if boards.cards[i].value.board_id != board { fail gone("card") }
+    check_t3(thread)?
+    check_free(boards, thread.id, .Some(id))?
+    let old: Option<data.Agent> = if boards.cards[i].value.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }
+    if old is .Some(last) {
+        let key: str = thread_key(last.thread_id)
+        let past: Vec<base.TextId<base.of.Thread>> = boards.cards[i].value.past_thread_ids.clone()
+        past.retain({ one => thread_key(one) != key })
+        past.push(last.thread_id.clone())
+        past.retain({ one => thread_key(one) != thread_key(thread.id) })
+        while past.len() > PAST_THREADS { let _ = past.try_remove(0) }
+        boards.cards[i].value.past_thread_ids = past
+    }
+    boards.cards[i].value.agent = .Some(json.keep(agent_of(thread, old, at)))
+}
