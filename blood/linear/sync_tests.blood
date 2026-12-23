@@ -238,13 +238,32 @@ test "a card linked, imported or made while Linear was read stays, though the li
     let list: Vec<data.Issue> = [s.issues[0].clone()]
     s.w.cards[0].value.updated_at = asked.plus(base.Span.seconds(2))
     assert s.card(0).title == "Linked"
-    let read: data.Command = .Noticed(.Issues { board: uid<base.of.Board>(1), issues: list, states: s.states.clone(), milestones: .None, read_at: asked })
+    let read: data.Command = a_list(s, 0, list, asked)
     s.at = asked.plus(base.Span.seconds(5))
     assert s.does(read)?.next.is_empty() && s.w.cards.len() == 2 && !s.card(0).dirty
     assert s.pass() == [] && s.w.cards.len() == 2
     // The next list lacks it too: then it has left the board.
     let _ = s.issues.try_remove(1)
     assert s.pass() == [] && s.w.cards.len() == 1 && s.card(0).title == "Old"
+}
+
+test "a list is dropped when the board has another link by now, or none" {
+    let .Some(json.Kept { value: link, .. }) = synced([]).w.boards[0].value.linear.clone() else { assert false; return }
+    let (team, project): (data.LinearLink, data.LinearLink) = (link.clone(), link.clone())
+    team.team_id = base.TextId<base.of.LinearTeam> { text: "u" }
+    project.project_id = .Some(base.TextId<base.of.LinearProject> { text: "p-2" })
+    for (now, wanted) in [(Option<data.LinearLink>.None, 2u64), (.Some(team), 2), (.Some(project), 2), (.Some(link), 1)] {
+        let s: Side = synced(["A", "B"])
+        s.at = s.at.plus(base.Span.minutes(10))
+        // It has lost one card's issue and has a new state.
+        s.states.push(data.Named { id: "s-new", more: "started", name: "Brewing" })
+        let read: data.Command = a_list(s, 0, [s.issues[0].clone()], s.at)
+        s.w.boards[0].value.linear = if now is .Some(l) { .Some(json.keep(l.clone())) } else { .None }
+        let before: str = std.json.encode<data.Workspace>(s.w)
+        let came: data.Outcome = s.does(read)?
+        assert came.next.is_empty() && came.answer.notes.is_empty() && s.w.cards.len() == wanted
+        assert (std.json.encode<data.Workspace>(s.w) == before) == (wanted == 2)
+    }
 }
 
 // Never two issues
@@ -348,7 +367,7 @@ priv fn with_board(mut s: Side, is_linear: bool) -> base.Id<base.of.Board> {
 priv fn plan_there(s: Side) -> Vec<data.IssuePush> {
     let c: Side = s.clone()
     c.at = c.at.plus(base.Span.minutes(10))
-    let came: data.Outcome = c.does(.Noticed(.Issues { board: uid<base.of.Board>(2), issues: [], states: c.states.clone(), milestones: .None, read_at: c.at })) catch { data.Refused { .. } => return [] }
+    let came: data.Outcome = c.does(a_list(c, 1, [], c.at)) catch { data.Refused { .. } => return [] }
     [push.clone() for next in came.next if next is .Card(.PushIssue(push))]
 }
 

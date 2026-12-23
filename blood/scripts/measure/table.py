@@ -7,7 +7,8 @@ import sys
 from collections import defaultdict
 
 SCENES = {"idle": "Idle, visible", "hidden": "Idle, hidden", "spinner": "One spinner", "scroll": "Scrolling a 2,000-card board",
-          "drag": "A drag", "chat": "A long chat", "chat-scroll": "Scrolling that chat", "long": "30 minutes in view", "start": "Start"}
+          "drag": "A drag", "chat": "A long chat", "chat-scroll": "Scrolling that chat", "both": "Both screens in view",
+          "long": "30 minutes in view", "start": "Start"}
 ORDER = list(SCENES)
 AT_REST = ("idle", "hidden")
 NAMES = {"screens": "Two screens", "whole": "Whole app"}

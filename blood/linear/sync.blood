@@ -34,7 +34,11 @@ pub layer Sync: data.SyncRules {
         if by != .Clawban { fail data.Refused { why: "Only Clawban itself syncs a board with Linear." } }
         let (notes, next): (Vec<str>, Vec<data.Command>) = ([], [])
         match command {
-            .Noticed(.Issues { board, issues, states, milestones, read_at }) => {
+            .Noticed(.Issues { board, team, project, issues, states, milestones, read_at }) => {
+                // The user linked it to something else while Linear was read, or to nothing: the list is of another board, so to say.
+                let link: Option<json.Kept<data.LinearLink>> = if board_at(boards, board) is .Some(b) { boards.boards[b].value.linear.clone() } else { .None }
+                let is_for_it: bool = if link is .Some(l) { l.value.team_id == team && l.value.project_id == project } else { false }
+                if !is_for_it { return data.Outcome { answer: data.Answer { made: [], notes }, next } }
                 let remote: Remote = Remote { board, issues: issues.clone(), states: states.clone(), milestones: milestones.clone(), read_at }
                 let todo: Vec<data.IssuePush> = pull(mut boards, remote, now, mut notes)
                 for push in move todo { next.push(.Card(.PushIssue(push))) }

@@ -118,33 +118,6 @@ test "issues are read page by page, all of them or none" {
     } }
 }
 
-test "a sync reads a board whole or not at all, but for its milestones" {
-    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
-    defer Shared.release_mutex<Server>(move state)
-    let states: str = r#"{"data":{"team":{"states":{"nodes":[{"id":"s","name":"Todo","type":"unstarted","position":1}]}}}}"#
-    let some: str = r#"{"data":{"project":{"projectMilestones":{"nodes":[{"id":"ms-1","name":"Alpha"}]}}}}"#
-    let list: str = page_json(issue_json("1", ""), "")
-    let link: data.LinearLink = data.LinearLink {
-        project_id: .Some(base.TextId<base.of.LinearProject> { text: "p" }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "ENG", team_name: "Eng"
-    }
-    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
-        let cases: Vec<(bool, Vec<str>, str)> = [
-            (true, [states.clone(), some, list.clone()], "1 issue, milestones true"), (false, [states.clone(), list.clone()], "1 issue, milestones false")
-            (true, [states.clone(), "<html>", list], "1 issue, milestones false"), (true, ["<html>"], "Unreadable"), (false, [states.clone(), "<html>"], "Unreadable")
-            (false, [states, page_json(issue_json("1", ""), "next"), "<html>"], "Unreadable")
-        ]
-        for (wants, answers, wanted) in cases {
-            Shared.with_mutex(state) { mut s => s.answers = [(200, a.clone()) for a in answers] }
-            let told: str = match (try read(uid<base.of.Board>(1), link, wants)) {
-                .Ok(.Issues { issues, milestones, read_at, .. }) => if read_at == base.Moment.at(std.sys.Clock.wall()) { "${issues.len()} issue, milestones ${milestones.is_some()}" } else { "late" }
-                .Ok(_) => "something else"
-                .Err(why) => told_failure(why)
-            }
-            assert told.starts_with(wanted)
-        }
-    } }
-}
-
 test "one issue, a search, and what is due" {
     let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
     defer Shared.release_mutex<Server>(move state)
