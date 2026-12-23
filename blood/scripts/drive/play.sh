@@ -12,7 +12,7 @@
 # A case fails when a copy opens that it doesn't expect, or when one is left at the end.
 # It exits with drive.m's code: 5 is a picture that macOS refused, 6 an eyes.swift that hung. 7 is a watch for the first touch that didn't
 # start or died: without it no app starts, and a running one is ended at once.
-# A line "engine" before the first part puts engine.py beside the app as its engine. Else the app finds none.
+# A line "engine" before the first part puts engine.py beside the app as its engine, and cases/PACKAGE/left.json in its folder. Else the app finds none.
 # DRIVE_BIN plays into another program instead of building PACKAGE.
 set -euo pipefail
 usage() { sed -n '2,3p' "$0" >&2; exit 2; }
@@ -47,6 +47,8 @@ mkdir -p "$app/Contents/MacOS" "$out/home"
 cp "${DRIVE_BIN:-$root/build/$package}" "$app/Contents/MacOS/app"
 if grep -qx engine "$script"; then
     cp "$here/engine.py" "$app/Contents/MacOS/clawban-engine"
+    # How the window was left: with the chats of its boards open.
+    [ ! -f "$here/cases/$package/left.json" ] || cp "$here/cases/$package/left.json" "$out/home/ui-state.json"
     codesign -s - -f "$app/Contents/MacOS/clawban-engine" 2>/dev/null
 fi
 plutil -create xml1 "$app/Contents/Info.plist"

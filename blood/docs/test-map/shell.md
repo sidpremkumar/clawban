@@ -7,11 +7,11 @@
 | `mac/src/shell/tests.rs` `a_theme_from_the_menu_colours_the_window` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; the colour on screen in `scripts/drive/cases/mac/menus.txt` and `scripts/drive/cases/mac/frames.txt`. Themes other than Classic are step 8's |
 | `mac/src/shell/tests.rs` `menu_items_open_their_screens` | later: step 8: the menus send their commands, but there are no screens yet to open |
 | `mac/src/shell/tests.rs` `what_no_screen_answers_yet_says_so` | not covered: only the unfinished Rust app needed it; the placeholder window shows the command instead |
-| `mac/src/shell/tests.rs` `each_form_of_link_opens_its_place` | later: step 8: links, history and what they open come with the screens |
-| `mac/src/shell/tests.rs` `a_link_to_what_is_gone_says_so_and_stays` | later: step 8: links, history and what they open come with the screens |
-| `mac/src/shell/tests.rs` `a_link_before_there_are_boards_waits_for_them` | later: step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `each_form_of_link_opens_its_place` | later: step 8: the board opens and is tested in `mac/places_tests.blood` ; its captain, inbox, card and mission open there with their screens |
+| `mac/src/shell/tests.rs` `a_link_to_what_is_gone_says_so_and_stays` | `mac/places_tests.blood` "a link goes to its board, brings the window back, and waits for the first page" |
+| `mac/src/shell/tests.rs` `a_link_before_there_are_boards_waits_for_them` | `mac/places_tests.blood` "a link goes to its board, brings the window back, and waits for the first page" |
 | `mac/src/shell/tests.rs` `a_clicked_notification_lands_with_a_bar_that_says_why` | later: step 8: links, history and what they open come with the screens |
-| `mac/src/shell/tests.rs` `back_and_forward_go_through_where_the_user_was` | later: step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `back_and_forward_go_through_where_the_user_was` | `mac/places_tests.blood` "Back and Forward go through where the user was, by a link too, and past a board that is gone" |
 | `mac/src/shell/tests.rs` `going_back_to_a_chat_opens_it_and_leaves_an_open_one_as_it_is` | later: step 8: links, history and what they open come with the screens |
 | `mac/src/shell/tests.rs` `a_mission_that_is_gone_comes_to_the_boards_own_chat` | later: step 8: links, history and what they open come with the screens |
 | `mac/src/shell/tests.rs` `back_from_a_shipping_yard_closes_it_and_forward_opens_it_again` | later: step 8: links, history and what they open come with the screens |
