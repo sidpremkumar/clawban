@@ -117,7 +117,7 @@ test "a file that grows is read in parts, and one that takes its place is told a
     }
 }
 
-test "a folder is listed by name with sizes and times, without links, and not when it holds too much" {
+test "a folder is listed by name with sizes and times, with links only when they are asked for, and not when it holds too much" {
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
@@ -132,13 +132,27 @@ test "a folder is listed by name with sizes and times, without links, and not wh
         provide { OtherFiles } {
             let changed_at = base.Moment { ms: 1_700_000_000_123 }
             let both = [outside.Found { name: "Sub", is_folder: true, bytes: 0, changed_at }, outside.Found { name: "one two\nthree", is_folder: false, bytes: 5, changed_at }]
-            let found = outside.Others.list("$under/a b", under, 2)? ?? fail refused("no folder")
+            let found = outside.Others.list("$under/a b", under, 2, false)? ?? fail refused("no folder")
             assert found == both
-            assert failure(try outside.Others.list("$under/a b", under, 1)).fault is .Refused
-            assert outside.Others.list(under, under, 9)?.map({ move all => all.len() }) == .Some(1) && outside.Others.list("$under/none", under, 9)?.is_none()
+            assert failure(try outside.Others.list("$under/a b", under, 1, false)).fault is .Refused
+            assert outside.Others.list(under, under, 9, false)?.map({ move all => all.len() }) == .Some(1) && outside.Others.list("$under/none", under, 9, false)?.is_none()
+            // Asked for, a link is told as what it leads to, wherever that is, over all links on the way.
+            std.sys.write_text("${h.path}/far", "far off")?
+            for (to, name) in [("Sub/up", "to a file"), ("../../../far", "Sub/up"), ("nowhere", "gone"), ("round", "round"), ("/dev/null", "device")] { std.sys.Fs.symlink(to, "$under/a b/$name")? }
+            std.sys.Fs.set_times("${h.path}/far", at, at)?
+            std.sys.Fs.set_times("$under/a b/Sub", at, at)?
+            let far = outside.Found { name: "to a file", is_folder: false, bytes: 7, changed_at, leads_to: .Some("${h.path}/far") }
+            let sub = outside.Found { name: "link", leads_to: .Some("$under/a b/Sub"), ..both[0].clone() }
+            assert outside.Others.list("$under/a b", under, 4, true)? == .Some([both[0].clone(), sub.clone(), both[1].clone(), far])
+            assert outside.Others.list("$under/a b", under, 2, false)? == .Some(both.to_vec()) && failure(try outside.Others.list("$under/a b", under, 3, true)).fault is .Refused
+            assert failure(try outside.Others.part("$under/a b/to a file", under, 0, 9)).fault is .Refused && failure(try outside.Others.list("$under/a b/link", under, 9, true)).fault is .Refused
+            let system = Shared.new_mutex<outside.System>(outside.System {})
+            defer Shared.release_mutex<outside.System>(move system)
+            Shared.with_mutex(system) { mut s => s.folders.insert("/s", [sub.clone()]) }
+            provide { outside.FakeSystem(system) } { provide { outside.DryRun } { assert outside.Others.list("/s", "/s", 9, false)? == .Some([]) && outside.Others.list("/s", "/s", 9, true)? == .Some([sub]) } }
             // More names than fit at first.
             for i in 0..400 { std.sys.write_text("$under/a b/Sub/$long$i", "")? }
-            assert outside.Others.list("$under/a b/Sub", under, 400)?.map({ move all => all.len() }) == .Some(400)
+            assert outside.Others.list("$under/a b/Sub", under, 400, false)?.map({ move all => all.len() }) == .Some(400)
         }
     }
 }
@@ -168,7 +182,7 @@ test "nothing is read over a link, of another user, or of what is no file or fol
             for (path, under) in refusals {
                 assert failure(try outside.Others.part(path, under, 0, 9)).fault is .Refused
                 // Two of them are folders, which can be listed.
-                if path != "$home/logs/a" && path != "$home/logs" { assert failure(try outside.Others.list(path, under, 9)).fault is .Refused }
+                if path != "$home/logs/a" && path != "$home/logs" { assert failure(try outside.Others.list(path, under, 9, false)).fault is .Refused }
             }
         }
     }

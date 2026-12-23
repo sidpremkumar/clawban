@@ -66,9 +66,9 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
         let saves = asked(state).filter({ line => line == "write $path" }).len()
         .Some(Part { bytes: all[start..start + std.num.min<u64>(most, all.len() - start)].to_vec(), file: "$saves", size: all.len(), modified_ns: all.len().to_i64() })
     }
-    fn list(folder: str, under: str, most: u32) -> Option<Vec<Found>> fails { Failed } {
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<Found>> fails { Failed } {
         is_open(state, "$folder/a", under)?
-        let found: Option<Vec<Found>> = Shared.with_mutex(state) { mut s => if s.folders.lookup(folder) is .Some(all) { .Some(all.clone()) } else { .None } }
+        let found: Option<Vec<Found>> = Shared.with_mutex(state) { mut s => if s.folders.lookup(folder) is .Some(all) { .Some(all.filter({ f => links || f.leads_to.is_none() })) } else { .None } }
         if found is .Some(all) { if all.len() > most.to_u64() { fail Failed { fault: .Refused, why: "That folder holds more than $most files and folders." } } }
         found
     }
