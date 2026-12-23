@@ -1,0 +1,67 @@
+/// A small part of Clawban's local MCP server, for the boards in `CLAWBAN_HOME`.
+namespace mcp.server
+
+priv fn watch_from(args: Vec<str>) -> Watch fails { NoStart } {
+    for i in 0..args.len() {
+        if args[i] != "--now" { continue }
+        let .Some(at) = Moment.parse(args.get_cloned(i + 1) ?? "") else { fail NoStart { why: "--now needs a moment" } }
+        return Watch { fixed: .Some(at) }
+    }
+    Watch { fixed: .None }
+}
+
+/// `--now 2026-12-10T12:00:00Z` stops its clock, to compare it with the Rust demo, whose clock stands still too.
+pub fn main() -> u8 {
+    // `needs` would do for most programs, but not for signals: their layer needs another one.
+    provide { std.sys.Host, Same } { start() }
+}
+
+priv fn start() -> u8
+    needs {
+        std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
+        std.sys.Signals, std.sys.Process, Same,
+    } {
+    // A client that hangs up is no reason to end.
+    std.sys.Process.ignore_sigpipe()
+    try {
+        let watch: Watch = watch_from(std.os.args())?
+        let folder: Folder = Folder.open(std.sys.Env.var("CLAWBAN_HOME") ?? "")?
+        let result: std.Result<(), NoStart> = try serve_from(folder, watch)
+        folder.withdraw()
+        folder.close()
+        result?
+        0
+    } catch {
+        NoStart { why } => {
+            std.sys.Stdio.eprintln("clawban-mcp-server: $why")
+            1
+        },
+    }
+}
+
+priv fn serve_from(folder: Folder, watch: Watch)
+    needs {
+        std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, Same,
+    }
+    fails { NoStart } {
+    let boards: Boards = folder.boards()?
+    let token: Token = Token.random() catch { _ => fail NoStart { why: "the system gave no random bytes" } }
+    let stop: std.sys.SignalWatcher = std.sys.Signals.open([.Term, .Int]) catch { e => fail stopped("signals", e) }
+    let result: std.Result<(), std.sys.IoError> = try serve_on(boards, token, stop, folder, watch)
+    let _ = try stop.close()
+    if result is .Err(e) { fail stopped("the server stopped", e) }
+}
+
+priv fn serve_on(boards: Boards, token: Token, stop: std.sys.SignalWatcher, folder: Folder, watch: Watch)
+    needs {
+        std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, Same,
+    }
+    fails { std.sys.IoError } {
+    let listener: std.os.Fd = listen()?
+    defer std.sys.Net.close_quiet(move listener)
+    let port: u16 = std.sys.Net.local_port(listener)?
+    folder.announce(port, token.reveal())?
+    std.sys.Stdio.write_out("port $port\n")?
+    let server: Server = Server.new(port, token, folder.config_file(), watch, boards)
+    server.run(listener, stop, folder)?
+}

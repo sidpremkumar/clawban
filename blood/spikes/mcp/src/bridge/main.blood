@@ -1,0 +1,55 @@
+/// A stdio MCP server that forwards to the running app's local HTTP server: newline-delimited JSON-RPC 2.0 on stdin and
+/// stdout. Only protocol messages go to stdout.
+namespace mcp.bridge
+
+pub fn main() -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if std.os.args().contains("--version") {
+        let _ = try std.sys.Stdio.write_out("clawban-mcp $VERSION\n")
+        return 0
+    }
+    let env: Environment = Environment.read()
+    let finder: Finder = Finder.new(env) catch {
+        ConfigError { why } => {
+            std.sys.Stdio.eprintln("clawban-mcp: $why")
+            return 1
+        },
+    }
+    let bridge: Bridge = Bridge { app: App.new(finder), context: context(env) }
+    try {
+        serve(mut bridge)?
+        0
+    } catch {
+        e => {
+            // The client is gone.
+            if e.kind is .BrokenPipe { return 0 }
+            std.sys.Stdio.eprintln("clawban-mcp: $e")
+            1
+        },
+    }
+}
+
+pub fn serve(mut bridge: Bridge)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    // The bytes before this have no newline.
+    let seen: u64 = 0
+    loop {
+        let end: u64 = std.bytes.find_byte(input, seen, input.len(), '\n')
+        if end < input.len() {
+            reply_to(mut bridge, input.view_of()[0..end])?
+            input.consume(end + 1)
+            seen = 0
+            continue
+        }
+        seen = input.len()
+        if std.sys.Stdio.read_in(mut input)? == 0 { break }
+    }
+    // The last line may end with the input.
+    reply_to(mut bridge, input.view_of())?
+}
+
+priv fn reply_to(mut bridge: Bridge, line: [u8])
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    for answer in bridge.answers(line) { std.sys.Stdio.write_out("$answer\n")? }
+}

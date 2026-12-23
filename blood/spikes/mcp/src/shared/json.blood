@@ -1,0 +1,92 @@
+/// JSON as both programs write it: like `serde_json` does in the Rust ones, with every object's keys in order, so the
+/// two can be compared byte by byte.
+namespace mcp
+
+/// `serde_json` refuses what is nested deeper.
+const MOST_DEPTH: u64 = 127
+
+pub fn text(s: str) -> std.json.Value { .Str { value: s.clone() } }
+pub fn flag(is: bool) -> std.json.Value { .Bool { value: is } }
+pub fn number(n: i64) -> std.json.Value { std.json.Value.from_i64(n) }
+pub fn count(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+
+/// An object being put together. Fields without a value stay out.
+pub struct Fields {
+    priv keys: buf<str>
+    priv values: buf<std.json.Value>
+}
+
+pub fn Fields.new() -> Fields { Fields { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() } }
+
+pub fn Fields.put(mut f: Fields, key: str, move value: std.json.Value) {
+    f.keys.push(key.clone())
+    f.values.push(move value)
+}
+
+pub fn Fields.put_text(mut f: Fields, key: str, value: str) { f.put(key, text(value)) }
+
+pub fn Fields.put_some(mut f: Fields, key: str, move value: Option<std.json.Value>) {
+    if move value is .Some(v) { f.put(key, move v) }
+}
+
+/// Says `key` only when it is so.
+pub fn Fields.put_if(mut f: Fields, key: str, is: bool) {
+    if is { f.put(key, flag(true)) }
+}
+
+pub fn Fields.done(move f: Fields) -> std.json.Value { .Object { keys: f.keys, values: f.values } }
+
+pub fn list(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
+
+/// One whole JSON value. A lone half of a surrogate pair is an error, as it is to `serde_json`.
+pub fn parsed(bytes: [u8]) -> Option<std.json.Value> {
+    try {
+        let doc: std.json.Doc = std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { max_depth: MOST_DEPTH, surrogates: .Reject })?
+        .Some(doc.to_value())
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// `v` on one line, every object's keys in order.
+pub fn line(v: std.json.Value) -> str { std.json.encode(sorted(v)) }
+
+/// `v` as `serde_json` lays it out for people.
+pub fn pretty(v: std.json.Value) -> str { std.json.encode_pretty(sorted(v)) }
+
+/// A copy with every object's keys in order, the last of the same name kept.
+pub fn sorted(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Object { keys, values } => {
+            let order: Vec<u64> = []
+            for i in 0..keys.len() {
+                let is_last: bool = true
+                for j in i + 1..keys.len() {
+                    if keys.get(j) == keys.get(i) { is_last = false }
+                }
+                if is_last { order.push(i) }
+            }
+            order.sort_by { a, b => keys.get(a).cmp(keys.get(b)) }
+            let out: Fields = Fields.new()
+            for i in order { out.put(keys.get(i), sorted(values.get(i))) }
+            out.done()
+        },
+        .List { items } => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() { out.push(sorted(items.get(i))) }
+            list(move out)
+        },
+        _ => v.clone(),
+    }
+}
+
+/// The text under `key`.
+pub fn str_at(v: std.json.Value, key: str) -> Option<str> { v.get_view(key)?.as_str() }
+
+pub fn u64_at(v: std.json.Value, key: str) -> Option<u64> { v.get_view(key)?.as_u64() }
+
+pub fn bool_at(v: std.json.Value, key: str) -> Option<bool> { v.get_view(key)?.as_bool() }
+
+/// What is under `key`, unless that is `null`.
+pub fn some_at(v: std.json.Value, key: str) -> Option<view std.json.Value> {
+    let found: view std.json.Value = v.get_view(key)?
+    if found.is_null() { .None } else { .Some(found) }
+}
