@@ -8,7 +8,7 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 ```sh
 blood/scripts/check.sh                                       # what every change has to pass, about 15 seconds
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
-blood/scripts/engine/check.sh                                # after a change to engine or store: kills the engine 100 times while it saves, 20 seconds
+blood/scripts/engine/check.sh                                # after a change to engine or store: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, half a minute
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac empty /tmp/blood-empty       # the app's empty window

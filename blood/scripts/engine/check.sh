@@ -1,5 +1,5 @@
 #!/bin/bash
-# Kills the engine while it works, 100 times, and sees whom it lets in. It is the program of trial/ with nothing outside, in a
+# Kills the engine while it works, 100 times, sees whom it lets in, and runs trial/check.py. It is the program of trial/ with nothing outside, in a
 # temporary folder with made-up boards. Usage: check.sh [--built] [ROUNDS]
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
@@ -29,4 +29,6 @@ WHY="take that from this program" check "an app without the hardened runtime is 
 ENGINE="$TMP/link/clawban-engine" CLAWBAN_HOME="$TMP/linked" check "started by a link, the engine still knows its own app" "$APP" kill 1
 ENGINE="$TMP/link/clawban-engine" WHY="take that from this program" check "and not the one beside the link" no "$TMP/link/Clawban" kill 1
 check "what a program was started with is closed" "$APP" begins 99</dev/null
+# How it begins, refuses and ends, and that it quits at once while somebody outside doesn't answer.
+scripts/engine/trial/check.py --built || failed=1
 exit $failed
