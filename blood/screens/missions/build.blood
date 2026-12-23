@@ -22,8 +22,8 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
         draw_scoping(mut v, m, t)
         v.col("stages", ui.Box { gap: 8.0 }) { mut v =>
             let (waves, ordered) = (waves(row), is_ordered(row))
-            label(mut v, "label", stages_title(waves, s.at_once), t)
-            for w in 0..waves.len() { for i in waves[w] { draw_built(mut v, row.stages[i], if ordered { w + 1 } else { 0 }, t) } }
+            label(mut v, "label", stages_title(waves, s.most()), t)
+            for w in 0..waves.len() { for i in waves[w] { draw_built(mut v, row, row.stages[i], if ordered { w + 1 } else { 0 }, t) } }
         }
         draw_chain(mut v, row, t)
         draw_changes(mut v, s, m, t)
@@ -33,7 +33,7 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
         } } else if continue_of(row) is .Some(go) {
             // A change to the plan is settled first.
             draw_go(mut v, s, row, go, if waiting > 0 { .Plain } else { .Primary }, t)
-        } else if let_go(row) is .Some(go) { small(mut v, "goes-on", go.goes_on(row, s.at_once), .TextDim, t) }
+        } else if let_go(row) is .Some(go) { small(mut v, "goes-on", go.goes_on(row, s.most()), .TextDim, t) }
     }
 }
 
@@ -58,7 +58,7 @@ fn draw_waits(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
 }
 
 /// A stage with its pull request and what was proven of it.
-priv fn draw_built(mut v: ui.View<In>, one: data.StageRow, wave: u64, t: kit.Theme) {
+priv fn draw_built(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, wave: u64, t: kit.Theme) {
     let (is, tone) = stand_words(one.stands)
     v.col(one.tag, ui.Box { gap: 3.0 }) { mut v =>
         v.describe(0, "${one.tag}, $is: ${one.stage.title}")
@@ -82,7 +82,7 @@ priv fn draw_built(mut v: ui.View<In>, one: data.StageRow, wave: u64, t: kit.The
                 v.text("words", says, v.style(ui.Style { font: t.font(.Micro), color: .Some(t.written(t.shade(tone))) }))
             }
         } }
-        draw_needs(mut v, one, t)
+        draw_needs(mut v, row, one, t)
     }
 }
 

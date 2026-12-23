@@ -26,6 +26,13 @@ priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Pre
     out
 }
 
+/// The verdict that counts for the plan as it is. One of an earlier plan only does while it blocks.
+priv fn counted(m: data.Mission) -> Option<data.Verdict> {
+    let .Some(review) = m.review else { return .None }
+    let verdict: data.Verdict = effective(review.value)
+    if is_reviewed(m) || verdict == .Blocked { .Some(verdict) } else { .None }
+}
+
 /// The cards themselves are of `rules`, so the engine puts each stage's in.
 fn row(m: data.Mission, site: Site) -> data.MissionRow {
     let stands: Vec<data.Stand> = site.stands(m)
@@ -43,7 +50,7 @@ fn row(m: data.Mission, site: Site) -> data.MissionRow {
     }
     let (done, cards): (u32, u32) = (0, 0)
     for kept in site.cards[..] { if kept.value.mission_id == .Some(m.id) && !kept.value.pending_archive { cards += 1; if site.is_done(kept.value) { done += 1 } } }
-    data.MissionRow { done, cards, mission: m.clone(), next: presses(m, site, waiting_wave(m, stands)), stages, stale, verdict: if m.review is .Some(review) { .Some(effective(review.value)) } else { .None } }
+    data.MissionRow { done, cards, mission: m.clone(), next: presses(m, site, waiting_wave(m, stands)), stages, stale, verdict: counted(m) }
 }
 
 fn page_of(missions: Vec<json.Kept<data.Mission>>, site: Site) -> data.MissionsPage {

@@ -204,6 +204,38 @@ test "only the plan that stood before the user is approved or sent back" {
     assert r.outs() == "show the board, show 1, back 4 -"
 }
 
+test "a plan that comes on show by itself is read before it is approved, whichever stood there before" {
+    let r = planned()
+    let other = r.page.missions[0].clone()
+    other.mission.id = made_up_id(6)
+    other.mission.title = "Light the quay"
+    other.mission.plan_revision = .Some(7)
+    r.page.missions.push(other)
+    for (i, live) in [(3u64, 6u64), (0, 1)] {
+        r.page.missions[i].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+        r.board.board.live_mission_id = .Some(made_up_id(live))
+        r.news()
+        assert r.shows("Approve the plan of ${r.page.missions[i].mission.title}") && !r.shows("The plan changed")
+        r.press("Approve and make 4 cards")
+        assert r.a.s.outs.len() > 0
+        let .Do(.Mission(.Approve { mission, plan_revision, .. })) = r.a.s.outs[r.a.s.outs.len() - 1] else { assert false; return }
+        assert mission == made_up_id(live) && plan_revision == r.page.missions[i].mission.plan_revision
+    }
+}
+
+test "only what the plan says is shown of its order, and no more stages at once than run" {
+    let r = planned()
+    for (chosen, most) in [(0u32, 2u64), (5, 5), (99, 12)] {
+        r.a.s.at_once = chosen
+        r.settle()
+        assert r.shows("UP TO $most IN PARALLEL") && r.shows("Depends on S2, S3.")
+    }
+    // The stages of a plan without an order still wait for each other, and it doesn't say so.
+    for i in 0..4u64 { r.page.missions[0].stages[i].stage.deps = .None }
+    r.news()
+    assert !r.shows("Depends on")
+}
+
 test "what the user typed stays until the engine has it" {
     let r = planned()
     r.types("  Fog ")
@@ -360,7 +392,8 @@ test "a review opens on its worst lens, and a new one on its own" {
     r.page.missions[0].mission.review = .Some(json.keep(data.Review { summary: "Again.", ..made_up_review(2) }))
     r.news()
     assert r.shows("Give the first lamp another colour.")
-    // One of an earlier plan only counts while it blocks.
+    // One that doesn't count any more goes, and one of an earlier plan that still blocks stays.
+    r.page.missions[0].verdict = .None
     r.plan(3)
     assert !r.shows("REVIEW BY")
     r.page.missions[0].verdict = .Some(.Blocked)

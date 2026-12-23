@@ -12,7 +12,7 @@ fn draw_plan(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) 
             v.text("words", "Approve the plan?", t.words(mut v, .Title, .Text))
             if m.plan_revision is .Some(n) { v.text("rev", "rev $n", t.words(mut v, .Mono, .TextFaint)) }
             v.space()
-            if current(row) is .Some(_) && row.verdict is .Some(verdict) { tag(mut v, "is", verdict_name(verdict), verdict_tone(verdict), t) }
+            if row.verdict is .Some(verdict) { tag(mut v, "is", verdict_name(verdict), verdict_tone(verdict), t) }
             else if m.review_requested_at is .Some(_) { tag(mut v, "is", "Review running…", .Amber, t) }
             else if waits { tag(mut v, "is", "Awaiting review", .Amber, t) }
             else { label(mut v, "is", "Not reviewed", t) }
@@ -132,20 +132,20 @@ priv fn draw_stages(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
     let (waves, ordered) = (waves(row), is_ordered(row))
     let beside = waves.any({ w => w.len() > 1 })
     v.col("stages", ui.Box { gap: 5.0 }) { mut v =>
-        label(mut v, "label", stages_title(waves, s.at_once), t)
+        label(mut v, "label", stages_title(waves, s.most()), t)
         for w in 0..waves.len() {
             if beside { v.row("wave-${w + 1}", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                 v.text("name", "Wave ${w + 1}", t.strong(mut v, .Micro, .TextDim))
                 if waves[w].len() > 1 { tag(mut v, "several", "${waves[w].len()} parallel", .Green, t) }
                 kit.rule(mut v, "line", t)
             } }
-            for i in waves[w] { draw_stage(mut v, row.stages[i], if ordered { w + 1 } else { 0 }, t) }
+            for i in waves[w] { draw_stage(mut v, row, row.stages[i], if ordered { w + 1 } else { 0 }, t) }
         }
     }
 }
 
 /// `wave` is 0 when the plan doesn't say what builds on what.
-priv fn draw_stage(mut v: ui.View<In>, one: data.StageRow, wave: u64, t: kit.Theme) {
+priv fn draw_stage(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, wave: u64, t: kit.Theme) {
     v.col(one.tag, ui.Box { gap: 3.0 }) { mut v =>
         v.describe(0, "${one.tag}: ${one.stage.title}")
         v.row("line", ui.Box { gap: 6.0 }) { mut v =>
@@ -154,7 +154,7 @@ priv fn draw_stage(mut v: ui.View<In>, one: data.StageRow, wave: u64, t: kit.The
             v.col("words", ui.Box { gap: 1.0 }) { mut v =>
                 v.text_box("title", one.stage.title, .Fill, .Hug, t.words(mut v, .Body, .Text))
                 if one.stage.brief != "" { lines(mut v, "brief", one.stage.brief, 2, .Meta, t) }
-                draw_needs(mut v, one, t)
+                draw_needs(mut v, row, one, t)
             }
             draw_size(mut v, one, t)
         }
@@ -166,8 +166,8 @@ fn draw_size(mut v: ui.View<In>, one: data.StageRow, t: kit.Theme) {
 }
 
 /// What the stage builds on, and the files it may write.
-fn draw_needs(mut v: ui.View<In>, one: data.StageRow, t: kit.Theme) {
-    let (on, scopes) = (std.text.join(one.after, ", "), one.stage.write_scopes.clone() ?? [])
+fn draw_needs(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, t: kit.Theme) {
+    let (on, scopes) = (named_by(one, row), one.stage.write_scopes.clone() ?? [])
     if on == "" && scopes.len() == 0 { return }
     v.col("needs", ui.Box { pad: ui.Insets { top: 2.0 } }) { mut v =>
         v.row("line", ui.Box { gap: 4.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
