@@ -50,15 +50,37 @@ priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, 
             linked.retain({ old => old.value.id != canvas })
             boards.boards[b].value.linked_canvases = linked
         }
-        .Draw { board, canvas, width, scale, .. } => {
+        .Draw { board, canvas, path, width, scale, pull, part, theme, caption, alt, in_text, .. } => {
             let _ = canvas_at(boards.boards[board_at(boards, board)?].value, canvas)?
             // Whether the file may be written the engine says, which looks at it.
             if width < 320 || width > 2400 { fail data.Refused { why: "A picture is 320 to 2400 wide." } }
             if scale < 1 || scale > 3 { fail data.Refused { why: "A picture's scale is 1, 2 or 3." } }
-            next = [.Canvas(command.clone())]
+            next = [.Canvas(.Draw {
+                board, canvas: canvas.clone(), path: path.clone(), width, scale, pull: pull.clone(), part: part.clone(), theme, caption: caption.clone(), alt: alt.clone(), in_text
+                into: draw_places(boards, by)
+            })]
         }
     }
     data.Outcome { answer: data.Answer { made, notes }, next }
+}
+
+/// Where the caller's pictures may go: into its card's own worktree, the repo of its board and `/tmp`. Nowhere for one that is on no
+/// board. The user picks any place.
+priv fn draw_places(boards: data.Workspace, by: data.Caller) -> Vec<str> {
+    let home: base.Id<base.of.Board> = match by { .Captain { board } | .Minion { board } | .MissionMate { board, .. } | .CardAgent { board, .. } => board, _ => return [] }
+    let out: Vec<str> = []
+    for b in boards.boards {
+        if b.value.id == home && b.value.t3 is .Some(at) { out.push(at.value.workspace_root.clone()) }
+        if b.value.id == home && b.value.rex is .Some(at) { out.push(at.value.repo_path.clone()) }
+    }
+    for c in boards.cards {
+        if !(by is .CardAgent { card, .. } && c.value.id == card) || c.value.agent is .None { continue }
+        // Rex can say a folder that is no worktree, and one that holds the repo is none, whatever says so.
+        if c.value.agent is .Some(agent) && agent.value.worktree_path is .Some(tree) && !(agent.value.rex is .Some(pane) && pane.value.worktree_kind == .None)
+            && !out.any({ repo => "$repo/".starts_with("$tree/") }) { out.push(tree.clone()) }
+    }
+    out.push("/tmp")
+    out
 }
 
 /// A page that a board's own coordinator publishes is noted as its handoff. A sketch doesn't take the place of a whole one that the

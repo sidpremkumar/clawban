@@ -68,21 +68,25 @@ test "an agent notifies the user in the name of the captain or of its own missio
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let grow: base.Id<base.of.Mission> = n<base.of.Mission>(1)
     let mate: data.Caller = .MissionMate { board, mission: grow }
-    // Who, the title they give, and the card; then the mission, the title and the text the user gets.
-    let cases: Vec<(data.Caller, str, bool, bool, str, str)> = [
-        (.Captain { board }, "", false, false, "Captain has a question", "Pick"), (mate, " ", false, true, "Mission mate has a question", "Pick")
-        (mate, "Ready", true, true, "Ready", "ENG-1 Fix — Pick"), (.Agent, "Ready", true, false, "Ready", "ENG-1 Fix — Pick")
+    // Who, of what kind, with a board or without, the title they give, and the card; then the mission, the title and the text the user gets.
+    let cases: Vec<(data.Caller, data.Telling, bool, str, bool, bool, str, str)> = [
+        (.Captain { board }, .Question, true, "", false, false, "Captain has a question", "Pick"), (mate, .Question, true, " ", false, true, "Mission mate has a question", "Pick")
+        (.Captain { board }, .ReplyToAgent, true, "", false, false, "Captain wants your call on an agent", "Pick"), (mate, .Update, true, "", true, true, "Mission mate update", "ENG-1 Fix — Pick")
+        (mate, .Question, true, "Ready", true, true, "Ready", "ENG-1 Fix — Pick"), (.Agent, .Question, true, "Ready", true, false, "Ready", "ENG-1 Fix — Pick")
+        (.Agent, .Update, false, "", false, false, "Captain update", "Pick"), (mate, .Question, false, "", true, false, "Captain has a question", "ENG-1 Fix — Pick")
     ]
-    for (by, title, on_card, on_mission, heading, text) in cases {
+    for (by, kind, on_board, title, on_card, on_mission, heading, text) in cases {
         let w: data.Workspace = staffed(true, true)
         let _ = with_synced(mut w, 1, GARDEN, 0, "Fix")
+        let there: Option<base.Id<base.of.Board>> = if on_board { .Some(board) } else { .None }
         let card: Option<base.Id<base.of.Card>> = if on_card { .Some(c(1)) } else { .None }
         let mission: Option<base.Id<base.of.Mission>> = if on_mission { .Some(grow) } else { .None }
         // An agent can't pass for the mate of a mission by naming it.
-        let asked: data.CrewCommand = .NotifyUser { board, card, mission: .Some(grow), title: title.clone(), text: " Pick ", action: .None }
-        assert crew_does(mut w, asked, by) == ("", [.Crew(.NotifyUser { board, card, mission, title: heading.clone(), text: text.clone(), action: .None })])
+        let asked: data.CrewCommand = .NotifyUser { board: there, card, mission: .Some(grow), title: title.clone(), text: " Pick ", action: .None, kind }
+        assert crew_does(mut w, asked, by) == ("", [.Crew(.NotifyUser { board: there, card, mission, title: heading.clone(), text: text.clone(), action: .None, kind })])
         assert crew_does(mut w, asked, .Minion { board }).1.is_empty() && crew_does(mut w, asked, .Clawban).1 == [data.Command.Crew(asked.clone())]
-        assert crew_does(mut w, .NotifyUser { board, card, mission, title: "Ready", text: " ", action: .None }, by).0 == "Write what the user should know or answer."
+        assert crew_does(mut w, .NotifyUser { board: there, card, mission, title: "Ready", text: " ", action: .None, kind }, by).0 == "Write what the user should know or answer."
+        assert crew_does(mut w, .NotifyUser { board: .Some(n<base.of.Board>(99)), card, mission, title: "Ready", text: "Pick", action: .None, kind }, by).0 == "That board no longer exists."
     }
 }
 
@@ -98,7 +102,7 @@ test "what happens outside is passed on when the guard lets it through, and noth
         assert came.next == [theirs[i].clone()] && w == before
         assert !run(mut w, mine[i], .Agent).is_empty()
     }
-    assert count == 13
+    assert count == 14
     let unknown: Vec<data.Command> = [
         .Mission(.Rerun { mission: n<base.of.Mission>(1) }), .App(.SignIn), .Noticed(.Pulls { pulls: [], happened: [] }), .Agent(.Detach { card: c(77) })
     ]

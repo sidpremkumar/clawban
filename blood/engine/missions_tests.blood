@@ -12,7 +12,7 @@ layer Owes: data.MissionRules {
             .Noticed(.NoteTold { mission, note }) if by == .Clawban && OWED == (data.Owed.Mission { mission, note }) => {
                 boards.boards[0].value.name = "told"
                 log.push("Garden: told")
-                next.push(.Crew(.NotifyUser { board: HOME, card: .None, mission: .Some(mission), title: "t", text: "n", action: .None }))
+                next.push(.Crew(.NotifyUser { board: .Some(HOME), card: .None, mission: .Some(mission), title: "t", text: "n", action: .None }))
             }
             // Goes wrong halfway, after a card was moved.
             .Noticed(.NoteTold { note: .ChecksAsked(.Minion), .. }) => {
@@ -187,7 +187,7 @@ fn paused() -> data.BridgeRow { row(true, .Continue { mission: MISSION, title: "
 
 /// The boards' Bridge has `rows`, and a mission waits for the user's Continue.
 layer BoardsBridge(rows: Vec<data.BridgeRow>): data.BoardRules {
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside {} }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { fail data.Refused { why: "Only pages." } }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { if what is .Bridge { .Some(.Bridge(rows.clone())) } else { .None } }
@@ -244,7 +244,7 @@ layer Adds: data.BoardRules {
         boards.cards.push(card)
         data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     }
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside {} }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
@@ -255,6 +255,7 @@ layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bo
         if is_over { fail data.Refused { why: "Nothing was changed. The engine ended." } }
         Shared.with_mutex(states) { mut all => all.push(boards.value.clone()) }
     }
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {}
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { files.Folder.open(std.path.join(home, "logs")) catch { e => fail data.Refused { why: e.text() } } }
 }
 

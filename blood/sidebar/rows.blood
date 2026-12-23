@@ -2,9 +2,9 @@
 namespace sidebar
 
 /// The parts that fold up. The window keeps which are folded.
-@derive(Copy, Eq, Show) pub struct Folded { pub completed: bool = true, pub suggested: bool = false }
+@derive(Copy, Eq, Show) pub struct Folded { pub completed: bool = true, pub suggested: bool = false, pub agents: bool = false }
 
-@derive(Copy, Eq, Show) pub enum Part { Completed, Suggested }
+@derive(Copy, Eq, Show) pub enum Part { Completed, Suggested, Agents }
 
 /// A row. Numbers are places in the page it was made from, which `Sidebar` keeps beside it.
 @derive(Copy, Eq) pub enum Row {
@@ -19,6 +19,8 @@ namespace sidebar
     Create { what: data.ReviewPreset }
     Fold { part: Part, count: u64 }
     Offer { at: u64 }
+    Group { group: data.AgentGroup, count: u64 }
+    Agent { at: u64, group: data.AgentGroup }
 }
 
 /// The boards of `page` that `fits`, as rows.
@@ -35,8 +37,8 @@ fn section_of(page: data.BoardsPage, b: data.BoardRow) -> Option<base.Id<base.of
 /// Open, and in no section: a review board or not.
 priv fn is_loose(page: data.BoardsPage, b: data.BoardRow, review: bool) -> bool { !b.completed && (b.review is .Some(_)) == review && section_of(page, b) is .None }
 
-/// The rows that scroll: the Bridge, then the open boards in their groups.
-fn upper(page: data.BoardsPage) -> Vec<Row> {
+/// The rows that scroll: the Bridge, the open boards in their groups, and the agents as they are at that moment.
+fn upper(page: data.BoardsPage, folded: Folded, now: base.Moment) -> Vec<Row> {
     let out: Vec<Row> = [.Bridge, .Boards]
     boards(page, .None, mut out, { b => is_loose(page, b, false) && !b.linear })
     let before = out.len()
@@ -53,6 +55,7 @@ fn upper(page: data.BoardsPage) -> Vec<Row> {
         out.push(.Section { at })
         boards(page, .Some(id), mut out, { b => !b.completed && b.section == .Some(id) })
     }
+    agent_rows(page, folded.agents, now, mut out)
     out
 }
 
@@ -74,6 +77,7 @@ fn lower(page: data.BoardsPage, folded: Folded) -> Vec<Row> {
 }
 
 fn board_key(id: base.Id<base.of.Board>) -> str { "board-${id.text()}" }
+fn agent_key(id: base.Id<base.of.Card>) -> str { "agent-${id.text()}" }
 fn section_key(id: base.Id<base.of.Section>) -> str { "section-${id.text()}" }
 
 /// A row's name among the others. It stays when the row goes elsewhere, and with it the pointer and the keyboard.
@@ -86,8 +90,10 @@ fn Row.key(r: Row, page: data.BoardsPage) -> str {
         .Section { at } => section_key(page.sections[at].id)
         .Board { at, .. } => board_key(page.boards[at].id)
         .Create { what } => if what is .Mine { "create-mine" } else { "create-review" }
-        .Fold { part } => if part is .Completed { "fold-completed" } else { "fold-suggested" }
+        .Fold { part } => match part { .Completed => "fold-completed", .Suggested => "fold-suggested", .Agents => "fold-agents" }
         .Offer { at } => "offer-${page.suggested[at].id}"
+        .Group { group, .. } => "group-${group_words(group)}"
+        .Agent { at, .. } => agent_key(page.agents[at].id)
     }
 }
 

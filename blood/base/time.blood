@@ -18,7 +18,7 @@ priv fn rem_floor(a: i64, b: i64) -> i64 {
 }
 
 /// Days from 1970-01-01 to a date in the Gregorian calendar. Years start in March, so a leap day is the last.
-priv fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y: i64 = if month <= 2 { year - 1 } else { year }
     let era: i64 = div_floor(y, 400)
     let of_era: i64 = rem_floor(y, 400)
@@ -26,7 +26,8 @@ priv fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
-priv fn civil_from_days(days: i64) -> (i64, i64, i64) {
+/// The year, month and day of such a number.
+pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z: i64 = days + 719_468
     let of_era: i64 = rem_floor(z, 146_097)
     let year_of_era: i64 = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365
@@ -187,6 +188,18 @@ pub fn Moment.short_day(t: Moment) -> str {
     // 1970 began on a Thursday.
     "${days[rem_floor(day, 7).to_u64()]}, ${months[(month - 1).to_u64()]} $of_month"
 }
+
+/// The day it is where the clock is `zone` ahead of UTC, in days from 1970; and noon of such a day there.
+pub fn Moment.day_in(t: Moment, zone: Span) -> i64 { div_floor(t.ms + zone.ms, DAY_MS) }
+pub fn noon_in(day: i64, zone: Span) -> Moment { Moment { ms: day * DAY_MS + DAY_MS / 2 - zone.ms } }
+
+/// A date as it is said today: "Today", "Tomorrow", "Yesterday" or "Wed, Mar 4".
+pub fn Moment.due_words(due: Moment, now: Moment, zone: Span) -> str {
+    match due.day_in(zone) - now.day_in(zone) { 0 => "Today", 1 => "Tomorrow", -1 => "Yesterday", _ => due.plus(zone).short_day() }
+}
+
+/// Only from the day after.
+pub fn Moment.is_late(due: Moment, now: Moment, zone: Span) -> bool { due.day_in(zone) < now.day_in(zone) }
 
 /// "5m", "3h", "2d": how long something has waited. Never negative.
 pub fn Span.compact(span: Span) -> str {

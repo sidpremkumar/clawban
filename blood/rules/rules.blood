@@ -6,7 +6,7 @@ namespace rules
 pub layer Rules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         check_agent(boards, command, by, now.seen)?
-        if by == .Clawban { check_itself(boards, command)? }
+        if by == .Clawban { check_itself(boards, command)? } else if !settings.rex.value.enabled { check_rex(boards, command)? }
         let out: data.Outcome = match command {
             .Card(what) => card_command(mut boards, what, by, now)?
             .Agent(what) => agent_command(mut boards, what, now)?
@@ -35,7 +35,7 @@ pub layer Rules: data.BoardRules {
     }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { page_of(boards, what, seen) }
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { still_open(boards, board, seat, fence) }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { beside(boards, board, seat, fence) }
 }
 
 /// What happens outside the boards is the engine's to do, once it was allowed here. By name, so that a new command is refused

@@ -33,10 +33,11 @@ fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: 
     }
     let seen: data.Seen = o.seen.clone()
     seen.starting.retain({ one => one != card })
-    // T3 isn't asked for a title until somebody puts the card's mark on it afterwards.
-    let launch: outside.Launch = crew.card_launch(o.boards.value, o.settings, seen, card, how, ticket, base.Fence.new(new_ids(1)?[0]), false)?
-    let place: Option<json.Kept<data.RexWorkspace>> = there.rex.clone()
-    for b in o.boards.value.boards { if b.value.id == there.board_id && place.is_none() { place = b.value.rex.clone() } }
+    // Without a connection to T3 nobody could mark a title of T3's own, so it starts with a marked one, and `monitor` asks for a better.
+    let launch: outside.Launch = crew.card_launch(o.boards.value, o.settings.value, seen, card, how, ticket, base.Fence.new(new_ids(1)?[0]), false)?
+    if launch.works_in is .Rex { .. } { o.needs_rex()? }
+    let place: Option<json.Kept<data.RexWorkspace>> = .None
+    for b in o.boards.value.boards { if b.value.id == there.board_id { place = crew.rex_of(there, b.value) } }
     Ready { launch, was: if there.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }, steps: by_user && place is .Some(rex) && rex.value.approve_clove_steps == .Some(true) }
 }
 
@@ -65,6 +66,7 @@ fn start_card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Re
         data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
     }
     Chairs.card_ended(card)
+    if how.worktree == .Some(true) && ready.launch.worktree == .None { Chairs.left("The folder has no git, so the agent works in it directly.") }
     // A thread in T3 Code stays among the card's others.
     if ready.was is .Some(old) && old.rex.is_some() { leave_after(old.thread_id, old.rex) } else { .Ok(()) }
 }
@@ -75,18 +77,22 @@ priv fn not_started(card: base.Id<base.of.Card>, why: outside.Failed) -> Result<
     .Err(why.clone())
 }
 
-/// Reads the card's issue first, if the agent is to start from it.
+/// Reads the card's issue first, if the agent is to start from it. In a folder without git the agent works in the folder itself.
 priv fn begin_with(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Result<Ready, outside.Failed> needs { Reach } fails { data.Gone } {
-    let ticket: Option<data.Issue> = .None
-    if how.from_ticket && boards_now()? is .Some(boards) {
+    let (ticket, there): (Option<data.Issue>, data.Start) = (.None, how.clone())
+    if boards_now()? is .Some(boards) {
         for c in boards.cards {
+            if c.value.id != card { continue }
             // Without an issue `card_launch` says so.
-            if c.value.id == card && crew.issue_of(c.value) is .Some(issue) {
+            if how.from_ticket && crew.issue_of(c.value) is .Some(issue) {
                 match (try read_issue(issue)) { .Ok(read) => { ticket = .Some(read) }, .Err(why) => return .Err(why) }
+            }
+            for b in boards.boards {
+                if b.value.id == c.value.board_id && crew.repo_folder(c.value, b.value, how) is .Some(folder) && (try outside.Repos.repo(folder)) is .Err(why) && why.fault == .NotFound { there.worktree = .Some(false) }
             }
         }
     }
-    try Chairs.card(card, how, by_user, ticket)
+    try Chairs.card(card, there, by_user, ticket)
 }
 
 priv fn read_issue(issue: data.IssueLink) -> data.Issue needs { outside.Linear } fails { outside.Failed } {

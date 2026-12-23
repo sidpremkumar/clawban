@@ -33,20 +33,10 @@ priv fn read(bytes: Vec<u8>) -> Vec<RustBatch> fails { data.Refused } {
     out.filter({ b => !b.lines.is_empty() })
 }
 
-fn has_thread(who: data.Coordinator, thread: base.TextId<base.of.Thread>) -> bool {
-    if who.runs_in() == .T3 { data.same_thread(who.thread_id, thread) } else { who.thread_id == thread }
-}
-
-/// The board and the seat of a thread.
+/// The board and the seat of a thread, a mission's mate first.
 fn seat_of(boards: data.Workspace, thread: base.TextId<base.of.Thread>) -> Option<(base.Id<base.of.Board>, data.Seat)> {
-    for b in boards.boards {
-        if b.value.captain is .Some(who) && has_thread(who.value, thread) { return .Some((b.value.id, .Captain)) }
-        if b.value.minion is .Some(who) && has_thread(who.value, thread) { return .Some((b.value.id, .Minion)) }
-        for m in boards.missions.lookup(b.value.id.text()) ?? [] {
-            if m.value.mate is .Some(who) && has_thread(who.value, thread) { return .Some((b.value.id, .MissionMate(m.value.id))) }
-        }
-    }
-    .None
+    let (board, seat, _) = seat_by(boards, { who => data.same_thread(who.thread_id, thread) })?
+    .Some((board, seat))
 }
 
 /// At the start, before anything is sent. What fails is told in `Health` and tried again at the next start.

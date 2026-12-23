@@ -1,0 +1,328 @@
+/// The sheet worked with a pointer, a keyboard or a screen reader, without a window and without an engine.
+namespace screens.board_settings
+
+priv struct Shown { s: Screen, t: kit.Theme }
+priv struct Rig { a: Shown, w: ui.Scene<In>, page: data.BoardPage, revision: u64 = 1 }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        draw(mut v, "sheet", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+priv fn column(n: u64, name: str, role: data.ColumnRole) -> json.Kept<data.Column> { json.keep(data.Column { id: id(n), name: name.clone(), role }) }
+
+/// A board of the user's own, and the same as a Linear team has it.
+priv fn chores() -> data.BoardPage {
+    data.BoardPage { board: data.Board { created_at: base.Moment { ms: 0 }, id: id(1), name: "Chores", sort_order: json.Order { value: 1.0 }, columns: [column(10, "To Do", .Todo), column(11, "Doing", .InProgress), column(12, "Done", .Done)] } }
+}
+priv fn from_linear() -> data.BoardPage {
+    let p = chores()
+    p.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t1" }, team_key: "HRB", team_name: "Harbour" }))
+    p
+}
+
+/// As high as all of the page, so that each control is there to press.
+priv fn rig(move page: data.BoardPage) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    let s = Screen.new(ui.key("window").child("sheet"), 10, page, 1, data.Settings {}, t)
+    let r = Rig { a: Shown { s: move s, t }, w: ui.Scene.open<In>(8192, 760.0, 700.0), page: move page }
+    r.w.prefer(.Instant)
+    r.settle()
+    let _ = r.outs()
+    r
+}
+
+priv fn Rig.settle(mut r: Rig) {
+    let shell = ui.FakeShell {}
+    r.w.invalidate()
+    for _ in 0..6 {
+        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+        if !r.a.s.measured(r.w, 0) { return }
+        r.w.invalidate()
+    }
+    assert false
+}
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, a.t, mut cmds)
+    move cmds
+}
+
+priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_shown, hear)
+    r.settle()
+}
+
+/// Something done in a native box, or in a part that has tests of its own.
+priv fn Rig.tell(mut r: Rig, move what: In) {
+    let _ = hear(mut r.a, move what, ui.Cmds.new<In>())
+    r.settle()
+}
+
+/// The engine has another page.
+priv fn Rig.news(mut r: Rig) {
+    r.revision += 1
+    r.a.s.show(r.page, r.revision)
+    r.settle()
+}
+
+/// Shows that group of the page.
+priv fn Rig.go(mut r: Rig, part: Part) {
+    let parts = r.a.s.parts()
+    for i in 0..parts.len() { if parts[i] == part { r.a.s.list.to(r.a.s.list.top(i)) } }
+    r.settle()
+}
+
+priv fn Rig.says(r: Rig) -> str {
+    let out = ""
+    for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
+    out
+}
+
+/// Presses what a screen reader calls `name`.
+priv fn Rig.press(mut r: Rig, name: str) {
+    let at = ui.Id.none()
+    for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
+    let .Some(q) = r.w.rect_of(at) else { assert name == ""; return }
+    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
+    r.input(.Move { x, y })
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
+}
+
+priv fn Rig.types(mut r: Rig, field: str, text: str) {
+    r.press(field)
+    for _ in 0..16 { r.input(.Key { key: .Backspace }) }
+    r.input(.Commit { text: text.clone() })
+}
+
+/// What was asked of the engine and of the app. Orders to the box don't count.
+priv fn Rig.outs(mut r: Rig) -> str {
+    let out = ""
+    for one in std.mem.replace(mut r.a.s.outs, []) {
+        match one {
+            .Do(command) => out.push("${std.json.encode(command)} ")
+            .ChooseImage => out.push("choose ")
+            .Delete { .. } => out.push("delete ")
+            .Settings => out.push("settings ")
+            .Close => out.push("close ")
+            .Box { .. } => ()
+        }
+    }
+    out
+}
+
+/// The parts of the one command that Save sends.
+priv fn Rig.saves(mut r: Rig) -> Vec<data.BoardCommand> {
+    r.press("Save")
+    let all = std.mem.replace(mut r.a.s.outs, [])
+    for one in all { if one is .Do(.Board(.Together(parts))) { return parts.clone() } }
+    []
+}
+
+test "nothing changes until Save, and then it is one command with only what changed" {
+    let r = rig(chores())
+    r.types("Board name", " Meadow ")
+    r.press("cart")
+    r.go(.Captain)
+    r.tell(.Typed { heard: .Text { edit: 99, text: "Groceries first.", links: [], from: 16, to: 16, height: 20.0 } })
+    assert r.outs() == ""
+    assert r.saves() == [.Edit { board: id(1), edits: [.Name("Meadow"), .Symbol("cart"), .CaptainInstructions(.Some("Groceries first."))] }]
+    // It is on its way: a second press sends nothing, and a page that has it already changes nothing.
+    r.press("Save")
+    r.page.board.name = "Meadow"
+    r.news()
+    assert r.outs() == ""
+    r.a.s.answered("The disk is full.")
+    r.settle()
+    assert r.outs() == "" && r.says().contains("The disk is full.") && r.a.s.draft.name.value == " Meadow "
+    assert r.saves().len() == 1
+    r.a.s.answered("")
+    assert r.outs() == "close "
+}
+
+test "a sheet nobody touched, Cancel and Escape send nothing" {
+    for page in [chores(), from_linear()] {
+        let r = rig(page.clone())
+        r.press("Save")
+        assert r.outs() == "close "
+        let other = rig(page.clone())
+        other.types("Board name", "x")
+        other.press("Cancel")
+        assert other.outs() == "close "
+        let last = rig(page.clone())
+        last.types("Board name", "x")
+        last.input(.Key { key: .Escape })
+        assert last.outs() == "close "
+    }
+}
+
+test "columns are added, moved, colored and removed" {
+    let r = rig(chores())
+    r.go(.Columns)
+    r.press("Add Column")
+    r.go(.Columns)
+    r.types("Name of New column", "Waiting")
+    r.press("Move Waiting up")
+    r.press("Role of Waiting")
+    r.press("In Review")
+    r.press("Color of Waiting")
+    r.press("Orange")
+    r.input(.Key { key: .Escape })
+    assert r.outs() == "" && r.a.s.layers.open.len() == 0
+    r.press("Color of Done")
+    r.press("Red")
+    r.input(.Key { key: .Escape })
+    r.press("Remove Doing")
+    let list: Vec<data.ColumnDraft> = [data.ColumnDraft { id: .Some(id(10)), name: "To Do", role: .Todo }, data.ColumnDraft { id: .None, name: "Waiting", role: .Review, color: .Some("#F2994A") }, data.ColumnDraft { id: .Some(id(12)), name: "Done", role: .Done }]
+    assert r.saves() == [.SetColumns { board: id(1), columns: list }, .EditColumn { board: id(1), column: id(12), edit: .Color(.Some("#EB5757")) }]
+    // One is always left.
+    let d = Draft.of(chores().board)
+    for key in 0..3 { d.remove(key) }
+    assert d.columns.len() == 1
+}
+
+test "a Linear board's columns are only moved, hidden and colored" {
+    let r = rig(from_linear())
+    assert r.says().contains("Harbour") && r.says().contains("All issues in the team")
+    r.go(.Columns)
+    assert !r.says().contains("Add Column") && !r.says().contains("Remove Done") && !r.says().contains("Role of")
+    r.press("Move Done up")
+    r.press("Doing")
+    let (last, first): (data.BoardCommand, data.BoardCommand) = (.MoveColumn { board: id(1), column: id(12), before: .Some(id(11)) }, .MoveColumn { board: id(1), column: id(10), before: .Some(id(12)) })
+    assert r.saves() == [last, first, .EditColumn { board: id(1), column: id(11), edit: .Hidden(true) }]
+}
+
+test "what can't be saved says why" {
+    let cases: Vec<(fn(mut Draft) -> (), str)> = [
+        ({ mut d => d.name.set("  ") }, "The board needs a name."), ({ mut d => d.columns[1].name.set(" ") }, "Each column needs a name.")
+        ({ mut d => { d.icon = .Emoji; d.emoji.set("a") } }, "The icon isn't an emoji."), ({ mut d => { d.icon = .Image; d.address.set("http://example.com/a.png") } }, "The image's address has to start with https://.")
+    ]
+    for (change, why) in cases {
+        let r = rig(chores())
+        change(mut r.a.s.draft)
+        r.settle()
+        assert r.says().contains(why)
+        r.press("Save")
+        assert r.outs() == ""
+    }
+}
+
+test "the icon is a symbol, the emoji typed last, or a picture that is read when it is saved" {
+    for (typed, is) in [("🎨", "🎨"), ("🎨🚢", "🚢"), ("a 👩‍🚀", "👩‍🚀"), ("👍🏽", "👍🏽"), ("🇳🇴🇯🇵", "🇯🇵"), ("1️⃣", "1️⃣"), ("❤️", "❤️"), ("🎨a", ""), ("a", ""), ("", "")] { std.test.assert_eq(typed, last_emoji(typed) ?? "", is) }
+    let r = rig(chores())
+    r.press("Emoji")
+    r.types("Emoji, text field", "🚢")
+    assert r.saves() == [.Edit { board: id(1), edits: [.Icon(.Some(data.BoardIcon { emoji: .Some("🚢") }))] }]
+    r.a.s.answered("No.")
+    r.settle()
+    r.press("Image")
+    assert r.saves().len() == 0
+    let other = rig(chores())
+    other.press("Image")
+    other.press("Choose Image")
+    assert other.outs() == "choose "
+    other.a.s.chose("/pictures/ship.png")
+    other.settle()
+    assert other.says().contains("ship.png")
+    assert other.a.s.draft.changes("") == [.Edit { board: id(1), edits: [.IconFrom { path: "/pictures/ship.png" }] }]
+    // An address takes the file's place.
+    other.types("Image address", "https://example.com/a.png")
+    assert other.saves() == [.Edit { board: id(1), edits: [.IconFrom { path: "https://example.com/a.png" }] }]
+    // And back to the symbol.
+    let page = chores()
+    page.board.icon = .Some(json.keep(data.BoardIcon { emoji: .Some("🎨") }))
+    let back = rig(move page)
+    back.press("Symbol")
+    assert back.saves() == [.Edit { board: id(1), edits: [.Icon(.None)] }]
+}
+
+test "what an agent or Linear changes meanwhile isn't undone by saving" {
+    let r = rig(chores())
+    r.a.s.draft.columns[1].name.set("At work")
+    r.page.board.name = "Renamed"
+    r.page.board.columns = [column(12, "Finished", .Done), column(11, "Doing", .Todo), column(13, "New", .Review)]
+    r.news()
+    let names = [c.name.value.clone() for c in r.a.s.draft.columns]
+    assert names == ["Finished", "At work", "New"]
+    let kept: Vec<data.ColumnDraft> = [data.ColumnDraft { id: .Some(id(12)), name: "Finished", role: .Done }, data.ColumnDraft { id: .Some(id(11)), name: "At work", role: .InProgress }, data.ColumnDraft { id: .Some(id(13)), name: "New", role: .Review }]
+    assert r.saves() == [.SetColumns { board: id(1), columns: kept }]
+    // An order the user made stays, with the new one at its end. A menu of a column that is gone closes.
+    let other = rig(from_linear())
+    other.a.s.draft.move_column(2, true)
+    other.go(.Columns)
+    other.press("Color of To Do")
+    other.page.board.columns = [column(11, "Doing", .InProgress), column(12, "Done", .Done), column(13, "New", .Review)]
+    other.news()
+    assert [c.name.value.clone() for c in other.a.s.draft.columns] == ["Done", "Doing", "New"] && other.a.s.layers.open.len() == 0
+}
+
+test "a review board says what goes before it is none anymore" {
+    let page = chores()
+    page.board.review = .Some(json.keep(data.ReviewConfig {}))
+    let r = rig(move page)
+    r.go(.Review)
+    assert !r.says().contains("takes away")
+    r.press("Review pull requests")
+    assert r.says().contains(NO_MORE_REVIEW)
+    assert r.saves() == [.Edit { board: id(1), edits: [.Review(false)] }]
+    let other = rig(chores())
+    other.go(.Review)
+    other.press("Review pull requests")
+    other.press("Review pull requests")
+    assert other.saves().len() == 0 && other.outs() == ""
+}
+
+test "the captain is told of agents only when there is one, and deleting is asked by the app" {
+    let r = rig(chores())
+    r.go(.Captain)
+    assert r.says().contains("A T3 thread becomes the captain")
+    r.press("Send agent updates")
+    assert r.a.s.draft.tells_captain
+    r.page.board.captain = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: base.TextId { text: "a-thread" } }))
+    r.news()
+    assert r.says().contains("a-thread")
+    r.press("Send agent updates")
+    assert !r.a.s.draft.tells_captain
+    r.go(.Shared)
+    r.press("Open Settings")
+    r.go(.Delete)
+    r.press("Delete Board")
+    assert r.outs() == "settings close delete "
+}
+
+test "a column's color says where it comes from" {
+    let t = kit.Theme.new(.Dark)
+    let linear = data.Column { id: id(1), name: "Doing", role: .InProgress, color_hex: .Some("#f2c94c"), color_from_linear: .Some(true) }
+    let old = data.Column { id: id(1), name: "Doing", role: .InProgress, color_hex: .Some("#f2c94c") }
+    let (plain, own) = (data.SettingsAppearance {}, data.SettingsAppearance { sync_linear_status_colors: false })
+    own.role_colors.insert("inProgress", "#112233")
+    let cases: Vec<(Option<str>, data.Column, data.SettingsAppearance, str, str)> = [
+        (.None, linear.clone(), plain.clone(), "Synced from Linear (#F2C94C)", "#F2C94C"), (.Some("#ABCDEF"), linear.clone(), plain.clone(), "Custom (Linear: #F2C94C)", "#ABCDEF")
+        (.None, linear.clone(), own.clone(), "Default In Progress color", "#112233"), (.Some("#ABCDEF"), old.clone(), plain.clone(), "Custom color", "#ABCDEF")
+        (.None, old.clone(), plain.clone(), "Default In Progress color", t.shade(.Purple).hex())
+    ]
+    for (custom, was, look, words, hex) in cases {
+        let choice = colour_choice("Doing", .InProgress, custom, .Some(was.clone()), look, t)
+        assert choice.subtitle == words && (choice.custom ?? choice.own).hex() == hex
+        assert choice.reset == if words.contains("Linear") { "Reset to Linear color" } else { "Reset to default" }
+    }
+}
+
+test "every control has a name and is reached with Tab" {
+    let r = rig(chores())
+    r.press("Board name")
+    let (seen, boxes): (str, u64) = ("", 0)
+    for _ in 0..70 {
+        r.input(.Key { key: .Tab })
+        let says = r.w.a11y.speak(r.w.focused())
+        if says == "" { boxes += 1 }
+        seen.push("$says\n")
+    }
+    // Only the native box, which says its own name. The keys went round almost twice.
+    assert boxes <= 2
+    for name in ["cart", "Emoji", "Review pull requests", "Color of Doing", "Name of Doing", "Role of Doing", "Move Doing up", "Remove Doing", "Add Column", "Open Settings", "Delete Board", "Cancel", "Save"] { assert seen.contains(name) }
+}

@@ -43,7 +43,7 @@ priv fn noted(board: data.Board, missions: Vec<data.Mission>, seat: data.Seat) -
 pub fn handover(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat, file: LeftFile, page: Option<str>, now: base.Moment) -> Handover fails { data.Refused } {
     let board: data.Board = board_of(boards, id)?
     let missions: Vec<data.Mission> = missions_for(boards, id, seat)
-    let .Some(old) = sitting(board, missions, seat) else { fail no("There is no ${seat_name(seat)} whose work a new one could take over.") }
+    let .Some(old) = sitting(board, missions, seat) else { fail no("There is no ${seat.name()} whose work a new one could take over.") }
     let live: base.TextId<base.of.Thread> = old.thread_id.clone()
     let known: Option<data.HandoffDigest> = noted(board, missions, seat)
     let found: Vec<(data.HandoffDigest, str)> = []
@@ -129,13 +129,8 @@ priv fn handed_over(digest: data.HandoffDigest, text: str, missions: Vec<data.Mi
         if !m.decisions.is_empty() { parts.push("Decisions:") }
         for d in m.decisions { parts.push("- D${d.value.number}: ${d.value.question} -> ${d.value.answer}") }
         if filled(m.notes) is .Some(notes) { parts.push("Notes:\n$notes") }
-        if !parts.is_empty() { known.push("#### Mission: ${m.title} (${phase_name(m.phase)})\n${std.text.join(parts, "\n")}") }
+        if !parts.is_empty() { known.push("#### Mission: ${m.title} (${m.phase.label()})\n${std.text.join(parts, "\n")}") }
     }
     if !known.is_empty() { out.push("\n\n### Active Mission Decisions & Notes\n${std.text.join(known, "\n\n")}") }
     out
-}
-
-/// As in `missions`, which `crew` doesn't know.
-priv fn phase_name(phase: data.Phase) -> str {
-    match phase { .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => "Build", .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled" }
 }
