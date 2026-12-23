@@ -36,9 +36,12 @@ priv fn seated(
 ) -> Vec<data.Command> fails { data.Refused } {
     if seat is .MissionMate(_) { fail no("A mission's own mate is its mission's to seat.") }
     let b: u64 = board_at(boards, board)?
-    let there: Option<base.TextId<base.of.Thread>> = if sits(boards, board, seat) is .Some(one) { .Some(one.thread_id.clone()) } else { .None }
-    // Said twice, it has the seat already.
-    if there != was && there != .Some(new.thread_id.clone()) { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
+    let is_free: bool = if sits(boards, board, seat) is .Some(one) {
+        // Said twice, it has the seat already.
+        let is_was: bool = if was is .Some(before) { same_thread(one.thread_id, before, one.runs_in()) } else { false }
+        is_was || same_thread(one.thread_id, new.thread_id, one.runs_in())
+    } else { was.is_none() }
+    if !is_free { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
     take_seat(mut boards.boards[b].value, seat, new, handoff)
 }
 
@@ -77,7 +80,7 @@ priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>,
     let .Some(kept) = boards.cards[i].value.agent.clone() else { return }
     let old: data.Agent = kept.value.clone()
     // The card has another agent by now.
-    if seen is .Some(there) { if there.thread_id != old.thread_id { return } }
+    if seen is .Some(there) { if !same_thread(there.thread_id, old.thread_id, old.runs_in()) { return } }
     let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
     let .Some(new) = after_look(old, seen, at) else {
         boards.cards[i].value.agent = .None

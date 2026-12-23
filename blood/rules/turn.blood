@@ -71,13 +71,13 @@ priv fn is_heard(boards: data.Workspace, board: data.Board, card: data.Card, age
     let is_there: bool = false
     for seat in [board.captain.clone(), board.minion.clone()] {
         let Some(who) = seat else { continue }
-        if who.value.thread_id == agent.thread_id { return false }
+        if same_thread(who.value.thread_id, agent.thread_id, who.value.runs_in()) { return false }
         is_there = true
     }
     for mission in boards.missions.lookup(board.id.text()) ?? [] {
         if mission.value.phase is .Done | .Cancelled { continue }
         let Some(mate) = mission.value.mate.clone() else { continue }
-        if mate.value.thread_id == agent.thread_id { return false }
+        if same_thread(mate.value.thread_id, agent.thread_id, mate.value.runs_in()) { return false }
         if card.mission_id == .Some(mission.value.id) && !(mate.value.settled ?? false) { is_there = true }
     }
     is_there

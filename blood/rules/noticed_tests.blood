@@ -501,7 +501,11 @@ test "a seat goes to whoever started for it, unless somebody else sits there by 
     let new: data.Coordinator = data.Coordinator { started_at: at_minute(1), thread_id: id.clone() }
     let note: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "c-1", session_id: base.TextId<base.of.Thread> { text: "old" }, written_at: NOW }
     // Who sits there, who sat there when it began, and whether the new one gets the seat.
-    let cases: Vec<(str, str, bool)> = [("", "", true), ("old", "old", true), ("other", "old", false), ("", "old", false), ("other", "", false), ("new", "old", true)]
+    let cases: Vec<(str, str, bool)> = [
+        ("", "", true), ("old", "old", true), ("other", "old", false), ("", "old", false), ("other", "", false), ("new", "old", true)
+        // The same thread by another spelling.
+        ("old", "mcp:OLD", true), ("mcp:NEW", "old", true)
+    ]
     for seat in [data.Seat.Captain, .Minion] {
         for (there, was, gets) in cases {
             let w: data.Workspace = world()
@@ -537,5 +541,25 @@ test "why an agent didn't start is in the inbox once, until a later start works"
         w.cards[0].value.agent = .Some(json.keep(old.clone()))
         let _ = sees(mut w, old)?
         assert asks_open(w) == 0
+    }
+}
+
+test "one thread is the same by each of its spellings, and in Rex an id is compared as it is" {
+    for app in [data.Runtime.T3, .Rex] {
+        let in_t3: bool = app == .T3
+        for other in ["mcp:t-1", "T-1", "mcp:T-1"] {
+            assert same_thread(text_of("t-1"), text_of(other), app) == in_t3 && same_thread(text_of(other), text_of("t-1"), app) == in_t3
+            // What was seen of it is taken.
+            let old: data.Agent = an_agent("t-1", .Running)
+            old.runtime = .Some(app)
+            let w: data.Workspace = followed(old, 1)
+            let seen: data.Agent = data.Agent { status: .Completed, thread_id: text_of(other), ..old.clone() }
+            let _ = sees(mut w, seen)?
+            assert (agent_in(w).status == .Completed) == in_t3
+            // A captain doesn't hear of its own thread's card.
+            let captain: data.Coordinator = data.Coordinator { runtime: .Some(app), started_at: NOW, thread_id: text_of(other) }
+            w.boards[0].value.captain = .Some(json.keep(captain))
+            assert is_heard(w, w.boards[0].value, w.cards[0].value, old) == !in_t3
+        }
     }
 }
