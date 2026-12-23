@@ -113,7 +113,7 @@ where its packages' rows add up to more.
 | `screens.bridge` | The Bridge | the same | 8 | 900 | 281 |
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
-| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 167 |
+| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
 | `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 

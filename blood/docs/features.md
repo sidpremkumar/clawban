@@ -28,7 +28,7 @@ line here is open**, that is until every line says "merged".
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
 | The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
 | The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
-| An engine says which starts of agents the one before it left unfinished | 6 | 6a | being built | 74 / 44 |
+| An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
 | The chat | 8 | 3b | merged | – |
@@ -41,7 +41,7 @@ line here is open**, that is until every line says "merged".
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | not begun | 150 / 50 |
-| Settings: asking Claude, the last part | 8 | 6e | in PR #642 | – |
+| Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
@@ -68,8 +68,11 @@ line here is open**, that is until every line says "merged".
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | in PR #607 | 110 / 60 |
+| Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
+| Pull requests: files, threads, what the user does, a review board's queue and the chat beside it | 8 | 6d | not begun | 3,140 / 2,050 |
+| In a list, the keys of a picked row that is scrolled out of sight: they don't arrive in the Bridge and the pull requests | 8 | 6f, in the shared `Rows` | being built | – |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
-| Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
+| Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
@@ -88,7 +91,8 @@ line here is open**, that is until every line says "merged".
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
-| The Getting Started tour, and Diagnostics | 8 | 6e | not begun | 500 / 167 |
+| The Getting Started tour, and Diagnostics | 8 | 6e | in PR #644 | 748 / 165 |
+| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 2 | 6e | not begun | 180 / 60 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
