@@ -45,6 +45,11 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
     match errand.command {
         .Agent(.Settle { card, settled, remove_worktree }) => settle(card, settled, remove_worktree, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
+        .Agent(.Send { thread, text, reset_loop, .. }) => {
+            let came: Result<(), outside.Failed> = try simply(errand)
+            if came.is_ok() && (errand.by_user || reset_loop) { say_sent(thread, text, errand.by_user)? }
+            came
+        }
         .Crew(.Settle { board, seat, settled }) => {
             // With nobody there by now there is nothing to do. The board shows nothing of it.
             let .Some(boards) = boards_now()? else { return .Ok(()) }
@@ -59,7 +64,7 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
 priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
     let by: bool = errand.by_user
     match errand.command {
-        .Agent(.Send { thread, text, deliver }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
+        .Agent(.Send { thread, text, deliver, .. }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
         .Agent(.Unsend { thread, message }) => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
         .Agent(.Push { thread, message, deliver }) => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
         .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
@@ -69,6 +74,16 @@ priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
         .App(.RexHook { cli, on }) => outside.RexHooks.set_hook(cli, on)?
         .App(.Clove { folder, on }) => outside.Repos.set_clove(folder, on)?
         _ => fail outside.Failed { fault: .NotReady, why: "Clawban's engine can't do that yet." }
+    }
+}
+
+/// A message got through to the agent of a card. The user's own puts it to work again, and that resets its loop too; anybody else's
+/// resets the loop when it asked for that. A coordinator's thread is on no card.
+priv fn say_sent(thread: base.TextId<base.of.Thread>, text: str, by_user: bool) needs { data.Engine } fails { data.Gone } {
+    let .Some(boards) = boards_now()? else { return }
+    for c in boards.cards {
+        if !(c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread)) { continue }
+        tell(if by_user { .UserWrote { card: c.value.id, text: text.clone(), via: .Clawban } } else { .LoopReset { card: c.value.id } })?
     }
 }
 

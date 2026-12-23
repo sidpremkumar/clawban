@@ -165,6 +165,26 @@ test "an act says whether the user did it, and none is done again by itself" {
     }
 }
 
+test "a message that got through resets the card's loop, the user's own as theirs, and nothing is said of one that didn't" {
+    // Whether the user sent it, whether it says to reset the loop, and what the engine hears once it got through.
+    for (by_user, reset_loop, heard) in [(false, true, "LoopReset"), (false, false, ""), (true, true, "UserWrote"), (true, false, "UserWrote")] {
+        for thread in ["t", "captain"] {
+            let send: Errand = Errand { command: .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go on.", deliver: .Steer, reset_loop }), by_user }
+            let came: Seen = does([send.clone()], true, outside.Known {})?
+            let said: str = if came.told.is_empty() { "" } else { match came.told[0] {
+                .LoopReset { card } if card == FIRST => "LoopReset"
+                .UserWrote { card, text, via: .Clawban } if card == FIRST && text == "Go on." => "UserWrote"
+                _ => "something else"
+            } }
+            assert came.asked.len() == 1 && came.told.len() <= 1 && said == (if thread == "t" { heard } else { "" })
+            for fault in [outside.Fault.DryRun, .Refused, .TimedOut] {
+                let lost: Seen = does([send.clone()], true, failing("agents.act", fault))?
+                assert lost.failed.len() == 1 && lost.told.is_empty()
+            }
+        }
+    }
+}
+
 test "how a push to Linear went is told, and nothing follows one that didn't get there" {
     let issue: base.TextId<base.of.LinearIssue> = base.TextId<base.of.LinearIssue> { text: "i" }
     let archive: data.IssuePush = data.IssuePush { archive: true, board: HOME, card: FIRST, issue: .Some(issue), sent: data.AgreedIssue { title: "Water" } }
