@@ -101,6 +101,12 @@ test "by the tools: one issue with its comments, a search, and what is due" {
         says(state, "list_comments", r#"{"comments":[{"body":"Hi","createdAt":"2026-12-10T10:00:00Z","author":{"name":"Bo"}},{"body":"Yo","author":"Ada"},{"body":"LONG"},{"x":1}]}"#.replace("LONG", "é".repeat(20_000)))
         let one: data.Issue = outside.Linear.issues(.One("ENG-2"))?[0].clone()
         assert one.state.text == "s-prog" && std.text.join(["${c.by ?? "-"}:${c.text}:${c.at.is_some()}" for c in one.comments[0..2]], " ") == "Bo:Hi:true Ada:Yo:false" && one.comments[2].text.ends_with("é$CUT")
+        // Never more than fifty, and it is said when there are.
+        for (count, rest, more) in [(50u64, "", false), (51, "", true), (50, ",\"hasNextPage\":true", true), (1, ",\"hasNextPage\":false", false)] {
+            says(state, "list_comments", "{\"comments\":[${std.text.join([r#"{"body":"Hi"}"# for _ in 0..count], ",")}]$rest}")
+            let issue: data.Issue = outside.Linear.issues(.One("ENG-2"))?[0].clone()
+            assert issue.more_comments == more && issue.comments.len() == std.num.min(count, 50)
+        }
         assert told_issues(.Words("a \"b\"")) == "ENG-2 POD-9" && asked_of(state, "list_issues").starts_with(r#"{"query":"a \"b\"","limit":25"#)
         for (day, overdue, wanted) in [("2026-12-15", false, "ENG-2"), ("2026-12-16", true, "ENG-2"), ("2026-12-16", false, ""), ("2026-12-14", true, "")] {
             assert told_issues(.Due { day: day.clone(), overdue }) == wanted

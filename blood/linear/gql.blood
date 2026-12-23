@@ -5,7 +5,7 @@ namespace linear
 
 const API: str = "https://api.linear.app/graphql"
 const ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id } team { id } project { id } projectMilestone { id } labels { nodes { name } } parent { identifier } assignee { name isMe avatarUrl }"
-const COMMENTS: str = "comments(first: 50) { nodes { body createdAt user { name } } }"
+const COMMENTS: str = "comments(first: 50) { nodes { body createdAt user { name } } $PAGE }"
 /// Of a comment's text, in bytes. Linear itself has no limit that it tells.
 const SAVED: str = "success issue { id identifier url updatedAt title description }"
 const MILESTONE: str = "success projectMilestone { id name description }"
@@ -22,7 +22,7 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
 @derive(std.Json) struct ParentRow { identifier: str }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Person { avatar_url: Option<str> = .None, is_me: Option<bool> = .None, name: str }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct IssueRow {
-    archived_at: Option<str> = .None, assignee: Option<Person> = .None, comments: Option<Rows<CommentRow>> = .None, created_at: Option<str> = .None, description: Option<str> = .None, due_date: Option<str> = .None
+    archived_at: Option<str> = .None, assignee: Option<Person> = .None, comments: Option<Page<CommentRow>> = .None, created_at: Option<str> = .None, description: Option<str> = .None, due_date: Option<str> = .None
     id: str, identifier: str, labels: Option<Rows<NameRow>> = .None, parent: Option<ParentRow> = .None, priority: f64, project: Option<Ref> = .None
     project_milestone: Option<Ref> = .None, sort_order: Option<f64> = .None, state: Ref, team: Ref, title: str, updated_at: str, url: str
 }
@@ -140,7 +140,10 @@ priv fn gql_issues(key: outside.Secret, what: outside.IssueQuery) -> Vec<data.Is
             let got: Option<IssueRow> = ask(key, "query($$id: String!) { issue(id: $$id) { $ISSUE $COMMENTS } }", id_only(name), true)?.issue
             let .Some(row) = got else { fail no_issue(name) }
             let issue: data.Issue = issue_of(row)
-            if row.comments is .Some(said) { for c in said.nodes { issue.comments.push(comment_of(c)) } }
+            if row.comments is .Some(said) {
+                for c in said.nodes { issue.comments.push(comment_of(c)) }
+                issue.more_comments = said.page_info.has_next_page
+            }
             [issue]
         }
         .Words(term) => {

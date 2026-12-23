@@ -312,10 +312,12 @@ priv fn mcp_issues(session: Shared<std.sync.Mutex<SignedIn>>, what: outside.Issu
             let .Some(team) = text_of(answer, "teamId") else { fail no_issue(name) }
             let said: std.json.Value = call(session, "list_comments", "{\"issueId\":${quote(name)},\"limit\":50}", true)?
             let .Some(issue) = mcp_issue(answer, mcp_states(session, team)?, viewer(session)) else { fail no_issue(name) }
+            let goes_on: bool = if said.get_view("hasNextPage") is .Some(b) { b.as_bool() == .Some(true) } else { false }
             let comments: Vec<data.IssueComment> = each_row<data.IssueComment>([said], "comments") { row =>
                 if text_of(row, "body") is .Some(text) { .Some(data.IssueComment { at: moment(text_of(row, "createdAt")), by: text_or(row, "author", ["name"]), text: comment_text(text) }) } else { .None }
             }
             for i in 0..std.num.min(comments.len(), 50) { issue.comments.push(comments[i].clone()) }
+            issue.more_comments = goes_on || comments.len() > 50
             [issue]
         }
         // One page: `all_pages` would go on to the last one.
