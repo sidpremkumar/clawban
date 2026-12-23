@@ -30,6 +30,8 @@ pub struct Window {
     panel_asked: Vec<(u64, u64)> = []
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
+    /// What stands on the Bridge, also what a coordinator still has.
+    bridge: Vec<data.BridgeRow> = []
     /// How the services stand.
     services: data.Connections = data.Connections {}
     /// The pages on screen, as they were asked for last.
@@ -68,6 +70,9 @@ fn Window.new() -> Window {
     Window { side: sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(panel.room_id().child("talk")), panel, orders: [.Show([.Boards, .Bridge, .Connections])] }
 }
 
+/// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock.
+fn Window.count_waiting(mut w: Window) { w.side.waiting = data.count_waiting(w.bridge, w.side.now) }
+
 fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
     w.count += 1
     w.orders.push(.Act { n: w.count, command: move command, hides })
@@ -75,7 +80,7 @@ fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
 
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
 fn Window.look(mut w: Window, is_open: bool) {
-    let at: Option<data.Place> = if !w.is_front || !is_open { .None } else if w.side.on is .Board(id) { .Some(.Board(id)) } else { .None }
+    let at: Option<data.Place> = if !w.is_front || !is_open { .None } else if w.side.on is .Board(id) { .Some(if w.panel.left.open && w.panel.inside() is .Inbox { .Inbox(id) } else { .Board(id) }) } else { .None }
     let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at }
     if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
     w.looked = .Some(look.clone())
@@ -103,6 +108,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     }
     if w.quick.came(what) { return .None }
     match what {
+        .Wished { .. } => ()
         .Joined => {
             w.stand = .There
             w.looked = .None
@@ -121,6 +127,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.services = known.clone()
                 w.side.services = known.rows.clone()
                 w.side.offers_rex = known.offers_rex
+                w.side.can_sync = known.rows.any({ r => r.service == .Linear && r.is_connected() })
             }
             .Board(page) => if w.side.on == .Board(page.board.id) { w.page = .Some((page.clone(), it.revision)) }
             .Inbox(rows) => if w.on is .Some(board) && it.read == .Inbox(.Some(board)) { w.panel.inbox = [row.needs_user for row in rows if row.needs_user].len() }
@@ -130,7 +137,10 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.panel.filled.retain { one => one.0 != page.thread.id }
                 if page.filled is .Some(how) { w.panel.filled.push((page.thread.id.clone(), how)) }
             }
-            .Bridge(rows) => w.side.waiting = rows.len()
+            .Bridge(rows) => {
+                w.bridge = rows.clone()
+                w.count_waiting()
+            }
             _ => ()
         }
         .Unread { it } => {

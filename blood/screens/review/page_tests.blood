@@ -1,0 +1,139 @@
+/// One pull request's page worked with a pointer or read by a screen reader, without a window.
+namespace screens.review
+
+priv struct Paper { s: PullScreen, t: kit.Theme }
+priv struct Desk { a: Paper, w: ui.Scene<PageIn> }
+
+priv fn draw_paper(a: Paper, mut v: ui.View<PageIn>) { v.row("window", ui.Box.fill()) { mut v => draw_pull(mut v, "pull", a.s, a.t) } }
+
+priv fn desk() -> Desk {
+    let d = Desk { a: Paper { s: PullScreen { now: base.Moment { ms: NOW }, ..PullScreen.new(ui.key("window").child("pull"), address(37)) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<PageIn>(16384, 900.0, 900.0) }
+    d.w.prefer(.Instant)
+    d.settle()
+    d
+}
+priv fn Desk.settle(mut d: Desk) {
+    lay(mut d.a)
+    hands.settle(mut d.a, mut d.w, draw_paper, { mut a, w => lay(mut a); a.s.measured(w) })
+}
+priv fn lay(mut a: Paper) { a.s.prepare(900.0, a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 }) }
+priv fn hear_page(mut a: Paper, move m: PageIn, move cmds: ui.Cmds<PageIn>) -> ui.Cmds<PageIn> {
+    a.s.on(move m, mut cmds)
+    ui.Cmds.new<PageIn>()
+}
+priv fn Desk.input(mut d: Desk, ev: ui.Input) { d.w.input_with(mut d.a, ev, draw_paper, hear_page); d.settle() }
+priv fn Desk.press(mut d: Desk, name: str) needs { std.test.Asserts } { for ev in hands.press(d.w, name) { d.input(ev) } }
+priv fn Desk.row(d: Desk, key: str) -> ui.Id { d.a.s.at.child("body").child("list").child("rows").child("strip").child(key) }
+priv fn Desk.says(d: Desk, words: str) -> bool { hands.says(d.w).contains(hands.spoken(words)) }
+
+priv fn check(name: str, end: data.CheckEnd, url: str) -> data.PullCheck { data.PullCheck { name: name.clone(), end, url: .Some(url.clone()), required: end is .Failed, took_ms: .Some(75_000) } }
+priv fn comment(by: str, text: str, verdict: Option<data.Reviewed> = .None, thread: str = "", resolved: bool = false) -> data.PullComment {
+    data.PullComment { by: by.clone(), text: text.clone(), verdict, resolved, at: .Some(base.Moment { ms: NOW - 2 * HOUR }), thread: if thread == "" { .None } else { .Some(thread.clone()) }, url: .Some("${address(37)}#c") }
+}
+priv fn a_page() -> data.PullPage {
+    data.PullPage {
+        base: "main", changed: 2, text: "Trips can come back. See [the guide](https://example.com/guide), [a file](file:///etc/hosts) and #12."
+        pull: data.Pull { by: .Some("ada"), added: .Some(12), removed: .Some(3), updated_at: .Some(base.Moment { ms: NOW - HOUR }), labels: [data.Label { name: "bug" }], ..a_pull(37, "Undo deleting a trip") }
+        checks: [check("lint", .Passed, "https://ci.example.com/2"), check("tests", .Failed, "https://ci.example.com/1"), check("docs", .Pending, "file:///etc/hosts"), check("build", .Passed, "https://ci.example.com/3")]
+        reviewers: [data.Reviewer { name: "grace", verdict: .Some(.Approved) }, data.Reviewer { name: "keepers", is_team: true }]
+        comments: [comment("grace", "Works for me.", .Some(.Approved)), comment("", "", .Some(.Commented)), comment("linus", "On a line", .None, "t1"), comment("ada", "Done", .None, "t1"), comment("linus", "Another", .None, "t2", true), comment("", "Late words")]
+    }
+}
+priv fn read() -> Desk { let d = desk(); d.a.s.take(.Pull(a_page())); d.settle(); d }
+
+test "a page says what the pull request is, and shows what was said about it in its order" {
+    let d = read()
+    assert d.a.s.reads() == [.Pull(address(37))]
+    for words in ["Undo deleting a trip", "#37", "ada", "work/37 → main", "+12 −3 in 2 files", "updated 1h ago", "Checks: 1 failed, 1 running, 2 passed · 1 of 2 approved", "Trips can come back. See the guide, a file and #12.", "2 review threads, 1 unresolved", "Works for me.", "approved", "2h ago", "Somebody", "Late words"] {
+        std.test.assert_eq(words, d.says(words), true)
+    }
+    // What is on a line belongs to the diff, and a review without words that only commented says nothing.
+    assert d.a.s.said.len() == 3 && !d.says("On a line") && !d.says("for the robot")
+    // Another one's page, and the same again, change nothing.
+    d.a.s.take(.Pull(data.PullPage { pull: a_pull(38, "Other"), ..a_page() }))
+    d.a.s.take(.Pull(a_page()))
+    assert d.says("Undo deleting a trip") && d.a.s.laid_for.is_some()
+    d.a.s.take(.Pull(data.PullPage { text: "", checks: [], reviewers: [], comments: [], ..a_page() }))
+    d.settle()
+    assert d.says("No description provided.") && d.says("No checks · no reviewers")
+}
+
+test "a link that somebody wrote opens only in the browser, and one that leads elsewhere does nothing" {
+    let d = read()
+    let links = d.a.s.said[0].laid.links.clone()
+    // A number alone may be an issue, so it is no link.
+    assert links.contains("https://example.com/guide") && !links.any({ link => link.contains("12") })
+    let paper = hands.rect(d.w, d.row("said-0").child("card").child("text").child("paper"))
+    assert paper.w > 100.0
+    for line in d.a.s.said[0].laid.lines.clone() { for j in line.first.to_u64()..line.last.to_u64() {
+        let p = d.a.s.said[0].laid.pieces[j]
+        let (x, y) = (paper.x + line.x + p.x + 2.0, paper.y + line.y + line.h / 2.0)
+        if p.marks.link > 0 { for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { d.input(ev) } }
+    } }
+    let went = wished(mut d.a.s.outs)
+    assert went.contains("web https://example.com/guide") && !went.contains("file")
+    d.press("Open on GitHub")
+    d.press("Copy the link")
+    std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web ${address(37)}; copy ${address(37)}")
+    // Whatever stands before the repository in the address, GitHub's own page is opened.
+    assert on_github("http://www.github.com/acme/garden/pull/3/files?x=1") == .Some(.Web("https://github.com/acme/garden/pull/3")) && on_github("file:///a") is .None
+}
+
+test "the checks fold out with those that failed first, and open their page if it is one of the web" {
+    let d = read()
+    assert !d.says("hasn't reviewed yet")
+    d.press("Checks: ")
+    for words in ["grace", "keepers (team)", "hasn't reviewed yet", "tests, failed, required, 1m 15s", "docs, running, 1m 15s"] { std.test.assert_eq(words, d.says(words), true) }
+    assert d.a.s.rows.view_of()[0..5] == [Row.Reviewers, .Check(1), .Check(2), .Check(3), .Check(0)]
+    d.press("tests, failed")
+    // One without a page of the web is only words.
+    assert hands.find(d.w, "docs, running").is_none()
+    std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web https://ci.example.com/1")
+    d.press("Checks: ")
+    assert d.a.s.rows.len() == 3
+}
+
+test "it says why it can't be read, and keeps what it knew" {
+    let d = desk()
+    assert d.says("Reading the pull request")
+    d.a.s.refused("GitHub can't be reached.")
+    d.settle()
+    assert d.says("The pull request can't be read") && d.says("GitHub can't be reached.")
+    d.press("Open on GitHub")
+    std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web ${address(37)}")
+    d.a.s.take(.Pull(a_page()))
+    d.a.s.refused("GitHub can't be reached.")
+    d.settle()
+    assert d.says("Trips can come back.") && d.says("GitHub can't be reached.")
+}
+
+test "what only gives a text its look is taken out, and what looks like it stays" {
+    for (text, want) in [
+        ("a<!-- b\nc -->d", "a<!-- b\nc -->d"), ("a <!-- b", "a <!-- b"), ("one<br/>two<BR>three", "one\ntwo\nthree"), ("<details><summary>More</summary>\nwords</details>", "**More**\n\nwords")
+        ("<h2>Why</h2>So", "**Why**\nSo"), ("<div align=\"center\"><sub>small</sub></div>", "small"), ("a < b and c > d", "a < b and c > d"), ("Vec<str> of <T>", "Vec<str> of <T>")
+        ("<https://example.com>", "<https://example.com>"), ("`<br>` and ```\n<p>\n```", "`<br>` and ```\n<p>\n```"), ("a ` <br>", "a ` \n".trim().clone()), ("", "")
+        ("<img src=\"https://example.com/a.png\" width=\"20\">", "<img src=\"https://example.com/a.png\" width=\"20\">")
+    ] { std.test.assert_eq(text, clean(text), want) }
+}
+
+test "a line of many < stays as it is, and each byte of it is looked at once" {
+    let line = "<".repeat(60_000)
+    assert clean(line) == line
+    for (text, most) in [(line, 60_000u64), ("<a ".repeat(20_000), 60_000), ("<b>".repeat(20_000), 60_000)] {
+        let looked: u64 = 0
+        for i in 0..text.len() { if text.byte(i) == '<' { looked += mark_end(text, i) - i } }
+        assert looked <= most
+    }
+}
+
+test "branches, times and sums are said short" {
+    std.test.assert_eq("branch", cut("main"), "main")
+    assert cut("clawban/a-very-long-name-of-a-branch-that-ends-in-42").ends_with("that-ends-in-42") && cut("é".repeat(40)).len() <= 38
+    let now = base.Moment { ms: NOW }
+    for (ago, says) in [(0i64, "now"), (5 * 60_000, "5m ago"), (3 * HOUR, "3h ago"), (49 * HOUR, "2d ago")] { std.test.assert_eq(says, long_ago(base.Moment { ms: NOW - ago }, now), says) }
+    std.test.assert_eq("long ago", long_ago(base.Moment { ms: 0 }, now), "1970-01-01")
+    for (ms, says) in [(9_000u64, "9s"), (75_000, "1m 15s"), (7_260_000, "2h 1m")] { std.test.assert_eq(says, took(ms), says) }
+    let one = data.Reviewer { name: "a", verdict: .Some(.ChangesRequested) }
+    std.test.assert_eq("reviewers", reviewers_line([one]), "0 of 1 approved, 1 asked for changes")
+    std.test.assert_eq("checks", checks_line([check("a", .Skipped, "")]), "Checks skipped")
+}
