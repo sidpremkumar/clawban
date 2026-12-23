@@ -101,15 +101,18 @@ class Notes:
     """What the server has seen, for tests to ask about."""
 
     def __init__(self):
-        self.lock = threading.Lock()
+        self.changed = threading.Condition()
         self.requests = []
 
     def add(self, key, **note):
-        with self.lock:
+        with self.changed:
             self.requests.append((key, note))
+            self.changed.notify_all()
 
-    def about(self, key):
-        with self.lock:
+    def about(self, key, wait):
+        """The notes under `key`, once there is one; none after `wait` seconds."""
+        with self.changed:
+            self.changed.wait_for(lambda: any(k == key for k, _ in self.requests), wait)
             return [note for k, note in self.requests if k == key]
 
 
@@ -245,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(302, {}, [("Location", "/loop?key=" + self.key)])
 
     def on_log(self, _):
-        self.reply(200, NOTES.about(self.q.get("about", "")))
+        self.reply(200, NOTES.about(self.q.get("about", ""), int(self.q.get("wait", 0))))
 
     # WebSocket
 
