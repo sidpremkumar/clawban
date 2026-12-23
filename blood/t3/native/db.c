@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <sqlite3.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -22,14 +23,15 @@ static int64_t copied(const void *text, size_t length, uint8_t *out, size_t room
     return (int64_t)length;
 }
 
-// Which file lies at `path`, to notice when it is replaced. 0, or the errno.
-int32_t t3_which(const uint8_t *path, size_t length, uint64_t *device, uint64_t *file) {
+// Which file lies at `path`, to notice when it is replaced, and when it was last written, in nanoseconds. 0, or the errno.
+int32_t t3_which(const uint8_t *path, size_t length, uint64_t *device, uint64_t *file, uint64_t *written) {
     char name[PATH_MAX];
     struct stat found;
     if (!terminated(path, length, name)) return ENOENT;
     if (stat(name, &found)) return errno;
     *device = (uint64_t)found.st_dev;
     *file = found.st_ino;
+    *written = (uint64_t)found.st_mtimespec.tv_sec * 1000000000u + (uint64_t)found.st_mtimespec.tv_nsec;
     return 0;
 }
 
@@ -44,11 +46,12 @@ static sqlite3 *opened(const char *name, int flags) {
 
 // 0 when it can't be opened. T3 Code takes the log beside its database away when it quits, and without one macOS's SQLite
 // won't open it for reading only. Then nobody writes, and it is opened as a file that doesn't change: `*still` is 1. Such a
-// one is good for a single query, since it wouldn't notice T3 Code starting again.
-uint64_t t3_open(const uint8_t *path, size_t length, uint64_t *still) {
+// one is good for a single query, since it wouldn't notice T3 Code starting again. `*mark` is another number every time.
+uint64_t t3_open(const uint8_t *path, size_t length, uint64_t *still, uint64_t *mark) {
     char name[PATH_MAX], uri[3 * PATH_MAX + 32] = "file:";
     struct stat log;
     *still = 0;
+    arc4random_buf(mark, sizeof *mark);
     if (length + 4 >= PATH_MAX || !terminated(path, length, name)) return 0;
     sqlite3 *db = opened(name, 0);
     if (!db || sqlite3_exec(db, "SELECT 1 FROM sqlite_schema LIMIT 1", NULL, NULL, NULL) != SQLITE_CANTOPEN) return (uint64_t)db;

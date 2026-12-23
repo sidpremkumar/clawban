@@ -4,8 +4,8 @@ namespace t3
 
 /// `native/db.c`.
 pub shareable extern service Sqlite {
-    fn which(path: [u8], mut device: u64, mut file: u64) -> i32 = "t3_which";
-    fn open(path: [u8], mut still: u64) -> u64 = "t3_open";
+    fn which(path: [u8], mut device: u64, mut file: u64, mut written: u64) -> i32 = "t3_which";
+    fn open(path: [u8], mut still: u64, mut mark: u64) -> u64 = "t3_open";
     fn close(db: u64) = "t3_close";
     fn prepare(db: u64, sql: [u8]) -> u64 = "t3_prepare";
     fn bind(query: u64, at: i32, text: [u8]) -> i32 = "t3_bind";
@@ -36,6 +36,10 @@ pub struct Db {
     handle: u64 = 0
     device: u64 = 0
     file: u64 = 0
+    /// When the file was last written. The log beside it isn't counted.
+    written: u64 = 0
+    /// Tells this opening from every other, also from those of an earlier start of Clawban.
+    mark: u64 = 0
     /// 1 when T3 isn't running, and it was opened for one query only.
     still: u64 = 0
     /// How often it was opened.
@@ -67,7 +71,8 @@ fn Row.time(row: Row, at: u64) -> Option<base.Moment> { base.Moment.parse(row.ce
 priv fn Db.ready(mut db: Db) needs { Sqlite } fails { outside.Failed } {
     let device: u64 = 0
     let file: u64 = 0
-    let error = Sqlite.which(db.path, mut device, mut file)
+    let written: u64 = 0
+    let error = Sqlite.which(db.path, mut device, mut file, mut written)
     if error != 0 {
         db.close()
         if error == ENOENT { fail outside.Failed { fault: .NotReady, why: "T3 Code has no database at ${db.path}" } }
@@ -76,7 +81,10 @@ priv fn Db.ready(mut db: Db) needs { Sqlite } fails { outside.Failed } {
     if db.handle != 0 && db.device == device && db.file == file && db.still == 0 { return }
     db.close()
     let still: u64 = 0
-    db.handle = Sqlite.open(db.path, mut still)
+    let mark: u64 = 0
+    db.handle = Sqlite.open(db.path, mut still, mut mark)
+    db.mark = mark
+    db.written = written
     db.still = still
     if db.handle == 0 { fail unreadable("It can't be opened.") }
     db.device = device
@@ -110,6 +118,18 @@ fn Db.rows(mut db: Db, sql: str, args: Vec<str>) -> Vec<Row> needs { Sqlite } fa
         out.push(Row { cells: [read_text { mut room => Sqlite.cell(query, i, mut room) } for i in 0..Sqlite.columns(query)] })
     }
 }
+
+/// The database at this moment, in a word. While two are the same, nothing was written between them. In doubt they differ: after
+/// it was opened again, or replaced. Ask before the reads it stands for, so that what T3 writes during them counts as new.
+fn Db.stamp(mut db: Db) -> str needs { Sqlite } fails { outside.Failed } {
+    let rows = db.rows(VERSION, [])?
+    if rows.is_empty() { fail unreadable("It has no data version.") }
+    // While T3 is closed, the file is all there is.
+    if db.still == 1 { "closed ${db.device} ${db.file} ${db.written}" } else { "open ${db.mark} ${rows[0].text(0) ?? ""}" }
+}
+
+/// A number that moves when anyone else has written, seen from the same connection.
+const VERSION: str = "PRAGMA data_version"
 
 /// Why a query failed: what the layout lacks, else what SQLite says.
 priv fn Db.why(mut db: Db, sql: str) -> outside.Failed needs { Sqlite } fails { outside.Failed } {

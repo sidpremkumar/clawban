@@ -105,6 +105,36 @@ test "a database T3 has closed is read as well, and nothing is put beside it" {
     }
 }
 
+/// The rest of what makes a stamp differ is in the test of what a look costs.
+test "a stamp stays while nothing is written, whether T3 runs or not" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = home.join("s.db")?
+        write_once(path, sample(true)?)?
+        write_once(path, "PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'new'")?
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        let db = Db.at(path)
+        let closed = db.stamp()?
+        assert db.stamp()? == closed
+        // T3 starts, writes and quits again before the next question.
+        write_once(path, "UPDATE projection_projects SET title = 'newer'")?
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        let later = db.stamp()?
+        assert later != closed && db.stamp()? == later
+        let t3 = writer(path)?
+        write(t3, "UPDATE projection_projects SET title = 'newest'")?
+        let open = db.stamp()?
+        assert open != later && db.stamp()? == open
+        // Another opening, as after a new start of Clawban, never gives the same.
+        let other = Db.at(path)
+        assert other.stamp()? != open
+        other.close()
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
 test "every query fits a database with just the tables and columns the check asks for" {
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
