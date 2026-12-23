@@ -40,6 +40,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let cases: Vec<(Call, bool, bool)> = [
         (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),
         (.Quit, true, false), (.Granted { number: 1, granted: true, why: "" }, true, false),
+        (.Read(.Who { token: .Some("a"), block: .None, thread: .None }), false, true), (.Denied(Denial { by: .Agent, reason: "r", tool: "t" }), false, true),
         (asks(.User, approve), true, false), (asks(.Agent, approve), false, false),
         (asks(.User, merge), true, false), (asks(.Agent, merge), false, false),
         (asks(.Agent, watch), false, true), (asks(.User, watch), true, false), (asks(.Clawban, watch), false, false),

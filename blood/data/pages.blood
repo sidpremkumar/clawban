@@ -35,6 +35,9 @@ namespace data
     /// The cards of a board of which something is on its way to Linear and has no answer yet: a pass of the sync is over once there
     /// is none. Only within the engine's process, too. The next engine begins with none.
     Pushes { board: base.Id<base.of.Board> }
+    /// Who made a call to the MCP server, which alone may ask. `token` is the hash of the pane's token, never the token: SHA-256, in small
+    /// hex letters. It is `.None` for a caller that showed the server's own. `block` and `thread` are what the caller says of itself.
+    Who { token: Option<str>, block: Option<base.TextId<base.of.RexBlock>>, thread: Option<base.TextId<base.of.Thread>> }
 }
 
 /// A list to choose from.
@@ -53,7 +56,18 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
-    Pushes(Vec<base.Id<base.of.Card>>)
+    Pushes(Vec<base.Id<base.of.Card>>), Who(Known)
+}
+
+/// Who somebody is by a token, a pane or a thread.
+@derive(std.Json, Eq) pub enum Known {
+    /// No pane has that token.
+    Nobody
+    /// It is for a pane that hasn't started yet.
+    NotYet
+    /// `block` is the pane the token was made for, or the one the caller named and a board knows. `is_confined`: held to its role's tools and
+    /// its own board. A thread in T3 Code that Clawban didn't start is the user's own, so it isn't.
+    Is { by: Caller, agent: Option<base.TextId<base.of.Agent>>, block: Option<base.TextId<base.of.RexBlock>>, is_confined: bool }
 }
 
 /// Why a card is under "Your Turn".

@@ -1,0 +1,40 @@
+namespace engine
+
+test "the server is started again after it ended, later each time that it ends at once" {
+    let pauses: Vec<u64> = []
+    let pause: u64 = 0
+    for ran in [0u64, 1, 0, 0, 0, 0, 0, 59, 60, 0] {
+        pause = pause_after(pause, ran * SECOND_NS)
+        pauses.push(pause / SECOND_NS)
+    }
+    assert pauses == [1, 2, 4, 8, 16, 32, 60, 60, 1, 2]
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // Each says when it starts and when it ends, so two at once would show. It has the environment it is given and no other.
+        let program: str = dir.join("server")?
+        let script: str = r#"#!/bin/sh
+echo "in $CLAWBAN_HOME ${#HOME}" >> "${0%/*}/log"; /bin/sleep .1; echo out >> "${0%/*}/log"
+"#
+        std.sys.write_text(program, script)?
+        let _ = std.sys.Process.run(std.sys.Command { args: ["700", program.clone()], ..std.sys.command("/bin/chmod") })?
+        let begun: u64 = std.sys.Clock.now()
+        keep(program, ["CLAWBAN_HOME=/made/up"], 2)
+        assert std.sys.Clock.now() - begun >= SECOND_NS
+        std.test.assert_eq("log", std.sys.Fs.read_text(dir.join("log")?)?, "in /made/up 0\nout\nin /made/up 0\nout\n")
+        // One that isn't there holds nobody up.
+        keep(dir.join("nothing")?, [], 1)
+    }
+}
+
+test "beside the engine only the server's own program counts, and the bridge is a stranger" {
+    provide { std.sys.Host, Codes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for (name, program) in [("Clawban", "/bin/cat"), ("clawban-mcp", "/bin/sleep"), ("clawban-mcp-bridge", "/bin/sleep")] { std.sys.Fs.symlink(program, dir.join(name)?)? }
+        assert Own.in_folder(dir.path()).server.is_none()
+        std.sys.Fs.symlink("/bin/ls", dir.join("clawban-mcp-server")?)?
+        let own: Own = Own.in_folder(dir.path())
+        assert own.app == code_at("/bin/cat") && own.server == code_at("/bin/ls") && own.server != code_at("/bin/sleep") && own.server.is_some()
+    }
+}
