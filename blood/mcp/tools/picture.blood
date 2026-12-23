@@ -5,10 +5,10 @@ const WHAT_NEXT: str = "To add it to a PR as a file, write it with `path` inside
 
 @derive(std.Json) struct PictureInfo {
     path: str, canvas: str, width: u32, height: u32, pixel_width: u32, pixel_height: u32, bytes: u64, truncated: bool
-    @std.Json(omit_empty: true) posted: Option<PostedInfo> = .None
+    @std.Json(omit_empty: true) posted: Option<OnPull> = .None
     @std.Json(omit_empty: true) post_error: Option<str> = .None
 }
-@derive(std.Json) struct PostedInfo { pr: str, placement: str, markdown: str }
+@derive(std.Json) struct OnPull { pr: str, placement: str, markdown: str }
 
 fn canvas_png(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let board: data.Board = call.canvas_board()?.board
@@ -39,7 +39,7 @@ fn canvas_png(call: Call) -> Said needs { data.Engine } fails { data.Refused, da
     if answer.dry_run == .Some(true) { words.push("\nThis is a dry run, so the picture is saved but wasn't put on $name.") }
     else if made.posted is .Some(markdown) {
         words.push("\nPut it on $name as ${if place == "comment" { "a new comment" } else { "part of the description" }}. Markdown for it, to reuse anywhere on this PR: $markdown")
-        info.posted = .Some(PostedInfo { pr: name, placement: place, markdown })
+        info.posted = .Some(OnPull { pr: name, placement: place, markdown })
     } else {
         let why: str = if made.not_posted is .Some(no) { call.in_words(no) } else { "GitHub didn't say why." }
         words.push("\nThe picture is saved, but it was NOT put on $name: $why")

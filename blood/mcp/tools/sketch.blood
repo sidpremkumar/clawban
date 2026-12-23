@@ -21,7 +21,7 @@ const LEGEND: u64 = 40
 const AFTER_DRAWING: str = "The sketch is shown in the chat, right above your reply. Now reply in one or two plain sentences: what it shows and what you need from the user. Don't repeat what the sketch says, and no lists, headings or bold. Anything that doesn't fit belongs in the sketch: update it (same id) instead of writing it."
 
 /// The shapes look drawn by hand; the text is the system's font, so it reads easily.
-const STYLE: str = r#".nk{--sk:var(--font,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif);font:14.5px/1.5 var(--sk);color:var(--text,#e8e4d6);max-width:900px;margin:0 auto}
+const SKETCH_STYLE: str = r#".nk{--sk:var(--font,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif);font:14.5px/1.5 var(--sk);color:var(--text,#e8e4d6);max-width:900px;margin:0 auto}
 .nk .nk-title{font:600 22px/1.25 var(--sk);margin:0 0 2px}
 .nk .nk-sub{font:14.5px/1.4 var(--sk);color:var(--dim,rgba(232,228,214,.62));margin:0 0 14px}
 .nk-fig{margin:10px 0 18px}.nk-fig figcaption{font:13px/1.4 var(--sk);color:var(--dim,rgba(232,228,214,.62));margin-top:6px}
@@ -52,7 +52,7 @@ fn sketch(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.
 fn drawn(spec: std.json.Value) -> str fails { data.Refused } {
     let blocks: Vec<std.json.Value> = json.objects_in(spec, "blocks") ?? []
     if blocks.is_empty() { fail refused("The sketch needs `blocks`: a list of {type: flow|compare|steps|note, …}.") }
-    let page: str = "<style>$STYLE</style><div class=\"nk\">${tagged("h1 class=\"nk-title\"", "h1", spec, "title")}${tagged("p class=\"nk-sub\"", "p", spec, "subtitle")}"
+    let page: str = "<style>$SKETCH_STYLE</style><div class=\"nk\">${tagged("h1 class=\"nk-title\"", "h1", spec, "title")}${tagged("p class=\"nk-sub\"", "p", spec, "subtitle")}"
     for i in 0..std.num.min(blocks.len(), MOST_BLOCKS) {
         let kind: str = json.text_in(blocks[i], "type") ?? ""
         page.push(match std.text.lower(kind) {
@@ -71,8 +71,6 @@ priv fn cut(from: std.json.Value, key: str, most: u64 = WORDS) -> Option<str> {
     let text: str = json.text_in(from, key)?.trim()
     if text.is_empty() { .None } else { .Some(base.first_chars(text, most)) }
 }
-
-priv fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
 
 /// What stands under `key`, fit for the page and between its tags; "" when there is nothing.
 priv fn tagged(open: str, close: str, from: std.json.Value, key: str) -> str { if cut(from, key) is .Some(text) { "<$open>${escaped(text)}</$close>" } else { "" } }
