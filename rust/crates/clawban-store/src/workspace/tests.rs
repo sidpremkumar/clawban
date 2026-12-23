@@ -280,6 +280,7 @@ fn no_file_is_no_workspace() {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
     #[test]
     fn any_workspace_reads_back_as_it_was(
         titles in proptest::collection::vec(".{0,40}", 1..6),

@@ -14,6 +14,7 @@
 # Usage: scripts/testflight.sh
 #   ARCHIVE_ONLY=1   stop after the archive (no upload, no tag)
 #   NO_TAG=1         upload but don't tag
+#   NO_WAIT=1        upload and tag, then exit without waiting 15-20 min for Apple TestFlight processing
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/ios
@@ -78,4 +79,6 @@ if [ -z "${NO_TAG:-}" ]; then
   git push -f origin "refs/tags/$tag" || echo "warning: couldn't push $tag; the next CI run will rebuild" >&2
 fi
 
-python3 -I scripts/testflight-status.py "$build"
+if [ -z "${NO_WAIT:-}" ]; then
+  python3 -I scripts/testflight-status.py "$build"
+fi

@@ -61,7 +61,7 @@ if [ "$DRY_RUN" = 0 ]; then
   case "$SIGNED_WITH" in "release key "*) ;; *) die "refusing to publish with a lab key: $MANIFEST_KEY isn't the key in scripts/rune/manifest-key.pub" ;; esac
   [ "$BUNDLE_ID" = "$RELEASE_ID" ] || die "rust/apps/mac/rune.toml has the bundle id $BUNDLE_ID, not $RELEASE_ID"
   [ -f "$SPARKLE_KEY" ] || die "no Sparkle key at $SPARKLE_KEY (docs/releasing.md)"
-  [ "$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
+  [ "$(rust/scripts/ed25519.sh public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
   SIGNER=$(find_identity)
   command -v gh >/dev/null && gh auth status >/dev/null 2>&1 || die "gh isn't logged in (gh auth login)"
   [ -z "$(git status --porcelain --untracked-files=no)" ] || die "there are uncommitted changes: a release has to be a commit"
@@ -95,15 +95,15 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "signed with: $SIGNED_WITH"
   SIGNER=$(find_identity) || { SIGNER=; echo "note: a dry run goes on without it"; }
 fi
-MANIFEST_PUBLIC=$(swift rust/scripts/ed25519.swift public "$MANIFEST_KEY")
+MANIFEST_PUBLIC=$(rust/scripts/ed25519.sh public "$MANIFEST_KEY")
 ZIP_PUBLIC=$SPARKLE_PUBLIC ZIP_SIGNED_WITH="the Sparkle key in project.yml"
 if [ "$DRY_RUN" = 1 ] && [ ! -f "$SPARKLE_KEY" ]; then
   SPARKLE_KEY=$WORK/sparkle.key
   (umask 077 && head -c 32 /dev/urandom | base64 >"$SPARKLE_KEY")
-  ZIP_PUBLIC=$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")
+  ZIP_PUBLIC=$(rust/scripts/ed25519.sh public "$SPARKLE_KEY")
   ZIP_SIGNED_WITH="lab key (Swift copies refuse it)"
 elif [ "$DRY_RUN" = 1 ]; then
-  [ "$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
+  [ "$(rust/scripts/ed25519.sh public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
 fi
 if [ -n "$SIGNER" ]; then
   SIGN_HOME=$HOME APP_SIGNED_WITH="$IDENTITY, SHA-1 $SIGNER"
@@ -151,7 +151,7 @@ say "Packaging $ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT/$ZIP"
 ATTRS=$("$(rust/scripts/sparkle.sh)/bin/sign_update" --ed-key-file "$SPARKLE_KEY" "$OUT/$ZIP") || die "Sparkle signing failed"
 SIGNATURE=$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$ATTRS")
-swift rust/scripts/ed25519.swift verify "$ZIP_PUBLIC" "$SIGNATURE" "$OUT/$ZIP" || die "the zip's Sparkle signature is wrong"
+rust/scripts/ed25519.sh verify "$ZIP_PUBLIC" "$SIGNATURE" "$OUT/$ZIP" || die "the zip's Sparkle signature is wrong"
 echo "  $(du -h "$OUT/$ZIP" | cut -f1 | tr -d ' '), signed for Sparkle with: $ZIP_SIGNED_WITH"
 
 # Notes as today: scripts/beta-notes.py groups the commits by beta for Sparkle's window. The release body names the commit,

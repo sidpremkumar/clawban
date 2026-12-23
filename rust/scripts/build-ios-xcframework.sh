@@ -12,9 +12,14 @@ set -euo pipefail
 # The lock keeps two builds (Xcode and a terminal, say) from packaging into the same folder at once.
 if [ -z "${CLAWBAN_CLEAN_ENV:-}" ]; then
   mkdir -p "$(dirname "$0")/../target"
-  exec lockf -k "$(dirname "$0")/../target/ios-xcframework.lock" env -i CLAWBAN_CLEAN_ENV=1 HOME="$HOME" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" \
+  # Bound the lock wait so a stuck holder can't wedge a runner for the full job timeout, and keep RUNNER_TRACKING_ID
+  # across `env -i` so GitHub Actions orphan cleanup can see and stop a hung child.
+  exec lockf -k -t "${CLAWBAN_LOCK_TIMEOUT:-300}" "$(dirname "$0")/../target/ios-xcframework.lock" env -i \
+    CLAWBAN_CLEAN_ENV=1 HOME="$HOME" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" \
     PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-    ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} /bin/bash "$0" "$@"
+    ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
+    ${RUNNER_TRACKING_ID:+RUNNER_TRACKING_ID="$RUNNER_TRACKING_ID"} \
+    /bin/bash "$0" "$@"
 fi
 cd "$(dirname "$0")/.."
 

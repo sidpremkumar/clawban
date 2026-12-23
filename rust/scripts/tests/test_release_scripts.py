@@ -42,8 +42,9 @@ class Scripts(RepoTest):
     def setUp(self):
         super().setUp()
         for file in ["scripts/ci-release-plan.sh", "scripts/ci-promote-plan.sh", "scripts/ci-ios-plan.sh", "project.yml",
-                     "rust/apps/mac/rune.toml", "rust/scripts/ed25519.swift", "rust/scripts/bundle-mac.sh",
-                     "rust/scripts/signing-identity.py", "rust/scripts/update-lab.sh", "scripts/install.sh"]:
+                     "rust/apps/mac/rune.toml", "rust/scripts/ed25519.swift", "rust/scripts/ed25519.sh",
+                     "rust/scripts/bundle-mac.sh", "rust/scripts/signing-identity.py", "rust/scripts/update-lab.sh",
+                     "scripts/install.sh"]:
             (self.repo / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / file, self.repo / file)
         shutil.copytree(ROOT / "scripts/rune", self.repo / "scripts/rune")
@@ -115,7 +116,7 @@ print(json.load(open(folder + "/certificates"))[sys.stdin.read().splitlines()[1]
         return self.key("home/.clawban-release/sparkle-ed25519.key", form)
 
     def public(self, key):
-        return run("swift", self.repo / "rust/scripts/ed25519.swift", "public", key, env=self.env).stdout.strip()
+        return run(self.repo / "rust/scripts/ed25519.sh", "public", key, env=self.env).stdout.strip()
 
     def trust(self, public):
         """Makes `public` the release key of the throwaway repo."""
@@ -574,19 +575,23 @@ class Plans(Scripts):
                      "rust/bins/clawban-rex-hook/src/main.rs", "rust/scripts/bundle-mac.sh", "rust/apps/mac/rune.toml",
                      "rust/crates/clawban-engine/src/crew/texts/captain.md"]:
             self.assertEqual(self.plan(file), "release", file)
-        for file in ["rust/docs/releasing-rune.md", "rust/goldens/a/b.png", "rust/crates/clawban-kit/tests/a.rs",
-                     "rust/crates/clawban-integrations/fixtures/linear/a.json", "rust/crates/clawban-engine/examples/a.rs",
-                     "rust/crates/clawban-store/src/testing.rs", "rust/apps/mac/src/shell/goldens.rs",
-                     "rust/apps/mac/src/screens/README.md",
-                     "rust/scripts/signing-identity.py", ".github/workflows/rune-release.yml", ".github/workflows/ci.yml",
-                     "scripts/rune/promote-release.sh", "scripts/ci-release-plan.sh", "scripts/ci-promote-plan.sh",
-                     "scripts/beta-notes.py", "scripts/testflight.sh", "Sources/ClawbanIOS/Assets.xcassets/Contents.json",
-                     "rust/crates/clawban-engine/src/board/tests.rs", "rust/crates/clawban-engine/src/board_tests.rs",
-                     "rust/apps/workbench/src/main.rs", "rust/apps/ios/src/lib.rs", "rust/scripts/tests/test_x.py",
-                     "rust/scripts/check.sh", "rust/scripts/sparkle-host/main.swift", "rust/AGENTS.md",
-                     "rust/scripts/lab-data.sh", "rust/scripts/render-tour-video.sh",
-                     "Sources/Clawban/App.swift", "project.yml", "docs/releasing.md", "scripts/rune/publish-update.sh"]:
-            self.assertEqual(self.plan(file), "none", file)
+        # All non-app paths in one commit: if any single path escapes NOT_APP, the plan returns "release" instead of "none".
+        non_app = [
+            "rust/docs/releasing-rune.md", "rust/goldens/a/b.png", "rust/crates/clawban-kit/tests/a.rs",
+            "rust/crates/clawban-integrations/fixtures/linear/a.json", "rust/crates/clawban-engine/examples/a.rs",
+            "rust/crates/clawban-store/src/testing.rs", "rust/apps/mac/src/shell/goldens.rs",
+            "rust/apps/mac/src/screens/README.md",
+            "rust/scripts/signing-identity.py", "rust/scripts/ed25519.sh",
+            ".github/workflows/rune-release.yml", ".github/workflows/ci.yml",
+            "scripts/rune/promote-release.sh", "scripts/ci-release-plan.sh", "scripts/ci-promote-plan.sh",
+            "scripts/beta-notes.py", "scripts/testflight.sh", "Sources/ClawbanIOS/Assets.xcassets/Contents.json",
+            "rust/crates/clawban-engine/src/board/tests.rs", "rust/crates/clawban-engine/src/board_tests.rs",
+            "rust/apps/workbench/src/main.rs", "rust/apps/ios/src/lib.rs", "rust/scripts/tests/test_x.py",
+            "rust/scripts/check.sh", "rust/scripts/sparkle-host/main.swift", "rust/AGENTS.md",
+            "rust/scripts/lab-data.sh", "rust/scripts/render-tour-video.sh",
+            "Sources/Clawban/App.swift", "project.yml", "docs/releasing.md", "scripts/rune/publish-update.sh",
+        ]
+        self.assertEqual(self.plan(*non_app), "none", non_app)
         self.assertEqual(self.plan("rust/docs/a.md", "rust/crates/a/src/lib.rs"), "release")
         self.assertEqual(self.plan("rust/crates/a/src/lib.rs", message="Later\n\n[skip release]"), "none")
         self.assertEqual(self.plan("rust/crates/a/src/lib.rs", message="Later\n\nRelease: none"), "none")
@@ -610,10 +615,10 @@ class Plans(Scripts):
         # GitHub lists 100 at most, so the release is asked for by name.
         self.assertIn("api repos/sidpremkumar/clawban/releases/latest", "\n".join(self.calls()))
 
-    def ios_plan(self, file):
+    def ios_plan(self, *files):
         """What the iPhone plan says about one commit since the last TestFlight build."""
         self.git("tag", "-f", "ios-build-1")
-        self.commit("Change", file)
+        self.commit("Change", *files)
         done = self.script("ci-ios-plan.sh", "-v")
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
@@ -623,9 +628,9 @@ class Plans(Scripts):
                      "rust/Cargo.toml", "rust/Cargo.lock", "rust/rust-toolchain.toml", "rust/scripts/build-ios-xcframework.sh",
                      "Sources/ClawbanIOS/Assets.xcassets/Contents.json", "project.yml"]:
             self.assertEqual(self.ios_plan(file), "testflight", file)
-        for file in ["rust/crates/clawban-engine/src/lib.rs", "rust/crates/clawban-store/src/lib.rs", "rust/apps/mac/src/main.rs",
-                     "rust/goldens/ios/home.png", "Sources/Clawban/App.swift", "docs/ios.md"]:
-            self.assertEqual(self.ios_plan(file), "none", file)
+        non_ios = ["rust/crates/clawban-engine/src/lib.rs", "rust/crates/clawban-store/src/lib.rs", "rust/apps/mac/src/main.rs",
+                   "rust/goldens/ios/home.png", "Sources/Clawban/App.swift", "docs/ios.md"]
+        self.assertEqual(self.ios_plan(*non_ios), "none", non_ios)
 
     def test_the_iphone_paths_name_every_crate_the_app_depends_on(self):
         tree = run("cargo", "tree", "--locked", "--manifest-path", ROOT / "rust/Cargo.toml", "-p", "clawban-ios",

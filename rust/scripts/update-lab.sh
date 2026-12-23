@@ -97,7 +97,7 @@ lab_signing_setup "$LAB/signing" $TEAM $OTHER_TEAM
 
 SIGNER=$(scripts/bundle-mac.sh --tool rune-update-sign)
 (umask 077 && head -c 32 /dev/urandom | base64 >"$LAB/feed.key")
-PUBLIC_KEY=$(swift scripts/ed25519.swift manifest-public "$LAB/feed.key")
+PUBLIC_KEY=$(scripts/ed25519.sh manifest-public "$LAB/feed.key")
 "$SIGNER" keygen --out "$LAB/wrong.key" >/dev/null
 SPARKLE=$(scripts/sparkle.sh)
 

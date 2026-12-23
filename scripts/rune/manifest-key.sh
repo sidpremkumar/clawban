@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 RELEASE=$(grep -v '^#' scripts/rune/manifest-key.pub | tr -d '[:space:]' || true)
-PUBLIC=$(swift rust/scripts/ed25519.swift manifest-public "${1:?usage: manifest-key.sh <key file>}")
+PUBLIC=$(rust/scripts/ed25519.sh manifest-public "${1:?usage: manifest-key.sh <key file>}")
 if [ -n "$RELEASE" ] && [ "$PUBLIC" = "$RELEASE" ]; then
   echo "release key SHA256:$(printf %s "$PUBLIC" | base64 -d | shasum -a 256 | cut -d' ' -f1)"
 else

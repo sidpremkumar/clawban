@@ -27,7 +27,7 @@ NOT_APP='^rust/(docs|goldens|apps/ios|apps/workbench)/|/(tests|fixtures|examples
 # Not every .md: what the captain and the minion are told is compiled in.
 NOT_APP+='|/(README|AGENTS)\.md$'
 NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|lab-data|render-tour-video|sparkle|build-ios-xcframework)\.sh$'
-NOT_APP+='|^rust/scripts/(ed25519\.swift$|signing-identity\.py$|sparkle-host/)'
+NOT_APP+='|^rust/scripts/(ed25519\.(swift|sh)$|signing-identity\.py$|sparkle-host/)'
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 

@@ -32,6 +32,8 @@ class RepoTest(unittest.TestCase):
             "GIT_CONFIG_NOSYSTEM": "1",
             "DEVELOPER_DIR": run("/usr/bin/xcode-select", "-p").stdout.strip(),
         }
+        if cache := os.environ.get("CLAWBAN_ED25519_CACHE"):
+            self.env["CLAWBAN_ED25519_CACHE"] = cache
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "test@clawban.local")
         self.git("config", "user.name", "Clawban Test")
