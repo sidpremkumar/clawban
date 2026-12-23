@@ -71,14 +71,14 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,222 lines of product and 3,380 of tests, 222
-and 240 over, if every package there fills its share. The captain accepted up to 5,282 of product. The PR that goes over says so.
+budget in `scripts/budget.txt`, but for step 5: 5,122 lines of product and 3,520 of tests, 122
+and 380 over, if every package there fills its share. The captain accepted up to 5,282 of product. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,650 | 450 |
-| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 300 | 340 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,610 | 490 |
+| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 650 |
@@ -96,7 +96,7 @@ and 240 over, if every package there fills its share. The captain accepted up to
 | `themes` | T3 Code's theme as our tones | `json`, `data`, `outside`, `files` | 6 | 500 | 200 |
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
-| `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `files` | 7 | 700 | 400 |
+| `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
 | `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,610 |
 | `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 875 |
@@ -275,6 +275,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | HTTP | `outside.Web` | `web` | `outside.FakeSystem` |
 | WebSockets | `outside.Sockets` | `web` | `FakeSystem` |
 | Programs | `outside.Programs` | `work` | `FakeSystem` |
+| Other programs' files: `t3.json`, the command lines' hooks and tools | `outside.Others` | `work` | `FakeSystem` |
 | Keys and tokens | `outside.Secrets` | `keys` | `FakeSystem` |
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
@@ -285,14 +286,18 @@ shows both keeps them apart, and `mcp` marks the second as data.
 
 - A test of `t3` takes `FakeSystem` for what is below it, and `outside.asked(state)` says what the system was asked. A test of
   `monitor` or `engine` takes the fakes of the services, which share one `outside.Known`: what they know, what fails, and
-  what they were asked. They lie in `outside/services_fake_tests.blood`, so only tests can use them.
+  what they were asked. All fakes, `data.FakeEngine` too, lie in `_tests` files, so only tests can use them.
 - An address that isn't ours, such as a board's icon, is asked for with `Request.guarded`. Redirects are followed only as often
   as `Request.redirects` says, which is never unless somebody asks for it.
 - No function here reads the time. Pass a `base.Moment` in.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
-- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs` and `Desktop`, and not a question in every caller. A `GET`
-  passes, and so does what says that it `reads`: a `Request`, a `Run`, a message to a socket. Everything else is refused, so
-  what forgets to say it is too. Files and `Secrets` aren't behind this gate.
+- **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
+  lines' tools. `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a drawn canvas is the app's
+  (`Desktop`).
+- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
+  caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
+  a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
+  from a real refusal by that, never by the text, and doesn't try again. Our own folder and `Secrets` aren't behind this gate.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 
