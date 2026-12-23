@@ -9,7 +9,7 @@ struct Rig { a: Shown, w: ui.Scene<Msg>, p: data.BoardPage, revision: u64 = 1 }
 fn draw_shown(a: Shown, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box.fill()) { mut v =>
         v.row("side", ui.Box { justify: .End, ..ui.Box.fill() }) { mut v =>
-            draw(mut v, "panel", a.s, a.t, { what => Msg.Panel { what } }) { mut v => v.button_box("other", "Another screen", .Fill, .Fill, v.style(ui.Style {}), .Room) }
+            draw(mut v, "panel", a.s, a.t, { move what => Msg.Panel { what: move what } }) { mut v => v.button_box("other", "Another screen", .Fill, .Fill, v.style(ui.Style {}), .Room) }
         }
         v.scope("over", { move what: In => Msg.Panel { what } }) { mut v => draw_over(mut v, a.s, a.t) }
     }
@@ -251,7 +251,7 @@ test "a card's agent takes the captain's place until the user goes back or it is
     r.p.starting = [id(9)]
     r.news()
     assert r.says().contains("Rotate the lamps: starting")
-    assert r.a.s.menu(.Chats, { what => what }).lines().contains("Rotate the lamps — starting")
+    assert r.a.s.menu(.Chats, { move what => what }).lines().contains("Rotate the lamps — starting")
     r.p.cards = []
     r.news()
     assert r.a.s.talk() == .Some(thread("captain"))

@@ -12,7 +12,6 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Bridge, t: kit.Theme) {
         v.key(.Enter, ui.Mods { cmd: true }, .Submit)
         v.key(.Escape, ui.Mods {}, .ToList)
         draw_header(mut v, s, t)
-        kit.rule(mut v, "under", t, .ToolbarBorder)
         v.row("body", ui.Box.fill()) { mut v =>
             if s.keys.is_empty() { return kit.empty_state(mut v, "empty", .Empty, "checkmark.circle", "Nothing needs you", "Decisions, questions and finished work from every board show up here.", t) { _ => } }
             let look = kit.ScrollLook { bars: s.bars }
@@ -33,7 +32,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Bridge, t: kit.Theme) {
 priv fn draw_header(mut v: ui.View<In>, s: Bridge, t: kit.Theme) {
     let blocking = s.rows.count { row => row.blocking && row.waits(s.now) }
     let review = s.keys.len() - blocking
-    v.row("header", ui.Box { h: kit.pt(t.bar(.Header)), align: .Center, gap: SIDE, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+    kit.head(mut v, "header", kit.HeadLook {}, t) { mut v =>
         if s.keys.is_empty() { v.text("none", "Nothing needs you", t.words(mut v, .Meta, .TextFaint)) }
         if blocking > 0 { v.text("blocking", "$blocking blocking", t.strong(mut v, .Mono, .AmberText)) }
         if blocking > 0 && review > 0 {

@@ -85,8 +85,9 @@ pub fn Screen.heard(mut s: Screen, slot: u32, it: kit.WebEvent) -> bool {
         .Picked(part) => if s.page is .Some(p) && s.canvas(p.canvas) is .Some(c) {
             s.outs.push(.Quote { text: kit.page_quote("the canvas \"${c.title}\" (v${p.version})", part) })
         }
+        .Said { text } => s.asked(text)
         // A page goes nowhere by itself.
-        .Said { .. } | .Refused { .. } => ()
+        .Refused { .. } => ()
     }
     true
 }
