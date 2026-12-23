@@ -91,7 +91,7 @@ layer NoMissions: data.MissionRules {
 /// follow from a review that is asked for. `OneStart` lets nobody start while another one is starting, as for stages that share a folder.
 /// With `Pauses` a mission waits for the user's Continue. `Approves` puts the board, which stands for its mission, into Build, and the
 /// cards of the plan's stages follow; with `skip_review` the second one is refused. With `SeatsAMate` opening the mission's tab, or
-/// planning it, starts its mate when it has none.
+/// planning it, starts its mate when it has none, and the board's name says how often one failed.
 enum MissionsDo { Hears, Follows(data.MissionCommand), OneStart, Pauses, Approves, SeatsAMate }
 layer Missions(does: MissionsDo): data.MissionRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
@@ -113,6 +113,7 @@ layer Missions(does: MissionsDo): data.MissionRules {
             .SeatsAMate => {
                 next.push(seating(.MissionMate(MISSION)))
                 if command is .Mission(.Cancel { .. }) { boards.boards[0].value.name = "spoilt" }
+                if command is .Noticed(.MateFailed { .. }) { boards.boards[0].value.name = "${boards.boards[0].value.name}, failed" }
             }
         }
         data.Outcome { answer: data.Answer { made: [], notes }, next }
@@ -183,7 +184,7 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         try { files.Folder.open(home)?.save("settings.json", std.bytes.of_str(std.json.encode<json.Kept<data.Settings>>(settings)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
-        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Attachments => std.path.join(home, "attachments") }) catch { e => fail data.Refused { why: e.text() } }
+        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") }) catch { e => fail data.Refused { why: e.text() } }
     }
 }
 

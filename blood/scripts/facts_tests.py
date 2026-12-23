@@ -37,6 +37,10 @@ class Beside(unittest.TestCase):
             ("/tmp/bin/usage try /tmp/app", "", set()),
             ("/tmp/bin/usage may", "", set()),
             ("python3 blood/scripts/measure/usage_tests.py", "", set()),
+            ("/made/up/bin/blood --db build/db/asan test --asan shell", "", {"a sanitizer run"}),
+            ("blood test mac --ubsan", "", {"a sanitizer run"}),
+            ("blood --db build/db/test test asan", "", set()),
+            ("vim blood test --asan", "", set()),
             (MENTIONS, "rust", set()),
             ("vim rust/scripts/check.sh", "rust", set()),
             ("/bin/bash scripts/check.sh", "another", set()),
@@ -51,6 +55,7 @@ class Beside(unittest.TestCase):
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["check"])
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["window"])
         self.assertIn("the Rust check", facts.KEEPS_OUT["timed"])
+        self.assertEqual([work for work, jobs in facts.KEEPS_OUT.items() if "a sanitizer run" in jobs], ["play", "measurement"])
         self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
         self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
 
@@ -62,6 +67,23 @@ class Lines(unittest.TestCase):
             self.assertTrue(facts.is_test(file), file)
         for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
             self.assertFalse(facts.is_test(file), file)
+
+    def counted(self, budget, have, **limits):
+        """What `lines` finds wrong, and what it prints, for a file of product and one of tests with this many lines."""
+        with tempfile.TemporaryDirectory() as folder:
+            root, said, files = pathlib.Path(folder), io.StringIO(), ["a/b.blood", "a/b_tests.blood"]
+            (root / "scripts").mkdir()
+            (root / "scripts/budget.txt").write_text(budget)
+            (root / "a").mkdir()
+            for name, lines in zip(files, have):
+                (root / name).write_text("x\n" * lines)
+            with mock.patch.multiple(facts, ROOT=root, files=lambda: files, **limits), contextlib.redirect_stdout(said):
+                return "".join(facts.lines()), said.getvalue()
+
+    def test_all_steps_together_have_a_limit_of_their_own(self):
+        self.assertEqual(facts.MOST, 88_000)
+        self.assertEqual(self.counted("4 20 5 a\n", (10, 5), MOST=10)[0], "")
+        self.assertEqual(self.counted("4 20 5 a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
 
     def test_an_accepted_overrun_is_printed_and_ends_at_its_number(self):
         line = "accepted 4 12 7 the captain said so"
@@ -75,19 +97,12 @@ class Lines(unittest.TestCase):
             ((10, 5), line, "", "step 4 is within its budget again"),
             ((10, 5), "accepted 5 12 7 why", "", "step 5, which it doesn't have"),
         ):
-            with self.subTest(have=have, accepted=accepted), tempfile.TemporaryDirectory() as folder:
-                root, said = pathlib.Path(folder), io.StringIO()
-                (root / "scripts").mkdir()
-                (root / "scripts/budget.txt").write_text(f"4 10 5 a\n{accepted}\n")
-                (root / "a").mkdir()
-                for name, lines in zip(("a/b.blood", "a/b_tests.blood"), have):
-                    (root / name).write_text("x\n" * lines)
-                with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a/b.blood", "a/b_tests.blood"]), contextlib.redirect_stdout(said):
-                    found = "".join(facts.lines())
+            with self.subTest(have=have, accepted=accepted):
+                found, said = self.counted(f"4 10 5 a\n{accepted}\n", have)
                 self.assertEqual(bool(found), bool(fails))
                 self.assertIn(fails, found)
-                self.assertEqual("OVER" in said.getvalue(), bool(printed))
-                self.assertIn(printed, said.getvalue())
+                self.assertEqual("OVER" in said, bool(printed))
+                self.assertIn(printed, said)
 
 
 class Deps(unittest.TestCase):
@@ -105,6 +120,83 @@ class Deps(unittest.TestCase):
                     (root / "AGENTS.md").write_text(table)
                     with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a/package.blood"]):
                         self.assertEqual(facts.deps(), found)
+
+
+class Chosen(unittest.TestCase):
+    # `a` is what the engine's program is built from, `b` what the server's and the app are, and `shell` has native code, as has `a.c`.
+    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"]), "mac": ("mac", False, ["b", "shell"])}
+    ALL = {"asan", "ubsan", "build", "engine", "mcp", *facts.ABOUT}
+
+    def test_a_change_runs_what_it_can_have_broken(self):
+        native = {"asan", "ubsan"}
+        for files, steps, names in (
+            (["docs/a.md"], set(), []),
+            (["b/b.blood"], {"build", "mcp"}, []),
+            (["a/x.blood"], {"build", "engine", "mcp"}, []),
+            (["a/c/x.blood"], native, ["a.c"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box", "build", "mcp"}, ["a.c", "shell"]),
+            (["scripts/drive/box_tests.m"], {"hands", "box"}, []),
+            (["scripts/bar_test.sh"], {"bar"}, []),
+            (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
+            (["scripts/mcp/check.sh"], {"mcp"}, []),
+            (None, self.ALL, []),
+        ):
+            with self.subTest(files=files):
+                run, left = facts.choose(files, self.HAVE)
+                self.assertEqual(set(run), steps)
+                self.assertEqual(set(left), self.ALL - steps)
+                self.assertTrue(all(left.values()))
+                self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
+
+    def test_code_that_nobody_has_is_named(self):
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "proofs/x/x.m", "workspace.blood"]
+        self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
+
+    def test_everything_runs_when_it_cant_tell(self):
+        for args, files, says in (((), ["a/x.blood"], ""), ((), None, "can't be told"), ((), ["gone/x.blood"], "no package has gone/x.blood"), (("--all",), ["a/x.blood"], "")):
+            with self.subTest(args=args, files=files), contextlib.redirect_stdout(io.StringIO()) as said:
+                with mock.patch.multiple(facts, packages=lambda: self.HAVE, changed=lambda _base, files=files: files):
+                    self.assertEqual(facts.chosen(*args), [])
+                self.assertIn(says, said.getvalue())
+                self.assertEqual("left " in said.getvalue(), args == () and files == ["a/x.blood"])
+                self.assertEqual("note " in said.getvalue(), bool(says))
+
+    def test_what_changed_is_all_since_the_branch_began(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder) / "blood"
+            root.mkdir()
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *args], cwd=root, check=True, capture_output=True)
+            put = lambda name, text: (root / name).write_text(text)
+            version = lambda n: put("workspace.blood", f'Workspace {{ members: [], toolchain: "{n}" }}\n')
+            version("1")
+            for name in ("moved", "gone", "same", "edited"):
+                put(name, f"{name} has some words of its own\n")
+            git("init", "-q", "-b", "main")
+            git("add", ".")
+            git("commit", "-qm", "a")
+            git("checkout", "-qb", "ours")
+            git("mv", "moved", "here")
+            git("rm", "-q", "gone")
+            git("commit", "-qm", "b")
+            # What the base got since isn't ours.
+            git("checkout", "-q", "main")
+            put("theirs", "x")
+            git("add", ".")
+            git("commit", "-qm", "c")
+            git("checkout", "-q", "ours")
+            put("edited", "x")
+            put("new", "x")
+            with mock.patch.object(facts, "ROOT", root):
+                self.assertEqual(facts.changed("main"), ["edited", "gone", "here", "moved", "new"])
+                self.assertIsNone(facts.changed("nowhere"))
+                version("2")
+                self.assertIsNone(facts.changed("main"))
+
+    def test_the_real_packages_are_all_read(self):
+        have = facts.packages()
+        self.assertTrue(have["shell"][1] and not have["base"][1])
+        self.assertLessEqual({"engine", "store"}, set(have["engine.rounds"][2]))
+        self.assertIn("mcp", have["mcp.server"][2])
 
 
 class Colours(unittest.TestCase):
@@ -176,8 +268,8 @@ class Alone(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.lock = pathlib.Path(folder.name) / "check.lock"
 
-    def start(self, *command, minutes=1):
-        code = "import facts, pathlib, sys; print(*facts.alone(*sys.argv[3:], lock=pathlib.Path(sys.argv[1]), minutes=float(sys.argv[2])))"
+    def start(self, *command, minutes=1, first="pass"):
+        code = first + "; import facts, pathlib, sys; print(*facts.alone(*sys.argv[3:], lock=pathlib.Path(sys.argv[1]), minutes=float(sys.argv[2])))"
         args = [sys.executable, "-B", "-c", code, str(self.lock), str(minutes), *command]
         process = subprocess.Popen(args, cwd=pathlib.Path(__file__).parent, stdout=subprocess.PIPE, text=True)
         self.addCleanup(process.stdout.close)
@@ -185,9 +277,9 @@ class Alone(unittest.TestCase):
         self.addCleanup(process.kill)
         return process
 
-    def owner(self):
+    def owner(self, **how):
         """Has the lock, and a child that outlives it."""
-        process = self.start("/bin/bash", "-c", "sleep 30 >/dev/null & echo $!; wait")
+        process = self.start("/bin/bash", "-c", "sleep 30 >/dev/null & echo $!; wait", **how)
         child = int(process.stdout.readline())
         self.addCleanup(os.kill, child, signal.SIGKILL)
         return process
@@ -201,6 +293,13 @@ class Alone(unittest.TestCase):
         first.terminate()
         self.assertEqual(second.stdout.readline(), "in\n")
 
+    def test_a_lock_that_is_opened_as_file_9_is_kept_as_well(self):
+        self.owner(first="import os; [os.dup2(0, n) for n in range(3, 9)]")
+        second = self.start("/bin/echo", "in")
+        self.assertIn("for the Blood check of process", second.stdout.readline())
+        time.sleep(1.5)
+        self.assertIsNone(second.poll())
+
     def test_the_lock_of_a_killed_check_is_free_though_its_child_lives(self):
         first = self.owner()
         first.kill()
@@ -212,6 +311,11 @@ class Alone(unittest.TestCase):
         self.owner()
         second = self.start("/bin/echo", "in", minutes=0.01)
         self.assertIn("FAIL  busy: waited 0.01 minutes for the Blood check of process", second.communicate(timeout=20)[0])
+
+    def test_what_it_starts_can_do_without_the_lock_and_it_keeps_it(self):
+        first = self.start("/bin/bash", "-c", "[ -e /dev/fd/9 ] && bash -c '[ -e /dev/fd/9 ] || echo closed' 9>&-; read -r _ < <(sleep 5)")
+        self.assertEqual(first.stdout.readline(), "closed\n")
+        self.assertIn("FAIL  busy", self.start("/bin/echo", "in", minutes=0.01).communicate(timeout=20)[0])
 
     def test_it_runs_under_nice(self):
         nice = self.start("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()

@@ -1,0 +1,109 @@
+/// The page of the canvas on show: when it loads, what it is told, and what it may have the app do.
+namespace screens.canvases
+
+/// What the engine has of a canvas.
+pub enum Got {
+    Page(data.CanvasPage)
+    /// It couldn't be read.
+    Failed { why: str }
+}
+
+@derive(Eq) priv enum Load { Loading, Ready, Failed { why: str } }
+
+/// The page in the window. Anything that makes it another page makes another one of these.
+struct OnShow {
+    canvas: base.TextId<base.of.Canvas>
+    version: u32
+    /// No two loads of a screen have the same one.
+    load: u64
+    is: Load = .Loading
+    /// The board as it was told last, but for the time.
+    told: str = ""
+}
+
+/// The canvas whose page the app reads and hands to `came`, and reads again whenever that changes.
+pub fn Screen.wants(s: Screen) -> Option<base.TextId<base.of.Canvas>> { if s.board is .Some(_) { s.on_show() } else { .None } }
+
+/// The page of a canvas, or why there is none. One that isn't on show any more is let go.
+pub fn Screen.came(mut s: Screen, canvas: base.TextId<base.of.Canvas>, move what: Got) {
+    if s.wants() != .Some(canvas.clone()) { return }
+    s.got = .Some((canvas.clone(), move what))
+    s.turn()
+}
+
+/// The colours of the app, and how many times its own size text is. Other colours load the page again.
+pub fn Screen.dress(mut s: Screen, look: kit.Palette, zoom: f32) {
+    s.zoom = zoom
+    if s.look == look { return }
+    s.look = look.clone()
+    s.page = .None
+    s.turn()
+}
+
+/// Loads the page that is to show, if it isn't the one that does, and tells it of its board if that changed.
+fn Screen.turn(mut s: Screen) {
+    let now = s.wants()
+    if s.got is .Some((of, _)) && now != .Some(of.clone()) { s.got = .None }
+    let .Some((canvas, .Page(page))) = s.got else { s.page = .None; return }
+    if !(s.page is .Some(old) && old.canvas == canvas && old.version == page.canvas.version) {
+        s.loads += 1
+        s.page = .Some(OnShow { canvas: canvas.clone(), version: page.canvas.version, load: s.loads })
+    }
+    s.tell()
+}
+
+/// A page that is still loading has no function to hear it with, so it is told once it is there.
+priv fn Screen.tell(mut s: Screen) {
+    let .Some(board) = s.board else { return }
+    let was: str = if s.page is .Some(p) && p.is is .Ready { p.told.clone() } else { return }
+    let is = told_board(board, base.Moment { ms: 0 }, s.zone)
+    if is == was { return }
+    s.outs.push(.Tell { slot: s.slot, name: "__clawbanBoard", json: told_board(board, s.now, s.zone) })
+    if s.page.clone() is .Some(p) { s.page = .Some(OnShow { told: is, ..p }) }
+}
+
+/// The page to list for the window while the screen is drawn.
+pub fn Screen.web(s: Screen) -> Vec<kit.WebPage> {
+    if s.page is .Some(p) && !(p.is is .Failed { .. }) { [kit.WebPage { slot: s.slot, version: p.load, zoom: s.zoom, clear: true }] } else { [] }
+}
+
+pub fn Screen.web_html(s: Screen, slot: u32) -> str {
+    if slot == s.slot && s.got is .Some((_, .Page(page))) { kit.themed_page(page.html, s.look) } else { "" }
+}
+
+/// Something a page did. True when it was this screen's.
+pub fn Screen.heard(mut s: Screen, slot: u32, it: kit.WebEvent) -> bool {
+    if slot != s.slot { return false }
+    match it {
+        .Loaded { .. } => {
+            // It may be the same page again, after a while out of sight, and that knows nothing.
+            if s.page.clone() is .Some(p) { s.page = .Some(OnShow { is: .Ready, told: "", ..p }) }
+            s.tell()
+        }
+        .Failed { why } => if s.page.clone() is .Some(p) { s.page = .Some(OnShow { is: .Failed { why: why.clone() }, ..p }) }
+        .Link { url } => s.outs.push(.Follow { url: url.clone() })
+        .Picked(part) => if s.page is .Some(p) && s.canvas(p.canvas) is .Some(c) {
+            s.outs.push(.Quote { text: kit.page_quote("the canvas \"${c.title}\" (v${p.version})", part) })
+        }
+        .Said { text } => s.asked(text)
+        // A page goes nowhere by itself.
+        .Refused { .. } => ()
+    }
+    true
+}
+
+/// Why there is no page to see, if that is so.
+fn Screen.trouble(s: Screen) -> Option<str> {
+    if s.got is .Some((_, .Failed { why })) { return .Some(why.clone()) }
+    if s.page is .Some(p) && p.is is .Failed { why } { .Some(why.clone()) } else { .None }
+}
+
+/// Reads the page again, or loads the one that is there.
+fn Screen.retry(mut s: Screen) {
+    if s.got is .Some((canvas, .Failed { .. })) {
+        s.outs.push(.Again(canvas.clone()))
+        s.got = .None
+    }
+    s.page = .None
+    s.turn()
+}

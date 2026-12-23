@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
-each step has, and which Rust tests are covered. facts.py busy [check | timed | measurement] | deps | lines | map [STEP] | lint
-facts.py alone COMMAND.. runs COMMAND when no other Blood check runs."""
+each step has, and which Rust tests are covered. facts.py busy [check | timed | play | measurement] | deps | lines | map [STEP] | lint
+facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --base REF] is what check.sh runs."""
 import fcntl
 import json
 import os
@@ -17,10 +17,25 @@ LOCK = pathlib.Path.home() / "Library/Caches/clawban-blood-trials/check.lock"
 # What each kind of work can't have beside it. "window" is also for release builds and simulators.
 KEEPS_OUT = {
     "window": ("a measurement",),
+    # A window that has to answer in time. Next to a sanitizer run it doesn't.
+    "play": ("a measurement", "a sanitizer run"),
     "check": ("a measurement",),
     "timed": ("a measurement", "the Rust check"),
-    "measurement": ("a measurement", "the Rust check", "a Blood check"),
+    "measurement": ("a measurement", "the Rust check", "a Blood check", "a sanitizer run"),
 }
+# The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame and box build
+# parts of `shell`.
+ABOUT = {
+    "hands": ("scripts/measure", "scripts/drive", "scripts/facts.py"),
+    "bar": ("scripts/bar_test.sh", "shell"),
+    "drain": ("scripts/drain_test.sh", "shell"),
+    "frame": ("scripts/frame_test.sh", "shell"),
+    "box": ("scripts/drive", "shell"),
+}
+# The steps that run scripts/STEP/check.sh, and the programs that each of them starts.
+PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge")}
+# The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
+MOST = 88_000
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 
@@ -46,6 +61,8 @@ def running(listed, me, folder_of):
         me = processes[me][0]
     found = set()
     for pid, (_, command) in processes.items():
+        if pid not in ours and re.match(r"(?:\S*/)?blood (?:\S+ )*?test (?:\S+ )*?--(?:asan|ubsan)(?: |$)", command):
+            found.add("a sanitizer run")
         script = re.match(r"(?:\S*/)?(?:ba|z)?sh (?:-(?!\S*c)\S+ )*(\S+\.sh)(?: |$)", command)
         if pid in ours or not script and not re.match(r"\S*/usage run ", command):
             continue
@@ -69,9 +86,16 @@ def busy(work="window"):
 def alone(*command, lock=LOCK, minutes=30):
     """Becomes COMMAND, under `nice`, once this process has the lock. The system frees it when the process ends in any way.
 
-    It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it."""
+    It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it.
+    COMMAND has it open as file 9, whatever else was open, and can close that for what it starts."""
     lock.parent.mkdir(parents=True, exist_ok=True)
-    file = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    opened = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    file = os.dup2(opened, 9)
+    # Now, as closing it later would give the lock away.
+    if opened != file:
+        os.close(opened)
+    # When it was opened as 9 already, `dup2` leaves it as it is, and it would be closed for COMMAND.
+    os.set_inheritable(file, True)
     end, said = time.monotonic() + minutes * 60, None
     while True:
         try:
@@ -87,7 +111,6 @@ def alone(*command, lock=LOCK, minutes=30):
             time.sleep(0.5)
     os.ftruncate(file, 0)
     os.pwrite(file, f"process {os.getpid()} in {ROOT}".replace(str(pathlib.Path.home()), "~").encode(), 0)
-    os.set_inheritable(file, True)
     os.nice(10)
     os.execv(command[0], command)
 
@@ -140,6 +163,86 @@ def deps():
     return bad
 
 
+def lies_in(file, place):
+    return file == place or file.startswith(place + "/")
+
+
+def packages():
+    """The workspace's: name -> (folder, whether it has native code, what it is built from)."""
+    members = re.search(r"members:\s*\[(.*?)\]", (ROOT / "workspace.blood").read_text(), re.S)
+    found = {}
+    for folder in re.findall(r'"([^"]+)"', members[1]):
+        text = re.sub(r"//.*", "", (ROOT / folder / "package.blood").read_text())
+        found[re.search(r'\bname:\s*"([^"]+)"', text)[1]] = (folder, bool(re.search(r"\bffi:", text)), split_deps(text)[1])
+    return found
+
+
+def changed(base):
+    """What differs from where this branch left `base`, also what isn't committed. None when that can't be told, or when it is
+    another Blood, which can change everything."""
+    git = lambda *args: subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    toolchain = lambda text: re.search(r'toolchain:\s*"[^"]*"', text)[0]
+    try:
+        start = git("merge-base", "HEAD", base).strip()
+        if toolchain(git("show", f"{start}:./workspace.blood")) != toolchain((ROOT / "workspace.blood").read_text()):
+            return None
+        return sorted({*git("diff", "--name-only", "--no-renames", "--relative", start).splitlines(), *git("ls-files", "-o", "--exclude-standard").splitlines()})
+    except (subprocess.CalledProcessError, OSError, TypeError):
+        return None
+
+
+def owner(file, have):
+    """The package that a file belongs to."""
+    return max((name for name in have if lies_in(file, have[name][0])), key=lambda name: len(have[name][0]), default=None)
+
+
+def strangers(files, have):
+    """Code that no package and no script has, so nobody knows what it changes. The trials and proofs have checks of their own."""
+    known = ("scripts", "spikes", "proofs", "workspace.blood")
+    return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in known)]
+
+
+def choose(files, have):
+    """The steps that a change of `files` needs, or all for None: name -> its packages, or none for all of them. And the others,
+    with why not."""
+    every = {name: [] for name in ("asan", "ubsan", *ABOUT, *PROGRAMS)}
+    if files is None:
+        return every, {}
+    touched = {owner(f, have) for f in files} - {None}
+    native = sorted(name for name in touched if have[name][1])
+    left = {} if native else dict.fromkeys(("asan", "ubsan"), "no package with native code changed")
+    left |= {step: f"nothing changed in {' or '.join(about)}" for step, about in ABOUT.items() if not any(lies_in(f, a) for f in files for a in about)}
+    for step, more in PROGRAMS.items():
+        built, more = set(), list(more)
+        while more:
+            name = more.pop()
+            if name in have and name not in built:
+                built.add(name)
+                more += have[name][2]
+        if not touched & built and f"scripts/{step}/check.sh" not in files:
+            left[step] = "nothing changed that it builds"
+    return {step: native if step in ("asan", "ubsan") else [] for step in every if step not in left}, left
+
+
+def chosen(*args):
+    """For check.sh: "run STEP PACKAGES.." and "left STEP: WHY", a line each."""
+    base = args[args.index("--base") + 1] if "--base" in args else "origin/feat/blood-port"
+    have, files = packages(), None
+    if "--all" not in args:
+        files = changed(base)
+        if files is None:
+            print(f"note everything runs: what changed against {base} can't be told")
+        elif new := strangers(files, have):
+            print(f"note everything runs: no package has {', '.join(new)}")
+            files = None
+    run, left = choose(files, have)
+    for step, names in run.items():
+        print("run", step, *names)
+    for step, why in left.items():
+        print(f"left {step}: {why}")
+    return []
+
+
 def is_test(f):
     """Tests, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app will take
     over, such as a script that uploads it, is product."""
@@ -182,6 +285,8 @@ def lines():
         if any(count[step]):
             print("step {}: product {:,} of {:,}, tests {:,} of {:,}".format(step, count[step][0], most[0], count[step][1], most[1]))
     bad += [f"scripts/budget.txt accepts more for step {step}, which it doesn't have" for step in accepted]
+    if lasting[0] > MOST:
+        bad.append(f"{lasting[0]:,} lines of product without proofs/, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
     print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, tests {lasting[1]:,}")
     print(f"generated: {generated:,}")
     return bad
@@ -254,7 +359,7 @@ def lint():
 
 
 if __name__ == "__main__":
-    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint}
+    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint, "chosen": chosen}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)

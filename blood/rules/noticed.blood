@@ -160,7 +160,7 @@ priv fn started(
         // Rex knows nothing of pull requests, so nobody else would remember them.
         if new.runs_in() == .Rex { new.pull_requests = there.value.pull_requests.clone() }
     }
-    if card.pending_archive { fail gone("card") }
+    if card.pending_archive { fail no(data.CARD_GONE) }
     if (card.hands_off ?? false) && !by_user { fail no_for("The user has taken that card over by now.", card.title) }
     check_free(boards, new.thread_id, new.rex, .Some(card.id))?
     if new.runs_in() == .T3 {
@@ -171,7 +171,7 @@ priv fn started(
     if open_start(boards.boards[b].value, card.id) is .Some(n) { settle(mut boards.boards[b].value, n, "Its agent started", at) }
     take_agent(mut boards.cards[i].value, new)
     let .Some(here) = column_at(boards.boards[b].value, card.column_id) else { return }
-    if !moves_there(card, boards.boards[b].value, new).0 || !(card.auto_move ?? true) || step_of(boards.boards[b].value.columns[here].value.role) >= step_of(.InProgress) { return }
+    if !card.moves_with(boards.boards[b].value, new).0 || !(card.auto_move ?? true) || step_of(boards.boards[b].value.columns[here].value.role) >= step_of(.InProgress) { return }
     go_ways(mut boards, i, [Way { role: .InProgress, why: "its agent started" }], at, mut out)?
 }
 
@@ -291,23 +291,10 @@ priv fn step_of(role: data.ColumnRole) -> u64 {
     match role { .Triage => 0, .Backlog => 1, .Todo => 2, .InProgress => 3, .Review => 4, .Done => 5, .Canceled => 6 }
 }
 
-/// Whether cards move with their agents where this one works, and whether one that ends well without a pull request goes to In
-/// Review. A card's own project says the first, its board's too the second.
-priv fn moves_there(card: data.Card, board: data.Board, agent: data.Agent) -> (bool, bool) {
-    if agent.runs_in() == .T3 {
-        let .Some(place) = (if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() }) else { return (false, false) }
-        let on_board: bool = if board.t3 is .Some(own) { own.value.move_to_review_on_finish ?? false } else { false }
-        return (place.value.auto_move_cards, on_board || (place.value.move_to_review_on_finish ?? false))
-    }
-    let .Some(place) = (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }) else { return (false, false) }
-    let on_board: bool = if board.rex is .Some(own) { own.value.move_to_review_on_finish ?? false } else { false }
-    (place.value.auto_move_cards, on_board || (place.value.move_to_review_on_finish ?? false))
-}
-
 /// The columns the card goes through when its agent goes from `old` to `new`. Forward only, but for work that begins again.
 priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agent) -> Vec<Way> {
     let out: Vec<Way> = []
-    let (moves, reviews): (bool, bool) = moves_there(card, board, new)
+    let (moves, reviews): (bool, bool) = card.moves_with(board, new)
     let .Some(here) = column_at(board, card.column_id) else { return out }
     if !moves { return out }
     let at: data.ColumnRole = board.columns[here].value.role

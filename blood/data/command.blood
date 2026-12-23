@@ -51,7 +51,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
             .Set { .. } | .Look { .. } | .Open { .. } => false
         }
         // A project in Linear, or an icon from the web.
@@ -281,6 +281,8 @@ pub const INSTRUCTIONS: u32 = 28
     NotifyUser {
         board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str>
         kind: Telling = .Notice
+        /// The Inbox item it is about, whose notification goes once somebody settled it. The rules say it.
+        item: Option<base.TextId<base.of.InboxItem>> = .None
     }
 }
 
@@ -458,6 +460,9 @@ pub const INSTRUCTIONS: u32 = 28
     Clove { folder: str, on: bool }
     /// Has the repository that this folder is in among those a board can use, on every board. Only the app sends it.
     AddRepo { folder: str }
+    /// Asks the user's Claude Code which sections of the settings fit these words; `notes` has their ids. Only the app sends it, when the
+    /// user presses the button.
+    FindSetting { words: str }
 }
 
 /// What happened on a card between two looks, and wasn't so already when Clawban began to look. Who hears of it, and in which
@@ -501,7 +506,17 @@ pub const INSTRUCTIONS: u32 = 28
 /// be asked or this is a dry run. All is 0 when none is open. A label that GitHub doesn't have is in the board's `pr_label_error`.
 @derive(std.Json, Eq) pub struct LabelsWent { pub labelled: u32 = 0, pub failed: u32 = 0, pub why: Option<str> = .None }
 
+/// Only for what lives in the engine's memory and is never saved. No rule hears of it, and only Clawban itself says it.
+@derive(std.Json, Eq) pub enum Fleeting {
+    /// The user's projects in Linear, all of them, for the sidebar.
+    Suggested { projects: Vec<Named> }
+    /// What the agent in that thread waits with now, all of it.
+    Asks { thread: base.TextId<base.of.Thread>, requests: Vec<Request> }
+}
+
 /// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
+/// Blood 0.0.19 refuses all tests with "inconsistent unit input" once more than 26 of these carry something: put a new one into an enum
+/// of its own, as `Fleeting` is.
 @derive(std.Json, Eq) pub enum Noticed {
     /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was. `happened` is what follows
     /// from this look. Both are one change: when the look isn't taken, because the card has another agent by now, nobody is told.
@@ -560,8 +575,7 @@ pub const INSTRUCTIONS: u32 = 28
     Asked { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, seat: Seat }
     /// The same for a message of anybody else's that was sent with `reset_loop`.
     LoopReset { card: base.Id<base.of.Card> }
-    /// The user's projects in Linear, all of them, for the sidebar. The engine keeps them in memory, and no rule hears of it.
-    Suggested { projects: Vec<Named> }
+    Fleeting(Fleeting)
     /// These pull requests, which that seat watches, may be told to it now: they stayed like that long enough, and its chat is quiet.
     Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
     /// Time went by, for the reminders and for these boards' Inboxes.

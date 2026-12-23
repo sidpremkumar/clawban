@@ -30,7 +30,7 @@ fn Scenes.put_panel(mut s: Scenes) {
                 if command is .Crew(.Start { board, seat: .Captain, .. }) { s.both.crewed.push(board) }
             }
             .Threads { board, .. } => s.both.panel.found(board, .Ok(few_threads()))
-            .Menu { which, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: s.both.panel.menu(which, { what => Msg.Panel { what } }) })
+            .Menu { which, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: s.both.panel.menu(which, { move what => Msg.Panel { what: move what } }) })
             _ => {}
         }
     }
@@ -50,7 +50,7 @@ priv fn few_threads() -> Vec<data.Thread> {
 /// The room the chat has for its text.
 fn Scenes.chat_room(s: Scenes, window: f32) -> f32 { if s.scene is .Some(.Both) { std.num.max(s.both.panel.room_width(), screens.captain.LEAST) } else { window } }
 
-fn draw_panel(s: Scenes, mut v: ui.View<Msg>) { screens.captain.draw(mut v, "panel", s.both.panel, s.theme, { what => Msg.Panel { what } }) { mut v => draw_room(s, mut v) } }
+fn draw_panel(s: Scenes, mut v: ui.View<Msg>) { screens.captain.draw(mut v, "panel", s.both.panel, s.theme, { move what => Msg.Panel { what: move what } }) { mut v => draw_room(s, mut v) } }
 
 /// The chat goes on while another board shows, and its box is out of sight until it is drawn again.
 priv fn draw_room(s: Scenes, mut v: ui.View<Msg>) {

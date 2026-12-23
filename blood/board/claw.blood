@@ -83,6 +83,11 @@ fn Claw.paint(k: Claw, mut c: ui.canvas.Ctx, ink: ui.Color) {
     }
 }
 
+/// The claw over a picture of `size`, holding something by the middle `x` of its upper edge `y`, or still `above` it: for Getting Started.
+pub fn draw_hoisted<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, x: f32, y: f32, grip: f32, above: f32, t: kit.Theme) {
+    v.canvas_static(key, size) { mut c => (Claw { at: Pt { x, y }, grip, above, hoisted: true }).paint(mut c, t.color(.Accent)) }
+}
+
 /// The claw beside what an agent does.
 const SMALL: f32 = 14.0
 
@@ -131,7 +136,7 @@ const CARD_SHADOW: f64 = 0.45
 const COLUMN_SHADOW: f64 = 0.5
 
 /// The surface of a held card, behind what is on it: as in card.blood, but with an edge that gives way.
-fn draw_dented(mut v: ui.View<In>, w: f32, h: f32, grip: f32, fill: ui.Color, line: ui.Color, line_w: f32, t: kit.Theme) {
+pub fn draw_dented<Msg>(mut v: ui.View<Msg>, w: f32, h: f32, grip: f32, fill: ui.Color, line: ui.Color, line_w: f32, t: kit.Theme) {
     let shade = t.shadow(0.6)
     let low = std.num.min(TOP_BAND, h - CORNER)
     v.col("under", ui.Box { w: kit.pt(w), h: kit.pt(h), pad: ui.Insets { top: DEPTH * 1.5 } }) { mut v =>

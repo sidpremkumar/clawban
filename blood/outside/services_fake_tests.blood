@@ -13,6 +13,8 @@ pub struct Known {
     pub news: Vec<AgentNews> = []
     /// What `start`, `save`, `make` and `query` give, each from its front.
     pub started: Vec<data.Agent> = [], pub saved: Vec<data.SavedIssue> = [], pub made: Vec<Made> = [], pub series: Vec<data.Series> = []
+    /// What stirs in Rex, and when, in order.
+    pub stirs: Vec<(base.Moment, Stirs)> = []
     /// What fails, by how its line in `asked` begins, and why.
     pub fails: Vec<(str, Failed)> = []
     /// A line each, such as `github.act https://example.com/7 {"Merge":{…}}`.
@@ -136,6 +138,22 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "github", what)? }
 }
 
+pub layer FakeRexStirs(state: Shared<std.sync.Mutex<Known>>): RexStirs needs { std.sys.Clock } {
+    fn next(wait_ms: u64) -> Stirs fails { Failed } {
+        let known: Known = told(state, "rex.next")?
+        let now: i64 = base.Moment.at(std.sys.Clock.wall()).ms
+        let until: i64 = now + wait_ms.to_i64()
+        if known.stirs.get_view(0) is .Some(first) { until = std.num.max<i64>(now, std.num.min<i64>(until, first.0.ms)) }
+        std.sys.Clock.sleep(std.time.Duration { ns: (until - now) * 1_000_000 })
+        Shared.with_mutex(state) { mut k =>
+            let is_time: bool = if k.stirs.get_view(0) is .Some(first) { first.0.ms <= until } else { false }
+            if is_time && k.stirs.try_remove(0) is .Some((_, stirs)) { return stirs }
+            Stirs {}
+        }
+    }
+    fn rest() { Shared.with_mutex(state) { mut k => k.asked.push("rex.rest") } }
+}
+
 pub layer FakeGrafana(state: Shared<std.sync.Mutex<Known>>): Grafana {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "grafana", what)? }
     fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { Failed } {
@@ -174,4 +192,14 @@ test "the fake says what it was asked, finds what it was given and fails where i
     }
     let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
     assert asked.len() == 9 && asked[2] == "github.act u/7 {\"RerunFailed\":{\"check\":\"c\"}}" && asked[4] == "linear.archive i"
+}
+
+test "what stirs in Rex comes in time, one after the other, and not before" {
+    let (first, then): (Stirs, Stirs) = (Stirs { missed: true }, Stirs { all: [Stir { block: "b", closed: true }] })
+    let state: Shared<std.sync.Mutex<Known>> = Shared.new_mutex<Known>(Known { stirs: [(base.Moment { ms: 0 }, first.clone()), (base.Moment { ms: 1_500 }, then.clone())] })
+    defer Shared.release_mutex<Known>(move state)
+    provide { std.sys.Clock.Test } { provide { FakeRexStirs(state) } {
+        for want in [first, Stirs {}, then, Stirs {}] { assert RexStirs.next(1_000)? == want }
+        assert base.Moment.at(std.sys.Clock.wall()).ms == 2_500
+    } }
 }

@@ -14,7 +14,7 @@ const BRIEF_MOST: u64 = 16_000
 fn check_leave(m: data.Mission, card: base.Id<base.of.Card>) fails { data.Refused } {
     let .Some(i) = m.stages.find_index({ s => s.value.card_id == .Some(card) }) else { return }
     let is_amended: bool = m.amendments.any { a => is_approved(a.value) && a.value.affected_stages.any({ t => same(t, tag(i)) }) }
-    if m.original_plan_digest.is_none() || is_amended || !is_open(m.phase) { return }
+    if m.original_plan_digest.is_none() || is_amended || !m.phase.is_open() { return }
     fail no("Cannot detach frozen stage card ${tag(i)} without a human-approved plan amendment. Propose a `pending_amendment` covering ${tag(i)} and wait for the user to approve it in the Clawban UI.", m.title)
 }
 
@@ -94,7 +94,7 @@ priv fn checked_updates(given: Vec<data.StageBrief>, stages: u64) -> Vec<json.Ke
 /// The user's answer to a waiting amendment. Returns its place and the stages whose brief changed. All approved ones apply
 /// again in the order of their numbers, so that approving #1 after #2 ends the same as #1 before #2.
 fn resolve(mut m: data.Mission, seq: u32, approved: bool, now: base.Moment) -> (u64, Vec<u64>) needs { outside.Hashes } fails { data.Refused } {
-    let found: Option<u64> = if is_open(m.phase) { m.amendments.find_index { a => a.value.seq == seq && a.value.status == .Pending } } else { .None }
+    let found: Option<u64> = if m.phase.is_open() { m.amendments.find_index { a => a.value.seq == seq && a.value.status == .Pending } } else { .None }
     let .Some(at) = found else { fail no("That amendment isn't waiting any more.", m.title) }
     m.updated_at = now
     if !approved { m.amendments[at].value.status = .Rejected; return (at, []) }

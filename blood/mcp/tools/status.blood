@@ -102,11 +102,10 @@ fn Call.crew(call: Call, r: Report, inbox: Vec<data.InboxItem>, mut lines: Vec<s
     let missions: Vec<str> = []
     for row in page.missions {
         let m: view data.Mission = row.mission
-        // One whose building raised a question is back at its plan.
-        let phase: str = match m.phase { .Done | .Cancelled => continue, .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Checks => "Checks", .Build => if m.questions.is_empty() { "Build" } else { "Plan" } }
+        if !m.phase.is_open() { continue }
         let is_waiting: bool = m.phase is .Proposed | .Approve || !m.questions.is_empty() || m.amendments.any({ one => one.value.status == .Pending })
         let mate: str = if m.has_mate() { "has its own mate" } else { "no mate of its own (the board's captain runs it)" }
-        missions.push("\"${m.title}\" ${mission_link(m.id)} — $phase${if is_waiting { ", waiting on the user" } else { "" }}, $mate")
+        missions.push("\"${m.title}\" ${mission_link(m.id)} — ${m.phase_label()}${if is_waiting { ", waiting on the user" } else { "" }}, $mate")
     }
     section(mut lines, "Missions (open)", missions)
     let from: u64 = page.crew.len() - std.num.min(MESSAGES, page.crew.len())
@@ -131,10 +130,7 @@ fn Call.standing(call: Call, board: data.Board, mut lines: Vec<str>) needs { dat
 }
 
 /// On one line, and at most that long.
-priv fn one_line(text: str, most: u64) -> str {
-    let line: str = base.one_line(text)
-    if base.first_chars(line, most) == line { line } else { "${base.first_chars(line, most - 1)}…" }
-}
+priv fn one_line(text: str, most: u64) -> str { base.cut(base.one_line(text), most) }
 
 /// How to work, at the end of each status, so that an agent that has worked for long hears it again.
 const FOR_A_CAPTAIN: str = r#"How to work: you are the user's minion. Act on your own for clear, reversible things (plan and tighten cards, start agents on well-briefed cards, steer agents, keep the canvas current) and say what you did. When you'd be guessing, or a step is costly or irreversible, first post a short brief in chat so the user switching in cold can decide without opening anything else (what it's about with a link, what happened and what you checked, what's at stake for each option including cost/risk/reversibility, your pick and why, and what's waiting; check the card or agent first if anything is missing), call clawban_notify_user (kind question), then ask with your question tool (AskUserQuestion: 2-4 short options, your pick first; the user can also type their own answer) and wait for their answer. Clawban itself already notifies the user when an agent needs their input and when a PR is green and ready for review. Report through your canvas (clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short. When you tell the user anything from an agent or a [Clawban] event, or about a ticket or a decision, first sketch it with clawban_sketch (a flow of boxes and arrows, a compare with a column per option and your pick marked, steps, a sticky note), shown in this chat, then reply in one or two sentences (or the short decision brief above)."#

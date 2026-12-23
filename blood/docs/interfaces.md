@@ -104,7 +104,7 @@ where its packages' rows add up to more.
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
 | `screens.board` | The board's page as columns, counts and tools of `board`, and what is done there as commands; the new card that the menu bar shares | `data`, `kit`, `shell`, `board` | 8 | 1,200 | 700 |
-| `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
+| `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `screens.pick`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
 | `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
@@ -112,8 +112,9 @@ where its packages' rows add up to more.
 | `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |
 | `screens.bridge` | The Bridge | the same | 8 | 900 | 281 |
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
+| `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
-| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 167 |
+| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
 | `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
@@ -206,7 +207,7 @@ where its packages' rows add up to more.
   - The watchers look at agents at work every 5 seconds while `Read.Looking` has a place, and every 20 while it has none: then the app
     isn't in front. A board that comes to the front is looked at right away, though not within ten seconds of the last.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
-    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
+    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Fleeting(.Suggested)` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
   - `Event.SyncNow` starts a pass of that board, also when Linear asked for a pause or nobody was signed in. What Linear refused is said in
     `Synced.trouble`, before what is wrong with a mission; when only `unsure` is set, nothing is said and the next pass finds out.
@@ -253,8 +254,12 @@ where its packages' rows add up to more.
   Clawban's that shows only at a look: a merge, labels, a comment, an answered or resolved review thread; a message taken back or
   pushed, an answer, a stop. They come also after a time-out or an answer nobody can read, and after no other failure. If `missed` is
   true one of these may be lost, and the next look at its usual time finds it.
-- `Noticed.Suggested { projects }` are all of the user's projects in Linear. The engine keeps them in memory, and `BoardsPage.suggested` has
+- `Noticed.Fleeting` is what the engine only keeps in memory; no rule hears of it. `.Suggested { projects }` are all of the user's projects in Linear. `BoardsPage.suggested` has
   those with a team and without a board. The app leaves out those that the user doesn't want to see: only it knows them.
+- `Noticed.Fleeting(.Asks { thread, requests })` is all that the agent in that thread waits with, read by `monitor` once the boards say that it waits,
+  and cleaned like its chat. When it can't be read nothing is said. The engine keeps it in memory by thread until the agent waits no more,
+  has another thread, was answered (`Topic.LookAtThread`) or its card is gone. Over the socket only the app gets it, in `CardPage.requests` and the Bridge's rows. It is only to be shown: `Agent.Answer` goes by the
+  request as it is read at that moment. An agent in Rex has none, as Rex takes no answers from outside.
 - **The time zone** is asked anew for each command with `engine.MacZone`, so that a journey or the change to summer time counts at once.
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
@@ -530,6 +535,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
+| What happens in Rex's panes, so that `monitor` looks at once | `outside.RexStirs`, for one listener | `rex`, over `Programs` | `FakeRexStirs` |
 | Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |

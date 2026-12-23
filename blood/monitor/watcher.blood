@@ -36,6 +36,8 @@ struct Heard {
     last: Option<data.Typed> = .None
     /// It was looked at, and what the user typed wasn't asked since.
     owed: bool = false
+    /// The same for what it asks.
+    owes_asks: bool = false
     /// The id of the last answer that was told, or was there before.
     answer: str = ""
 }
@@ -50,6 +52,8 @@ pub struct Watcher {
     pub asks: Vec<Asks> = [.T3, .Rex, .GitHub]
     priv looks: Map<str, Look> = Map.new()
     priv heard: Map<str, Heard> = Map.new()
+    /// What the engine was told that those that wait ask, by `data.thread_key`.
+    priv asked: Map<str, Vec<data.Request>> = Map.new()
     priv told: Map<str, Told> = Map.new()
     /// When the watching began, and the pull requests that there were then.
     priv began: Option<base.Moment> = .None
@@ -168,6 +172,7 @@ pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -
             if !rex {
                 w.hear_user(agents, boards.live_coordinators())?
                 w.name_threads(boards, now)
+                w.hear_asks(agents)?
             }
             next = sooner(next, w.settle_done(boards, rex, now)?)
         } else { agents.retain { on => is_rex(on.agent) != rex } }
@@ -269,7 +274,10 @@ fn Watcher.take_in(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, rex: boo
             })
             if agent.is_some() && !rex {
                 let i: u64 = w.heard.ensure(on.card.text(), Heard { thread: data.thread_key(on.agent.thread_id) })
-                w.heard.with_value_mut(i, { mut heard => heard.owed = true })
+                w.heard.with_value_mut(i, { mut heard =>
+                    heard.owed = true
+                    heard.owes_asks = true
+                })
             }
         }
         let (told, happened) = w.compare(on, agent)
@@ -375,11 +383,13 @@ fn Watcher.bring(mut w: Watcher, boards: data.Workspace, board: Option<base.Id<b
 fn Watcher.look_after_acts(mut w: Watcher, boards: data.Workspace, now: base.Moment) needs { data.Engine, outside.Agents, outside.GitHub } fails { data.Gone } {
     let acted: Vec<str> = std.mem.take(mut w.acted)
     if acted.is_empty() { return }
+    // The engine let go of what these asked, as it may be answered.
+    for key in acted { let _ = w.asked.remove(key) }
     let agents: Vec<OnCard> = agents_on(boards)
     for rex in [true, false] {
         let on: Vec<OnCard> = [on.clone() for on in agents if is_rex(on.agent) == rex && acted.contains(data.thread_key(on.agent.thread_id))]
-        // Whether a thread is really gone, only a turn finds out.
-        if !on.is_empty() { w.take_in([one.clone() for one in sights(on) if one.1 is .Seen(_)], rex, .None)? }
+        // Whether a thread of T3's is really gone, only a turn finds out. Of a pane Rex is sure.
+        if !on.is_empty() { w.take_in([one.clone() for one in sights(on) if one.1 is .Seen(_) || (rex && one.1 is .Gone)], rex, .None)? }
     }
     let pulls: Vec<str> = [url.clone() for url in to_read(boards) if acted.contains(data.pull_key(url)) && w.reads.contains(data.pull_key(url))]
     let is_held: bool = if w.github_held is .Some(until) { until.ms > now.ms } else { false }
@@ -582,20 +592,24 @@ fn everything() -> Option<data.Workspace> needs { data.Engine } fails { data.Gon
 /// Whether an event is a reason to read the boards again.
 fn is_of_boards(event: data.Event) -> bool { event is .Changed(.Boards | .Board(_) | .Card(_)) }
 
-/// Runs a loop for each source, one for the clock and one that syncs with Linear, until the engine is gone and what still waits for an
+/// Runs a loop for each source, one for the clock, two for what Rex tells and one that syncs with Linear, until the engine is gone and what still waits for an
 /// answer has it or gives up. How long a call may take is for the live services to say: nobody can call one off from here.
-pub fn watch() needs { Watches, Syncs, std.tasks.Tasks } {
+pub fn watch() needs { Watches, Syncs, outside.RexStirs, std.tasks.Tasks } {
     // From before anybody looks, so that no pull request can appear unseen.
     let first: Option<data.Workspace> = everything() ?? { return }
     scope {
         let t3 = fork { watch_one(.T3, .None) }
         let rex = fork { watch_one(.Rex, .None) }
         let clock = fork { keep_time() }
+        let stirs = fork { keep_listening() }
+        let turned = fork { keep_letting_go() }
         let linear = fork { keep_synced() }
         watch_one(.GitHub, first)
         std.tasks.Task.join_ok(move t3)
         std.tasks.Task.join_ok(move rex)
         std.tasks.Task.join_ok(move clock)
+        std.tasks.Task.join_ok(move stirs)
+        std.tasks.Task.join_ok(move turned)
         std.tasks.Task.join_ok(move linear)
     }
 }

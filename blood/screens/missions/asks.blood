@@ -1,9 +1,6 @@
 /// Draws what the mates ask the user: on a mission's own tab all of its questions, on the board's the first of each mission.
 namespace screens.missions
 
-/// A question's background is folded once it is longer than this.
-priv const LONG: u64 = 150
-
 fn draw_asks(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
     let own = s.on == .Some(m.id)
     v.col("all", ui.Box { gap: 8.0 }) { mut v => for i in 0..(if own { m.questions.len() } else { 1 }) { draw_question(mut v, s, m, m.questions[i].value, own, t) } }
@@ -23,9 +20,7 @@ priv fn draw_question(mut v: ui.View<In>, s: Screen, m: data.Mission, q: data.Qu
         sum(mut v, "tag", decision_tag(m, q), if own || of == 1 { "" } else { "1 of $of" }, .TextFaint, t)
         v.text_box("question", q.question, .Fill, .Hug, t.words(mut v, .Title, .Text))
         let background = q.context ?? ""
-        let (long, open) = (std.text.char_count(background) > LONG, s.own[o].asked[a].open)
-        if long { unfolds(mut v, "more", if open { "Hide background" } else { "Why this matters & concrete example" }, open, t, .Background { mission: id, question: q.id }) }
-        if background != "" { lines(mut v, "background", background, if long && !open { 2 } else { 0 }, .Meta, t) }
+        if background.trim() != "" { kit.long_text(mut v, "background", background, kit.LongLook { open: s.own[o].asked[a].open, role: .Meta }, t, .Background { mission: id, question: q.id }) }
         let question = q.id
         kit.form(mut v, "form", "Your answer", s.own[o].asked[a].words, s.form(m, q), t, { move what => In.Answer { mission: id, question, what: move what } })
     }

@@ -11,6 +11,14 @@ namespace screens.canvases
     Quote { text: str }
     /// A page to open in the browser.
     Browse { url: str }
+    /// A link the user pressed in the page: `https`, `http`, or a place in the app.
+    Follow { url: str }
+    /// Calls a function of the page in that slot: `shell.Ask.Tell`.
+    Tell { slot: u32, name: str, json: str }
+    /// Read this canvas's page again.
+    Again(base.TextId<base.of.Canvas>)
+    /// Read `data.Read.Query` with these, and hand what comes of it to `answered`, whatever it is.
+    Ask { query: data.CanvasQuery, minutes: u32 }
     Copy { text: str }
     /// Open the menu `Screen.menu` makes, at a point of the window.
     Menu { of: Of, x: f32, y: f32 }
@@ -52,6 +60,10 @@ pub enum In {
     Title { what: kit.FieldIn }
     Confirm
     Cancel
+    /// Tries the page again that couldn't be shown.
+    Retry
+    /// Has the page ask Grafana again.
+    Refresh
     Tabs { what: kit.ScrollIn }
     Tip { what: kit.LayerIn }
 }
@@ -65,6 +77,17 @@ pub struct Screen {
     picked: Option<base.TextId<base.of.Canvas>> = .None
     pub bars: kit.Bars = .WhenScrolling
     pub outs: Vec<Out> = []
+    /// The time, and how far the user's clock is ahead of UTC, for what a page is told.
+    pub now: base.Moment = base.Moment { ms: 0 }
+    pub zone: base.Span = base.Span { ms: 0 }
+    slot: u32
+    got: Option<(base.TextId<base.of.Canvas>, Got)> = .None
+    page: Option<OnShow> = .None
+    loads: u64 = 0
+    answers: Vec<Answer> = []
+    waiting: Vec<Waiting> = []
+    look: kit.Palette = kit.Palette.plain(.Dark)
+    zoom: f32 = 1.0
     board: Option<data.BoardPage> = .None
     rows: Vec<data.CanvasRow> = []
     /// What the yard shows, and the main canvas it was picked over.
@@ -78,7 +101,8 @@ pub struct Screen {
     title: ui.TextField = ui.TextField {}
 }
 
-pub fn Screen.new(at: ui.Id, over: ui.Id) -> Screen { Screen { at, over, tabs: kit.Scroll.new([], .Across) } }
+/// `slot` is the one its page gets.
+pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, tabs: kit.Scroll.new([], .Across) } }
 
 /// How wide a tab is taken to be until a layout finds out.
 priv const GUESS: f32 = 120.0
@@ -102,6 +126,7 @@ pub fn Screen.show(mut s: Screen, move board: data.BoardPage, move page: data.Ca
     }
     // What is asked goes with what it is about.
     if s.asking is .Some(.Delete(id)) && s.canvas(id) is .None { s.asking = .None }
+    s.turn()
 }
 
 fn Screen.canvas(s: Screen, id: base.TextId<base.of.Canvas>) -> Option<data.Canvas> {
@@ -207,6 +232,7 @@ priv fn Screen.go(mut s: Screen, id: base.TextId<base.of.Canvas>) {
         s.outs.push(.Keep(id.clone()))
     } else if s.first() is .Some(main) { s.yard = .Some((id.clone(), main)) }
     s.goal = .Some(id.clone())
+    s.turn()
 }
 
 /// The page elsewhere that is typed, once it is one.
@@ -245,7 +271,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Favorite { canvas, on } => s.outs.push(.Do(.Favorite { board, canvas, on }))
         .Delete(id) => if s.canvas(id) is .Some(_) {
             s.asking = .Some(.Delete(id))
-            cmds.focus(s.sheet_id().child("foot").child("no").child("press"))
+            cmds.focus(s.sheet_id().child("foot").child("cancel").child("press"))
         }
         .Link { address, title } => {
             s.asking = .Some(.Link)
@@ -264,6 +290,11 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Address { what: .Submit } | .Title { what: .Submit } | .Confirm => s.answer(board, true, mut cmds)
         .Address { .. } | .Title { .. } => ()
         .Cancel => s.answer(board, false, mut cmds)
+        .Retry => {
+            s.retry()
+            if s.has_tabs() && s.on_show() is .Some(id) { cmds.focus(s.tab_id(id)) }
+        }
+        .Refresh => s.refresh()
         .Tabs { what } => s.tabs.on(what, mut cmds, { what => .Tabs { what } })
         .Tip { what } => s.tips.on(what, mut cmds)
     }
