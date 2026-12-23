@@ -1,8 +1,8 @@
 /// The canvases of a board worked with a pointer, a keyboard or a screen reader, without a window and without an engine.
 namespace screens.canvases
 
-priv struct Shown { s: Screen, t: kit.Theme }
-priv struct Rig { a: Shown, w: ui.Scene<In>, page: data.CanvasesPage, board: data.BoardPage, kept: Option<base.TextId<base.of.Canvas>> = .None }
+struct Shown { s: Screen, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In>, page: data.CanvasesPage, board: data.BoardPage, kept: Option<base.TextId<base.of.Canvas>> = .None }
 
 const NOW: base.Moment = base.Moment { ms: 1_790_000_000_000 }
 
@@ -13,20 +13,20 @@ priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
     }
 }
 
-priv fn cv(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
-priv fn a_canvas(id: str, title: str) -> data.CanvasRow { data.CanvasRow { canvas: data.Canvas { id: cv(id), title: title.clone(), updated_at: NOW, version: 2 } } }
-priv fn a_board(n: u64) -> data.BoardPage {
+fn cv(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
+fn a_canvas(id: str, title: str) -> data.CanvasRow { data.CanvasRow { canvas: data.Canvas { id: cv(id), title: title.clone(), updated_at: NOW, version: 2 } } }
+fn a_board(n: u64) -> data.BoardPage {
     data.BoardPage { board: data.Board { created_at: NOW, id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: n } }, name: "Garden", sort_order: json.Order { value: 1.0 } }, main_canvas: .Some(cv("status")) }
 }
 
 /// Status, a favorite, then the plan of a mission, then ten more.
-priv fn rig(place: Place = .Panel) -> Rig {
+fn rig(place: Place = .Panel) -> Rig {
     let at = ui.key("window")
     let page = data.CanvasesPage { canvases: [a_canvas("status", "Status"), a_canvas("plan", "Trail plan")] }
     page.canvases[0].canvas.favorite = .Some(true)
     page.canvases[1].canvas.summary = .Some("What is left of the trail")
     for i in 0..10u64 { page.canvases.push(a_canvas("more-$i", "Another canvas $i")) }
-    let s = Screen.new(at.child("canvases"), at.child("over"))
+    let s = Screen.new(at.child("canvases"), at.child("over"), 7)
     s.place = place.clone()
     let r = Rig { a: Shown { s: move s, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 700.0, 600.0), page: move page, board: a_board(1) }
     r.w.prefer(.Instant)
@@ -35,12 +35,12 @@ priv fn rig(place: Place = .Panel) -> Rig {
 }
 
 /// The engine has the pages as they are in the rig now.
-priv fn Rig.news(mut r: Rig) {
+fn Rig.news(mut r: Rig) {
     r.a.s.show(r.board.clone(), r.page.clone(), r.kept)
     r.settle()
 }
 
-priv fn Rig.settle(mut r: Rig) {
+fn Rig.settle(mut r: Rig) {
     let shell = ui.FakeShell {}
     r.w.invalidate()
     for _ in 0..6 {
@@ -56,20 +56,20 @@ priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     cmds
 }
 
-priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+fn Rig.input(mut r: Rig, ev: ui.Input) {
     r.w.input_with(mut r.a, ev, draw_shown, hear)
     r.settle()
 }
 
 /// Something from a menu. What it does to the focus comes first.
-priv fn Rig.tell(mut r: Rig, move what: In) {
+fn Rig.tell(mut r: Rig, move what: In) {
     let cmds = hear(mut r.a, move what, ui.Cmds.new<In>())
     r.settle()
     while cmds.pop() is .Some(effect) { if effect is .Focus { key } { r.input(.Focus { id: key }) } }
 }
 
 /// What is read aloud, a line each, then the names alone: `speak` doesn't keep letters like “ and … whole.
-priv fn Rig.says(r: Rig) -> str {
+fn Rig.says(r: Rig) -> str {
     let (out, names) = ("", "")
     for n in r.w.a11y.curr.nodes {
         out.push("${r.w.a11y.speak(n.id)}\n")
@@ -79,9 +79,9 @@ priv fn Rig.says(r: Rig) -> str {
 }
 
 /// Whether the tab of a canvas shows and is the chosen one.
-priv fn Rig.is_on(r: Rig, id: str) -> bool { r.w.a11y.speak(r.a.s.tab_id(cv(id))).ends_with(", selected") }
+fn Rig.is_on(r: Rig, id: str) -> bool { r.w.a11y.speak(r.a.s.tab_id(cv(id))).ends_with(", selected") }
 
-priv fn Rig.press(mut r: Rig, name: str) {
+fn Rig.press(mut r: Rig, name: str) {
     let at = ui.Id.none()
     for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with("$name, button") { at = n.id } }
     let .Some(q) = r.w.rect_of(at) else { assert false; return }
@@ -91,10 +91,10 @@ priv fn Rig.press(mut r: Rig, name: str) {
     r.input(.Up { x, y })
 }
 
-priv fn Rig.menu(r: Rig, of: Of) -> str { r.a.s.menu(of, { _what => 0u8 }).lines() }
+fn Rig.menu(r: Rig, of: Of) -> str { r.a.s.menu(of, { _what => 0u8 }).lines() }
 
 /// What was asked of the engine and of the app, a line each.
-priv fn Rig.outs(mut r: Rig) -> str {
+fn Rig.outs(mut r: Rig) -> str {
     let out = ""
     for one in std.mem.replace(mut r.a.s.outs, []) {
         match one {
@@ -105,6 +105,9 @@ priv fn Rig.outs(mut r: Rig) -> str {
             .Keep(id) => out.push("keep ${id.text}\n")
             .Quote { text } => out.push("quote $text\n")
             .Browse { url } => out.push("browse $url\n")
+            .Follow { url } => out.push("follow $url\n")
+            .Tell { slot, name, json } => out.push("tell $slot $name $json\n")
+            .Again(id) => out.push("again ${id.text}\n")
             .Copy { text } => out.push("copy $text\n")
             .Menu { of, x, y } => out.push(match of { .Tab(id) => "menu ${id.text} ${x > 0.0 && y > 0.0}\n", .Options => "options ${x > 0.0 && y > 0.0}\n" })
         }

@@ -4,28 +4,28 @@ namespace screens.board
 priv const NOW: i64 = 1_800_000_000_000
 priv const HOUR: i64 = 3_600_000
 
-priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
-priv fn ago(hours: i64) -> base.Moment { base.Moment { ms: NOW - hours * HOUR } }
-priv fn lane(n: u64, name: str, role: data.ColumnRole) -> data.Column { data.Column { id: id(n), name: name.clone(), role } }
-priv fn on(columns: Vec<data.Column>) -> data.Board {
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn ago(hours: i64) -> base.Moment { base.Moment { ms: NOW - hours * HOUR } }
+fn lane(n: u64, name: str, role: data.ColumnRole) -> data.Column { data.Column { id: id(n), name: name.clone(), role } }
+fn on(columns: Vec<data.Column>) -> data.Board {
     data.Board { columns: [json.keep(c.clone()) for c in columns], created_at: ago(900), id: id(1), name: "Harbour", sort_order: json.Order { value: 1.0 } }
 }
 /// To Do is 11, Doing 12, In Review 13, Done 14.
-priv fn harbour() -> data.Board { on([lane(11, "To Do", .Todo), lane(12, "Doing", .InProgress), lane(13, "In Review", .Review), lane(14, "Done", .Done)]) }
-priv fn row(n: u64, column: u64, title: str) -> data.CardRow {
+fn harbour() -> data.Board { on([lane(11, "To Do", .Todo), lane(12, "Doing", .InProgress), lane(13, "In Review", .Review), lane(14, "Done", .Done)]) }
+fn row(n: u64, column: u64, title: str) -> data.CardRow {
     data.CardRow { board: id(1), column: id(column), id: id(n), order: json.Order { value: 1.0 }, title: title.clone() }
 }
-priv fn with_agent(n: u64, column: u64, title: str, status: data.AgentStatus, needs: Option<data.Needs> = .None, says: str = "Finished") -> data.CardRow {
+fn with_agent(n: u64, column: u64, title: str, status: data.AgentStatus, needs: Option<data.Needs> = .None, says: str = "Finished") -> data.CardRow {
     data.CardRow { agent: .Some(status), agent_since: .Some(ago(3)), needs, says: .Some(says.clone()), runtime: .Some(.T3), ..row(n, column, title) }
 }
-priv fn page(cards: Vec<data.CardRow>) -> data.BoardPage { data.BoardPage { board: harbour(), cards: cards.clone() } }
-priv fn site() -> Site { Site { now: Now { at: ago(0) }, theme: kit.Theme.new(.Dark) } }
+fn page(cards: Vec<data.CardRow>) -> data.BoardPage { data.BoardPage { board: harbour(), cards: cards.clone() } }
+fn site() -> Site { Site { now: Now { at: ago(0) }, theme: kit.Theme.new(.Dark) } }
 priv fn bar(from: data.BoardPage, with: Site, inbox: u64 = 0, syncing: bool = false) -> board.NextBar {
     let b = board.NextBar.new(ui.key("next"))
     fill_next(mut b, from, inbox, syncing, with)
     b
 }
-priv fn pr(number: u64, state: data.PrState = .Open) -> data.Pull {
+fn pr(number: u64, state: data.PrState = .Open) -> data.Pull {
     data.Pull { checks: .None, number, review: .None, state, title: "", url: "https://github.com/acme/harbour/pull/$number" }
 }
 
@@ -59,7 +59,7 @@ priv fn hex(text: str) -> kit.Srgb { kit.parse_hex(text) ?? kit.white(0.0) }
 
 test "a column has the user's colour, else Linear's, else the user's for its kind, else the theme's" {
     let p = page([])
-    assert first(p, with(false, true)) == screens.settings.kind_shade(.Todo, site().theme)
+    assert first(p, with(false, true)) == screens.theme.role_shade(.Todo, site().theme)
     assert first(p, with(true, true)) == hex("#0000ff")
     p.board.columns[0].value.color_hex = .Some("#00ff00")
     assert first(p, with(true, true)) == hex("#00ff00")

@@ -16,7 +16,8 @@ test "a menu is lines of depth, flags, keys and title, and each line has its mes
 
 priv fn item(count: u64, label: str) -> Tray<u64> { Tray { menu: Menu.new<u64>(), count, label: label.clone() } }
 test "the item in the menu bar is put up again only when something in it is another" {
-    let (was, longer) = (item(1, "One"), item(1, "One"))
+    let (was, longer, other) = (item(1, "One"), item(1, "One"), item(1, "One"))
     longer.menu.item("Open", 1)
-    assert was.is_like(item(1, "One")) && !was.is_like(item(2, "One")) && !was.is_like(item(1, "Two")) && !was.is_like(longer)
+    other.menu.item("Quit", 1)
+    assert was.is_like(item(1, "One")) && !was.is_like(item(2, "One")) && !was.is_like(item(1, "Two")) && !was.is_like(longer) && !longer.is_like(other)
 }

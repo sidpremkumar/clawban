@@ -102,11 +102,10 @@ fn Call.crew(call: Call, r: Report, inbox: Vec<data.InboxItem>, mut lines: Vec<s
     let missions: Vec<str> = []
     for row in page.missions {
         let m: view data.Mission = row.mission
-        // One whose building raised a question is back at its plan.
-        let phase: str = match m.phase { .Done | .Cancelled => continue, .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Checks => "Checks", .Build => if m.questions.is_empty() { "Build" } else { "Plan" } }
+        if !m.phase.is_open() { continue }
         let is_waiting: bool = m.phase is .Proposed | .Approve || !m.questions.is_empty() || m.amendments.any({ one => one.value.status == .Pending })
         let mate: str = if m.has_mate() { "has its own mate" } else { "no mate of its own (the board's captain runs it)" }
-        missions.push("\"${m.title}\" ${mission_link(m.id)} — $phase${if is_waiting { ", waiting on the user" } else { "" }}, $mate")
+        missions.push("\"${m.title}\" ${mission_link(m.id)} — ${m.phase_label()}${if is_waiting { ", waiting on the user" } else { "" }}, $mate")
     }
     section(mut lines, "Missions (open)", missions)
     let from: u64 = page.crew.len() - std.num.min(MESSAGES, page.crew.len())
