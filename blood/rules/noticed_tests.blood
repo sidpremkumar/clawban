@@ -154,7 +154,7 @@ test "a thread unsettled in T3 puts its card back to work, and then only the use
             let _ = sees(mut w, seen)?
             assert column_in(w) == then && (agent_in(w).settled ?? false) == (now_is ?? was)
             if at == then { assert why_in(w) == "" && w.cards[0].value.auto_move_off_by_move.is_none(); continue }
-            assert why_in(w) == "auto-move: its thread was unsettled in T3"
+            assert why_in(w) == "auto-move: its thread was unsettled"
             assert w.cards[0].value.auto_move == .Some(false) && w.cards[0].value.auto_move_off_by_move == .Some(true)
         }
     }
@@ -570,18 +570,20 @@ test "a seat goes to whoever started for it, unless somebody else sits there by 
         ("old", "mcp:OLD", true), ("mcp:NEW", "old", true)
     ]
     for seat in [data.Seat.Captain, .Minion] {
-        for (there, was, gets) in cases {
+        for (there, was, gets) in cases { for with_note in [false, true] {
             let w: data.Workspace = world()
+            if there == "old" { w.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: NOW, thread_id: base.TextId<base.of.Thread> { text: there.clone() }, url: "https://github.com/acme/garden/pull/7" })] }
             let held: Option<json.Kept<data.Coordinator>> = if there.is_empty() { .None } else { a_seat(there) }
             if seat == .Minion { w.boards[0].value.minion = held } else { w.boards[0].value.captain = held }
             let before: Option<base.TextId<base.of.Thread>> = if was.is_empty() { .None } else { .Some(base.TextId<base.of.Thread> { text: was.clone() }) }
-            let handoff: Option<data.HandoffDigest> = if was.is_empty() { .None } else { .Some(note.clone()) }
+            let handoff: Option<data.HandoffDigest> = if was.is_empty() || !with_note { .None } else { .Some(note.clone()) }
             let why: str = run(mut w, .Noticed(.Crew { board, seat, was: before, now: new.clone(), handoff }), .Clawban)
             assert why.is_empty() == gets && !why.contains("IT CHANGED")
             if !gets { continue }
             let Some(one) = sits(w, board, seat) else { assert false; return }
-            assert one.thread_id == id
-        }
+            // Also what the one before watched, whether it left a handoff or not.
+            assert one.thread_id == id && !w.boards[0].value.watched_prs.any({ watch => watch.value.thread_id != id })
+        } }
     }
     let w: data.Workspace = world()
     assert run(mut w, .Noticed(.Crew { board, seat: .MissionMate(n<base.of.Mission>(1)), was: .None, now: new, handoff: .None }), .Clawban) != ""
@@ -807,8 +809,9 @@ test "what Clawban does by itself leaves a hands-off card alone, but for its lab
 
 test "a thread that became a coordinator's isn't settled for its card, and a finished mission's mate may be" {
     let settle: data.Command = .Agent(.Settle { card: c(1), settled: true, remove_worktree: false })
-    // Who has the card's thread by now, how far their mission is, and whether it may be settled.
+    // Who has the card's thread by now, how far their mission is, and whether it may be settled. A mate that was settled has left.
     let cases: Vec<(data.Seat, data.Phase, bool)> = [
+        (.MissionMate(n<base.of.Mission>(1)), .Build, true)
         (.Captain, .Build, false), (.Minion, .Build, false), (.MissionMate(n<base.of.Mission>(1)), .Build, false)
         (.MissionMate(n<base.of.Mission>(1)), .Done, true), (.MissionMate(n<base.of.Mission>(1)), .Cancelled, true)
     ]
@@ -817,6 +820,7 @@ test "a thread that became a coordinator's isn't settled for its card, and a fin
         assert run(mut w, settle, .Clawban).is_empty()
         // T3 has two names for one thread.
         let one: Option<json.Kept<data.Coordinator>> = a_seat("mcp:T-1")
+        if one is .Some(mate) && is_let && phase == .Build { one = .Some(json.keep(data.Coordinator { settled: .Some(true), ..mate.value.clone() })) }
         match seat {
             .Captain => { w.boards[0].value.captain = one }
             .Minion => { w.boards[0].value.minion = one }

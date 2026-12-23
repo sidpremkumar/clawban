@@ -24,7 +24,6 @@ priv fn waits_in(mut w: data.Workspace, number: u64, board: u64, at: u64, title:
     if status == .Waiting { agent.waiting_request = .Some("Which?") }
     w.cards[i].value.agent = .Some(json.keep(agent))
 }
-priv fn seats_of(w: data.Workspace) -> Vec<data.SeatRow> { if page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) is .Some(.Board(page)) { page.seats.clone() } else { [] } }
 priv fn a_mission(phase: data.Phase, questions: Vec<str>) -> json.Kept<data.Mission> {
     let list: Vec<json.Kept<data.Question>> = [json.keep(data.Question { asked_at: NOW, id: n<base.of.Question>(1), question: text.clone() }) for text in questions]
     json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), phase, questions: list, title: "Grow" })
@@ -106,7 +105,7 @@ test "a board's page has its cards by column, with their family and pull request
     let row: view data.CardRow = page.cards[1]
     assert row.subtasks == [1, 3] && page.cards[0].parent == .Some(n<base.of.Card>(1)) && row.says == .Some("PR open")
     // A hands-off card too leads the user to its agent.
-    assert row.hands_off && row.agent_since == .Some(NOW) && row.thread == .Some(base.TextId<base.of.Thread> { text: "t-1" })
+    assert row.hands_off && row.can_chat && row.agent_since == .Some(NOW) && row.thread == .Some(base.TextId<base.of.Thread> { text: "t-1" })
     // The one GitHub was asked about, and what the file knows of the other; nothing of one that was never read.
     assert row.pulls.len() == 2 && row.pulls[0].title == "Water it" && row.pulls[1].state == .Merged && row.pulls[1].title == ""
     let .Some(.Card(card)) = page_for(w, .Card(n<base.of.Card>(1)), seen) else { assert false; return }
@@ -162,18 +161,8 @@ test "the sidebar has the cards of all boards whose agent has a group at some mo
     assert page.agents[4].hands_off && page.agents[4].thread == .Some(text_of("t-2")) && page.agents[4].agent_since == .Some(NOW) && page.agents[5].pulls[0].title == "Water it"
 }
 
-test "a board's page says who has a seat, and a card's row whose its issue is" {
+test "a card's row says whose its issue is" {
     let w: data.Workspace = world()
-    assert seats_of(w).is_empty()
-    w.boards[0].value.minion = a_seat("minion")
-    w.missions.insert(n<base.of.Board>(GARDEN).text(), [with_mate(1, a_seat("first"), false), with_mate(2, a_seat("left"), true), with_mate(3, .None, false), with_mate(4, a_seat("fourth"), false)])
-    let mates: Vec<data.Seat> = [.MissionMate(n<base.of.Mission>(1)), .MissionMate(n<base.of.Mission>(4))]
-    let there: Vec<data.Seat> = [.Minion, mates[0], mates[1]]
-    assert seats_of(w) == [data.SeatRow { seat } for seat in there]
-    w.boards[0].value.captain = a_seat("captain")
-    there = [.Captain, .Minion, mates[0], mates[1]]
-    assert seats_of(w) == [data.SeatRow { seat } for seat in there]
-
     let who: data.Assignee = data.Assignee { is_you: true, name: "Ada" }
     for has_one in [true, false] {
         let i: u64 = with_card(mut w, 1, HOUSE, 0, "Paint")
@@ -372,14 +361,17 @@ test "a card is in the first group that fits, and in one that asks only while it
         if step == 6 { row.agent = .Some(.Completed) }
         if step == 7 { row.background = false }
         if step == 8 { row.finished_at = .None }
-        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3)
+        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3) && row.has_group() == wanted.is_some()
     }
     // One that a coordinator has goes to the user when its time is over.
     row.needs = .Some(.Look)
     row.held_until = .Some(at)
     assert row.group(at) == .Some(.WithCaptain) && row.group(NOW.plus(base.Span { ms: until + 1 })) == .Some(.YourTurn)
+    // Held alone is a group too.
+    row.needs = .None
+    assert row.group(at) == .Some(.WithCaptain) && row.has_group()
     row.agent = .None
-    assert row.group(at).is_none()
+    assert row.group(at).is_none() && !row.has_group()
 }
 
 test "the sidebar hears which review board it is, and why the last sync failed" {

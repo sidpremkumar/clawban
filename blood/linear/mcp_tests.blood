@@ -45,7 +45,7 @@ test "by the tools: states go by their type, and projects are the running ones w
         assert teams() == "Engineering/ENG/- Pod/POD/-"
         let states: str = told_names(try outside.Linear.names(.LinearStates { team: ENG }))
         assert states == "Triage/triage/- Backlog/backlog/- In Progress/started/#F2C94C Done/completed/- Canceled/canceled/- Odd/odd/-"
-        assert told_names(try outside.Linear.names(.LinearProjects { team: .None })) == "Billing/$ENG/- By key/sub-team/-" && asked_of(state, "list_projects").contains("\"member\":\"me\"")
+        assert [(p.name.clone(), p.more.clone(), p.teams.clone()) for p in outside.Linear.names(.LinearProjects { team: .None })?] == [("Billing", "ENG", [ENG.clone()]), ("By key", "POD", ["sub-team"])] && asked_of(state, "list_projects").contains("\"member\":\"me\"")
         assert [p.more.clone() for p in outside.Linear.names(.LinearProjects { team: .Some(ENG) })?] == ["started", "completed", "planned", "started"] && asked_of(state, "list_projects").starts_with("{\"team\":\"$ENG\"")
     } }
 }

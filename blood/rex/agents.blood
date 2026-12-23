@@ -57,7 +57,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     let model = (launch.model.clone() ?? "").trim().clone()
     if !base.is_agent(agent) { fail refused("That isn't the id of an agent in Rex.") }
     if !folder.starts_with("/") || folder.contains("\0") { fail refused("The folder of an agent in Rex has to be a whole path.") }
-    if !model.is_empty() && !is_model(model) { fail outside.Failed { fault: .Refused, why: "That isn't the name of a model.", quoted: model } }
+    if !model.is_empty() && !base.is_model(model) { fail outside.Failed { fault: .Refused, why: "That isn't the name of a model.", quoted: model } }
     let program = outside.Programs.find(tool_of(cli)) ?? fail outside.Failed { fault: .NotReady, why: "${tool_of(cli)} CLI was not found in a trusted directory." }
     let title = one_line(launch.title, 48)
     let label = if title.is_empty() { "agent-${agent[29..]}" } else { title }
@@ -151,29 +151,33 @@ fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<key
     let message = base.printable(text).trim().clone()
     if message.is_empty() { fail refused("There is nothing to send.") }
     let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
-    if !by_user {
-        let says = said(places.states, secrets, pane.agent_id.text, block).map({ move s => s.state })
-        let why = match says {
-            .None => "hasn't said how it is doing",
-            .Some(.Waiting) => "waits for the user in Rex",
-            .Some(.Failed) => "has failed",
-            .Some(.Running) => if pane.cli == .Agy { "has to finish first" } else { "" },
-            .Some(.Completed) => "",
-        }
-        if !why.is_empty() { fail outside.Failed { fault: .Busy { until: .None }, why: "The agent $why, so Clawban sent it nothing by itself." } }
-    }
+    if !by_user { asks_nothing(places, secrets, pane)? }
     let program = program_of(secrets, session, block, std.sys.Clock.now() + LOOK_MS * MS)?
     if program.exit is .Some(code) { fail refused("The agent's program has ended (status $code).") }
     if !program.is(pane.cli) { fail outside.Failed { fault: .Refused, why: "${tool_of(pane.cli)} doesn't run in that pane now, so Clawban typed nothing into it.", quoted: program.name.clone() } }
+    // Rex took its time to say that, and the agent may wait for a yes by now.
+    if !by_user { asks_nothing(places, secrets, pane)? }
     let _ = change_rex(secrets, ["--autostart=false", "send", "--submit", "-s", session, "-b", block], "$message\n", "passed the message on")?
     let entry = Entry.of("send", pane)
     entry.reason = .Some(if by_user { "interactive" } else { "automated" })
     entry.note(state, secrets, places.logs)
 }
 
+/// Refuses while a message could pass for an answer or a yes: only the user gives those. Goes by what the hook says at this moment.
+priv fn asks_nothing(places: Places, secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane) needs { std.sys.Fs } fails { outside.Failed } {
+    let why = match said(places.states, secrets, pane.agent_id.text, pane.block_id.text).map({ move s => s.state }) {
+        .None => "hasn't said how it is doing",
+        .Some(.Waiting) => "waits for the user in Rex",
+        .Some(.Failed) => "has failed",
+        .Some(.Running) => if pane.cli == .Agy { "has to finish first" } else { "" },
+        .Some(.Completed) => "",
+    }
+    if !why.is_empty() { fail outside.Failed { fault: .Busy { until: .None }, why: "The agent $why, so Clawban sent it nothing by itself." } }
+}
+
 /// Closes the pane, and comes back once it is gone. `Unreachable` says that Rex doesn't run: nothing was closed, and nobody knows
-/// whether the program is still there. Nothing happens when there are other panes in its window: they would lose
-/// their place, and may be the user's.
+/// whether the program is still there. Nothing happens when there are other panes in its window: they would lose their place, and
+/// may be the user's.
 fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane)
     needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     let count = beside(secrets, pane)?

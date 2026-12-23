@@ -27,6 +27,7 @@ layer Wires(net: Shared<std.sync.Mutex<Net>>): outside.Web, outside.Secrets {
         let key: Option<str> = Shared.with_mutex(net) { mut n => if name == outside.GRAFANA_TOKEN { n.key.clone() } else { .None } }
         if key is .Some(text) { .Some(outside.Secret.new(text)) } else { .None }
     }
+    fn may_set() fails { outside.Failed } {}
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {}
 }
 
@@ -102,7 +103,7 @@ test "without an address or a token Grafana isn't asked" {
     provide { std.sys.Clock.Test, Wires(s.net), OwnGrafana(s.address) } {
         for (address, key) in [("", Option<str>.Some(KEY)), ("ftp://x", .Some(KEY)), ("g.example.com", .None), ("g.example.com", .Some("  "))] {
             s.is_set(address, key)
-            for why in [failure(try outside.Grafana.names(.GrafanaSources)), failure(try outside.Grafana.query(metrics("up"), 60))] { assert why.fault is .NotReady && why.why.starts_with("Grafana isn't set up.") }
+            for why in [failure(try outside.Grafana.names(.GrafanaSources)), failure(try outside.Grafana.query(metrics("up"), 60))] { assert why.fault is .NotReady && why.why.starts_with("${data.GRAFANA_UNSET} Add") }
         }
         assert s.sent().is_empty()
     }
@@ -123,6 +124,33 @@ test "the sources are listed with their kinds, the check names the organisation,
             s.says(200, .Some(says.clone()))
             assert organisation("g.example.com")? == name && s.sent()[0].line == "GET https://g.example.com/api/org"
         }
+    }
+}
+
+test "a token is tried before it is kept: at the address alone, through no redirect, and in no failure" {
+    let s = Site.new()
+    defer Site.close(move s)
+    // Another one than the one that is kept.
+    let new = "made-up-new-token"
+    provide { Wires(s.net) } {
+        s.says(200, .Some(r#"{"name":"Acme"}"#))
+        for (address, asked) in [
+            ("g.example.com/grafana/", "https://g.example.com/grafana"), ("https://g.example.com:8443", "https://g.example.com:8443")
+            ("http://g.example.com", "http://g.example.com"), ("HTTP://localhost:3000/", "http://localhost:3000")
+        ] {
+            assert organisation_by(address, outside.Secret.new(" $new\n"))? == "Acme" && organisation(address)? == "Acme"
+            let sent = s.sent()
+            assert sent.len() == 2 && sent.all({ one => one.line == "GET $asked/api/org" && one.redirects == 0 }) && sent[0].auth == "Bearer $new" && sent[1].auth == "Bearer $KEY"
+        }
+        for (address, token) in [("", new.clone()), ("ftp://x", new.clone()), ("ws://g.example.com", new.clone()), ("g.example.com", " \n")] { assert failure(try organisation_by(address, outside.Secret.new(token))).why.starts_with("Grafana isn't set up.") }
+        assert s.sent().is_empty()
+        // A redirect ends there, whether the address is `https` or not.
+        for status in [301u32, 302, 307, 308, 400, 401, 403, 429, 500] {
+            s.says(status, .Some("{\"message\":\"Bearer $new\"}"))
+            for address in ["g.example.com", "http://g.example.com"] { assert !said(failure(try organisation_by(address, outside.Secret.new("$new ")))).contains(new) && s.sent().len() == 1 }
+        }
+        s.says(200, .None)
+        assert !said(failure(try organisation_by("g.example.com", outside.Secret.new(new)))).contains(new) && s.sent().len() == 1
     }
 }
 
@@ -172,7 +200,8 @@ test "a query that can't run says why, and one that isn't allowed isn't sent" {
         }
         let _ = s.sent()
         s.says(200, .None)
-        assert failure(try outside.Grafana.query(metrics("up"), 60)).fault is .TimedOut && s.sent().len() == 2
+        let late = failure(try outside.Grafana.query(metrics("up"), 60))
+        assert late.fault is .TimedOut && late.why == "The server took too long to answer." && s.sent().len() == 2
     }
 }
 

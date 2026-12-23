@@ -97,30 +97,21 @@ test "each watcher hears of its own pull requests, and one that is over isn't wa
 
 test "a hands-off card's pull request is told to nobody until the card is given back" {
     // Which card the watch names, if any, whether the other card has the pull request too, which is hands-off, and how many hear.
-    for (names, both, hands_off, told) in [(0u64, false, 0u64, 0u64), (2, false, 0, 1), (0, true, 1, 0), (1, true, 1, 1), (2, true, 1, 0)] {
+    // The last two are as the captain's own asking makes them: a pull request on two cards names neither, and the user takes the second.
+    for (names, both, hands_off, told, asked) in [(0u64, false, 0u64, 0u64, false), (2, false, 0, 1, false), (1, true, 1, 1, false), (2, true, 1, 0, false), (0, true, 1, 0, true), (1, false, 1, 1, true)] {
+        let named: Option<base.Id<base.of.Card>> = if names == 0 { .None } else { .Some(c(names)) }
         let w: data.Workspace = with_work(data.Agent { pull_requests: [a_pull(7, .Some(.Open))], ..an_agent("t-1", .Completed) })
         let _ = with_card(mut w, 2, GARDEN, 1, "Weed")
         if both { w.cards[1].value.agent = w.cards[0].value.agent.clone() }
+        if asked { assert run(mut w, .Pull(.Watch { board: b(GARDEN), pull: AT_SEVEN, thread: .None, why: .None }), .Captain { board: b(GARDEN) }) == "" && w.boards[0].value.watched_prs[0].value.card_id == named }
         w.cards[hands_off].value.hands_off = .Some(true)
-        w.boards[0].value.watched_prs = [json.keep(data.PrWatch { card_id: if names == 0 { .None } else { .Some(c(names)) }, url: AT_SEVEN, ..watching("captain", 7, WAITS).value })]
+        w.boards[0].value.watched_prs = [json.keep(data.PrWatch { card_id: named, url: AT_SEVEN, ..watching("captain", 7, WAITS).value })]
         let pull: data.Pull = data.Pull { checks: .Failing, number: 7, review: .None, state: .Open, title: "", url: AT_SEVEN }
         assert watchers_hear(mut w, [pull.clone()], 0).0.len() == told && w.boards[0].value.watched_prs.len() == 1
         // What was sent counts only when it got through, and what nobody was told is told once the card is given back.
         assert w.boards[0].value.watched_prs[0].value.last_reported == .Some(json.keep(WAITS))
         w.cards[hands_off].value.hands_off = .None
         assert watchers_hear(mut w, [pull], 0).0.len() == 1
-    }
-}
-
-test "a pull request on two cards is told to nobody once the user takes either, whoever asked to watch it" {
-    // Which cards have it, which card the watch names, and how many hear of it when the user takes the second.
-    for (both, names, told) in [(true, Option<base.Id<base.of.Card>>.None, 0u64), (false, .Some(c(1)), 1)] {
-        let w: data.Workspace = with_work(data.Agent { pull_requests: [a_pull(7, .Some(.Open))], ..an_agent("t-1", .Completed) })
-        let _ = with_card(mut w, 2, GARDEN, 1, "Weed")
-        if both { w.cards[1].value.agent = w.cards[0].value.agent.clone() }
-        assert run(mut w, .Pull(.Watch { board: b(GARDEN), pull: AT_SEVEN, thread: .None, why: .None }), .Captain { board: b(GARDEN) }) == "" && w.boards[0].value.watched_prs[0].value.card_id == names
-        w.cards[1].value.hands_off = .Some(true)
-        assert watchers_hear(mut w, [data.Pull { checks: .Failing, number: 7, review: .None, state: .Open, title: "", url: AT_SEVEN }], 0).0.len() == told
     }
 }
 

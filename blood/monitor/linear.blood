@@ -130,6 +130,16 @@ pub fn Passes.at_once(mut p: Passes, now: base.Moment) {
     }
 }
 
+/// The user wants this board synced now, also when Linear asked for a pause or nobody was signed in.
+pub fn Passes.wanted(mut p: Passes, board: base.Id<base.of.Board>, now: base.Moment) {
+    p.at(now)
+    p.held = base.Moment { ms: 0 }
+    p.is_off = false
+    let pass: Pass = p.of(board)
+    pass.soon = .Some(now)
+    p.boards.insert(board.text(), pass)
+}
+
 /// The cards whose change the engine still has to send or to hear of, as `Read.Pushes` lists them: once after the engine got what was
 /// read, and each time the list changes. With an empty one the pass is over.
 pub fn Passes.sends(mut p: Passes, board: base.Id<base.of.Board>, cards: Vec<base.Id<base.of.Card>>, now: base.Moment) {

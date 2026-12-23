@@ -1,7 +1,6 @@
 /// The board of the user's Linear issues that are due today: making it, and filling it up during the day.
 namespace rules
 
-const NOTHING_CHOSEN: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
 
 /// `asked` is another day than today. `chosen` are the issues the user picked, also those deleted from the board before; with
 /// none it is all that is due. `edits` are for a new board only.
@@ -21,6 +20,8 @@ priv fn due_today(
     if !chosen.is_empty() { due.retain({ issue => chosen.contains(issue.link.identifier) }) }
     if there.is_none() && due.is_empty() { fail no("No open tickets assigned to you are due today.") }
     let picture: Option<str> = if there.is_none() { picture_in(edits, by)? } else { .None }
+    // It would come only after the board is saved, or not at all.
+    if picture.clone() is .Some(path) && data.is_web(path) { fail no("Give today's board an icon from the web once it is there.") }
     let board: json.Kept<data.Board> = if there is .Some(b) { boards.boards[b].clone() } else {
         json.keep(day_board(boards, settings, day, "Due ${noon_there.short_day()}", include_overdue, edits, now)?)
     }
@@ -53,7 +54,7 @@ priv fn due_today(
     if picture.clone() is .Some(path) { next.push(read_picture(board.value.id, path)) }
     let has_place: bool = board.value.t3.is_some() || board.value.rex.is_some()
     if there.is_none() && start_captain && settings.due_today.value.start_captain && has_place && board.value.captain_instructions.is_some() {
-        next.push(.Crew(.Start { board: board.value.id, seat: .Captain, how: NOTHING_CHOSEN }))
+        next.push(.Crew(.Start { board: board.value.id, seat: .Captain, how: data.Start {} }))
     }
     let note: str = if there.is_none() { "Built ${board.value.name} with ${cards.len()} tickets." } else if cards.is_empty() { "Up to date." } else { "Added ${cards.len()} new tickets." }
     if there is .Some(b) { boards.boards[b] = board } else { boards.boards.push(board) }

@@ -5,9 +5,11 @@ namespace chat
 pub enum Out {
     /// The user wrote this. `pictures` are paths. Their files stay, for the agent and for the message's
     /// bubble: whoever takes this calls `received` once it needs them no more, which removes them with `Order.Forget`.
-    Send { chat: str, text: str, pictures: Vec<str> }
+    /// `steer`: into the running turn, and not after it. `taken`, `not_sent` or `unsure` says how it went.
+    Send { chat: str, id: str, text: str, pictures: Vec<str>, steer: bool }
     Stop { chat: str }
-    Answer { chat: str, item: str, text: str }
+    /// `picked` are labels of its choices. Without any, `text` was typed. `answer_went` says how it went.
+    Answer { chat: str, item: str, text: str, picked: Vec<str>, secret: bool }
     /// The view is near the top: `Talk.older` takes what comes.
     Older { chat: str }
     /// A web address, or a link of Clawban's own.
@@ -69,6 +71,8 @@ pub enum In {
     Own { what: kit.FieldIn }
     Reply
     Aside { on: bool }
+    /// The message that may not have arrived goes back into the box.
+    TakeBack
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     Seen { seen: bool }
 }
@@ -82,6 +86,8 @@ pub struct Screen {
     pub readable: f32 = 860.0
     /// Nothing is left of it in the window, so its bar makes room for the window's three buttons.
     pub leftmost: bool = true
+    /// The panel around it has a bar already.
+    pub has_bar: bool = true
     /// Where `draw` puts it.
     id: ui.Id
     bars: kit.Bars = .WhenScrolling
@@ -291,7 +297,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             // As Return does, it waits for a picture that is still coming.
             .Send => {
                 let sendable = s.talks[now].sendable()
-                if s.talks[now].draft.go(.Send, sendable) is .Some(_) { s.send(now) }
+                if s.talks[now].draft.go(.Send, sendable) is .Some(_) { s.send(now, false) }
             }
             .Stop => s.outs.push(.Stop { chat: s.talks[now].key.clone() })
             .Focus => s.talks[now].draft.focus()
@@ -303,8 +309,8 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             if heard is .PictureComing { s.talks[ix].unread = false }
             let sendable = s.talks[ix].sendable()
             match s.talks[ix].draft.hear(move heard, sendable) {
-                // Nothing talks to an engine yet, so there is no turn to steer.
-                .Some(.Send) | .Some(.Steer) => s.send(ix)
+                .Some(.Send) => s.send(ix, false)
+                .Some(.Steer) => s.send(ix, true)
                 .Some(.List { key }) => if ix == now { s.list_key(key) }
                 .Some(.Look) => if ix == now { s.look() }
                 .Some(.NoPicture) => {
@@ -318,19 +324,23 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Light { ix } => s.light = ix
         .Detach { ix } => s.talks[now].draft.drop_picture(ix)
         .Pick { ix } => {
-            s.talks[now].picked = .Some(ix)
+            let many = if s.talks[now].waiting() is .Some(at) { s.talks[now].items[at].body is .Question { many: true, .. } } else { false }
+            let was = std.mem.replace(mut s.talks[now].picked, [])
+            s.talks[now].picked = if !many { [ix] } else { [one for one in was if one != ix] }
+            if many && !was.contains(ix) { s.talks[now].picked.push(ix) }
             s.talks[now].own = ui.TextField {}
         }
         .Own { what } => match what {
             .Change { change } => {
                 let _ = s.talks[now].own.apply_change(change)
-                if s.talks[now].own.value != "" { s.talks[now].picked = .None }
+                if s.talks[now].own.value != "" { s.talks[now].picked = [] }
             }
             .Submit => s.reply()
             .Escape | .Leave => {}
         }
         .Reply => s.reply()
         .Aside { on } => s.talks[now].aside = on
+        .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
         .Picture { path, image, w, h } => {
             let known = s.talks[now].size_of(path)
             if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image; s.pixels[at].w = w; s.pixels[at].h = h }
@@ -422,16 +432,23 @@ fn Screen.show(mut s: Screen, ix: u64) {
 }
 
 /// Sends what is written in conversation `now`, which needn't be the one that shows.
-priv fn Screen.send(mut s: Screen, now: u64) {
+priv fn Screen.send(mut s: Screen, now: u64, steer: bool) {
     if !s.talks[now].sendable() { return }
     let text = s.talks[now].draft.markdown().trim()
     let pictures = s.talks[now].draft.take_pictures()
-    let id = "sent-${s.talks[now].first + s.talks[now].items.len()}"
-    s.talks[now].put(Item { id, body: .Words { who: .You, text: text.clone(), pictures: pictures.clone() } })
+    s.talks[now].count += 1
+    let id = "sent-${s.talks[now].count}"
+    let after = ""
+    for i in s.talks[now].items {
+        // One that waits is another message, also with the same words, and its place is no place in the chat.
+        if i.waits { s.talks[now].found.push(i.id.clone()) } else if !s.talks[now].sent.any({ m => m.id == i.id }) { after = i.id.clone() }
+    }
+    s.talks[now].sent.push(Sent { id: id.clone(), after })
+    s.talks[now].put(Item { id: id.clone(), body: .Words { who: .You, text: text.clone(), pictures: pictures.clone() } })
     s.talks[now].scroll.to_end()
     s.talks[now].aside = false
     s.talks[now].unread = false
-    s.outs.push(.Send { chat: s.talks[now].key.clone(), text, pictures: move pictures })
+    s.outs.push(.Send { chat: s.talks[now].key.clone(), id, text, pictures: move pictures, steer })
     s.talks[now].draft.set("")
     if now == s.now { s.look() }
 }
@@ -476,9 +493,13 @@ priv fn Screen.choose(mut s: Screen, ix: u64) {
 fn Screen.answer(s: Screen) -> str {
     let c = s.talks[s.now]
     let own = c.own.value.trim()
-    if !own.is_empty() { return own }
-    let (.Some(ix), .Some(at)) = (c.picked, c.waiting()) else { return "" }
-    if c.items[at].body is .Question { choices, .. } && ix < choices.len() { choices[ix].label.clone() } else { "" }
+    if own.is_empty() { std.text.join(c.labels(), ", ") } else { own }
+}
+
+/// What is picked, in the order of the choices.
+priv fn Talk.labels(c: Talk) -> Vec<str> {
+    let .Some(at) = c.waiting() else { return [] }
+    if c.items[at].body is .Question { choices, .. } { [choices[i].label.clone() for i in 0..choices.len() if c.picked.contains(i)] } else { [] }
 }
 
 priv fn Screen.reply(mut s: Screen) {
@@ -487,15 +508,18 @@ priv fn Screen.reply(mut s: Screen) {
     let .Some(at) = s.talks[now].waiting() else { return }
     if said.is_empty() { return }
     let seq = s.talks[now].first + at
+    let labels = s.talks[now].labels()
+    let (was, own, hides) = (s.talks[now].items[at].clone(), !s.talks[now].own.value.trim_view().is_empty(), s.talks[now].items[at].body is .Question { secret: true, .. })
+    s.talks[now].answers.push(Answered { item: was.id.clone(), text: if own && !hides { said.clone() } else { "" }, was })
     match move std.mem.replace(mut s.talks[now].items[at].body, .Thought { text: "" }) {
-        .Question { text, choices, .. } => s.talks[now].items[at].body = .Question { text, choices, answer: said.clone() }
+        .Question { text, choices, many, url, secret, .. } => s.talks[now].items[at].body = .Question { text, choices, many, url, answer: if secret { "Not shown" } else { said.clone() }, secret }
         other => s.talks[now].items[at].body = move other
     }
     s.talks[now].items[at].state = .Done
     let row = s.talks[now].row_of(seq)
     s.talks[now].rows[row].rev += 1
     s.talks[now].seek_question()
-    s.outs.push(.Answer { chat: s.talks[now].key.clone(), item: s.talks[now].items[at].id.clone(), text: said })
+    s.outs.push(.Answer { chat: s.talks[now].key.clone(), item: s.talks[now].items[at].id.clone(), text: said, picked: if own { [] } else { labels }, secret: hides })
 }
 
 /// Message `id` of conversation `chat` is whole. It is announced, once.

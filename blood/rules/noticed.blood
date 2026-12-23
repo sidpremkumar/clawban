@@ -14,8 +14,8 @@ priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.
             for (i, told) in news { tell_of(mut boards, i, told, now, mut out)? }
         }
         .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
-        .Started { card, was, agent, waits_for_title, by_user, .. } => started(mut boards, card_at(boards, card)?, was, agent, waits_for_title, by_user, now.seen.at, mut out)?
         .Instructed { board, seat, thread, version } => instructed(mut boards, board, seat, thread, version)
+        .Started { card, was, agent, waits_for_title, by_user, .. } => started(mut boards, card_at(boards, card)?, was, agent, waits_for_title, by_user, now.seen.at, mut out)?
         .StartFailed { card, why } => start_failed(mut boards, card_at(boards, card)?, why, now.seen.at)?
         .Synced { board, team, project, trouble } => {
             let b: u64 = board_at(boards, board)?
@@ -71,7 +71,7 @@ priv fn seated(
         is_was || data.same_thread(one.thread_id, new.thread_id)
     } else { was.is_none() }
     if !is_free { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
-    take_seat(mut boards.boards[b].value, seat, new, handoff)
+    take_seat(mut boards.boards[b].value, seat, new, was.is_some(), handoff)
 }
 
 /// Nothing when another thread sits there by now.
@@ -312,7 +312,7 @@ priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agen
     }
     // The user did that, so the card's own switch doesn't hold it.
     if (old.settled ?? false) && !(new.settled ?? false) && at != .InProgress {
-        if go(mut out, mut at, board, .InProgress, "its thread was unsettled in T3") {
+        if go(mut out, mut at, board, .InProgress, "its thread was unsettled") {
             out[out.len() - 1].stops = true
             follows = false
         }

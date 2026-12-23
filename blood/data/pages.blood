@@ -32,7 +32,7 @@ namespace data
     /// One of Grafana's sources, asked once.
     Query { query: CanvasQuery, minutes: u32 }
     Health
-    /// How the services do that this Mac has or uses, in the order of [[Service]].
+    /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
     /// All the boards. Only within the engine's process, for the watchers.
     Everything
@@ -53,6 +53,8 @@ namespace data
 @derive(std.Json, Eq) pub enum Source {
     /// Of the branches, the one that new work starts from comes first, with `default` in `more`.
     Projects, Repos, Files { folder: str }, Branches { folder: str }, Models(Runtime), Labels { folder: str }
+    /// One model of T3 Code's, also by another name or when the user hid it. `name` may be `provider/model`, as its id is.
+    Model { name: str, provider: Option<str> }
     /// What to choose from after a `/`, for an agent of this runtime. `folder`: the project's, if there is one.
     Skills { folder: Option<str>, runtime: Runtime }
     /// Who can be asked to review a pull request.
@@ -66,9 +68,18 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
-    Pushes(Vec<base.Id<base.of.Card>>), Cards(Vec<Card>), Connections(Vec<ServiceRow>), Who(Known)
+    Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
+}
+
+/// What a board's pass still waits for, and what it came to so far: since Linear's issues were taken for it last.
+@derive(std.Json, Eq) pub struct Pushing {
+    pub cards: Vec<base.Id<base.of.Card>> = []
+    /// Why Linear didn't take a change, for the user. It has Linear's words in it, so it is in no file and no log.
+    pub refused: Vec<str> = []
+    /// Something wasn't sent, nobody knows whether it arrived, or the boards couldn't take the answer. So the two may differ.
+    pub unsure: bool = false
 }
 
 /// Who somebody is by a token, a pane or a thread.
@@ -95,6 +106,8 @@ namespace data
     pub assignee: Option<Assignee> = .None
     /// Its agent's run is over, but work it started goes on.
     pub background: bool = false, pub board: base.Id<base.of.Board>
+    /// Its agent's chat can be opened: `Agent.can_chat`. `thread` is there without that too.
+    pub can_chat: bool = false
     pub column: base.Id<base.of.Column>, pub due: Option<base.Moment> = .None
     /// When its agent finished, as long as the user hasn't looked. It counts as news for `UNREAD_FINISH_MS`.
     pub finished_at: Option<base.Moment> = .None, pub hands_off: bool = false
@@ -143,6 +156,12 @@ pub fn CardRow.group(row: CardRow, at: base.Moment) -> Option<AgentGroup> {
     if row.has_news(at) { .Some(.RecentlyFinished) } else { .None }
 }
 
+/// Whether `group` has one for it at any moment.
+pub fn CardRow.has_group(row: CardRow) -> bool {
+    let Some(status) = row.agent else { return false }
+    status.is_active() || row.background || row.needs.is_some() || row.to_review || row.held_until.is_some() || row.finished_at.is_some()
+}
+
 @derive(std.Json, Eq) pub struct BoardRow {
     pub at_work: u32 = 0, pub completed: bool = false
     /// `held_until` of each card a coordinator has. They aren't in `needs_user`.
@@ -173,7 +192,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub suggested: Vec<Named> = []
 }
 
-/// The seat of a captain, a minion or a mission's mate that somebody has or is being started for.
+/// The seat of a captain, a minion or a mission's mate that somebody has or is being started for. The engine alone makes the rows a
+/// screen gets: the captain's, the minion's, then the mates' in the order of their missions.
 @derive(std.Json, Copy, Eq) pub struct SeatRow {
     pub needs_user: bool = false, pub seat: Seat
     /// Somebody new is on the way, in an empty seat or in the place of who is there.
@@ -357,8 +377,27 @@ pub fn Tidy.words(t: Tidy, fence: base.Fence, at: base.Moment) -> str {
 /// Clawban's hook in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
 @derive(std.Json, Eq) pub struct HookRow { pub cli: RexCli, pub state: Option<HookState> = .None, pub trouble: Option<str> = .None }
 
+// The secrets, by their names in `SettingsPage.ready`, `AppCommand.SetSecret` and the file of keys.
+pub const LINEAR_KEY: str = "linear-api-key"
+/// The tokens of the sign-in, as JSON.
+pub const LINEAR_SIGN_IN: str = "linear-oauth"
+pub const GRAFANA_TOKEN: str = "grafana-api-key"
+pub const T3_TOKEN: str = "t3-token"
+/// No secret: the address that Grafana's token was entered for, beside it in the file. The token goes to no other server.
+pub const GRAFANA_ADDRESS: str = "grafana-address"
+
+/// `NoProgram`: this Mac doesn't have the command line. `Elsewhere`: what it has for Clawban isn't this app's.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ToolsState { NoProgram, Missing, Elsewhere, Installed }
+/// Clawban's tools in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
+@derive(std.Json, Eq) pub struct ToolsRow { pub cli: RexCli, pub state: Option<ToolsState> = .None, pub trouble: Option<str> = .None }
+
 @derive(std.Json, Eq) pub struct SettingsPage {
-    pub hooks: Vec<HookRow> = []
+    pub hooks: Vec<HookRow> = [], pub services: Vec<ServiceRow> = [], pub tools: Vec<ToolsRow> = []
+    /// The whole path of the bridge that agents' command lines start, for one that Clawban can't tell itself.
+    pub bridge: str = ""
+    /// The review buttons of the first board with its own, for as long as `review.actions` was never set. The first change saves the
+    /// whole list.
+    pub board_actions: Vec<json.Kept<ReviewAction>> = []
     /// By service, tool or secret: whether it is there. Never a secret's value.
     pub ready: Map<str, bool> = Map.new(), pub settings: Settings
     /// The theme in use, hex colours by the name of the kit's tone.
@@ -373,6 +412,9 @@ pub fn Tidy.words(t: Tidy, fence: base.Fence, at: base.Moment) -> str {
 
 /// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync.
 @derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None }
+
+/// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
+@derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.

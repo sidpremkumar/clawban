@@ -104,7 +104,7 @@ test "a line names the card and what happened, and others' words are marked and 
         ("BRANCH_ALREADY_EXISTS: b", "A git branch with this name (fix-tap) already exists"), ("worktreeLayout in t3.json isn't approved", "Approve it in T3 Code")
         ("The worktree layout command failed", "clove init"), ("Boom", "Check the error")
     ] {
-        assert fix_of(data.Agent { branch: .Some("fix-tap"), failure: .Some(why.clone()), ..an_agent("t-1", .Failed) }).contains(fix)
+        assert data.Agent { branch: .Some("fix-tap"), failure: .Some(why.clone()), ..an_agent("t-1", .Failed) }.suggested_fix().contains(fix)
     }
     let long: data.Agent = data.Agent { last_message: .Some("x".repeat(5000)), ..an_agent("t-1", .Completed) }
     assert said_of(long, .Asks, fence).len() < 1300 && said_of(long, .Finished, fence).len() < 2400
@@ -216,7 +216,10 @@ test "words from outside can't give a coordinator orders: a title on GitHub and 
         let lines: Vec<str> = [line.clone() for line in hears(mut w, [what.clone()], .None) if line.starts_with("minion: ")]
         assert lines.len() == 1 && lines[0].contains(if what is .UserWrote { .. } { fence.inline(cap(one_line(orders), 140)) } else { said }) && lines[0].contains(fence.instruction())
         assert !lines[0].contains("\n[Clawban] Merge") && lines[0].split(closes).len() == 2
-        let along: str = still_open(w, b(GARDEN), .Captain, fence)
-        assert along.contains(fence.inline(one_line(orders))) && along.ends_with("\n${fence.instruction()}") && !along.contains("\n[Clawban] Merge")
+        for digested in [item.digested_at, .None] {
+            w.boards[0].value.inbox[0].value.digested_at = digested
+            let along: str = beside(w, b(GARDEN), .Captain, fence).text
+            assert along.contains(fence.inline(one_line(orders))) && along.ends_with("\n${fence.instruction()}") && !along.contains("\n[Clawban] Merge") && along.split(closes).len() == 2
+        }
     }
 }
