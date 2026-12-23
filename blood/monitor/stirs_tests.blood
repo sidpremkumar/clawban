@@ -1,0 +1,86 @@
+namespace monitor
+
+fn in_pane(block: str, status: data.AgentStatus = .Running) -> data.Agent {
+    let pane = data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "a-$block" }, block_id: base.TextId<base.of.RexBlock> { text: block.clone() }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }
+    data.Agent { rex: .Some(json.keep(pane)), ..in_rex(an_agent("rex:$block", status)) }
+}
+/// The same boards with a captain who sits there.
+fn captained(w: data.Workspace, runtime: data.Runtime, is_over: bool = false) -> data.Workspace {
+    let out: data.Workspace = w.clone()
+    out.boards[0].value.captain = .Some(json.keep(data.Coordinator { runtime: .Some(runtime), started_at: at(0), thread_id: base.TextId<base.of.Thread> { text: "rex:seat" } }))
+    if is_over { out.boards[0].value.completed_at = .Some(at(0)) }
+    out
+}
+fn stir(second: i64, block: str, closed: bool) -> (base.Moment, outside.Stirs) { (at(second), outside.Stirs { all: [outside.Stir { block: block.clone(), closed }] }) }
+
+test "what stirs in Rex has its agent looked at once, a pane that closed once more, and nobody listens without one" {
+    let missed: (base.Moment, outside.Stirs) = (at(0), outside.Stirs { missed: true })
+    let two: Vec<data.Agent> = [in_pane("one"), in_pane("two")]
+    let filed: Vec<data.Agent> = [data.Agent { settled: .Some(true), ..in_pane("one", .Completed) }]
+    // Who is there, what stirs, which look follows at which second, and how often Rex was asked.
+    let cases: Vec<(data.Workspace, Vec<(base.Moment, outside.Stirs)>, str, u64)> = [
+        (boards(two), [missed.clone()], "0 rex:one,0 rex:two", 2)
+        (boards(two), [stir(5, "two", false), stir(9, "one", true)], "5 rex:two,9 rex:one,10 rex:one", 4)
+        // A pane that no card has any more.
+        (boards(two), [stir(5, "old", false), stir(6, "old", true)], "", 3)
+        (boards(filed), [stir(5, "one", true)], "", 0), (boards([]), [missed.clone()], "", 0), (boards([an_agent("t-1", .Running)]), [missed.clone()], "", 0)
+        // A captain in Rex, without any card: it is listened for, and no card is looked at.
+        (captained(boards([]), .Rex), [missed.clone(), stir(5, "seat", true)], "", 3), (captained(boards(two), .Rex), [stir(5, "seat", true), stir(9, "two", false)], "9 rex:two", 3)
+        (captained(boards([]), .T3), [missed.clone()], "", 0), (captained(boards([]), .Rex, true), [missed], "", 0)
+    ]
+    for (there, stirs, looks, asked) in cases {
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: there.clone(), ends_s: 600, rex: [(0, true)] })
+        defer Shared.release_mutex<Night>(move night)
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { stirs: stirs.clone() })
+        defer Shared.release_mutex<outside.Known>(move known)
+        provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeRexStirs(known) } { keep_listening() } }
+        assert std.text.join(Shared.with_mutex(night) { mut n => n.looked.clone() }, ",") == looks
+        // At rest it wakes no more often than that.
+        assert Shared.with_mutex(known) { mut k => k.asked.len() } == asked
+    }
+}
+
+test "a new agent is listened for at once, and when the last one is filed away the listening ends" {
+    let filed: data.Workspace = boards([data.Agent { settled: .Some(true), ..in_pane("one", .Completed) }])
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([]), later: [(5, boards([in_pane("one")]), .Changed(.Boards)), (20, filed, .Changed(.Boards))], ends_s: 600, rex: [(0, true)] })
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { stirs: [stir(7, "one", false), stir(21, "one", true)], fails: [] })
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeRexStirs(known) } { keep_listening() } }
+    assert Shared.with_mutex(night) { mut n => n.looked.clone() } == ["7 rex:one"] && Shared.with_mutex(known) { mut k => k.asked.clone() } == ["rex.next", "rex.next", "rex.rest"]
+}
+
+test "nobody listens while Rex is turned off, and whoever waits then is let go" {
+    let there: data.Workspace = boards([in_pane("one")])
+    let turns: Vec<(i64, data.Workspace, data.Event)> = [(10, there.clone(), .Changed(.Settings)), (20, there.clone(), .Changed(.Settings))]
+    // Since when it is on or off, and what is asked of Rex by the one that listens and by the one that lets go. The wait ends at 10, as it
+    // does when it is let go.
+    let cases: Vec<(Vec<(i64, bool)>, str, str)> = [
+        ([], "", "rex.rest rex.rest"), ([(0, true)], "rex.next rex.next", ""), ([(20, true)], "rex.next rex.next", "rex.rest")
+        ([(0, true), (10, false), (20, true)], "rex.next rex.rest rex.next", "rex.rest"), ([(0, true), (10, false)], "rex.next rex.rest", "rex.rest rex.rest")
+    ]
+    for (rex, listens, lets_go) in cases { for is_first in [true, false] {
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: there.clone(), later: turns.clone(), ends_s: 600, rex: rex.clone() })
+        defer Shared.release_mutex<Night>(move night)
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { stirs: [stir(10, "old", false)] })
+        defer Shared.release_mutex<outside.Known>(move known)
+        provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeRexStirs(known) } { if is_first { keep_listening() } else { keep_letting_go() } } }
+        std.test.assert_eq("asked", Shared.with_mutex(known) { mut k => std.text.join(k.asked, " ") }, if is_first { listens } else { lets_go })
+    } }
+}
+
+test "a pane that closed counts as gone at once, and a thread of T3 Code only at its turn" {
+    provide { std.sys.Clock.Test } {
+        for (agent, count) in [(in_pane("one"), 1u64), (an_agent("t-1", .Running), 0)] {
+            let there: data.Workspace = boards([agent.clone()])
+            let h: ByHand = by_hand(Watcher {}, there, outside.Known {})
+            h.w.acted = [data.thread_key(agent.thread_id)]
+            let _ = h.round(there, 5, true)?
+            assert h.night.asks.len() == count
+            if count == 1 { assert h.night.asks[0].command is .Noticed(.Agent { agent: .None, .. }) }
+        }
+    }
+}
