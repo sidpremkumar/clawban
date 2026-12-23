@@ -218,11 +218,6 @@ priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data
     .Err(outside.Failed { fault: .NotFound, why: "That card has no agent." })
 }
 
-/// The worktree Clawban made for an agent in Rex. T3 Code looks after its own, and an agent may work in the project's folder.
-fn own_worktree(agent: data.Agent) -> Option<str> {
-    if agent.runs_in() == .Rex && agent.rex is .Some(pane) && pane.value.worktree_kind != .None { agent.worktree_path.clone() } else { .None }
-}
-
 /// Only the user's own hand gives work up. For everybody else its pull request has to be merged.
 priv fn why_it_goes(agent: data.Agent, worktree: str, by_user: bool) -> outside.Going needs { outside.GitHub } fails { outside.Failed } {
     if by_user { return .GivenUp }
@@ -234,7 +229,7 @@ priv fn why_it_goes(agent: data.Agent, worktree: str, by_user: bool) -> outside.
 /// the same. The repository's own commands run only at the user's hand, and when they have approved them.
 priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let (agent, place): (data.Agent, Option<data.RexWorkspace>) = match agent_of(card)? { .Ok(found) => found.clone(), .Err(why) => return .Err(why.clone()) }
-    let worktree: Option<str> = if settled && remove_worktree { own_worktree(agent) } else { .None }
+    let worktree: Option<str> = if settled && remove_worktree { agent.own_worktree() } else { .None }
     let going: outside.Going = .GivenUp
     if worktree is .Some(path) {
         going = match (try why_it_goes(agent, path, by_user)) { .Ok(why) => why.clone(), .Err(why) => return .Err(why.clone()) }
