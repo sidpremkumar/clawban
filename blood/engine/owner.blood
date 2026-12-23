@@ -31,6 +31,10 @@ pub struct Owner {
     dry_run: Option<base.Moment> = .None
     /// No message goes before this, since the last one couldn't be noted.
     not_before: base.Moment = base.Moment { ms: 0 }
+    /// Captains, minions and mates that are being started, or couldn't be.
+    starts: Vec<Begun> = []
+    /// What is on its way to Linear: a board and a card for each push without an answer.
+    pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -54,7 +58,7 @@ fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move 
 }
 
 /// What a batch came to. `answers` are in the order of the asks. `after` is for outside, and may happen now that all is saved.
-pub struct Done { pub answers: Vec<Result<data.Answer, data.Refused>>, pub after: Vec<data.Command> }
+pub struct Done { pub answers: Vec<Result<data.Answer, data.Refused>>, pub after: Vec<Errand> }
 
 /// Several commands that waited at the same time, in their order. They share one save and its fate: when it fails, each that
 /// changed something is refused, and the boards are as the file has them.
@@ -68,7 +72,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     o.seen.at = at
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
-        let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<data.Command>) = ([], [])
+        let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
         let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
         let is_spoilt: bool = for i in 0..asks.len() {
             if refused.lookup(i) is .Some(why) {
@@ -87,17 +91,18 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         if next == o.boards {
             // What a rule left out it says also when that was all.
             let _ = moves.write(o.home)
-            return Done { answers, after }
+            return Done { answers, after: o.begin(move after, asks, at) }
         }
         let failed: Option<data.Refused> = if (try moves.save_pictures(o.home, next.value)) is .Err(why) { .Some(why) } else { o.commit(next, at) }
         if failed is .Some(why) {
             let _ = moves.drop_pictures(o.home)
             let none: Vec<Result<data.Answer, data.Refused>> = []
             for i in 0..asks.len() { none.push(.Err(refused.lookup(i) ?? why.clone())) }
+            o.follow_pushes(asks, [])
             return Done { answers: none, after: [] }
         }
         let _ = moves.write(o.home)
-        return Done { answers, after }
+        return Done { answers, after: o.begin(move after, asks, at) }
     }
 }
 
@@ -131,7 +136,7 @@ pub fn Owner.act(mut o: Owner, ask: data.Ask, at: base.Moment) -> data.Answer ne
 }
 
 /// Makes one ask on `boards`, with all that follows from it. `made` tells whether something may have been changed, also when it fails.
-fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, mut made: bool, mut after: Vec<data.Command>, mut moves: Moves) -> data.Answer
+fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, mut made: bool, mut after: Vec<Errand>, mut moves: Moves) -> data.Answer
     needs { Rules, std.sys.Random, Pictures } fails { data.Refused } {
     // A watcher is in this process, so its answer can't get lost, and it says too much to be remembered.
     let is_kept: bool = ask.by != .Clawban
@@ -157,6 +162,8 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
             // Until then they are the user's alone, whatever stands in for those rules.
             if ask.by != .User { fail data.Refused { why: "Only the user says that about a mission." } }
         }
+        // Whatever the rules say to it, and whoever asks, also Clawban itself.
+        if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
         if command is .Crew(.SendAgain { board }) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
@@ -182,7 +189,11 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
             // Nobody is there to hear it. It stays owed, and is asked for again.
             if note.is_some() && seated(kept.value, board, seat).0.is_none() { continue }
             put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, note, at)
-        } else if ask.by == .User { after.push(reminding(kept.value, settings, seen, command)) } else { after.push(command) }
+            continue
+        }
+        // What a rule made of the user's word isn't the user's word.
+        let by_user: bool = ask.by == .User && command == ask.command
+        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command) } else { move command }, by_user })
     }
     if is_kept {
         kept.value.changes.push(json.keep(data.Done { answer: std.json.encode<data.Answer>(answer), hash, id: ask.change.clone() }))
@@ -197,13 +208,8 @@ priv fn apply(mut boards: data.Workspace, settings: data.Settings, command: data
     if is_of_missions(command) { data.MissionRules.apply(mut boards, settings, command, by, now)? } else { data.BoardRules.apply(mut boards, settings, command, by, now)? }
 }
 
-/// What a sync with Linear says of issues.
-priv fn is_of_sync(command: data.Command) -> bool {
-    match command {
-        .Card(.PushIssue(_)) | .Noticed(.Issues { .. } | .IssuePushed { .. }) => true
-        _ => false
-    }
-}
+/// What a sync with Linear says of issues. How it went as a whole, `Synced`, is for the boards, and `PushIssue` is for no rules.
+priv fn is_of_sync(command: data.Command) -> bool { command is .Noticed(.Issues { .. }) || command is .Noticed(.IssuePushed { .. }) }
 
 priv fn is_of_missions(command: data.Command) -> bool {
     match command {
@@ -315,6 +321,7 @@ priv fn with_paused(rows: Vec<data.BridgeRow>, paused: Vec<data.BridgeRow>) -> V
 pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
     match what {
         .Everything => return .Everything(o.boards.value.clone())
+        .Pushes { board } => return .Pushes(o.pushing(board))
         .Health => {
             let troubles: Vec<data.Trouble> = []
             if o.trouble is .Some(trouble) { troubles.push(trouble.clone()) }

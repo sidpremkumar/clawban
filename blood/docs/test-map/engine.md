@@ -89,14 +89,14 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/tokens/tests.rs` `t3s_token_can_be_forgotten_and_a_restart_finds_none` | later: step 6: `t3`: its token, through `outside.Secrets` |
 | `clawban-engine/src/tokens/tests.rs` `a_token_for_t3_that_cant_be_read_is_not_forgotten` | later: step 6: `t3`: its token, through `outside.Secrets` |
 | `clawban-engine/src/tokens/tests.rs` `subscribers_hear_when_t3_is_connected_and_disconnected` | later: step 6: `engine`: a key that comes or goes changes `Settings` |
-| `clawban-engine/src/tokens/tests.rs` `a_panes_token_works_from_its_start_until_it_is_revoked` | later: step 6: `engine`: the tokens of Rex's panes |
-| `clawban-engine/src/tokens/tests.rs` `tokens_of_panes_that_never_started_or_are_gone_end` | later: step 6: `engine`: the tokens of Rex's panes |
-| `clawban-engine/src/tokens/tests.rs` `an_id_that_would_leave_the_folder_is_refused` | later: step 6: `engine`: the tokens of Rex's panes |
-| `clawban-engine/src/tokens/tests.rs` `a_broken_list_is_reported_and_left_alone` | later: step 6: `engine`: the tokens of Rex's panes |
+| `clawban-engine/src/tokens/tests.rs` `a_panes_token_works_from_its_start_until_it_is_revoked` | `engine/tokens_tests.blood` "a pane's token works from its start until it is ended, and it is only in its file" |
+| `clawban-engine/src/tokens/tests.rs` `tokens_of_panes_that_never_started_or_are_gone_end` | `engine/tokens_tests.blood` "tokens of panes that never started, are gone or were on a board that ends, end" |
+| `clawban-engine/src/tokens/tests.rs` `an_id_that_would_leave_the_folder_is_refused` | `engine/tokens_tests.blood` "an id that leads out of the folder is no agent's, and a list that can't be read is left alone" |
+| `clawban-engine/src/tokens/tests.rs` `a_broken_list_is_reported_and_left_alone` | `engine/tokens_tests.blood` "an id that leads out of the folder is no agent's, and a list that can't be read is left alone" |
 | `clawban-engine/src/tokens/tests.rs` `a_token_that_cannot_be_read_is_an_error_and_never_replaced` | later: step 6: `engine`: the tokens of Rex's panes |
-| `clawban-engine/src/tokens/tests.rs` `a_panes_broken_token_is_reported_and_the_others_go_on` | later: step 6: `engine`: the tokens of Rex's panes |
-| `clawban-engine/src/tokens/tests.rs` `the_agents_the_swift_app_started_keep_their_tokens` | later: step 6: `engine`: the tokens of Rex's panes |
-| `clawban-engine/src/tokens/tests.rs` `a_card_agents_token_names_its_card` | later: step 6: `engine`: the tokens of Rex's panes |
+| `clawban-engine/src/tokens/tests.rs` `a_panes_broken_token_is_reported_and_the_others_go_on` | `engine/tokens_tests.blood` "agents that the Swift app started keep their tokens, one broken file stops no other, and the list keeps its form" |
+| `clawban-engine/src/tokens/tests.rs` `the_agents_the_swift_app_started_keep_their_tokens` | `engine/tokens_tests.blood` "agents that the Swift app started keep their tokens, one broken file stops no other, and the list keeps its form" |
+| `clawban-engine/src/tokens/tests.rs` `a_card_agents_token_names_its_card` | `engine/tokens_tests.blood` "a pane's token works from its start until it is ended, and it is only in its file" |
 
 ## What the engine needs from outside
 
