@@ -109,7 +109,7 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len
 }
 
 - (void)dealloc {
-    if (_handle) phone_close(_handle);
+    if (_handle) { phone_close(_handle); [self stopped]; }
     if (_metal) ui_metal_destroy(_metal);
 }
 
@@ -157,6 +157,16 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len
     }];
 }
 
+/// Asked after every call into Blood, because the next good call wipes out what the last one said. After a fault the screen
+/// stays as it is and nothing more goes to Blood. The real app should open a new screen, as blood/proofs/crash does.
+- (BOOL)stopped {
+    if (!blood_last_trap_code()) return NO;
+    NSLog(@"Blood Trial: Blood stopped: %s", blood_last_trap_msg());
+    _handle = 0;
+    _link.paused = YES;
+    return YES;
+}
+
 /// Tells Blood what the phone looks like, lets it draw, and lays UIKit's scrolling over the list.
 - (void)run:(uint32_t (^)(uint64_t handle))turn {
     if (!_handle || _asleep || drawing) return;
@@ -165,19 +175,18 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len
     CGFloat text = [UIFontMetrics.defaultMetrics scaledValueForValue:17 compatibleWithTraitCollection:self.traitCollection] / 17;
     BOOL dark = self.traitCollection.userInterfaceStyle != UIUserInterfaceStyleLight;
     phone_look(_handle, dark, (float)text, (float)safe.left, (float)safe.top, (float)safe.right, (float)bottom);
+    if ([self stopped]) return;
 
     drawing = self;
     drawingHandle = _handle;
     uint32_t wants = turn(_handle);
     drawing = nil;
     drawingHandle = 0;
-    if (blood_last_trap_code()) {
-        NSLog(@"Blood Trial: Blood stopped: %s", blood_last_trap_msg());
-        _link.paused = YES;
-        return;
-    }
+    if ([self stopped]) return;
     float list[5]; // x, y, width, height, and how far it scrolls
-    if (phone_list(_handle, list, 5)) {
+    BOOL there = phone_list(_handle, list, 5);
+    if ([self stopped]) return;
+    if (there) {
         _placing = YES;
         _scroller.frame = CGRectMake(list[0], list[1], list[2], list[3]);
         _scroller.contentSize = CGSizeMake(list[2], list[3] + list[4]);
@@ -197,7 +206,9 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     NSData *text = [field.text dataUsingEncoding:NSUTF8StringEncoding];
-    if (!_handle || !phone_add(_handle, text.bytes, text.length)) return NO;
+    if (!_handle) return NO;
+    BOOL added = phone_add(_handle, text.bytes, text.length);
+    if ([self stopped] || !added) return NO; // The text stays in the field.
     field.text = @"";
     [self tick];
     [_scroller setContentOffset:CGPointZero animated:NO]; // The new job is at the top.

@@ -28,6 +28,7 @@ for name in "${needed[@]}"; do [ -n "${!name:-}" ] || { echo "error: $name is no
 ./archive.sh "$BUILD_NUMBER"
 ./check-archive.sh
 
+# Automatic signing may not be able to make the profile: see "Signing" in README.md.
 # Xcode reads these from a file. build/ is git-ignored, and the file goes when the script ends.
 options=build/ExportOptions.plist
 trap 'rm -f "$options"' EXIT

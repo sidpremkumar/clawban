@@ -51,7 +51,7 @@ Needs Blood 0.0.19, Xcode 26 or later, `xcodegen` and `jq`.
 
 | When | What it would mean |
 |---|---|
-| Signing fails in step 2 of `upload.sh` | A role, agreement or bundle id is missing. It says nothing about Blood, and nothing was uploaded |
+| Signing fails in step 2 of `upload.sh` | A role, agreement or bundle id is missing, or see "Signing" below. It says nothing about Blood, and nothing was uploaded |
 | Validation fails in step 3 | Apple objects to the file. Nothing was uploaded, so the build number is still free |
 | An email with an `ITMS-` code after the upload | Apple's scan objects. The build number is used up |
 | The code is about **non-public API** and names `proc_pid_rusage` | A Blood app needs a change in Blood itself, or a patched copy. This is the real risk for the port |
@@ -59,6 +59,16 @@ Needs Blood 0.0.19, Xcode 26 or later, `xcodegen` and `jq`.
 
 **A build that gets through doesn't prove an App Store release would.** Internal builds get Apple's automatic checks, but no person
 reviews them. Guideline 2.5.1 allows public APIs only, and a reviewer can still apply it.
+
+## Signing
+
+`upload.sh` lets Xcode sign automatically with the API key. **That may not work:** `scripts/ios-signing.py`, which signs today's iPhone
+app, says Xcode can't make a profile for a new bundle id that way. Step 3 above registers the id first; whether that is enough is
+untested.
+
+If signing fails for want of a profile, do what `scripts/testflight.sh` does: make an App Store profile for the bundle id through
+Apple's API, and export with `signingStyle` `manual`, that profile and the "Apple Distribution" certificate. `ios-signing.py` has
+today's bundle id and profile name written into it, so it can't be used here as it is. **Step 10 should start from those two scripts.**
 
 ## `proc_pid_rusage`
 
