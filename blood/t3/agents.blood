@@ -46,6 +46,10 @@ pub layer T3(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mute
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { outside.Failed } {
         with_db(state, folder) { mut db => try db.threads(project) } catch { why => fail quietly(secrets, why) }
     }
+    // `.None` is "can't say". What they answer comes with the reading of runs.
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } { [.None for t in threads] }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } { [.None for t in threads] }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } { [.None for t in threads] }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
         match what {
             .Projects => with_db(state, folder) { mut db => try db.projects() } catch { why => fail quietly(secrets, why) },
