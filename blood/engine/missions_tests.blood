@@ -146,7 +146,7 @@ test "what waits for the user goes along with the user's words to a coordinator,
     provide { files.Fake, Owing } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
-        for (change, by, thread, text) in [("a", data.Caller.User, "captain", "Go. [Q1]"), ("b", .User, "other", "Go."), ("c", .Agent, "captain", "Go.")] {
+        for (change, by, thread, text) in [("a", data.Caller.User, "captain", "Go. [Q1]"), ("d", .User, "mac:CAPTAIN", "Go. [Q1]"), ("b", .User, "other", "Go."), ("c", .Agent, "captain", "Go.")] {
             let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go.", deliver: .AfterTurn })
             let done: Done = o.act_all([data.Ask { change: change.clone(), by, command: send }], AT)
             assert done.after.len() == 1 && done.after[0] is .Agent(.Send { text: said, .. }) && said == text
