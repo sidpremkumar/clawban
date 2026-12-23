@@ -13,7 +13,7 @@ pub enum NoPrefs { Newer { name: str }, Disk(files.Failed) }
 pub fn NoPrefs.text(e: NoPrefs) -> str {
     match e {
         .Newer { name } => "$name was saved by a newer Clawban. Update Clawban to use it."
-        .Disk(e) => e.text()
+        .Disk(why) => why.text()
     }
 }
 
@@ -24,11 +24,13 @@ pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment) -> Prefs<T>
     let name = "$stem.json"
     let read = h.folder.load(name, MOST) catch { e => fail .Disk(e) }
     let bytes = read ?? std.bytes.of_str("{}")
-    let text = try {
+    let text: Option<str> = try {
         let doc = strict(bytes)?
         if schema_of(doc) is .Some(found) { if found > PREFS_SCHEMA { fail NoPrefs.Newer { name: name.clone() } } }
-        std.text.from_utf8_lossy(bytes)
-    } catch { Unfit { .. } => "", _ => ? }
+        .Some(std.text.from_utf8_lossy(bytes))
+    } catch { Unfit { .. } => .None, _ => ? }
+    // Without a member it reads as nothing.
+    let text = text ?? "[]"
     let file: Option<json.Kept<T>> = try { .Some(std.json.decode<json.Kept<T>>(text)?) } catch { std.json.Bad { .. } => .None }
     if move file is .Some(file) { return Prefs<T> { file, name } }
     h.keep_copy("$stem.unreadable-", bytes, now) catch { e => fail .Disk(e) }

@@ -1,7 +1,7 @@
 namespace store
 
 /// Stands in for the app's record of `ui-state.json`.
-@derive(std.Json, Eq) struct Windows { pub zoom: f64 = 1.0 }
+@derive(std.Json, Eq, Copy) struct Windows { pub zoom: f64 = 1.0 }
 
 /// The settings of a folder that has `text` as its file, whether a copy was made, and the file after a save.
 priv fn round(text: Option<str>) -> (data.Settings, u64, str)
@@ -11,7 +11,7 @@ priv fn round(text: Option<str>) -> (data.Settings, u64, str)
     defer held.release()
     let _ = held.open()
     held.save(json.keep(data.Workspace {}))?
-    if text is .Some(text) { std.sys.write_text("/home/data/settings.json", text)? }
+    if text is .Some(old) { std.sys.write_text("/home/data/settings.json", old)? }
     let prefs = held.prefs<data.Settings>("settings", now())?
     // Opened again on the same file, it makes no second copy.
     let _ = held.prefs<data.Settings>("settings", now().plus(base.Span.minutes(5)))?

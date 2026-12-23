@@ -158,7 +158,7 @@ test "unknown keys at every level come back byte for byte, and a deleted board t
         let path = "${place.path()}/workspace.json"
         let first = std.json.format_pretty(FILE.replace("\"minor\":7,", "\"minor\":7,\"missions\":{},").replace("\"schema\":3", "\"schema\":3,\"sections\":[]"))?
         std.sys.write_text(path, first)?
-        for _ in 0..3u64 { edit(place) { mut w => {} }? }
+        for _ in 0..3u64 { edit(place) { mut _w => {} }? }
         assert std.sys.Fs.read_text(path)? == first
 
         edit(place) { mut w => w.boards[0].value.name = "Next" }?

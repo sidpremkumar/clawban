@@ -24,7 +24,7 @@ pub fn NotSaved.text(e: NotSaved) -> str {
         .NotOpened => "Nothing is saved, because the boards aren't open."
         .Moved => "Nothing is saved, because the data folder was moved."
         .NoJson => "Nothing is saved, because Clawban made a value that can't be written."
-        .Disk(e) => e.text()
+        .Disk(why) => why.text()
     }
 }
 
@@ -109,11 +109,12 @@ fn Held.write(h: Held, name: str, text: str) needs { std.sys.Fs, std.sys.Random 
 /// Copies the boards that an earlier process left, before this one's first save. A copy less than a day older than they are
 /// stays, so that an engine that starts again and again doesn't push the good one out. A save doesn't fail over it.
 priv fn Held.has_backup(h: Held) -> bool needs { std.sys.Fs, std.sys.Random } {
-    try {
+    let is_fresh = try {
         let boards = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?.modified.ns
         let copy = std.sys.Fs.lstat("${h.place.path()}/$BACKUP")?.modified.ns
-        if boards - copy < DAY_NS { return true }
-    } catch { std.sys.IoError { .. } => {} }
+        boards - copy < DAY_NS
+    } catch { std.sys.IoError { .. } => false }
+    if is_fresh { return true }
     try {
         if h.folder.load(BOARDS, MOST)? is .Some(was) { h.folder.save(BACKUP, was)? }
         true
