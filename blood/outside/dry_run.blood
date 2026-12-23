@@ -1,0 +1,34 @@
+/// A dry run: Clawban looks at everything and changes nothing outside. This is the one gate for it, so no caller asks.
+namespace outside
+
+priv fn stopped(what: str) -> Failed { Failed { fault: .Refused, why: "This is a dry run, so Clawban didn't $what." } }
+
+/// Lies over the real services. It lets through a `GET`, `HasApp`, and what says that it only `reads`; all else is refused.
+/// So whoever forgets to say it is refused as well, and nothing slips out.
+pub layer DryRun: Web, Sockets, Programs, Desktop needs { Web, Sockets, Programs, Desktop } {
+    fn ask(request: Request) -> Response fails { Failed } {
+        if request.method != "GET" && !request.reads { fail stopped("send a request") }
+        Web.ask(request)?
+    }
+    fn open(url: str, headers: Vec<Header>) -> u64 fails { Failed } { Sockets.open(url, headers)? }
+    fn send(socket: u64, text: str, reads: bool) fails { Failed } {
+        if !reads { fail stopped("send a message") }
+        Sockets.send(socket, text, reads)?
+    }
+    fn next(socket: u64, wait_ms: u64) -> Option<str> fails { Failed } { Sockets.next(socket, wait_ms)? }
+    fn close(socket: u64) { Sockets.close(socket) }
+    fn run(what: Run) -> Ran fails { Failed } {
+        if !what.reads { fail stopped("run ${what.tool}") }
+        Programs.run(what)?
+    }
+    fn follow(what: Run) -> u64 fails { Failed } {
+        if !what.reads { fail stopped("start ${what.tool}") }
+        Programs.follow(what)?
+    }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { Failed } { Programs.next_line(program, wait_ms)? }
+    fn stop(program: u64) { Programs.stop(program) }
+    fn grant(wish: data.Wish) -> bool fails { Failed } {
+        if !(wish is .HasApp(_)) { fail stopped("ask the Mac for that") }
+        Desktop.grant(wish)?
+    }
+}
