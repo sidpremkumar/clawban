@@ -46,7 +46,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
 | `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real |
-| `monitor` | `base`, `data`, `json`, `outside`, `rules` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers. `monitor.Passes` says when a board is synced with Linear, `monitor.sync_missions` brings its missions and their milestones together, and `monitor.read_linear` reads the rest. `rules` only for its tests |
+| `monitor` | `base`, `data`, `json`, `missions`, `outside`, `rules` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers. `monitor.Passes` says when a board is synced with Linear, `monitor.sync_missions` brings its missions and their milestones together, and `monitor.read_linear` reads the rest. `missions` and `rules` only for its tests |
 | `crew` | `base`, `data`, `json`, `outside`, `prompts` | no | Starts, replaces and restarts captains, minions and mission mates, and says how an agent on a card starts |
 | `prompts` | `tables` | no | The sections that the captain's and a mission mate's prompts share, and the tools a prompt may name |
 | `mcp.tools` | `base`, `data`, `json`, `tables` | no | What each of the MCP tools does with its arguments, in `mcp/tools`: it asks the engine and says what came of it |

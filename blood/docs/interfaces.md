@@ -168,6 +168,9 @@ where its packages' rows add up to more.
   - Completing a board forgets all its messages, and opening it again brings none back.
 - **`BoardRules.reminders` and then `MissionRules.reminders` go behind the user's own words** when they send to a coordinator's
   thread, never behind an agent's. The Inbox items in the first are an agent's words, so they come in the message's own fence.
+  A captain gets at most six items it hasn't heard of, and none that is in a digest on its way; the rest stays for the digest.
+  What counts as heard is in `Aside.notes`. The engine says it as `Noticed.Heard` once the message got through, and after any
+  failure not at all: after `TimedOut` nobody knows, and hearing an item twice is better than never.
 - **Who waits for an agent's answer** is `Workspace.asked`. The engine says `Noticed.Asked` once a coordinator's message to a card's
   agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
   the run ends, after twelve hours, and when the card is gone or has another agent or board.
@@ -191,6 +194,10 @@ where its packages' rows add up to more.
     that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
     count reminders and notices themselves, so one that changes nothing is neither saved nor told. What the captain left open is
     brought up in its chat only while the user has that chat and the item's card before them, so the clock wakes at `Topic.Looking` too.
+  - `Noticed.LookAtMissions` goes to a board whose missions have something to go on with, or a review or checks to ask for: at the start,
+    once the board or its missions have news (at most every five seconds), and every five minutes for a message that was given up.
+  - The watchers look at agents at work every 5 seconds while `Read.Looking` has a place, and every 20 while it has none: then the app
+    isn't in front.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
     20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.

@@ -33,8 +33,7 @@ priv fn dim(text: str) -> str { "<span class=\"dim\">${escaped(text)}</span>" }
 /// Only text, when the address isn't one of the web.
 priv fn web_link(text: str, address: Option<str>, class: str) -> str {
     let to: str = address ?? ""
-    let lower: str = std.text.lower(to)
-    if !lower.starts_with("https://") && !lower.starts_with("http://") { return "<span class=\"$class\">${escaped(text)}</span>" }
+    if !base.is_web(to) { return "<span class=\"$class\">${escaped(text)}</span>" }
     "<a class=\"$class\" href=\"${escaped(to)}\">${escaped(text)}</a>"
 }
 

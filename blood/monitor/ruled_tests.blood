@@ -1,17 +1,18 @@
 /// The watcher and the boards' real rules together: what it says goes onto the card, and its next look is compared with that card.
 namespace monitor
 
-struct Ruled { boards: data.Workspace, told: Vec<str> = [] }
+struct Ruled { boards: data.Workspace, told: Vec<str> = [], owed: Vec<(data.MissionNote, str)> = [] }
 
 /// An engine that puts what was noticed through the rules, and keeps what somebody is told of it.
-priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine needs { data.BoardRules, std.sys.Clock } {
+priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine needs { data.BoardRules, data.MissionRules, std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         let boards: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
         let now: data.Now = data.Now { seen: data.Seen { at: moment(), zone_minutes: 0 }, ids: [std.Uuid { hi: 1, lo: i } for i in 0..64] }
-        let came: data.Outcome = data.BoardRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)?
+        let is_mission: bool = ask.command is .Noticed(.LookAtMissions { .. } | .NoteTold { .. })
+        let came: data.Outcome = if is_mission { data.MissionRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? } else { data.BoardRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? }
         Shared.with_mutex(there) { mut r =>
             r.boards = boards.clone()
-            for next in came.next { if next is .Crew(.Tell { text, .. }) { r.told.push(text.clone()) } }
+            for next in came.next { if next is .Crew(.Tell { text, notes, .. }) { if notes.get_view(0) is .Some(.Mission { note, .. }) { r.owed.push((note, text.clone())) } else { r.told.push(text.clone()) } } }
         }
         came.answer
     }
@@ -29,7 +30,7 @@ test "an agent that failed and failed again between two looks is told of once mo
     defer Shared.release_mutex<outside.Known>(move known)
     let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([]), ends_s: 0 })
     defer Shared.release_mutex<Night>(move night)
-    provide { std.sys.Clock.Test, rules.Rules } { provide { Rules(there), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+    provide { std.sys.Clock.Test, rules.Rules, NoHashes } { provide { missions.Rules } { provide { Rules(there), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
         let w: Watcher = Watcher.new(true, [.T3])
         let second: i64 = 0
         for (seen, failures) in [(runs, 0u64), (fails_at(1), 1), (fails_at(1), 1), (fails_at(2), 2), (fails_at(2), 2)] {
@@ -41,5 +42,35 @@ test "an agent that failed and failed again between two looks is told of once mo
             std.test.assert_eq("told by $second", told, failures)
             assert on_card is .Some(agent) && agent.value.status == seen.status && agent.value.failed_at == seen.failed_at
         }
-    } }
+    } } }
+}
+
+layer NoHashes: outside.Hashes { fn sha256(bytes: Vec<u8>) -> Vec<u8> { [] } }
+
+/// A mission on the board, whose second stage builds on the first. That one has pull request #7 up.
+fn building(phase: data.Phase) -> data.Workspace {
+    let w: data.Workspace = boards([with_pull(an_agent("t-1", .Completed), 7, .Open), an_agent("t-2", .Completed)])
+    w.boards[0].value.captain = a_seat("t-cap")
+    w.cards[1].value.agent = .None
+    let stages: Vec<json.Kept<data.Stage>> = [json.keep(data.Stage { brief: "Dig.", card_id: .Some(n<base.of.Card>(i)), deps: .Some(if i == 2 { [n<base.of.Stage>(1)] } else { [] }), id: n<base.of.Stage>(i), title: "S$i" }) for i in [1u64, 2]]
+    w.missions.insert(n<base.of.Board>(1).text(), [json.keep(data.Mission { autonomy: .RunToEnd, goal: "Grow", id: n<base.of.Mission>(1), phase, stages, title: "Grow" })])
+    w
+}
+
+test "a merged pull request of a wave leads to the next step, also when Clawban ends before it was told, and once" {
+    let there: Shared<std.sync.Mutex<Ruled>> = Shared.new_mutex<Ruled>(Ruled { boards: building(.Build) })
+    defer Shared.release_mutex<Ruled>(move there)
+    provide { std.sys.Clock.Test, rules.Rules, NoHashes } { provide { missions.Rules } { provide { Rules(there) } {
+        let (owed, second, first): (Owed, i64, base.Id<base.of.Stage>) = (Owed {}, 0, n<base.of.Stage>(1))
+        // What the watcher sees, whether Clawban began anew, whether what is owed gets through, and what is.
+        for (state, is_new, arrives, wanted) in [(data.PrState.Open, false, true, Option<data.MissionNote>.Some(.Checkpoint(first))), (.Merged, false, false, .Some(.Merged(first))), (.Merged, true, true, .Some(.Merged(first))), (.Merged, false, true, .None), (.Merged, true, true, .None)] {
+            second += 1000
+            if is_new { owed = Owed {} }
+            let _ = tell_engine("", .Agent { card: n<base.of.Card>(1), agent: .Some(with_pull(an_agent("t-1", .Completed), 7, state)), happened: [] })?
+            let _ = owed.round(everything()? ?? data.Workspace {}, at(second))?
+            let came: Vec<(data.MissionNote, str)> = Shared.with_mutex(there) { mut r => std.mem.take(mut r.owed) }
+            assert came.len() == (if wanted.is_some() { 1 } else { 0 }) && came.all({ one => wanted == Option<data.MissionNote>.Some(one.0) && one.1.contains("S2") })
+            if arrives { for (note, _) in came { let _ = tell_engine("", .NoteTold { mission: n<base.of.Mission>(1), note })? } }
+        }
+    } } }
 }
