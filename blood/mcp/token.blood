@@ -14,6 +14,9 @@ pub fn OwnToken.new() -> OwnToken needs { std.sys.Random } fails { data.Refused 
     OwnToken { text: std.text.to_hex(bytes) }
 }
 
+/// See [[outside.server_proof]].
+pub fn OwnToken.proof(t: OwnToken, asked: str, port: u16) -> str needs { outside.Hashes } { outside.server_proof(t.text, asked, port) }
+
 /// Only for `mcp.json`.
 pub fn OwnToken.exposed(t: OwnToken) -> str { t.text.clone() }
 
