@@ -74,7 +74,7 @@ test "what the engine gives out is done, a message counts as sent once it is, an
     defer Shared.release_mutex<outside.Known>(move state)
     let works: Works = Works.open()
     defer works.release()
-    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state) } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -87,7 +87,7 @@ test "what the engine gives out is done, a message counts as sent once it is, an
         Outside.after(done.after)
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
-        let said: Vec<str> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell) } {
+        let said: Vec<str> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell) } {
             scope {
                 let path: str = b.path.clone()
                 let workers = fork { work_off() }
@@ -102,7 +102,9 @@ test "what the engine gives out is done, a message counts as sent once it is, an
         assert said == ["done", "The rules made something else of it, so it wasn't done.", "refused", "It didn't work with …."]
         assert letters(b.server.owner).is_empty()
         let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
-        for line in ["agents.act somebody ", "agents.act nobody ", "agents.act captain ", "agents.act third "] { assert asked.filter({ a => a.starts_with(line) }).len() == 1 }
+        // The one for nobody surely didn't get into the turn, so it is tried behind it.
+        let counts: Vec<(str, u64)> = [("agents.act somebody ", 1), ("agents.act nobody ", 2), ("agents.act captain ", 1), ("agents.act third ", 1)]
+        for (line, times) in counts { assert asked.filter({ a => a.starts_with(line) }).len() == times }
         assert asked.any({ a => a.starts_with("agents.act captain ") && a.contains("(retried)") && a.contains("AfterTurn") })
     }
 }

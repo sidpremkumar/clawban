@@ -172,6 +172,10 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), true)
         }
         .Act(ask) => {
+            if s.is_late(ask.change) {
+                let _ = s.waits(mut hub, id, ask)
+                return
+            }
             let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
             // Only the app gets here with it, and nothing of it is saved.
             s.owner.look(at, chat, today())
@@ -211,6 +215,11 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
     for (_, ask) in acts { asks.push(ask.clone()) }
     let Done { answers, after } = s.owner.act_all(asks, s.now())
     for i in 0..acts.len() {
+        let ask: data.Ask = asks[i].clone()
+        if answers[i] is .Ok(saved) && !ask.change.is_empty() && (after.any({ e => e.change == ask.change }) || s.owner.waiting.any({ e => e.change == ask.change })) {
+            let _ = s.waits(mut hub, acts[i].0, ask, saved)
+            continue
+        }
         let reply: data.Reply = match answers[i] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
         say(mut hub, acts[i].0, reply, false)
     }

@@ -58,7 +58,7 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
         defer Shared.release_mutex<outside.Known>(move state)
         let owner: Shared<std.sync.Mutex<Owner>> = Shared.new_mutex<Owner>(move o)
         defer Shared.release_mutex<Owner>(move owner)
-        provide { Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state) } {
+        provide { Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket, NobodyWaits } {
             let went: Vec<(u64, outside.Failed)> = carry_out(after)?
             Shared.with_mutex(owner) { mut now =>
                 let agent: Option<json.Kept<data.Agent>> = now.boards.value.cards[0].value.agent.clone()

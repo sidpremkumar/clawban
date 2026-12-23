@@ -15,9 +15,11 @@ namespace engine
     pub leaver: Option<data.Coordinator> = .None
     /// Which hold on its thread an `Agent.Send` has.
     pub turn: u64 = 0
+    /// The change whose answer waits for this one.
+    pub change: str = ""
 }
 
-pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes, Chairs }
+pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, Pocket, Passes, Chairs, Lates }
 
 /// Does them in their order, and gives what failed, by its place.
 ///
@@ -34,15 +36,18 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
             tell(.IssuePushed { push: push.clone(), went })?
             continue
         }
-        let (errand, settles): (Errand, bool) = (errands[i].clone(), is_settle(errands[i].command))
+        let (errand, settles, is_said): (Errand, bool, bool) = (errands[i].clone(), is_settle(errands[i].command), is_apart)
         if is_apart && settles { errand.by_user = false }
-        let came: Result<(), outside.Failed> = done(errand)?
-        if settles && came is .Err(why) && why.fault == .NotReady {
-            if is_apart { continue }
-            is_apart = true
-        }
+        let more: data.Answer = data.Answer { made: [], notes: [] }
+        let came: Result<(), outside.Failed> = done(errand, mut more)?
+        let no_t3: bool = if came is .Err(why) { settles && why.fault == .NotReady } else { false }
+        is_apart = is_apart || no_t3
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
-        if came is .Err(why) { failed.push((i, why.clone())) }
+        if !errands[i].change.is_empty() {
+            // That it is a dry run is in the answer already.
+            Lates.over(errands[i].change, if came is .Err(why) && why.fault != .DryRun { .Refused(refusal(why)) } else { .Did(more) })
+        }
+        if came is .Err(why) { if !(no_t3 && is_said) { failed.push((i, why.clone())) } }
     }
     failed
 }
@@ -67,6 +72,9 @@ pub fn in_words(why: outside.Failed) -> str { if why.fault == .TimedOut { "${why
 /// The same for Health, a card, the inbox or a file. A service's words have no secret in them. If one has it all the same, it ends here.
 fn safely(why: outside.Failed) -> str needs { Passes } { Passes.clean(in_words(why)) }
 
+/// The same for whoever asked for it.
+fn refusal(why: outside.Failed) -> data.Refused needs { Passes } { data.Refused { why: Passes.clean(why.why), quoted: Passes.clean(why.quoted), may_have_happened: may_have_happened(why) } }
+
 /// The rules may refuse to hear it, as when the card is gone by now. That changes nothing about what was done.
 fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
     let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }) catch {
@@ -75,12 +83,13 @@ fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
     }
 }
 
-priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+/// `more` is what whoever asked hears besides.
+priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     match errand.command {
         .Agent(.Settle { card, settled, remove_worktree }) => settle(card, settled, remove_worktree, errand.by_user)?
         .Agent(.Start { card, how }) => start_card(card, how, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
-        .Agent(.Send { thread, text, reset_loop, .. }) => send_on(errand, thread, text, reset_loop)?
+        .Agent(.Send { thread, text, deliver, reset_loop, .. }) => send_on(errand, thread, text, deliver, reset_loop, mut more)?
         .Crew(.Settle { board, seat, settled }) => {
             // With nobody there by now there is nothing to do. The board shows nothing of it.
             let .Some(boards) = boards_now()? else { return .Ok(()) }
@@ -93,6 +102,10 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
+        .Board(what) => match first(what)? {
+            .Ok(answer) => { more = answer.clone(); .Ok(()) }
+            .Err(why) => .Err(why.clone())
+        }
         _ => try simply(errand)
     }
 }
@@ -100,8 +113,8 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
 /// A message to the agent of a card. Once it got through, and not when nobody knows whether it did, the engine hears that the user
 /// wrote, or that somebody else's is to reset the loop. Never both: the user's own resets it anyway. It also hears which of the board's
 /// coordinators asked. A coordinator is on no card.
-priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, reset_loop: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
-    let came: Result<(), outside.Failed> = try simply(errand)
+priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, deliver: data.Deliver, reset_loop: bool, mut more: data.Answer) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let came: Result<(), outside.Failed> = try delivered(errand, thread, deliver, mut more)
     Chairs.sent(errand.turn)
     if came is .Err(why) { return .Err(why.clone()) }
     if (errand.by_user || reset_loop || errand.asked_by.is_some()) && boards_now()? is .Some(boards) {
@@ -115,6 +128,28 @@ priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, 
         }
     }
     .Ok(())
+}
+
+/// The message itself. Whoever waits for its answer hears what became of the turn that ran, and is refused while the agent asks the user
+/// something. When nobody can say how the agent is, T3 decides. Rex says less, and refuses by itself.
+priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: data.Deliver, mut more: data.Answer) needs { Reach } fails { outside.Failed } {
+    if errand.change.is_empty() || thread.text.starts_with("rex:") { return simply(errand)? }
+    let runs: bool = false
+    let sights: Option<Vec<outside.Sight>> = try { .Some(outside.Agents.look([thread.clone()])?) } catch { outside.Failed { .. } => .None }
+    if sights is .Some(all) && !all.is_empty() && all[0] is .Seen(agent) {
+        if !errand.by_user && agent.needs_input() { fail failed(.Refused, "The agent is waiting for the user's answer to its question, so it can't take messages now.") }
+        runs = agent.status.is_active()
+    }
+    if (try simply(errand)) is .Err(why) {
+        // Only when it surely isn't there: nobody is told the same twice.
+        if deliver != .Steer || may_have_happened(why) || why.fault == .DryRun { fail why.clone() }
+        let .Agent(.Send { text, .. }) = errand.command else { return }
+        outside.Agents.act(thread, .Send { text: text.clone(), deliver: .AfterTurn }, errand.by_user)?
+        more.notes.push("Couldn't send it right away, so it is queued behind the agent's current turn.")
+        return
+    }
+    if runs && deliver == .Steer { more.notes.push("It steers the agent's current turn right away.") }
+    if runs && deliver == .Interrupt { more.notes.push("It stopped the agent's current turn and runs as its next one.") }
 }
 
 /// What needs nothing but the command.

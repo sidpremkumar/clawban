@@ -44,6 +44,18 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
     fn left(why: str) { let _ = (try outside.told(state, "chairs.left $why")).is_ok() }
 }
 
+/// Notes what whoever waits is told.
+layer Ends(state: Shared<std.sync.Mutex<outside.Known>>): Lates {
+    fn over(change: str, reply: data.Reply) { let _ = (try outside.told(state, "lates.over $change ${std.json.encode<data.Reply>(reply)}")).is_ok() }
+}
+layer NobodyWaits: Lates { fn over(change: str, reply: data.Reply) {} }
+layer Offline: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail failed(.Unreachable, "No web here.") } }
+layer NoPocket: Pocket {
+    fn put(picture: Vec<u8>) -> str { "" }
+    fn look(name: str) -> Option<Vec<u8>> { .None }
+    fn empty(name: str) {}
+}
+
 fn failing(line: str, fault: outside.Fault) -> outside.Known { outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work.", quoted: "no" })] } }
 
 /// What was asked outside, what the engine was told, and what failed.
@@ -56,7 +68,7 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known, off
     defer Shared.release_mutex<outside.Known>(move state)
     let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, page.clone())] })
     defer Shared.release_mutex<data.Pretend>(move engine)
-    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer) } {
+    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer), Offline, NoPocket, Ends(state) } {
         let failed: Vec<(u64, outside.Failed)> = carry_out(errands)?
         let told: Vec<data.Noticed> = []
         let asks: Vec<data.Ask> = Shared.with_mutex(engine) { mut s => s.asks.clone() }
@@ -203,7 +215,7 @@ test "a paused loop goes on after the user wrote to the agent, and not when the 
             let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: send }], AT)
             let came: Seen = does_on(.Everything(o.boards.value.clone()), done.after, known.clone())?
             for what in came.told { let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, AT)? }
-            assert came.asked.len() == 2 && o.boards.value.cards[0].value.agent is .Some(now) && now.value.loop_guard.is_none() == goes_on
+            assert came.asked.filter({ a => a.starts_with("agents.act") }).len() == 1 && o.boards.value.cards[0].value.agent is .Some(now) && now.value.loop_guard.is_none() == goes_on
         }
     }
 }
@@ -226,6 +238,29 @@ test "an act says whether the user did it, and none is done again by itself" {
             assert asked.len() == acts.len() && asked.all({ line => line.ends_with(" by the user") == by_user })
             assert asked[5].contains("\"small\"") && asked[5].contains("\"effort\"") && asked[5].contains("\"high\"")
             assert came.failed.len() == 1 && came.failed[0].0 == 0 && in_words(came.failed[0].1).contains("may have happened") == (fault == .TimedOut)
+        }
+    }
+}
+
+/// Who acts, and whether T3 or Rex hears that the user did it.
+test "only the user's own answer or message gets to an agent as the user's, whoever else sends one" {
+    let callers: Vec<data.Caller> = [.User, .Agent, .CardAgent { board: HOME, card: FIRST }, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .Clawban]
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for i in 0..callers.len() {
+            let acts: Vec<data.AgentCommand> = [
+                .Answer { thread: text_id("t$i"), request: "r", picked: ["Yes"], text: .None }, .Send { thread: text_id("t$i"), text: "Go.", deliver: .Steer }
+                // The rules here make something else of it, and that isn't the user's.
+                .Stop { thread: text_id("t$i") }
+            ]
+            for n in 0..acts.len() {
+                let after: Vec<Errand> = o.act_all([data.Ask { change: "$i $n", by: callers[i], command: .Agent(acts[n].clone()) }], AT).after
+                for in_rex in [false, true] {
+                    let asked: Vec<str> = does(after, in_rex, outside.Known {})?.asked.filter({ a => a.starts_with("agents.act t$i ") })
+                    assert asked.len() == 1 && asked[0].ends_with(" by the user") == (callers[i] == .User && n < 2)
+                }
+            }
+            o.send_ended(o.turns)
         }
     }
 }
@@ -295,5 +330,40 @@ test "a completed board asks for T3 Code once, and says once that it isn't conne
         t.jobs.push(Job { lanes: [FIRST.text(), "b"], work: .Errands([]) })
         t.jobs.push(Job { lanes: ["b"], work: .Errands([]) })
         assert t.begin() is .Some(start) && start.lanes == [SECOND.text()] && t.begin().is_none()
+    }
+}
+
+test "whoever waits for a message hears what became of the turn that ran, and none is sent twice when it may be there" {
+    let (steers, stops, queued): (str, str, str) = ("It steers the agent's current turn right away.", "It stopped the agent's current turn and runs as its next one.", "Couldn't send it right away, so it is queued behind the agent's current turn.")
+    let asks: str = "The agent is waiting for the user's answer to its question, so it can't take messages now."
+    // How the agent is, whether it asks the user something, whether the user writes, how it is to get there, what fails, what is heard, and how often it was sent.
+    let cases: Vec<(data.AgentStatus, bool, bool, data.Deliver, Option<outside.Fault>, str, u64)> = [
+        (.Running, false, false, .Steer, .None, steers.clone(), 1), (.Completed, false, false, .Steer, .None, "", 1), (.Running, false, false, .AfterTurn, .None, "", 1), (.Running, false, true, .Interrupt, .None, stops, 1)
+        (.Running, false, false, .Steer, .Some(.NotReady), queued, 2), (.Running, false, false, .Steer, .Some(.TimedOut), "It didn't work.", 1), (.Running, false, false, .Interrupt, .Some(.Refused), "It didn't work.", 1), (.Running, false, false, .Steer, .Some(.DryRun), "", 1)
+        // What T3 says now counts. One that only watches something takes messages, and the user may always write.
+        (.Waiting, true, false, .Steer, .None, asks, 0), (.Waiting, false, false, .Steer, .None, "", 1), (.Waiting, true, true, .Steer, .None, "", 1)
+    ]
+    for (status, is_asking, by_user, deliver, fault, heard, times) in cases {
+        let known: outside.Known = outside.Known { agents: [data.Agent { started_at: AT, status, thread_id: text_id("t"), pending_request_count: if is_asking { 1 } else { 0 }, waiting_kind: if is_asking { .Some(.Question) } else { .None } }] }
+        if fault is .Some(why) { known.fails = [("agents.act t {\"Send\":{\"text\":\"Go.\",\"deliver\":\"${if deliver == .Interrupt { "Interrupt" } else { "Steer" }}\"", outside.Failed { fault: why, why: "It didn't work." })] }
+        let came: Seen = does([Errand { command: .Agent(.Send { thread: text_id("t"), text: "Go.", deliver }), by_user, change: "c" }], false, known)?
+        assert came.asked.filter({ a => a.starts_with("agents.act t ") }).len() == times
+        let reply: data.Reply = std.json.decode<data.Reply>(came.asked[came.asked.len() - 1].replace("lates.over c ", ""))?
+        std.test.assert_eq("$heard", match reply { .Did(answer) => std.text.join(answer.notes, "|"), .Refused(why) => why.why, _ => "nothing" }, heard)
+        assert if reply is .Refused(why) { why.may_have_happened == (fault == .Some(.TimedOut)) } else { true }
+    }
+    // Nobody can say how it is, so T3 decides. A pane of Rex isn't looked at from here.
+    let unknown: Seen = does([Errand { command: .Agent(.Send { thread: text_id("t"), text: "Go.", deliver: .Steer }), by_user: false, change: "c" }], false, failing("agents.look", .Unreachable))?
+    let pane: Seen = does([Errand { command: .Agent(.Send { thread: text_id("rex:b"), text: "Go.", deliver: .Steer }), by_user: false, change: "c" }], true, outside.Known {})?
+    assert unknown.failed.is_empty() && pane.failed.is_empty() && !pane.asked.any({ a => a.starts_with("agents.look") })
+}
+
+test "a board waits for its project in Linear or its icon from the web, and whoever asked hears how it went" {
+    let icon: data.Command = .Board(.Edit { board: HOME, edits: [.IconFrom { path: SITE }] })
+    let got: Seen = does([Errand { command: icon, by_user: true, change: "c" }], false, outside.Known {})?
+    assert got.failed.len() == 1 && got.asked == ["lates.over c {\"Refused\":{\"0\":{\"why\":\"No web here.\",\"quoted\":\"\",\"may_have_happened\":false}}}"]
+    for (fault, start) in [(Option<outside.Fault>.None, "{\"Did\""), (.Some(.TimedOut), "{\"Refused\""), (.Some(.DryRun), "{\"Did\"")] {
+        let came: Seen = does([Errand { command: .Board(for_project([team()])), by_user: true, change: "c" }], false, if fault is .Some(why) { failing("linear.new_project", why) } else { outside.Known {} })?
+        assert came.asked.len() == 2 && came.asked[0].starts_with("linear.new_project Beds") && came.asked[1].starts_with("lates.over c $start") && came.asked[1].contains("\"may_have_happened\":true") == (fault == .Some(.TimedOut))
     }
 }
