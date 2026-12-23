@@ -13,13 +13,6 @@ namespace data
     pub updated_at: Option<base.Moment> = .None
 }
 
-/// A thread's id without what is before the last colon in some, and in lowercase, to compare two. Only T3's threads go
-/// by more than one name: Rex's ids are its own.
-pub fn thread_key(id: base.TextId<base.of.Thread>) -> str {
-    let parts: Vec<str> = [part.clone() for part in id.text.trim().split(":") if !part.is_empty()]
-    std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
-}
-
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Speaker { User, Agent, Captain, MissionMate, Minion, Clawban }
 
 /// One entry of a chat.

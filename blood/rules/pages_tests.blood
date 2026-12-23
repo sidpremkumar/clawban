@@ -255,3 +255,17 @@ test "a card is in the first group that fits, and in one that asks only while it
     row.agent = .None
     assert row.group(at).is_none()
 }
+
+test "the sidebar hears which review board it is, and why the last sync failed" {
+    let presets: Vec<Option<data.ReviewPreset>> = [.Some(.NeedsReview), .Some(.Mine), .None]
+    for preset in presets {
+        let w: data.Workspace = world()
+        w.boards[0].value.review = .Some(json.keep(data.ReviewConfig { preset }))
+        if w.boards[2].value.linear.clone() is .Some(link) {
+            link.value.last_sync_error = .Some("no network")
+            w.boards[2].value.linear = .Some(link)
+        }
+        let rows: Vec<data.BoardRow> = [board_row(w, board.value) for board in w.boards]
+        assert rows[0].review == preset && rows[0].trouble.is_none() && rows[2].trouble == .Some("no network") && rows[2].review.is_none() && rows[3].trouble.is_none()
+    }
+}

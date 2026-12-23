@@ -6,7 +6,6 @@ const PAST_THREADS: u64 = 20
 /// How the titles begin that Clawban gives threads.
 const CARD_MARK: str = "[🦞"
 
-/// The rest of an agent's commands are the engine's: they happen outside.
 priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, now: data.Now) -> data.Outcome fails { data.Refused } {
     match command {
         .QuickTask { board, column, ticket, hands_off, how } => quick_task(mut boards, board, column, ticket, hands_off, how, now)?
@@ -15,7 +14,11 @@ priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, no
             switch_thread(mut boards, board, card, now.seen.thread(thread)?, now.seen.at)?
             data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
         }
-        _ => fail no("The boards don't know that command.")
+        .Start { card, .. } | .Settle { card, .. } | .Detach { card } => {
+            let _ = card_at(boards, card)?
+            outside(.Agent(command.clone()))
+        }
+        .Send { .. } | .Unsend { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } => outside(.Agent(command.clone()))
     }
 }
 
@@ -82,11 +85,10 @@ priv fn new_card(boards: data.Workspace, b: u64, column: base.Id<base.of.Column>
 
 /// A thread is on one card, or a coordinator's. A card on its way out holds none; Rex's ids are its own.
 priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, but: Option<base.Id<base.of.Card>>) fails { data.Refused } {
-    let key: str = data.thread_key(thread)
     for board in boards.boards {
         for seat in [board.value.captain.clone(), board.value.minion.clone()] {
             let .Some(one) = seat else { continue }
-            if (one.value.runtime ?? .T3) == .T3 && data.thread_key(one.value.thread_id) == key {
+            if one.value.runs_in() == .T3 && data.same_thread(one.value.thread_id, thread) {
                 fail no_for("That thread coordinates a board, so it can't be on a card.", board.value.name)
             }
         }
@@ -94,7 +96,7 @@ priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, 
     for card in boards.cards {
         if card.value.pending_archive || but == .Some(card.value.id) { continue }
         let .Some(agent) = card.value.agent.clone() else { continue }
-        if runtime_of(agent.value) == .T3 && data.thread_key(agent.value.thread_id) == key { fail no_for("That thread is on a card already.", card.value.title) }
+        if agent.value.runs_in() == .T3 && data.same_thread(agent.value.thread_id, thread) { fail no_for("That thread is on a card already.", card.value.title) }
     }
 }
 
@@ -143,7 +145,7 @@ priv fn agent_of(thread: data.Thread, old: Option<data.Agent>, at: base.Moment) 
     let ours: bool = false
     if old is .Some(last) {
         if last.title_prefixed.is_some() { prefixed = .Some(true) }
-        ours = runtime_of(last) == .T3 && (last.launched_by_clawban ?? last.title_prefixed.is_some())
+        ours = last.runs_in() == .T3 && (last.launched_by_clawban ?? last.title_prefixed.is_some())
     }
     data.Agent {
         launched_by_clawban: .Some(ours), link: thread.link.clone(), pull_requests: [json.keep(pull.clone()) for pull in thread.pulls]
@@ -182,11 +184,10 @@ priv fn switch_thread(mut boards: data.Workspace, board: base.Id<base.of.Board>,
     check_free(boards, thread.id, .Some(id))?
     let old: Option<data.Agent> = if boards.cards[i].value.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }
     if old is .Some(last) {
-        let key: str = data.thread_key(last.thread_id)
         let past: Vec<base.TextId<base.of.Thread>> = boards.cards[i].value.past_thread_ids.clone()
-        past.retain({ one => data.thread_key(one) != key })
+        past.retain({ one => !data.same_thread(one, last.thread_id) })
         past.push(last.thread_id.clone())
-        past.retain({ one => data.thread_key(one) != data.thread_key(thread.id) })
+        past.retain({ one => !data.same_thread(one, thread.id) })
         while past.len() > PAST_THREADS { let _ = past.try_remove(0) }
         boards.cards[i].value.past_thread_ids = past
     }
