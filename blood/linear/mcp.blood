@@ -174,7 +174,7 @@ priv fn mcp_names(session: Shared<std.sync.Mutex<SignedIn>>, what: data.Source) 
         .LinearStates { team } => mcp_states(session, team)?
         .LinearProjects { team: .Some(team) } => {
             let pages: Vec<std.json.Value> = all_pages(session, "list_projects", "\"team\":${quote(team)},\"limit\":50,\"fields\":[\"uuid\",\"name\",\"status\"]", ["projects"], 20)?
-            each_row<data.Named>(pages, "projects") { row => if uuid_of(row).is_some() { mcp_named(row, "") } else { .None } }
+            each_row<data.Named>(pages, "projects") { row => if uuid_of(row).is_some() { mcp_named(row, text_or(row, "status", ["type"]) ?? "") } else { .None } }
         }
         // The tool goes by members only, so a project the user leads without being a member is left out.
         .LinearProjects { team: .None } => {

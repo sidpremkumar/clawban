@@ -110,7 +110,7 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
-        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs") }) catch { e => fail data.Refused { why: e.text() } }
+        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Renders => std.path.join(home, "renders") }) catch { e => fail data.Refused { why: e.text() } }
     }
 }
 
@@ -369,5 +369,20 @@ test "a start that the rules put in another form is still the user's, and nothin
                 for i in 0..5u64 { assert done.after[i].by_user == (by == .User && i == theirs) }
             }
         }
+    }
+}
+
+test "an answer says that it was a dry run, and the same change again says what was so the first time" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o: Owner = Owner.new("one", dir.join("home")?, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        o.is_dry_run = true
+        assert o.act(asking("a", "Mow"), AT)?.dry_run == .Some(true)
+        o.is_dry_run = false
+        assert o.act(asking("a", "Mow"), AT)?.dry_run == .Some(true) && o.act(asking("b", "Sow"), AT)?.dry_run.is_none()
+        // And the other way round.
+        o.is_dry_run = true
+        assert o.act(asking("b", "Sow"), AT)?.dry_run.is_none()
     }
 }

@@ -30,7 +30,7 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
 /// A team, a project, a state or a milestone.
 @derive(std.Json) struct NamedRow {
     color: Option<str> = .None, description: Option<str> = .None, id: str, key: Option<str> = .None, name: str, position: Option<f64> = .None
-    teams: Option<Rows<Ref>> = .None, @std.Json(rename: "type") kind: Option<str> = .None, url: Option<str> = .None
+    state: Option<str> = .None, teams: Option<Rows<Ref>> = .None, @std.Json(rename: "type") kind: Option<str> = .None, url: Option<str> = .None
 }
 @derive(std.Json) struct TeamRow { projects: Option<Rows<NamedRow>> = .None, states: Option<Rows<NamedRow>> = .None }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct ProjectRow { project_milestones: Page<NamedRow>, url: Option<str> = .None }
@@ -165,7 +165,7 @@ priv fn gql_names(key: outside.Secret, what: data.Source) -> Vec<data.Named> nee
             let query: str = "query($$id: String!) { team(id: $$id) { projects(first: 100, orderBy: updatedAt) { nodes { id name state } } } }"
             let row: TeamRow = ask(key, query, id_only(team), true)?.team ?? { fail unreadable() }
             let rows: Rows<NamedRow> = row.projects.clone() ?? { fail unreadable() }
-            [named(row, "") for row in rows.nodes]
+            [named(row, row.state.clone() ?? "") for row in rows.nodes]
         }
         .LinearProjects { team: .None } => my_projects(key)?
         .LinearStates { team } => {

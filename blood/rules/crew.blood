@@ -42,9 +42,10 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
                 next = take_seat(mut boards.boards[b].value, seat, data.Coordinator { link: found.link.clone(), started_at: now.seen.at, thread_id: found.id.clone() }, .None)
             } else if seat == .Minion { boards.boards[b].value.minion = .None } else { boards.boards[b].value.captain = .None }
         }
-        .Replace { board, seat } => {
+        .Replace { board, seat, without_handoff } => {
             let _ = board_at(boards, board)?
-            if by == .Agent || on_a_board(by) { fail no(ONLY_THE_USER) }
+            // Nobody is replaced for being gone but by the user, not by Clawban either.
+            if by == .Agent || on_a_board(by) || (without_handoff && by != .User) { fail no(ONLY_THE_USER) }
             if sits(boards, board, seat).is_none() { fail no("There is no ${seat_name(seat)} whose work a new one could take over.") }
             next.push(.Crew(command.clone()))
         }

@@ -231,6 +231,35 @@ pub fn tidy_labels(labels: Vec<str>) -> Vec<str> {
     out
 }
 
+/// What it is at, in a word or two. What it asks, and whose turn it is, is for whoever shows it to say.
+pub fn Agent.state(agent: Agent) -> str {
+    if agent.status.is_active() { return "Running" }
+    if agent.background_work is .Some(work) { return work.clone() }
+    if agent.is_all_merged() { return "PR merged" }
+    let open: u64 = agent.pull_requests.count { pull => pull.value.state == .Some(.Open) }
+    if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
+    match agent.status {
+        .Completed | .Idle => "Finished"
+        .Failed => "Failed"
+        .Interrupted | .Cancelled | .RolledBack => "Stopped"
+        .Missing => if agent.runs_in() == .Rex { "Pane missing" } else { "Thread missing" }
+        .Waiting => "Waiting"
+        _ => "Unknown"
+    }
+}
+
+/// "3x CI", or "Loop paused · 3x CI" once nobody goes on by itself.
+pub fn LoopGuard.badge(guard: LoopGuard) -> str {
+    let (n, paused): (u32, str) = (guard.bounce_count, if guard.paused_at.is_some() { "Loop paused · " } else { "" })
+    match guard.kind {
+        .CiLoop => "$paused${n}x CI"
+        .SteerLoop => "$paused${n}x ${if paused.is_empty() { "retry" } else { "steer" }}"
+        .AuthExpired => "Auth expired"
+        .MissingExe => "Missing CLI"
+        .BadArgs => "Bad CLI args"
+    }
+}
+
 /// Whether `new` failed in a way that `old` hadn't, also when it failed, ran and failed again between two looks. One that has failed
 /// without a reason is an old record.
 pub fn Agent.failed_anew(old: Agent, new: Agent) -> bool {
@@ -295,4 +324,20 @@ pub fn is_repo_part(text: str) -> bool {
         if !(b == 45 || b == 46 || b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { return false }
     }
     !only_dots
+}
+
+/// How the titles begin that Clawban gives the threads of cards.
+pub const CARD_MARK: str = "[🦞"
+
+/// A thread's title without the marks Clawban put before it, or the `#` of a heading.
+pub fn without_mark(title: str) -> str {
+    let rest: str = title.trim()
+    while rest.starts_with(CARD_MARK) {
+        let at: Option<u64> = try rest.find("]")
+        let .Some(end) = at else { break }
+        rest = rest[end + 1..].trim()
+    }
+    let bare: str = rest.clone()
+    while bare.starts_with("#") { bare = bare[1..].clone() }
+    if bare.len() < rest.len() && bare.trim_start().len() < bare.len() { bare.trim() } else { rest }
 }

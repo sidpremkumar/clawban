@@ -338,8 +338,8 @@ test "a card follows its thread's name until the user names it" {
             seen.thread_title = .Some(thread.clone())
             let _ = sees(mut w, seen)?
             assert w.cards[0].value.title == if follows { then } else { title }
-            assert agent_in(w).thread_title == .Some(thread.clone()) && agent_in(w).title_prefixed == .Some(thread.starts_with(CARD_MARK))
-            assert agent_in(w).title_baseline == .Some(without_mark(thread))
+            assert agent_in(w).thread_title == .Some(thread.clone()) && agent_in(w).title_prefixed == .Some(thread.starts_with(data.CARD_MARK))
+            assert agent_in(w).title_baseline == .Some(data.without_mark(thread))
         }
     }
 }
@@ -604,6 +604,107 @@ test "why an agent didn't start is in the inbox once, until a later start works"
         w.cards[0].value.agent = .Some(json.keep(old.clone()))
         let _ = sees(mut w, old)?
         assert asks_open(w) == 0
+    }
+}
+
+/// Says that `new` started on the first card, which had the thread `was`, and gives what the user reads of a refusal.
+priv fn starts(mut w: data.Workspace, was: Option<str>, new: data.Agent, by_user: bool) -> str {
+    let before: Option<base.TextId<base.of.Thread>> = if was is .Some(id) { .Some(text_of(id)) } else { .None }
+    run(mut w, .Noticed(.Started { card: c(1), was: before, agent: new.clone(), waits_for_title: false, by_user, worktree: true }), .Clawban)
+}
+
+test "a new agent is on its card, which remembers the old thread, and the same said twice changes nothing" {
+    for waits_for_title in [false, true] {
+        let w: data.Workspace = followed(an_agent("old", .Completed), 1)
+        let said: data.Noticed = .Started { card: c(1), was: .Some(text_of("old")), agent: an_agent("mcp:new", .Starting), waits_for_title, by_user: false, worktree: true }
+        let came: data.Outcome = says_at(mut w, 1, said)?
+        // That it began is no news to anybody.
+        assert came.next.is_empty() && came.log.is_empty()
+        let new: data.Agent = agent_in(w)
+        assert new.thread_id.text == "mcp:new" && new.status == .Starting && new.launched_by_clawban == .Some(true) && new.title_prefixed == .Some(!waits_for_title)
+        assert w.cards[0].value.past_thread_ids == [text_of("old")]
+        let before: data.Workspace = w.clone()
+        let _ = says_at(mut w, 2, said)?
+        // Not even when the user took the card since, or T3 has the thread's other name.
+        w.cards[0].value.hands_off = .Some(true)
+        before.cards[0].value.hands_off = .Some(true)
+        assert starts(mut w, .Some("old"), an_agent("new", .Starting), false) == "" && w == before
+        // Its first look moves nothing again and tells nobody.
+        assert says_at(mut w, 3, .Agent { card: c(1), agent: .Some(an_agent("mcp:new", .Running)), happened: [] })?.next.is_empty()
+    }
+}
+
+test "a new agent is refused when its card changed too much meanwhile" {
+    let taken: str = "That card has another agent by now. [Water]"
+    // What the card has now, what it had when the start began, and what the user reads.
+    let cases: Vec<(Option<str>, Option<str>, str)> = [
+        (.None, .None, ""), (.Some("old"), .Some("old"), ""), (.Some("mcp:old"), .Some("old"), ""), (.Some("other"), .Some("old"), taken.clone()), (.Some("other"), .None, taken)
+        // The old one is gone altogether, so nobody is in the way.
+        (.None, .Some("old"), "")
+    ]
+    for (there, was, wanted) in cases {
+        let w: data.Workspace = followed(an_agent(there ?? "", .Completed), 1)
+        if there.is_none() { w.cards[0].value.agent = .None }
+        assert starts(mut w, was, an_agent("new", .Starting), true) == wanted
+        assert wanted != "" || (agent_in(w).thread_id.text == "new" && w.cards[0].value.past_thread_ids.is_empty() == there.is_none())
+    }
+    // The user took the card over: only their own start still counts.
+    for by_user in [false, true] {
+        let w: data.Workspace = followed(an_agent("old", .Completed), 1)
+        w.cards[0].value.hands_off = .Some(true)
+        assert starts(mut w, .Some("old"), an_agent("new", .Starting), by_user) == (if by_user { "" } else { "The user has taken that card over by now. [Water]" })
+        assert w.cards[0].value.hands_off == .Some(true)
+    }
+    // The card is gone, or on its way out.
+    let w: data.Workspace = followed(an_agent("old", .Completed), 1)
+    w.cards[0].value.pending_archive = true
+    assert starts(mut w, .Some("old"), an_agent("new", .Starting), true) == "That card no longer exists."
+    w.cards = []
+    assert starts(mut w, .Some("old"), an_agent("new", .Starting), true) == "That card no longer exists."
+    // Somebody put the new thread elsewhere.
+    w = followed(an_agent("old", .Completed), 1)
+    w.boards[0].value.minion = a_seat("new")
+    assert starts(mut w, .Some("old"), an_agent("new", .Starting), true).contains("coordinates a board")
+    // The same for a Rex pane, and a card on its way out has its pane until it is gone.
+    w = followed(an_agent("old", .Completed), 1)
+    let _ = with_card(mut w, 2, GARDEN, 0, "Theirs")
+    w.cards[1].value.agent = .Some(json.keep(pane_agent(.Running)))
+    for leaving in [false, true] {
+        w.cards[1].value.pending_archive = leaving
+        assert starts(mut w, .Some("old"), pane_agent(.Starting), true) == "That Rex pane is on a card already. [Theirs]"
+    }
+    let .Some(pane) = pane_agent(.Running).rex else { assert false; return }
+    w.cards[1].value.agent = .None
+    w.boards[1].value.captain = a_seat("theirs")
+    if w.boards[1].value.captain.clone() is .Some(one) { one.value.rex = .Some(pane); w.boards[1].value.captain = .Some(one) }
+    assert starts(mut w, .Some("old"), pane_agent(.Starting), true) == "That Rex pane coordinates a board, so it can't be on a card. [House]"
+}
+
+test "a card goes to In Progress when its agent starts, unless it doesn't follow its agent or is further" {
+    let ways_in: str = "auto-move: its agent started"
+    // The column it is in, whether it follows, whether the project's cards move, whether it is hands-off, and the column it goes to.
+    for (at, follows, moves, hands_off, to) in [(0u64, true, true, false, 1u64), (0, false, true, false, 0), (0, true, false, false, 0), (0, true, true, true, 0), (2, true, true, false, 2), (3, true, true, false, 3)] {
+        let w: data.Workspace = followed(an_agent("old", .Completed), at)
+        let place: data.T3Workspace = a_place("p-1")
+        place.auto_move_cards = moves
+        w.boards[0].value.t3 = .Some(json.keep(place))
+        w.cards[0].value.auto_move = .Some(follows)
+        w.cards[0].value.hands_off = flag(hands_off)
+        let came: data.Outcome = says_at(mut w, 1, .Started { card: c(1), was: .Some(text_of("old")), agent: an_agent("new", .Starting), waits_for_title: false, by_user: true, worktree: true })?
+        assert column_in(w) == to && why_in(w) == (if to != at { ways_in } else { "" })
+        assert came.log.len() == (if hands_off { 1 } else { 0 }) && agent_in(w).thread_id.text == "new"
+    }
+}
+
+test "in Rex the old pull requests come along, in T3 they don't, and a start that failed before is settled" {
+    for in_rex in [true, false] {
+        let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 1)
+        let _ = says_at(mut w, 1, .StartFailed { card: c(1), why: "No such branch." })?
+        assert asks_open(w) == 1
+        let new: data.Agent = if in_rex { pane_agent(.Starting) } else { an_agent("new", .Starting) }
+        new.thread_id = text_of("new")
+        assert starts(mut w, .Some("t-1"), new, true) == "" && asks_open(w) == 0
+        assert agent_in(w).pull_requests.len() == (if in_rex { 1 } else { 0 }) && agent_in(w).title_prefixed.is_some() == !in_rex && agent_in(w).launched_by_clawban.is_some() == !in_rex
     }
 }
 

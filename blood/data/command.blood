@@ -36,6 +36,8 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
 
 @derive(std.Json, Eq) pub enum BoardCommand {
     Create { name: str, columns: Vec<ColumnDraft>, edits: Vec<BoardEdit> }
+    /// Makes a project in Linear and then its board, linked to it: `edits` have the link to the team. Neither is made in a dry run.
+    CreateForProject { project: NewProject, name: str, columns: Vec<ColumnDraft>, edits: Vec<BoardEdit> }
     CreateReview(ReviewPreset)
     /// Makes the board of a day, or fills it up again. Without `day` (`2026-03-14`) it is today; without `include_overdue` it
     /// is as on the board that is there, else as in the settings. `issues` are those the user chose, by their identifier;
@@ -56,11 +58,36 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     MoveSection { section: base.Id<base.of.Section>, before: Option<base.Id<base.of.Section>> }, DeleteSection { section: base.Id<base.of.Section> }
 }
 
+@derive(std.Json, Eq) pub struct NewProject { pub name: str, pub text: Option<str> = .None }
+
+/// Whether something has to come from outside before the boards change. The rules look at it first, and give it back unchanged in
+/// `Outcome.next`.
+pub fn BoardCommand.asks_first(what: BoardCommand) -> bool {
+    match what {
+        .CreateForProject { .. } => true
+        .Create { edits, .. } | .Edit { edits, .. } => icon_from(edits) is .Some(path) && is_web(path)
+        _ => false
+    }
+}
+
+/// Where the board's icon comes from, when these say so. The last one counts, and the others are as if they weren't there.
+pub fn icon_from(edits: Vec<BoardEdit>) -> Option<str> {
+    let last: Option<str> = .None
+    for edit in edits { if edit is .IconFrom { path } { last = .Some(path.clone()) } }
+    last
+}
+
+/// Whether an icon comes from the web, and not from this Mac.
+pub fn is_web(path: str) -> bool { path.starts_with("https://") }
+
 @derive(std.Json, Eq) pub struct ColumnDraft { pub id: Option<base.Id<base.of.Column>>, pub name: str, pub role: ColumnRole }
 
 /// `.None` takes away what is there, also in the other enums called `…Edit`.
 @derive(std.Json, Eq) pub enum BoardEdit {
-    Name(str), Symbol(str), Icon(Option<BoardIcon>), IconFrom { path: str }, Linear(Option<LinearLink>), T3(Option<T3Workspace>)
+    Name(str), Symbol(str), Icon(Option<BoardIcon>)
+    /// A picture's whole path, or its `https` address.
+    IconFrom { path: str }
+    Linear(Option<LinearLink>), T3(Option<T3Workspace>)
     Rex(Option<RexWorkspace>), Models(Option<ByRole<T3Model>>), RexModels(Option<ByRole<RexChoice>>), CaptainInstructions(Option<str>)
     NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>)
 }
@@ -100,6 +127,8 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     DismissTurn { card: base.Id<base.of.Card>, dismissed: bool }
     /// `.None` for all cards.
     MarkRead { card: Option<base.Id<base.of.Card>> }
+    /// One tool call that does several things to one card: all of them, in this order, or none. None of them is a `Together`.
+    Together(Vec<CardCommand>)
 }
 
 @derive(std.Json, Eq)
@@ -137,8 +166,8 @@ pub struct CardDraft {
     /// A card with an agent at once.
     QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start }
     /// With `reset_loop` it also goes to the agent of a card whose loop is paused, and lets it go on. The engine reports
-    /// that once the message got through.
-    Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false }
+    /// that once the message got through. `pictures` are paths of files that the user pasted; only the app may send any.
+    Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false, pictures: Vec<str> = [] }
     /// The user's button on the card: what failed counts no more. Nothing is sent.
     ResetLoop { card: base.Id<base.of.Card> }
     /// Takes back a message that still waits.
@@ -155,6 +184,8 @@ pub struct CardDraft {
     Import {
         board: base.Id<base.of.Board>, thread: base.TextId<base.of.Thread>, card: Option<base.Id<base.of.Card>>
         column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool
+        /// What the new card is called, else like the thread. `cli` is what runs in a Rex pane, when Rex can't tell.
+        title: Option<str> = .None, cli: Option<RexCli> = .None
     }
 }
 
@@ -186,12 +217,16 @@ pub struct CardDraft {
 /// user has the chat open and can be asked now.
 @derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented }
 
+/// The version of what coordinators are told when they start. It goes up when that says something else. A thread that knows an
+/// earlier one, or none, is sent the whole once.
+pub const INSTRUCTIONS: u32 = 28
+
 @derive(std.Json, Eq) pub enum CrewCommand {
     Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
     /// Gives the seat to a thread that is there, or empties it.
     Seat { board: base.Id<base.of.Board>, seat: Seat, thread: Option<base.TextId<base.of.Thread>> }
-    /// A new thread takes over with the old one's handoff.
-    Replace { board: base.Id<base.of.Board>, seat: Seat }
+    /// A new thread takes over with the old one's handoff, or `without_handoff` when the old one can't write any, as its thread is gone.
+    Replace { board: base.Id<base.of.Board>, seat: Seat, without_handoff: bool = false }
     /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
     /// With `notes` the engine reports once the message got through, and only then: `Noticed.NoteTold` for each of a mission, and one
     /// `Noticed.Heard` for the others.
@@ -245,9 +280,16 @@ pub struct CardDraft {
     ForMission { mission: base.Id<base.of.Mission>, canvas: Option<base.TextId<base.of.Canvas>> }
     Link { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, title: Option<str> }
     Unlink { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
-    /// Draws it into a file, and onto a pull request when one is named.
-    Draw { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: Option<str>, width: u32, scale: u32, pull: Option<str> }
+    /// Draws it into a file, and onto a pull request when one is named. `path` is whole and ends in `.png`; without one Clawban picks a
+    /// place among its own files. `caption`, `alt` and `in_text`, which puts it into the description and not in a comment, are for `pull`.
+    Draw {
+        board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: Option<str>, width: u32, scale: u32, pull: Option<str>
+        part: Option<str> = .None, theme: DrawTheme = .App, caption: Option<str> = .None, alt: Option<str> = .None, in_text: bool = false
+    }
 }
+
+/// `App` is the theme the user has now.
+@derive(std.Json, Copy, Eq) pub enum DrawTheme { App, Light, Dark }
 
 /// What the user does comes first, then what a mission mate or the minion reports.
 @derive(std.Json, Eq) pub enum MissionCommand {
@@ -404,9 +446,15 @@ pub struct CardDraft {
     /// from this look. Both are one change: when the look isn't taken, because the card has another agent by now, nobody is told.
     Agent { card: base.Id<base.of.Card>, agent: Option<Agent>, happened: Vec<Happening> }
     StartFailed { card: base.Id<base.of.Card>, why: str }
+    /// A new agent runs for that card. `was` is the thread the card had when the start began. When it is refused, the card isn't the one
+    /// the agent was started for any more, and whoever started it stops it. Said again it changes nothing. `by_user` is whether the user
+    /// asked for the start, `worktree` whether the agent got one of its own, and with `waits_for_title` T3 still makes up a title.
+    Started { card: base.Id<base.of.Card>, was: Option<base.TextId<base.of.Thread>>, agent: Agent, waits_for_title: bool, by_user: bool, worktree: bool }
     /// Somebody took a seat. `was` is the thread that had it when that began, `.None` for an empty one: when another has it by now,
     /// it is refused.
     Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
+    /// The thread that sits there knows its instructions as of this version.
+    Instructed { board: base.Id<base.of.Board>, seat: Seat, thread: base.TextId<base.of.Thread>, version: u32 }
     /// Those that were read and are new or changed, with what follows for their cards. `pulls` can be empty: that one is ready for a
     /// review is said two minutes after it was read.
     Pulls { pulls: Vec<Pull>, happened: Vec<Happened> }
@@ -418,6 +466,7 @@ pub struct CardDraft {
         issues: Vec<Issue>, states: Vec<Named>, milestones: Option<Vec<Named>>, read_at: base.Moment
     }
     IssuePushed { push: IssuePush, went: Went }
+    /// It changes nothing once the mission's sync is off, or its board is linked to another project or to none.
     MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
     /// It was deleted in Linear, in the project that was read. A mission with another milestone by now, or whose board is linked to another
     /// project or to none, stays as it is.

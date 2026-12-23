@@ -24,18 +24,18 @@ fn selection_in(from: std.json.Value) -> Option<Selection> {
     if provider == "" || model == "" { return .None }
     let options: Vec<(str, str)> = []
     for option in json.objects_in(from, "options") ?? [] {
-        let (.Some(id), .Some(value)) = (filled(option, "id"), value_in(option, "value")) else { continue }
+        let (.Some(id), .Some(value)) = (json.filled(option, "id"), value_in(option, "value")) else { continue }
         options.push((id, value))
     }
     // They were an object once.
     if from.get_view("options") is .Some(older) {
-        if older.is_object() { for key in keys_in(older) { if value_in(older, key) is .Some(value) { options.push((key.clone(), value)) } } }
+        if older.is_object() { for key in json.keys_in(older) { if value_in(older, key) is .Some(value) { options.push((key.clone(), value)) } } }
     }
     .Some(Selection { provider, model, options })
 }
 
 fn value_in(from: std.json.Value, key: str) -> Option<str> {
-    if filled(from, key) is .Some(text) { return .Some(text) }
+    if json.filled(from, key) is .Some(text) { return .Some(text) }
     match from.get_view(key)?.as_bool() {
         .Some(true) => .Some("true"),
         .Some(false) => .Some("false"),
@@ -46,7 +46,7 @@ fn value_in(from: std.json.Value, key: str) -> Option<str> {
 /// The project's own, else the one last used in it, else a fixed one.
 fn Db.model_for(mut db: Db, project: str) -> Selection needs { Sqlite } fails { outside.Failed } {
     for sql in [PROJECT_MODEL, LAST_MODELS] {
-        for row in db.rows(sql, [project.clone()])? { if selection_in(parsed(row.text(0) ?? "")) is .Some(known) { return known } }
+        for row in db.rows(sql, [project.clone()])? { if selection_in(json.parsed(row.text(0) ?? "")) is .Some(known) { return known } }
     }
     Selection { provider: "claudeAgent", model: "claude-opus-5-5" }
 }
@@ -157,7 +157,7 @@ priv fn add(mut args: Vec<str>, name: str, value: str) {
 
 /// The thread and its address in what the command printed: its JSON, or any text with a thread's id in it.
 fn started_in(output: str) -> Option<(str, Option<str>)> {
-    let said = parsed(output)
+    let said = json.parsed(output)
     for key in ["threadId", "id"] {
         if anywhere(said, key) is .Some(id) { return .Some((id, anywhere(said, "link"))) }
     }
@@ -176,7 +176,7 @@ priv fn anywhere(from: std.json.Value, key: str) -> Option<str> {
         let next: Vec<std.json.Value> = []
         for value in level {
             if value.is_array() { for i in 0..value.len() { if value.at_view(i) is .Some(item) { next.push(item.to_owned()) } } }
-            if value.is_object() { for name in keys_in(value) { if value.get_view(name) is .Some(item) { next.push(item.to_owned()) } } }
+            if value.is_object() { for name in json.keys_in(value) { if value.get_view(name) is .Some(item) { next.push(item.to_owned()) } } }
         }
         level = next
     }

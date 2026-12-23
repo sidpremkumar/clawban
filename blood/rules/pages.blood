@@ -10,6 +10,10 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             .Some(.Board(board_page(boards, boards.boards[b].value, seen)))
         }
         .Card(id) => card_page(boards, id, seen)
+        .Cards { board } => {
+            let .Ok(b) = try board_at(boards, board) else { return .None }
+            .Some(.Cards(whole_cards(boards, boards.boards[b].value)))
+        }
         .Inbox(id) => .Some(.Inbox(inbox_rows(boards, id)))
         .Bridge => .Some(.Bridge(bridge_rows(boards, seen)))
         .Pulls(id) => {
@@ -22,6 +26,10 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
                 if at is .Some(i) { return .Some(.Canvas(data.CanvasPage { canvas: board.value.canvases[i].value.clone(), html: "" })) }
             }
             .None
+        }
+        .Canvases { board } => {
+            let .Ok(b) = try board_at(boards, board) else { return .None }
+            .Some(.Canvases(canvases_page(boards, boards.boards[b].value)))
         }
         .Search(text) => .Some(.Search(search_page(boards, text, seen)))
         _ => .None
@@ -38,23 +46,60 @@ priv fn boards_page(boards: data.Workspace, seen: data.Seen) -> data.BoardsPage 
     for board in move completed { sorted.push(board) }
     let sections: Vec<json.Kept<data.Section>> = boards.sections.clone()
     sections.sort_by { a, b => a.value.sort_order.value.cmp(b.value.sort_order.value) }
-    data.BoardsPage { boards: [board_row(boards, board.value) for board in sorted], sections: [section.value.clone() for section in sections] }
+    let page: data.BoardsPage = data.BoardsPage { sections: [section.value.clone() for section in sections] }
+    let (cards, known): (Map<str, Vec<u64>>, Map<str, data.Pull>) = (cards_by_board(boards), known_pulls(seen))
+    for board in sorted {
+        let turns: Vec<(u64, Turn)> = turns_on(boards, board.value, cards.lookup(board.value.id.text()) ?? [])
+        page.boards.push(board_row(boards, board.value, turns))
+        for row in agents_on(boards, board.value, turns, known) { page.agents.push(row.clone()) }
+    }
+    page
+}
+
+/// The places of the cards that aren't on their way out, by their board's id: one walk for all boards.
+priv fn cards_by_board(boards: data.Workspace) -> Map<str, Vec<u64>> {
+    let out: Map<str, Vec<u64>> = Map.new()
+    for i in 0..boards.cards.len() {
+        if boards.cards[i].value.pending_archive { continue }
+        let board: str = boards.cards[i].value.board_id.text()
+        let _ = out.ensure(board.clone(), [])
+        let _ = out.modify(board, { mut there => there.push(i) })
+    }
+    out
+}
+
+/// Whose turn it is on each of these cards. It takes a while to say, so it is asked once.
+priv fn turns_on(boards: data.Workspace, board: data.Board, cards: Vec<u64>) -> Vec<(u64, Turn)> { [(i, turn_of(boards, board, boards.cards[i].value)) for i in cards] }
+
+/// The rows of `BoardsPage.agents` for one board. What a card is a part of isn't in them.
+priv fn agents_on(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Turn)>, known: Map<str, data.Pull>) -> Vec<data.CardRow> {
+    let out: Vec<(u64, data.CardRow)> = []
+    for (i, turn) in turns {
+        let card: view data.Card = boards.cards[i].value
+        if card.agent.is_none() { continue }
+        let .Some(column) = column_at(board, card.column_id) else { continue }
+        let row: data.CardRow = row_of(boards, board, i, turn, nobody(), known)
+        // Whatever the time is: the screen drops those that are over.
+        let is_at_work: bool = row.background || (if row.agent is .Some(status) { status.is_active() } else { false })
+        if is_at_work || row.needs.is_some() || row.to_review || row.finished_at.is_some() { out.push((column, row)) }
+    }
+    out.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.order.value.cmp(b.1.order.value) } }
+    [one.1.clone() for one in out]
 }
 
 priv fn completed_ms(board: data.Board) -> i64 { if board.completed_at is .Some(at) { at.ms } else { 0 } }
 
-priv fn board_row(boards: data.Workspace, board: data.Board) -> data.BoardRow {
+priv fn board_row(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Turn)>) -> data.BoardRow {
     let row: data.BoardRow = data.BoardRow {
         completed: board.completed_at.is_some(), icon: if board.icon is .Some(icon) { .Some(icon.value.clone()) } else { .None }
         id: board.id, linear: board.linear.is_some(), name: board.name.clone(), section: board.section_id, symbol: board.symbol.clone()
     }
     if board.review is .Some(review) { row.review = review.value.preset }
     if board.linear is .Some(link) { row.trouble = link.value.last_sync_error.clone() }
-    for card in boards.cards {
-        if card.value.board_id != board.id || card.value.pending_archive { continue }
-        if !is_closed(board, card.value.column_id) { row.open += 1 }
-        if card.value.agent is .Some(agent) { if agent.value.status.is_active() { row.at_work += 1 } }
-        let turn: Turn = turn_of(boards, board, card.value)
+    for (i, turn) in turns {
+        let card: view data.Card = boards.cards[i].value
+        if !is_closed(board, card.column_id) { row.open += 1 }
+        if card.agent is .Some(agent) { if agent.value.status.is_active() { row.at_work += 1 } }
         if turn.held_until is .Some(until) { row.held.push(until) } else if turn.needs.is_some() { row.needs_user += 1 }
     }
     for item in board.inbox { if asks_user(board, item.value) { row.needs_user += 1 } }
@@ -70,31 +115,51 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     bare.inbox = []
     bare.crew_messages = []
     bare.canvases = in_order(board.canvases)
-    let family: Family = family_of(boards, board)
+    let (family, known): (Family, Map<str, data.Pull>) = (family_of(boards, board), known_pulls(seen))
     let cards: Vec<data.CardRow> = []
-    for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, seen)) } }
+    for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, known)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
-    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), starting, stuck: stuck_on(boards, board) }
+    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), seats: seat_rows(boards, board), starting, stuck: stuck_on(boards, board) }
+}
+
+/// Who has a seat. How their thread is and who is on the way only the engine sees, and it adds that.
+priv fn seat_rows(boards: data.Workspace, board: data.Board) -> Vec<data.SeatRow> {
+    let seats: Vec<data.Seat> = [.Captain, .Minion]
+    for mission in boards.missions.lookup(board.id.text()) ?? [] { seats.push(.MissionMate(mission.value.id)) }
+    [data.SeatRow { seat } for seat in seats if sits(boards, board.id, seat).is_some()]
+}
+
+/// In the order of the board's page. Of a card the user handles nobody hears what its agent does.
+priv fn whole_cards(boards: data.Workspace, board: data.Board) -> Vec<data.Card> {
+    let cards: Vec<data.Card> = []
+    for column in board.columns { for i in in_column(boards, column.value.id) {
+        let card: data.Card = boards.cards[i].value.clone()
+        if card.hands_off ?? false { card.agent = .None }
+        cards.push(card)
+    } }
+    cards
 }
 
 priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.Seen) -> Option<data.Page> {
     let .Ok(i) = try card_at(boards, id) else { return .None }
     let .Ok(b) = try board_at(boards, boards.cards[i].value.board_id) else { return .None }
     let board: view data.Board = boards.boards[b].value
-    let family: Family = family_of(boards, board)
+    let (family, known): (Family, Map<str, data.Pull>) = (family_of(boards, board), known_pulls(seen))
     let children: Vec<data.CardRow> = []
     for column in board.columns {
-        for at in in_column(boards, column.value.id) { if family.parents.lookup(at) == .Some(i) { children.push(card_row(boards, board, at, family, seen)) } }
+        for at in in_column(boards, column.value.id) { if family.parents.lookup(at) == .Some(i) { children.push(card_row(boards, board, at, family, known)) } }
     }
-    .Some(.Card(data.CardPage { card: boards.cards[i].value.clone(), children, row: card_row(boards, board, i, family, seen) }))
+    .Some(.Card(data.CardPage { card: boards.cards[i].value.clone(), children, row: card_row(boards, board, i, family, known) }))
 }
 
 /// Which card of a board is a part of which: by the place of the part in `Workspace.cards`, that of the whole.
 struct Family { parents: Map<u64, u64>, done: Map<u64, u32>, all: Map<u64, u32> }
 
+priv fn nobody() -> Family { Family { parents: Map.new(), done: Map.new(), all: Map.new() } }
+
 priv fn family_of(boards: data.Workspace, board: data.Board) -> Family {
-    let family: Family = Family { parents: Map.new(), done: Map.new(), all: Map.new() }
+    let family: Family = nobody()
     for i in 0..boards.cards.len() {
         let card: view data.Card = boards.cards[i].value
         if card.board_id != board.id || card.pending_archive { continue }
@@ -109,26 +174,34 @@ priv fn family_of(boards: data.Workspace, board: data.Board) -> Family {
     family
 }
 
-priv fn card_row(boards: data.Workspace, board: data.Board, i: u64, family: Family, seen: data.Seen) -> data.CardRow {
+priv fn card_row(boards: data.Workspace, board: data.Board, i: u64, family: Family, known: Map<str, data.Pull>) -> data.CardRow {
+    row_of(boards, board, i, turn_of(boards, board, boards.cards[i].value), family, known)
+}
+
+priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, family: Family, known: Map<str, data.Pull>) -> data.CardRow {
     let card: view data.Card = boards.cards[i].value
-    let turn: Turn = turn_of(boards, board, card)
     let row: data.CardRow = data.CardRow {
         board: card.board_id, column: card.column_id, due: card.due_date, hands_off: card.hands_off ?? false, held_until: turn.held_until, id: card.id
         labels: card.labels.clone(), mission: card.mission_id, needs: turn.needs, order: card.sort_order, priority: card.priority
         title: card.title.clone(), waiting_since: turn.since
     }
-    if issue_of(card) is .Some(link) { row.issue = .Some(link.value.identifier.clone()) }
+    if issue_of(card) is .Some(link) {
+        row.issue = .Some(link.value.identifier.clone())
+        if link.value.assignee.clone() is .Some(who) { row.assignee = .Some(who.value.clone()) }
+    }
     if family.parents.lookup(i) is .Some(parent) { row.parent = .Some(boards.cards[parent].value.id) }
     if family.all.lookup(i) is .Some(all) { row.subtasks = [family.done.lookup(i) ?? 0, all] }
     if card.agent.clone() is .Some(kept) {
         let agent: data.Agent = kept.value
         row.agent = .Some(agent.status)
+        row.agent_since = .Some(agent.started_at)
+        row.thread = .Some(agent.thread_id.clone())
         row.runtime = .Some(agent.runs_in())
         row.background = agent.is_working() && !agent.status.is_active()
         row.to_review = agent.has_open_pull() && !agent.is_working() && !agent.needs_input()
             && !(agent.settled ?? false) && !is_closed(board, card.column_id)
         row.finished_at = unread_finish(agent)
-        for pull in agent.pull_requests { if pull_row(pull.value, seen) is .Some(known) { row.pulls.push(known) } }
+        for pull in agent.pull_requests { if pull_row(pull.value, known) is .Some(one) { row.pulls.push(one) } }
         row.says = .Some(says(board, card, agent, turn))
     }
     row
@@ -137,10 +210,10 @@ priv fn card_row(boards: data.Workspace, board: data.Board, i: u64, family: Fami
 /// The cards that the list Recently Finished shows, on all boards.
 priv fn recently_finished(boards: data.Workspace, seen: data.Seen) -> Vec<u64> {
     let out: Vec<u64> = []
-    let nobody: Family = Family { parents: Map.new(), done: Map.new(), all: Map.new() }
+    let known: Map<str, data.Pull> = known_pulls(seen)
     for board in boards.boards {
         for column in board.value.columns {
-            for i in in_column(boards, column.value.id) { if card_row(boards, board.value, i, nobody, seen).group(seen.at) == .Some(.RecentlyFinished) { out.push(i) } }
+            for i in in_column(boards, column.value.id) { if card_row(boards, board.value, i, nobody(), known).group(seen.at) == .Some(.RecentlyFinished) { out.push(i) } }
         }
     }
     out
@@ -155,9 +228,16 @@ priv fn unread_finish(agent: data.Agent) -> Option<base.Moment> {
     .Some(finished)
 }
 
+/// The pull requests that GitHub was asked about, by their keys.
+priv fn known_pulls(seen: data.Seen) -> Map<str, data.Pull> {
+    let out: Map<str, data.Pull> = Map.new()
+    for pull in seen.pulls { let _ = out.ensure(data.pull_key(pull.url), pull.clone()) }
+    out
+}
+
 /// The pull request as GitHub had it last, else what the file knows of it: nothing, before it was ever read.
-priv fn pull_row(pull: data.PullRequest, seen: data.Seen) -> Option<data.Pull> {
-    for known in seen.pulls { if data.pull_key(known.url) == data.pull_key(pull.url) { return .Some(known.clone()) } }
+priv fn pull_row(pull: data.PullRequest, known: Map<str, data.Pull>) -> Option<data.Pull> {
+    if known.lookup(data.pull_key(pull.url)) is .Some(there) { return .Some(there) }
     let Some(state) = pull.state else { return .None }
     .Some(data.Pull { checks: .None, number: pull.number, review: .None, state, title: "", url: pull.url.clone() })
 }
@@ -167,32 +247,10 @@ priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) 
     if turn.needs == .Some(.Failed) { return if is_paused(agent) { paused_words(agent) } else { failure_words(agent.failure) ?? "Agent failed" } }
     if turn.needs == .Some(.Answer) { return one_line(agent.waiting_request.clone() ?? "Needs input") }
     if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(without_tag(item.summary)), 70) } }
-    if agent.status.is_active() { return "Running" }
-    if agent.background_work is .Some(work) { return work.clone() }
-    if agent.is_all_merged() { return "PR merged" }
-    let open: u64 = agent.pull_requests.count { pull => pull.value.state == .Some(.Open) }
-    if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
-    match agent.status {
-        .Completed | .Idle => "Finished"
-        .Failed => "Failed"
-        .Interrupted | .Cancelled | .RolledBack => "Stopped"
-        .Missing => if agent.runs_in() == .Rex { "Pane missing" } else { "Thread missing" }
-        .Waiting => "Waiting"
-        _ => "Unknown"
-    }
+    agent.state()
 }
 
-priv fn paused_words(agent: data.Agent) -> str {
-    let Some(guard) = agent.loop_guard.clone() else { return "Agent failed" }
-    let n: u32 = guard.value.bounce_count
-    match guard.value.kind {
-        .CiLoop => "Loop paused · ${n}x CI"
-        .SteerLoop => "Loop paused · ${n}x steer"
-        .AuthExpired => "Auth expired"
-        .MissingExe => "Missing CLI"
-        .BadArgs => "Bad CLI args"
-    }
-}
+priv fn paused_words(agent: data.Agent) -> str { if agent.loop_guard is .Some(guard) { guard.value.badge() } else { "Agent failed" } }
 
 /// A failure in a few words; `.None` when the agent's host gave no reason.
 priv fn failure_words(failure: Option<str>) -> Option<str> {
@@ -231,6 +289,7 @@ priv fn settled_ms(row: data.InboxRow) -> i64 { if row.item.resolved_at is .Some
 /// clock says when it is the user's. What a mission waits for Continue with is `missions`' to say, and the engine puts it in.
 priv fn bridge_rows(boards: data.Workspace, seen: data.Seen) -> Vec<data.BridgeRow> {
     let ranked: Vec<(u32, data.BridgeRow)> = []
+    let known: Map<str, data.Pull> = known_pulls(seen)
     for kept in boards.boards {
         let board: view data.Board = kept.value
         if board.completed_at.is_some() { continue }
@@ -246,14 +305,13 @@ priv fn bridge_rows(boards: data.Workspace, seen: data.Seen) -> Vec<data.BridgeR
         let family: Family = family_of(boards, board)
         for column in board.columns {
             for i in in_column(boards, column.value.id) {
-                let row: data.CardRow = card_row(boards, board, i, family, seen)
+                let row: data.CardRow = card_row(boards, board, i, family, known)
                 let Some(needs) = row.needs else { continue }
                 // An ask about the card says it already, and leads to the agent.
                 if needs != .Answer && board.inbox.any({ item => asks_user(board, item.value) && card_of(item.value) == .Some(row.id) }) { continue }
-                let thread: Option<base.TextId<base.of.Thread>> = if boards.cards[i].value.agent is .Some(agent) { .Some(agent.value.thread_id.clone()) } else { .None }
                 let rank: u32 = match needs { .Answer => 0, .Failed => 3, _ => 4 }
                 let since: Option<base.Moment> = row.waiting_since
-                ranked.push((rank, waits(board, needs == .Answer, since, .Card { row, thread, requests: [] })))
+                ranked.push((rank, waits(board, needs == .Answer, since, .Card { row, requests: [] })))
             }
         }
     }

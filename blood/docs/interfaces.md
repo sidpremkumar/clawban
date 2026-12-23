@@ -70,32 +70,32 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 
 ## The packages
 
-Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`.
+Every package may use `base`. Lines are the most a package may have. A step's budget in `scripts/budget.txt` holds above them, also
+where its packages' rows add up to more.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks. `edit.blood` changes one part of somebody else's JSON file and no other byte, for the hooks and `t3.json`; `reading.blood` reads odd JSON a field at a time. Both count in step 6 | | 5 | 110 | 40 |
 | `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,200 | 590 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 480 | 555 |
-| `tables` | The settings and the tools, a row each | | 5 | 240 | 30 |
+| `tables` | The settings and the tools, a row each. `tools.blood` counts in step 7, as part of what `mcp.tools` may have | | 5 | 240 | 30 |
 | `files` | Saving a file whole or not at all (card 2f), a folder that takes no link in its place at any step (`unlinked`), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 285 | 215 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 500 | 805 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,370 | 1,265 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 220 |
-| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 4,650 | 4,600 |
-| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,000 | 2,130 |
-| `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they name | | 6 | 128 | 31 |
+| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 4,750 | 4,830 |
+| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,050 | 2,190 |
+| `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they may name, from `tables` | `tables` | 6 | 131 | 52 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
-| `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,560 | 1,710 |
-| `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 922 | 957 |
+| `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,526 | 1,710 |
+| `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 950 | 990 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
-| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 1,820 | 1,511 |
+| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 1,880 | 1,511 |
 | `skills` | The skills and slash commands to choose from after a `/`, the same for T3 Code and Rex: `skills.skills(places, runtime)`, which the engine asks for `Source.Skills`. `Agents.names` doesn't answer for them | `json`, `data`, `outside` | 6 | 260 | 125 |
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync; `linear` and `milestones` in `monitor`, with their tests, count here | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
-| `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 900 |
-| `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,126 |
-| `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 505 | 240 |
+| `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 867 |
+| `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,173 |
+| `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 508 | 240 |
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
@@ -119,6 +119,13 @@ budget in `scripts/budget.txt`.
   in `next`, alone in its `Edit`. The engine keeps that one to itself: it reads the file, puts it into `icons` under a new name, and has
   the rules set `Icon` instead, in the same save. If the picture can't be read, is over 5 MB or is no PNG, JPEG, GIF or WebP, the whole
   command is refused and nothing is written. The path is a whole one: whoever takes a `~/` from the user writes it out.
+- **Pictures pasted into a chat** go to its agent with `AgentCommand.Send`, as `pictures`, their paths. Only the app may send any: an
+  agent could have any file read that way, so `has_tool` refuses its `Send` with one. The engine takes only files that lie in
+  Clawban's own folder for pasted pictures, never through a link, and refuses the whole message over any other.
+- **What the boards need from outside first**, a project for `CreateForProject` or an icon from an `https` address
+  (`BoardCommand.asks_first`): the rules check the whole command, change nothing and give it back. `engine.first` makes or fetches it
+  on the errands' thread and asks for the same with what it has, `by: .Clawban`, in one save; whoever asked is answered then. A picture
+  waits in memory (`Pocket`) for the engine. A board's agents may name an address, but no file.
 - **What was seen outside comes in as `data.Seen`**, to `page` and, in `Now`, to `apply`: the moment, the time zone, issues,
   threads, pull requests, the states of the issues' teams, the cards being started, and the repo's file names when a plan is submitted.
   - `CardCommand.MoveIssue` follows from a move and changes Linear. It comes only from `Outcome.next`, `by: .Clawban`; no
@@ -218,6 +225,7 @@ budget in `scripts/budget.txt`.
   - `monitor` does the rest: looks, settling, labels, telling coordinators and the user, reminders, Linear's pace, due today and
     suggestions. It starts nobody: for the day's board it asks with `CrewCommand.Start`, and it tells with `CrewCommand.Tell`.
   - `crew` says what came of a start as `Noticed.Crew`, and `Noticed.StartFailed` or `MateFailed`. What that means is a rule's to say.
+  - The engine says of a card's agent that runs now `Noticed.Started`. Refused, the agent isn't its card's: the engine stops it and ends its token.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
 - The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
 - `t3`, `rex`, `skills`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
@@ -235,6 +243,7 @@ budget in `scripts/budget.txt`.
 | `ui-state.json` | in `mac` | the Mac app | the Mac app |
 | `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
 | `canvases/<id>.html` | the page | the engine | the engine |
+| `renders/<name>.png` | a canvas's picture nobody named a file for | the app, where `engine.draw` says | who asked for it |
 | `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
 | `mcp.json`, 0600 | port and token | the MCP server | the bridge |
 
@@ -354,8 +363,11 @@ with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` w
 `{"v":1,"reply":…}` with a `data.Reply`, one connection for each call after
 `Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
 other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
-nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`; it belongs to the engine's
-card. Tests of screens, tools and watchers take `data.FakeEngine`.
+nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`. Every call through it comes back: after 30 seconds,
+or five and a half minutes for a start, a picture and a new ticket. A connection that breaks is tried once more, a command with the
+same `change`, and an engine that isn't there is waited for up to 10 seconds. After a time limit nothing is asked again: `Gone` says
+that it may have happened. A start, a picture and a new ticket aren't asked again either: they are
+answered only once something outside is done, and the next engine wouldn't know them. Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
@@ -365,7 +377,7 @@ ones without a certificate our own builds have. A path or a pid could be another
 | Program | May |
 | --- | --- |
 | The app of the same bundle | speak for `User`, and send `Quit` and `Granted` |
-| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`); `Answer` and `Continue` of a mission only as the board's `Captain` or that mission's own `MissionMate` |
+| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`); `Answer` and `Continue` of a mission only as the board's `Captain` or that mission's own `MissionMate`. It alone may ask `Read.Who` and send `Denied` |
 | Any other, or one macOS can't name | nothing: it gets `Refused` and the connection closes |
 
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
@@ -390,6 +402,10 @@ ones without a certificate our own builds have. A path or a pid could be another
 - **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
   `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
   user didn't choose the project's folder.
+- **Who made a call to the MCP server** the engine says, with `Read.Who`: by the hash of a pane's token, or by the pane or the thread the
+  caller names. The token itself never leaves the server. `engine.Bearers` has the panes' tokens and takes what was refused, which
+  `rex.note_denied` writes into `rex-audit.log`.
+- **The engine starts the MCP server** with `engine.keep_server`, and again after it ended, with a pause that grows up to a minute.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
   boards and never from the pane or the hook, also after a restart. Only transcripts of that folder are read.
@@ -409,7 +425,7 @@ Three things have to hold before any app starts the engine:
    `com.apple.security.cs.allow-dyld-environment-variables`, `disable-library-validation` or `get-task-allow`.
 2. **The app and the MCP server call `engine.begins_clean()` first in `main`** and end at once when it says false. It closes all they
    were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
-3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp`, and only macOS says where that is
+3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp-server`, and only macOS says where that is
    (`Own.read`): no argument, environment or link does.
 
 `scripts/engine/check.sh` tries all three with programs of our own. This doesn't hold against a program that changes Clawban's
@@ -418,6 +434,9 @@ own files.
 **When no engine answers**, `Gone` says whether it may have acted. The caller asks again with the same `change`, at most for
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which
 get five minutes.
+
+**What may have happened.** `Refused.may_have_happened` says that something was begun outside and no answer came in time. The
+screen offers a look, and nobody tries again by itself.
 
 **Text from outside.** `Refused.why` is in Clawban's words and `quoted` isn't. The same goes for `outside.Failed`. Whoever
 shows both keeps them apart, and `mcp` marks the second as data.
@@ -469,8 +488,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
   lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
-  `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a drawn canvas is the app's
-  (`Desktop`).
+  `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
+  the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
+  refuses one in our own folder, behind a link, or in the place of what is no PNG.
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
@@ -495,15 +515,16 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Search, quick task, import | `Search`, `Sources` | each time it opens |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
+| The sidebar's connections | `Connections` | `Settings`, `Health` |
 
 - **An event names what changed**, so a screen reads one page again and never goes through all boards. The app keeps a page
   as long as its topic is on screen, and reads again at most once a frame.
 - **A keystroke or a redraw goes through no boards at all.** The app holds its pages in `data.Pages`: each is one value that
   nobody changes, with a `revision`. `heard(news)` notes what is old, `refresh(shown)` reads only that before a frame, and a
-  page that reads the same keeps its revision. What a screen makes of one (a sorted list) is a `data.Made`, good until the
+  page that reads the same keeps its revision. One that the engine refuses goes to `unread` with the reason, and the others are read. What a screen makes of one (a sorted list) is a `data.Made`, good until the
   revision changes, or the minute where the clock matters. A test shows that 100 redraws ask for nothing. Text being typed
   stays in the screen until it is sent.
-- A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count or name in the sidebar changed.
+- A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count, a name or an agent in the sidebar changed.
   `engine` works that out once, by comparing the rows, and no command lists its topics by hand.
 - **A canvas and a pull request have topics of their own**, since reading one goes out to Grafana or GitHub. What a canvas shows
   of the live board the screen takes from `Board(id)`, so a card that moves runs no query again. A pull request that changed says
@@ -541,14 +562,15 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 
 | Tool, without `clawban_` | Becomes |
 | --- | --- |
-| `list_boards`, `board_status` | `Read.Boards`, `Read.Board` |
-| `get_board` | `Read.Board`, `Read.Inbox`, `Read.Missions` |
-| `create_board`, `update_board` | `BoardCommand.Create`, `Edit` |
+| `list_boards`, `board_status` | `Read.Boards`, `Read.Looking`; `Read.Board`, `Read.Cards` |
+| `get_board` | `Read.Board`, `Read.Cards`, `Read.Inbox`, `Read.Missions` |
+| `create_board`, `update_board` | `BoardCommand.Create`, `CreateForProject`, `Edit` |
 | `create_due_today_board` | `BoardCommand.DueToday` |
 | `delete_board`, `set_board_icon` | `BoardCommand.Delete`, `Edit` |
-| `show_board`, `open` | `AppCommand.Open` |
+| `show_board` | `Read.Board`, `Read.Cards`. The tool makes the page and the server saves it: beside `mcp.json` in a folder of its own that only the user can open, under a random name, and pages older than a day go with the next one. It loads nothing, and all that comes from cards is escaped |
+| `open` | `AppCommand.Open` |
 | `list_repos`, `list_t3_projects`, `list_linear_teams`, `list_linear_projects` | `Read.Sources` |
-| `add_cards`, `update_card` | `CardCommand.Add`; `Edit`, `Move`, `SetParent`, `SetAutoMove` |
+| `add_cards`, `update_card` | `CardCommand.Add`; `Edit`, `Move`, `SetParent`, `SetAutoMove`, in one `Together` |
 | `import_linear_issue` | `CardCommand.ImportIssue` |
 | `import_t3_thread`, `import_rex_session` | `AgentCommand.Import`, always onto a new card; only here may an agent say hands-off |
 | `set_pr_labels` | `BoardCommand.Edit` |
@@ -557,7 +579,8 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `read_agent` | `Read.Chat` |
 | `detach_agent`, `settle_thread` | `AgentCommand.Detach`, `Settle`, which keeps the worktree |
 | `start_mate`, `set_mate` | `CrewCommand.Start`, `Seat` |
-| `tell_mate`, `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
+| `tell_mate` | `InboxCommand.Add`: an item for the user |
+| `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
 | `ask_board_mate` | `CrewCommand.Tell`, then `Read.Chat` until there is a reply |
 | `post_to_board`, `notify_user` | `CrewCommand.Post`, `NotifyUser` |
 | `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss` (`by: mate` is `on_own`), `Withdraw`, `Discuss` |
@@ -567,8 +590,8 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `submit_plan`, `stage_proof` | `MissionCommand.Submit`, `Prove` |
 | `review_plan`, `check_result` | `MissionCommand.Review`, `Check` |
 | `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `ForMission`, `Delete` |
-| `canvas_get`, `canvas_list`, `get_canvases` | `Read.Canvas`, `Read.Board` |
-| `canvas_png` | `CanvasCommand.Draw` |
+| `canvas_get`, `canvas_list`, `get_canvases` | `Read.Canvas` with 0 minutes, which runs no query, `Read.Canvases`, `Read.Board` |
+| `canvas_png` | `CanvasCommand.Draw`; what came of it is `Answer.drawn` |
 | `link_canvas`, `unlink_canvas` | `CanvasCommand.Link`, `Unlink` |
 | `grafana_datasources`, `grafana_query` | `Read.Sources`, `Read.Query` |
 

@@ -24,7 +24,7 @@ fn seat_in(bearer: Bearer) -> Option<outside.PaneRole> { if bearer is .Pane { se
 /// Which of them open anything, or will.
 fn works(t: Tokens, tokens: Vec<str>) -> Vec<bool> needs { outside.Hashes } {
     let out: Vec<bool> = []
-    for token in tokens { out.push(t.whose(token, data.Workspace {}) != .Nobody) }
+    for token in tokens { out.push(t.whose(hash_of(token), data.Workspace {}) != .Nobody) }
     out
 }
 
@@ -37,15 +37,15 @@ test "a pane's token works from its start until it is ended, and it is only in i
             let t: Tokens = Tokens.open(folder, mut redactor)?
             let (agent, path) = t.issue(HOME, seat, AT, mut redactor)?
             let token: str = std.sys.Fs.read_text(path)?
-            assert token.len() == 64 && path == "/boards/tokens/${agent.text}.token" && t.whose(token, boards) == .NotYet
+            assert token.len() == 64 && path == "/boards/tokens/${agent.text}.token" && t.whose(hash_of(token), boards) == .NotYet
             t.activate(agent, block("b"))?
             // It is the same after a restart, which knows that the token is a secret.
             let fresh: keys.Redactor = keys.Redactor.new()
             let next: Tokens = Tokens.open(folder, mut fresh)?
-            assert next.whose(token, boards) == .Pane { agent: agent.clone(), block: block("b"), board: HOME, seat }
+            assert next.whose(hash_of(token), boards) == .Pane { agent: agent.clone(), block: block("b"), board: HOME, seat }
             assert !redactor.clean("a $token b").contains(token) && !fresh.clean(token).contains(token) && !list_of(folder)?.contains(token)
             next.revoke([agent], mut fresh)
-            assert next.whose(token, boards) == .Nobody && !std.sys.Fs.exists(path)? && list_of(folder)? == "[]"
+            assert next.whose(hash_of(token), boards) == .Nobody && !std.sys.Fs.exists(path)? && list_of(folder)? == "[]"
         }
     }
 }
@@ -92,8 +92,8 @@ test "agents that the Swift app started keep their tokens, one broken file stops
         folder.save("cb_card.token", std.bytes.of_str("sample-card\n"))?
         let redactor: keys.Redactor = keys.Redactor.new()
         let t: Tokens = Tokens.open(folder, mut redactor)?
-        assert seat_in(t.whose("sample-captain", data.Workspace {})) == .Some(.Seat(.Captain)) && seat_in(t.whose("sample-card", data.Workspace {})) == base.Id.parse<base.of.Card>("0c000000-0000-4000-8000-0000000000cd").map({ move card => outside.PaneRole.Card(card) })
-        assert t.whose("sample-pending", data.Workspace {}) == .Nobody && !redactor.clean("sample-card").contains("sample")
+        assert seat_in(t.whose(hash_of("sample-captain"), data.Workspace {})) == .Some(.Seat(.Captain)) && seat_in(t.whose(hash_of("sample-card"), data.Workspace {})) == base.Id.parse<base.of.Card>("0c000000-0000-4000-8000-0000000000cd").map({ move card => outside.PaneRole.Card(card) })
+        assert t.whose(hash_of("sample-pending"), data.Workspace {}) == .Nobody && !redactor.clean("sample-card").contains("sample")
         let wrong: Vec<data.Refused> = t.troubles()
         assert wrong.len() == 1 && wrong[0].quoted == "cb_captain.token" && folder.load("cb_captain.token", 9)? == .Some([255, 254])
         let (ours, theirs): (Vec<std.json.Value>, Vec<std.json.Value>) = (std.json.decode<Vec<std.json.Value>>(std.text.lower(list_of(folder)?))?, std.json.decode<Vec<std.json.Value>>(std.text.lower(SWIFTS))?)
@@ -109,7 +109,7 @@ test "a mission's mate whom the list has as a captain is known by its pane, and 
         let t: Tokens = Tokens.open(folder, mut redactor)?
         for (pane, seat) in [("block-1", data.Seat.MissionMate(MISSION)), ("block-9", .Captain)] {
             let boards: data.Workspace = with_mate(pane)
-            assert seat_in(t.whose("sample-captain", boards)) == .Some(.Seat(seat))
+            assert seat_in(t.whose(hash_of("sample-captain"), boards)) == .Some(.Seat(seat))
         }
     }
 }

@@ -4,11 +4,11 @@ namespace t3
 /// `.None` for one with nothing to show.
 fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatItem> needs { outside.Others } {
     let kind = row.text(1) ?? ""
-    let payload = parsed(row.text(4) ?? "")
+    let payload = json.parsed(row.text(4) ?? "")
     if !payload.is_object() { return .None }
     let item = data.ChatItem { by: .Agent, id: row.text(0) ?? "", at: either(time_in(payload, "startedAt"), row.time(3)), text: "" }
     item.state = if flag_in(payload, "streaming") { .Running } else { state_of(row.text(2) ?? "") }
-    let title = filled(payload, "title")
+    let title = json.filled(payload, "title")
     let said = mask(json.text_in(payload, "text") ?? "")
     if request_kind(kind) is .Some(asks) {
         // T3 leaves the item of an answered secret waiting for a while.
@@ -42,7 +42,7 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
             item.text = mask(json.text_in(payload, "message") ?? "Interrupted")
         }
         "notification" | "system_notice" | "compaction" => {
-            let words: Option<str> = match kind { "notification" => filled(payload, "summary"), "compaction" => .Some("Context compacted"), _ => either(filled(payload, "message"), title) }
+            let words: Option<str> = match kind { "notification" => json.filled(payload, "summary"), "compaction" => .Some("Context compacted"), _ => either(json.filled(payload, "message"), title) }
             item.body = .Notice { error: false }
             item.text = mask(words?)
         }
@@ -118,10 +118,10 @@ priv fn output_words(output: std.json.Value) -> str {
 /// The page a call drew. Its result is an object or JSON text, at one of a few depths.
 fn drawn_in(folder: str, output: std.json.Value, mask: |str| -> str) -> Option<data.ChatDrawn> {
     let places: Vec<std.json.Value> = [output.clone()]
-    if output.as_str() is .Some(text) { places.push(parsed(text)) }
+    if output.as_str() is .Some(text) { places.push(json.parsed(text)) }
     if output.get_view("structuredContent") is .Some(inside) { places.push(inside.to_owned()) }
-    if json.text_in(output, "content") is .Some(text) { places.push(parsed(text)) }
-    for part in json.objects_in(output, "content") ?? [] { places.push(parsed(json.text_in(part, "text") ?? "")) }
+    if json.text_in(output, "content") is .Some(text) { places.push(json.parsed(text)) }
+    for part in json.objects_in(output, "content") ?? [] { places.push(json.parsed(json.text_in(part, "text") ?? "")) }
     for place in places {
         let .Some(page) = place.get_view("htmlRender") else { continue }
         let id = json.text_in(page, "attachmentId") ?? ""
@@ -162,12 +162,12 @@ priv fn asked_text(kind: data.RequestKind, payload: std.json.Value, mask: |str| 
             }
             if texts.is_empty() { "The captain asked a question." } else { std.text.join(texts, "\n\n") }
         }
-        .Approval => if filled(payload, "prompt") is .Some(what) { "Approval needed: ${code(mask(what), 200)}" } else { "Approval needed" },
+        .Approval => if json.filled(payload, "prompt") is .Some(what) { "Approval needed: ${code(mask(what), 200)}" } else { "Approval needed" },
         .Secret => {
             let status = json.text_in(payload, "secretStatus") ?? ""
-            "Asked for ${filled(payload, "label") ?? filled(payload, "title") ?? "a secret"}${if status is "saved" | "declined" | "cancelled" { " ($status)" } else { "" }}"
+            "Asked for ${json.filled(payload, "label") ?? json.filled(payload, "title") ?? "a secret"}${if status is "saved" | "declined" | "cancelled" { " ($status)" } else { "" }}"
         }
-        .Link => if either(filled(payload, "label"), filled(payload, "url")) is .Some(what) { "Asked to link an environment: $what" } else { "Asked to link an environment" },
+        .Link => if either(json.filled(payload, "label"), json.filled(payload, "url")) is .Some(what) { "Asked to link an environment: $what" } else { "Asked to link an environment" },
     }
 }
 
@@ -193,10 +193,10 @@ priv fn answer_text(payload: std.json.Value) -> str {
 /// The request as the chat offers it, or `.None` when only T3 can take the answer.
 fn request_of(item: str, kind: data.RequestKind, payload: std.json.Value, mask: |str| -> str) -> Option<data.Request> {
     let questions = json.objects_in(payload, "questions") ?? []
-    if kind == .Link || kind != .Secret && filled(payload, "requestId").is_none() || kind == .Question && questions.is_empty() { return .None }
+    if kind == .Link || kind != .Secret && json.filled(payload, "requestId").is_none() || kind == .Question && questions.is_empty() { return .None }
     let page = json.text_in(payload, "url") ?? ""
-    let text = if kind == .Approval { json.text_in(payload, "prompt") ?? "" } else if kind == .Secret { filled(payload, "label") ?? filled(payload, "title") ?? "Secret" } else { asked_text(kind, payload, mask) }
-    if filled(payload, "reason") is .Some(why) { text = "$text\n\n$why" }
+    let text = if kind == .Approval { json.text_in(payload, "prompt") ?? "" } else if kind == .Secret { json.filled(payload, "label") ?? json.filled(payload, "title") ?? "Secret" } else { asked_text(kind, payload, mask) }
+    if json.filled(payload, "reason") is .Some(why) { text = "$text\n\n$why" }
     .Some(data.Request {
         choices: options_of(kind, payload, mask), id: item.clone(), kind, text: mask(text), url: if base.is_web(page) { .Some(page) } else { .None }
         many: questions.len() > 1 || questions.len() == 1 && flag_in(questions[0], "multiSelect"),

@@ -59,7 +59,7 @@ fn Bench.ask(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd, move call: data.C
 fn is_refused(reply: data.Reply, start: str) -> bool { if reply is .Refused(why) { why.why.starts_with(start) } else { false } }
 
 test "an answer is on the disk, and whoever waits hears what changed" {
-    provide { std.sys.Host, Titles, Stranger, Quiet } {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -84,7 +84,7 @@ test "an answer is on the disk, and whoever waits hears what changed" {
 }
 
 test "nobody but the app speaks for the user, whatever it says it is" {
-    provide { std.sys.Host, Titles, Stranger, Quiet } {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -112,7 +112,7 @@ test "nobody but the app speaks for the user, whatever it says it is" {
 }
 
 test "the rules hear who asks just as the MCP server says it, and nobody else gets that far" {
-    provide { std.sys.Host, TitleRules, Syncs, Hears, Plain, OnThisMac, Stranger, Quiet } {
+    provide { std.sys.Host, TitleRules, Syncs, Hears, Plain, OnThisMac, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -138,7 +138,7 @@ test "the rules hear who asks just as the MCP server says it, and nobody else ge
 }
 
 test "who speaks before the engine did is hung up on without a word" {
-    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -153,7 +153,7 @@ test "who speaks before the engine did is hung up on without a word" {
 }
 
 test "garbage, half a line and another version stop nobody else" {
-    provide { std.sys.Host, Titles, Stranger, Quiet } {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -185,7 +185,7 @@ fn Bench.end(mut b: Bench, fd: std.os.Fd) -> u64 needs { Serves } fails { std.sy
 }
 
 test "one that takes no answers is hung up on, and one that says nothing between two calls is not" {
-    provide { std.sys.Host, Titles, Stranger, Quiet } { provide { std.sys.Clock.Test } {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } { provide { std.sys.Clock.Test } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -220,7 +220,7 @@ test "one that takes no answers is hung up on, and one that says nothing between
 const LIMIT_NS: u64 = 5 * SECOND_NS
 
 test "with 5,000 cards a page and a saved change are soon there (timed)" {
-    provide { std.sys.Host, Titles, Stranger, Quiet } {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -258,7 +258,7 @@ layer Keeps(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
 test "a message goes out right after the change it comes from, and the engine wakes for the next try" {
     let state: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move state)
-    provide { std.sys.Host, Titles, Stranger, Keeps(state) } { provide { std.sys.Clock.Test } {
+    provide { std.sys.Host, Titles, Stranger, Keeps(state), NoBearers } { provide { std.sys.Clock.Test } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -291,7 +291,7 @@ layer Full: std.sys.Unix {
 fn full() -> std.sys.IoError { std.sys.IoError { kind: .Other { code: 24 }, path: "" } }
 
 test "while there is no room for a connection the engine rests, and lets it in afterwards" {
-    provide { std.sys.Host, Titles, Stranger, Quiet } {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
