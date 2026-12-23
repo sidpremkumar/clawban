@@ -207,3 +207,29 @@ test "another agent on a card is looked at and settled as if it were the first" 
         }
     }
 }
+
+test "a pull request on the branch of an agent in Rex is found within half a minute, said once and labelled" {
+    let agents: Vec<data.Agent> = [data.Agent { branch: .Some("sow"), ..in_rex(an_agent("r-1", .Running)) }, data.Agent { branch: .Some("reap"), ..in_rex(an_agent("r-2", .Running)) }, data.Agent { branch: .Some("sow"), ..an_agent("t-3", .Running) }, data.Agent { branch: .Some("mow"), ..in_rex(an_agent("r-4", .Running)) }]
+    let there: data.Workspace = in_done(agents)
+    there.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/repo", repo_title: "repo" }))
+    there.cards[1].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/own", repo_title: "own" }))
+    let h: ByHand = by_hand(Watcher { in_front: true }, there, outside.Known { agents: agents.clone() })
+    let (page, down): (data.PullPage, outside.Failed) = (a_pull(7, .Open, .Passing), outside.Failed { fault: .Unreachable, why: "No network." })
+    page.pull.branch = .Some("sow")
+    // When, how often each repository was searched by then, how often a pull request was said to be there, and what was labelled.
+    for (when, searches, said, labels) in [(100i64, 1u64, 0u64, 0u64), (110, 1, 0, 0), (130, 2, 1, 0), (160, 3, 1, 1), (165, 3, 1, 1)] {
+        h.known.fails = if when == 160 { [("github.find", down.clone()), ("github.find", down.clone())] } else { [] }
+        provide { std.sys.Clock.Test } { let _ = h.round(there, when)? }
+        h.known.pulls = [page.clone()]
+        for repo in ["/repo sow mow", "/own reap"] { std.test.assert_eq("$repo by $when", h.known.asked.count({ line => line == "github.find $repo" }), searches) }
+        let (opened, last): (Vec<data.Agent>, u64) = ([], 0)
+        for ask in h.night.asks {
+            let .Noticed(.Agent { card, agent: .Some(agent), happened }) = ask.command else { continue }
+            if card == n<base.of.Card>(1) { last = agent.pull_requests.len() } else { assert agent.pull_requests.is_empty() }
+            if happened.contains(.PullOpened { pull: "u/7" }) { opened.push(agent.clone()) }
+        }
+        assert opened.len() == said && last == said && h.night.carried.len() == labels
+        // As the rules put it on the card.
+        if when == 130 { there.cards[0].value.agent = .Some(json.keep(opened[0].clone())); h.night.boards = there.clone() }
+    }
+}

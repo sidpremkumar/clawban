@@ -11,6 +11,8 @@ const TIDY_EVERY: base.Span = base.Span { ms: 600_000 }
 
 /// How long after an act of Clawban's the look waits, so that several acts together make one.
 const TOGETHER: base.Span = base.Span { ms: 1_000 }
+/// A repository's branches are searched no sooner again.
+const SEARCH: base.Span = base.Span { ms: 30_000 }
 
 /// What is known of an agent on a card.
 struct Look {
@@ -73,6 +75,8 @@ pub struct Watcher {
     /// What the agents had when this was last looked at, and what is still to be labelled.
     priv had: Map<str, Had> = Map.new()
     priv labels: Vec<Label> = []
+    /// When GitHub was asked for the pull requests on the branches of a repository, by its folder.
+    priv searched: Map<str, base.Moment> = Map.new()
     /// What Clawban just did something with, by `data.pull_key` and `data.thread_key`.
     priv acted: Vec<str> = []
 }
@@ -81,15 +85,18 @@ pub fn Watcher.new(in_front: bool, asks: Vec<Asks>) -> Watcher { Watcher { in_fr
 
 pub bundle Watches = { data.Engine, outside.Agents, outside.GitHub, Carries }
 
-/// An agent on a card, as the boards have it.
-struct OnCard { card: base.Id<base.of.Card>, agent: data.Agent }
+/// An agent on a card, as the boards have it. One in Rex works in `repo`, if in any.
+struct OnCard { card: base.Id<base.of.Card>, agent: data.Agent, repo: str = "" }
 
 fn OnCard.unseen(on: OnCard) -> Look { Look { thread: data.thread_key(on.agent.thread_id) } }
 
 priv fn agents_on(boards: data.Workspace) -> Vec<OnCard> {
     let out: Vec<OnCard> = []
+    let repos: Map<str, str> = Map.new()
+    for board in boards.boards { if board.value.rex is .Some(rex) { let _ = repos.put(board.value.id.text(), rex.value.repo_path.clone()) } }
     for card in boards.cards {
-        if card.value.agent is .Some(agent) { out.push(OnCard { card: card.value.id, agent: agent.value.clone() }) }
+        let repo: str = if card.value.rex is .Some(rex) { rex.value.repo_path.clone() } else { repos.lookup(card.value.board_id.text()) ?? "" }
+        if card.value.agent is .Some(agent) { out.push(OnCard { card: card.value.id, agent: agent.value.clone(), repo }) }
     }
     out
 }
@@ -209,7 +216,7 @@ fn Watcher.tidy(mut w: Watcher, boards: data.Workspace, now: base.Moment) {
 
 /// Looks at the agents of one app whose time has come. The two apps are asked apart, so that one that is down hides nothing of
 /// the other.
-fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment) needs { data.Engine, outside.Agents } fails { data.Gone } {
+fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment) needs { data.Engine, outside.Agents, outside.GitHub } fails { data.Gone } {
     let (due, early): (Vec<OnCard>, Vec<OnCard>) = ([], [])
     for on in agents {
         if is_rex(on.agent) != rex { continue }
@@ -236,9 +243,9 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
 }
 
 /// Says what was seen. `turn` is when these had their turn, or `.None` for a look between two turns, which moves neither.
-fn Watcher.take_in(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, rex: bool, turn: Option<base.Moment>) needs { data.Engine, outside.Agents } fails { data.Gone } {
+fn Watcher.take_in(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, rex: bool, turn: Option<base.Moment>) needs { data.Engine, outside.Agents, outside.GitHub } fails { data.Gone } {
     let news: Vec<News> = []
-    for (on, sight) in found {
+    for (on, sight) in if rex { w.on_branches(found, turn) } else { found } {
         // One that couldn't be read isn't gone: nothing is said of it, as when the whole look fails.
         let agent: Option<data.Agent> = match sight { .Seen(agent) => .Some(agent.clone()), .Gone => .None, .Unread(_) => { continue } }
         if turn.is_some() {
@@ -276,6 +283,35 @@ fn Watcher.take_in(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, rex: boo
         let i: u64 = w.looks.ensure(key, on.unseen())
         w.looks.with_value_mut(i, { mut look => look.said = .Some((agent.clone(), on.agent.clone())) })
     }
+}
+
+/// Rex knows nothing of pull requests. So an agent has those its card has, and at its turn those that GitHub has on its branch too.
+/// Each repository is asked for at most twice a minute.
+priv fn Watcher.on_branches(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, turn: Option<base.Moment>) -> Vec<(OnCard, outside.Sight)> needs { outside.GitHub } {
+    let (branches, pulls): (Map<str, Vec<str>>, Map<str, Vec<data.Pull>>) = (Map.new(), Map.new())
+    if turn is .Some(now) {
+        w.searched.retain { _, at => now.since(at).ms >= 0 && now.since(at).ms < SEARCH.ms }
+        for (on, sight) in found {
+            if !(sight is .Seen(_)) || on.agent.branch.is_none() || on.repo.is_empty() || w.searched.contains(on.repo) { continue }
+            let i: u64 = branches.ensure(on.repo.clone(), [])
+            branches.with_value_mut(i, { mut all => all.push((on.agent.branch ?? "").clone()) })
+        }
+        for repo in branches.keys() {
+            let _ = w.searched.put(repo.clone(), now)
+            let _ = pulls.put(repo.clone(), outside.GitHub.find(repo, branches.lookup(repo) ?? []) ?? [])
+        }
+    }
+    let out: Vec<(OnCard, outside.Sight)> = []
+    for (on, sight) in found {
+        let .Seen(seen) = sight else { out.push((on.clone(), sight.clone())); continue }
+        let agent: data.Agent = data.Agent { pull_requests: on.agent.pull_requests.clone(), ..seen.clone() }
+        for pull in pulls.lookup(on.repo) ?? [] {
+            if pull.branch != on.agent.branch || agent.pull_requests.any({ had => data.pull_key(had.value.url) == data.pull_key(pull.url) }) { continue }
+            agent.pull_requests.push(json.keep(data.PullRequest { number: pull.number, state: .Some(pull.state), url: pull.url.clone() }))
+        }
+        out.push((on.clone(), .Seen(agent)))
+    }
+    out
 }
 
 /// What the engine says Clawban did something with, if this loop is the one that looks at it.
