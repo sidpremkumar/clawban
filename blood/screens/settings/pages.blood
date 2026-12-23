@@ -74,6 +74,10 @@ fn Screen.note(s: Screen, section: str) -> str {
         "diagnostics" => "Times board switches and the captain panel. Written to logs/perf.log in Clawban's data folder: timings and card counts only, no card text."
         "linear" => "Signs in through Linear's MCP server (mcp.linear.app) in your browser: no API key to create. Linear's MCP server can't archive, so deleting a card cancels its issue; an API key archives it. The sign-in is used over an API key when both are set. Both are saved on this Mac in a file only you can read, so updates keep them."
         "grafana" => "A data source for the canvases the captain and mates draw: they can chart Prometheus and ClickHouse queries live. Create a service account with the Viewer role in Grafana → Administration → Service accounts and paste its token. It is saved on this Mac in a file only you can read; neither the captain nor the mates ever see it, they only name queries Clawban runs. Logs and SQL databases are not queryable."
+        "t3" => "Thread control lets Clawban settle T3 Code's threads. It uses a session of T3 Code's that can only read and operate threads. Disconnect forgets it here; revoke it in T3 Code or with `t3 auth session revoke`."
+        "rex" => if s.is_on(REX) { "The CLIs above are for boards that leave a role on Use Settings. Each board can choose its own in Board Settings." }
+            else { "Runs agents in Rex's terminal panes on this Mac, with Claude Code, Codex or Antigravity. Off unless you turn it on; boards on T3 Code stay as they are." }
+        "mcp" => "Lets agents in T3 Code, Claude Code or Codex create boards, add cards, start agents and report progress. The button adds Clawban's tools to that command line's own settings."
         "appearance" => "Sync with T3 Code follows your active T3 theme, light/dark appearance, split light/dark halves, and custom themes in ~/.t3/userdata/themes."
         "notifications" => match s.around.alerts {
             .Off => "macOS has notifications off for Clawban, so you won't hear when an agent needs input. Turn on Allow Notifications for Clawban in System Settings → Notifications."
