@@ -218,7 +218,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
-            .Say { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, true) }
+            .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
         }
     }
 }

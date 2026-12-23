@@ -1,7 +1,7 @@
 /// `mac parts`: the scene viewer of the kit in a window of its own.
 namespace mac
 
-priv struct Parts { s: kit.Scenes, asks: Vec<shell.Ask<Win, kit.SceneIn>> = [] }
+priv struct Parts { s: kit.Scenes }
 
 impl shell.App<Win, kit.SceneIn> for Parts {
     fn theme(a: Self) -> view kit.Theme { a.s.t }
@@ -22,7 +22,7 @@ impl shell.App<Win, kit.SceneIn> for Parts {
         }
     }
 
-    fn asks(mut a: Self) -> Vec<shell.Ask<Win, kit.SceneIn>> { std.mem.replace(mut a.asks, []) }
+    fn asks(mut a: Self) -> Vec<shell.Ask<Win, kit.SceneIn>> { [.Say { text: one.text.clone(), urgent: one.urgent } for one in a.s.toasts.to_say()] }
 
     fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<kit.SceneIn>, now_ns: u64) -> bool { a.s.measured(scene, now_ns) }
 

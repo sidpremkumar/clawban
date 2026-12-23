@@ -217,6 +217,24 @@ test "a secret is typed in full and never drawn or said" {
     assert !all.contains("made") && all.contains("***********")
 }
 
+test "the caret of a secret goes by letters, however many bytes they have" {
+    // What is typed, the keys after it, then an X, and what the secret is.
+    let cases: [(str, Vec<ui.KeyIn>, str); 6] = [
+        ("aéb", [.Left, .Left], "aXéb"), ("é", [.Left, .Backspace], "Xé"), ("é", [.Left, .Right], "éX")
+        ("é", [.Left, .Right, .Backspace], "X"), ("a👩‍🚀b", [.Left, .Backspace], "aXb"), ("éé", [.Left, .Left, .Right], "éXé")
+    ]
+    for (typed, keys, after) in cases {
+        let r = rig()
+        r.s.parts.reveal(2)
+        r.settle()
+        r.click(scene_id("parts").child("rows").child("strip").index(2).child("demo").child("secret").child("text"))
+        r.typed(typed)
+        for key in keys { r.key(key) }
+        r.typed("X")
+        assert r.s.secret.value == after
+    }
+}
+
 test "a name edited in place" {
     // What is typed, the key or the press that ends it, and the name after.
     for case in [("Payments", ui.KeyIn.Enter, "Payments"), ("Payments", ui.KeyIn.Escape, "Checkout"), ("", ui.KeyIn.Enter, "Checkout"), ("Refunds", ui.KeyIn.Tab, "Refunds")] {
@@ -334,6 +352,22 @@ test "a drag in the colour square shows, and picks when it ends" {
     assert r.s.custom is .None && r.s.colour.at.s > 0.95
     r.input(.Up { x: at.x + at.w - 0.5, y: at.y + 0.5 })
     assert r.s.custom is .Some(_)
+}
+
+test "a drag taken away in the colour square or the hue puts back what showed before it" {
+    for slider in ["square", "hue"] {
+        let r = rig()
+        r.go(13, "colour")
+        r.key(.Space)
+        let (hex, was) = (r.s.colour.hex.value.clone(), r.s.colour.at)
+        let at = r.rect(ui.key("scenes").child("colours").child("place").child("panel").child("colour").child(slider).child("press"))
+        r.input(.Move { x: at.x + 5.0, y: at.y + 5.0 })
+        r.input(.Down { x: at.x + 5.0, y: at.y + 5.0 })
+        r.input(.Move { x: at.x + 30.0, y: at.y + 6.0 })
+        assert r.s.colour.at != was
+        r.input(.Cancel)
+        assert r.s.colour.at == was && r.s.colour.hex.value == hex && r.s.custom is .None
+    }
 }
 
 test "only a whole hex value is a colour, and colours survive the way there and back" {
@@ -485,7 +519,7 @@ test "a toast's buttons work, a second press is ignored, and Escape on it dismis
     r.key(.Escape)
     assert !r.s.toasts.is_empty()
     let cmds = ui.Cmds.new<SceneIn>()
-    r.s.toasts.finish(1, false, mut cmds, { what => .Toasts { what } })
+    r.s.toasts.finish(1, 1, false, mut cmds, { what => .Toasts { what } })
     r.settle()
     r.key(.Escape)
     assert r.s.toasts.is_empty()

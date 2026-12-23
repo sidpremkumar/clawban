@@ -42,10 +42,14 @@ pub enum ToastIn {
 /// What the app has to do for a toast.
 @derive(Eq, Show)
 pub enum ToastDo {
-    /// Run the action, then call `finish`.
-    Act { id: u64, name: str }
+    /// Run the action, then call `finish` with this `id` and `run`.
+    Act { id: u64, run: u64, name: str }
     Copy { text: str }
 }
+
+/// Something a screen reader has to say. What is urgent interrupts it.
+@derive(Eq, Show)
+pub struct Spoken { text: str, urgent: bool }
 
 priv struct Shown {
     id: u64
@@ -53,6 +57,8 @@ priv struct Shown {
     turn: u64 = 0
     over: bool = false
     running: Option<u64> = .None
+    /// Which action this is, over all of the toast's. A new message under the same key counts as one too.
+    run: u64 = 0
     copied: bool = false
     copies: u64 = 0
 }
@@ -61,7 +67,11 @@ priv struct Shown {
 pub struct Toasts {
     priv shown: Vec<Shown> = []
     priv last: u64 = 0
+    priv spoken: Vec<Spoken> = []
 }
+
+/// A toast as a screen reader says it.
+priv fn Toast.words(t: Toast) -> str { if t.detail == "" { t.title.clone() } else { "${t.title}. ${t.detail}" } }
 
 /// The error the copy button copies: a warning or an error that has one.
 pub fn Toast.to_copy(t: Toast) -> str {
@@ -80,11 +90,17 @@ priv fn Toasts.restart<Msg>(mut ts: Toasts, i: u64, mut cmds: ui.Cmds<Msg>, wrap
 priv fn Toasts.find(ts: Toasts, id: u64) -> Option<u64> { ts.shown.find_index({ s => s.id == id }) }
 
 /// Shows a toast. One with the same key is replaced where it stands and keeps its id. When there are too many, the oldest
-/// without a running action goes.
+/// without a running action goes; with an action running in each, there is one more for a while.
 pub fn Toasts.show<Msg>(mut ts: Toasts, move toast: Toast, mut cmds: ui.Cmds<Msg>, wrap: |ToastIn| -> Msg from {}) -> u64 {
     let same: Option<u64> = if toast.key == "" { .None } else { ts.shown.find_index({ s => s.toast.key == toast.key }) }
+    ts.spoken.push(Spoken { text: toast.words(), urgent: toast.mood is .Error })
     if same is .Some(i) {
+        // What still runs or was copied belongs to the message before.
         ts.shown[i].toast = move toast
+        ts.shown[i].running = .None
+        ts.shown[i].run += 1
+        ts.shown[i].copied = false
+        ts.shown[i].copies += 1
         ts.restart(i, mut cmds, wrap)
         return ts.shown[i].id
     }
@@ -93,7 +109,7 @@ pub fn Toasts.show<Msg>(mut ts: Toasts, move toast: Toast, mut cmds: ui.Cmds<Msg
     ts.shown.push(Shown { id, toast: move toast })
     ts.restart(ts.shown.len() - 1, mut cmds, wrap)
     if ts.shown.len() <= TOASTS_MOST { return id }
-    if ts.shown.find_index({ s => s.running is .None }) is .Some(oldest) {
+    if ts.shown.find_index({ s => s.running is .None && s.id != id }) is .Some(oldest) {
         let gone = ts.shown[oldest].id
         ts.dismiss(gone)
     }
@@ -104,9 +120,15 @@ pub fn Toasts.dismiss(mut ts: Toasts, id: u64) { ts.shown.retain({ s => s.id != 
 pub fn Toasts.dismiss_key(mut ts: Toasts, key: str) { ts.shown.retain({ s => s.toast.key != key }) }
 pub fn Toasts.is_empty(ts: Toasts) -> bool { ts.shown.len() == 0 }
 
-/// An action is over: the toast goes, or has its time again.
-pub fn Toasts.finish<Msg>(mut ts: Toasts, id: u64, dismiss: bool, mut cmds: ui.Cmds<Msg>, wrap: |ToastIn| -> Msg from {}) {
-    if dismiss { ts.dismiss(id) } else if ts.find(id) is .Some(i) {
+/// What to have a screen reader say since the last call. An app with toasts hands it on in its `shell.App.asks`, once for
+/// all its screens.
+pub fn Toasts.to_say(mut ts: Toasts) -> Vec<Spoken> { std.mem.replace(mut ts.spoken, []) }
+
+/// An action is over: the toast goes, or has its time again. Nothing happens if it shows another message by now.
+pub fn Toasts.finish<Msg>(mut ts: Toasts, id: u64, run: u64, dismiss: bool, mut cmds: ui.Cmds<Msg>, wrap: |ToastIn| -> Msg from {}) {
+    let .Some(i) = ts.find(id) else { return }
+    if ts.shown[i].run != run { return }
+    if dismiss { ts.dismiss(id) } else {
         ts.shown[i].running = .None
         ts.restart(i, mut cmds, wrap)
     }
@@ -125,8 +147,9 @@ pub fn Toasts.on<Msg>(mut ts: Toasts, what: ToastIn, mut cmds: ui.Cmds<Msg>, wra
             // One at a time, so a second press does nothing.
             if ts.shown[i].running is .Some(_) || ix >= ts.shown[i].toast.actions.len() { return .None }
             ts.shown[i].running = .Some(ix)
+            ts.shown[i].run += 1
             ts.restart(i, mut cmds, wrap)
-            return .Some(.Act { id, name: ts.shown[i].toast.actions[ix].name.clone() })
+            return .Some(.Act { id, run: ts.shown[i].run, name: ts.shown[i].toast.actions[ix].name.clone() })
         }
         .Copy { .. } => {
             ts.shown[i].copied = true
@@ -175,7 +198,7 @@ priv fn card<Msg>(mut v: ui.View<Msg>, s: Shown, t: Theme, send: |ToastIn| -> Ms
     let busy = s.running is .Some(_)
     let look = ui.Style { overlay: false, border: .Some(edge), ..floating(t, .Card, RADIUS_LG, ui.Insets.xy(SPACE_LG, 10.0)) }
     v.col("card", ui.Box { gap: SPACE_MD, style: v.style(look) }) { mut v =>
-        v.describe(0, if toast.detail == "" { toast.title.clone() } else { "${toast.title}. ${toast.detail}" })
+        v.describe(0, toast.words())
         v.row("head", ui.Box { gap: SPACE_MD }) { mut v =>
             symbol(mut v, "icon", if toast.icon != "" { toast.icon } else { icon }, t.icon(.Body), ink)
             v.col("words", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>

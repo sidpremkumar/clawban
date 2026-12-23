@@ -68,9 +68,9 @@ fn close_scroll<Msg>(mut v: ui.View<Msg>, move all: ui.Group, s: Scroll, look: S
     v.end(move all)
     if !s.can_move() && !look.inside { return }
     v.on_input { move e => match e.kind {
-        .Wheel { dx, dy, .. } => match s.ours(dx, dy) {
-            .Some(by) => .Send(send(.Wheel { by, t_ns: e.time_ns }))
-            .None => if look.inside { .Send(send(.Past { dx, dy, t_ns: e.time_ns })) } else { .Pass }
+        .Wheel { dx, dy, precise } => match s.ours(dx, dy) {
+            .Some(by) => .Send(send(.Wheel { by, t_ns: e.time_ns, precise }))
+            .None => if look.inside { .Send(send(.Past { dx, dy, t_ns: e.time_ns, precise })) } else { .Pass }
         }
         .Move => if s.near || !s.can_move() { .Pass } else { .Send(send(.Near)) }
         // Listening makes this box a stop for Tab. There the keys scroll it, whichever list has the window's.

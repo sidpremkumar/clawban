@@ -45,7 +45,10 @@ pub fn field<Msg: std.Clone>(
     v.stack(key, ui.Box { h: pt(h) }) { mut v =>
         let spec = ui.FieldSpec { h: pt(h), style }
         let stars = if look.secret { starred(f) } else { ui.TextField {} }
-        v.text_field("text", label, if look.secret { stars } else { f }, spec, { move change => send(.Change { change: move change }) })
+        v.text_field("text", label, if look.secret { stars } else { f }, spec, { move change =>
+            let places = if look.secret { unstarred(f.value, change.selection) } else { change.selection }
+            send(.Change { change: ui.FieldChange { selection: places, ..change } })
+        })
         v.describe(if look.disabled { ui.DISABLED } else { 0u8 }, "")
         v.on_key(.Enter, ui.Mods {}, send(.Submit))
         if look.all_keys {
@@ -61,9 +64,28 @@ pub fn field<Msg: std.Clone>(
     }
 }
 
-/// A field that shows stars: one for each byte, so that every place in it is the same as in the real one.
+/// How many letters start before a byte, and so its place among the stars.
+priv fn star_at(text: str, byte: u64) -> u64 {
+    let (at, n) = (0u64, 0u64)
+    while at < byte { at = text.next_grapheme(at); n += 1 }
+    n
+}
+
+priv fn byte_at(text: str, star: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 0..star { if at < text.len() { at = text.next_grapheme(at) } }
+    at
+}
+
+/// A field that shows a star for each letter, however many bytes it has.
 priv fn starred(f: ui.TextField) -> ui.TextField {
-    ui.TextField { value: "*".repeat(f.value.len()), rev: f.rev, selection: f.selection, read_only: f.read_only }
+    let selection = ui.FieldSelection { anchor: star_at(f.value, f.selection.anchor), caret: star_at(f.value, f.selection.caret) }
+    ui.TextField { value: "*".repeat(star_at(f.value, f.value.len())), rev: f.rev, selection, read_only: f.read_only }
+}
+
+/// The places in the text itself for places among its stars.
+priv fn unstarred(text: str, s: ui.FieldSelection) -> ui.FieldSelection {
+    ui.FieldSelection { anchor: byte_at(text, s.anchor), caret: byte_at(text, s.caret) }
 }
 
 /// A name edited where it stands. Return, a press elsewhere or losing the focus saves it; Escape doesn't.

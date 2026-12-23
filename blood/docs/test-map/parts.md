@@ -34,3 +34,9 @@ New here, without a Rust test:
 - `kit/scroll/scroll_tests.blood`: Rune scrolls by itself, Blood 0.0.19 has only the rows of a long list. The bar, the pull past
   an end, momentum, keys, and the reading place when rows above change height.
 - Secrets, menus, a card moved without a mouse, where popovers and the focus go, tooltips, Increase Contrast.
+- `kit/parts/toast_tests.blood` "a new toast stays though every other one has an action running" and "a new message under the
+  same key starts afresh, and the old one's action can't end it": here Rust loses the new toast, or keeps the old action's
+  spinner on it. "each toast is handed over once to be said, and only an error interrupts" and `mac/parts_tests.blood` stand
+  for Rust's live regions.
+- `kit/parts/parts_tests.blood`: a cancelled drag in the colour picker, a secret's caret with letters of several bytes, and
+  the focus after a drag of the bar.

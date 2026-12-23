@@ -92,6 +92,8 @@ pub enum ColourIn {
     /// In the square: how saturated and how bright. A drag only shows it until it is `done`.
     Shade { s: f64, v: f64, done: bool }
     Hue { h: f64, done: bool }
+    /// The drag was taken away: back to what showed before it.
+    Cancel
     Hex { change: ui.FieldChange }
     Apply
     Reset
@@ -101,7 +103,12 @@ pub enum ColourIn {
 pub enum ColourDo { Pick { colour: Srgb }, Reset }
 
 /// The picker's own state: the hex value being typed, and the colour under its two sliders.
-pub struct ColourPicker { pub hex: ui.TextField, pub at: Hsv }
+pub struct ColourPicker {
+    pub hex: ui.TextField
+    pub at: Hsv
+    /// During a drag, what showed before it.
+    priv before: Option<(Hsv, str)> = .None
+}
 
 pub fn ColourPicker.new(colour: Srgb) -> ColourPicker {
     let p = ColourPicker { hex: ui.TextField {}, at: colour.hsv() }
@@ -116,6 +123,13 @@ pub fn ColourPicker.on(mut p: ColourPicker, move what: ColourIn, choice: ColourC
             let _ = p.hex.apply_change(change)
             return .None
         }
+        .Cancel => {
+            if std.mem.replace(mut p.before, .None) is .Some((at, hex)) {
+                p.at = at
+                p.hex.set(hex)
+            }
+            return .None
+        }
         .Reset => {
             p = ColourPicker.new(choice.own)
             return .Some(.Reset)
@@ -125,6 +139,7 @@ pub fn ColourPicker.on(mut p: ColourPicker, move what: ColourIn, choice: ColourC
         .Shade { s, v, done } => (Hsv { s, v, ..p.at }, done)
         .Hue { h, done } => (Hsv { h, ..p.at }, done)
     }
+    if done { p.before = .None } else if p.before is .None { p.before = .Some((p.at, p.hex.value.clone())) }
     p.at = at
     p.hex.set(at.rgb().hex())
     if done { .Some(.Pick { colour: at.rgb() }) } else { .None }
@@ -226,9 +241,9 @@ priv fn square<Msg: std.Clone>(mut v: ui.View<Msg>, at: Hsv, wide: f32, send: |m
         handle(mut v, at.s.to_f32() * wide, (1.0 - at.v).to_f32() * SQUARE, at.rgb().color(), wide, SQUARE)
         v.button_box("press", "Saturation and brightness", .Fill, .Fill, v.style(unseen()), send(shade_at(at.s, at.v)))
         v.describe(0, at.rgb().hex())
-        v.on_drag({ e => if e.kind is .Cancel { .None } else {
-            .Some(send(.Shade { s: within(e.x - e.rect.x, e.rect.w), v: 1.0 - within(e.y - e.rect.y, e.rect.h), done: e.kind is .End }))
-        } })
+        v.on_drag({ e => .Some(send(if e.kind is .Cancel { .Cancel } else {
+            .Shade { s: within(e.x - e.rect.x, e.rect.w), v: 1.0 - within(e.y - e.rect.y, e.rect.h), done: e.kind is .End }
+        })) })
         v.on_key(.Left, ui.Mods {}, send(shade_at(at.s - STEP, at.v)))
         v.on_key(.Right, ui.Mods {}, send(shade_at(at.s + STEP, at.v)))
         v.on_key(.Up, ui.Mods {}, send(shade_at(at.s, at.v + STEP)))
@@ -252,7 +267,7 @@ priv fn hue<Msg: std.Clone>(mut v: ui.View<Msg>, at: Hsv, wide: f32, t: Theme, s
         handle(mut v, at.h.to_f32() * wide, h / 2.0, pure(at.h), wide, h)
         v.button_box("press", "Hue", .Fill, .Fill, v.style(unseen()), send(.Hue { h: at.h, done: true }))
         v.describe_u64(0, (at.h * 360.0 + 0.5).to_u64())
-        v.on_drag({ e => if e.kind is .Cancel { .None } else { .Some(send(.Hue { h: within(e.x - e.rect.x, e.rect.w), done: e.kind is .End })) } })
+        v.on_drag({ e => .Some(send(if e.kind is .Cancel { .Cancel } else { .Hue { h: within(e.x - e.rect.x, e.rect.w), done: e.kind is .End } })) })
         v.on_key(.Left, ui.Mods {}, send(.Hue { h: std.num.max(at.h - STEP, 0.0), done: true }))
         v.on_key(.Right, ui.Mods {}, send(.Hue { h: std.num.min(at.h + STEP, 1.0), done: true }))
     }

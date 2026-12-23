@@ -15,9 +15,10 @@ pub enum Bars { WhenScrolling, Always }
 
 @derive(Copy, Eq, Show)
 pub enum ScrollIn {
-    Wheel { by: f32, t_ns: u64 }
+    /// `precise` for a trackpad, which can pull past an end. A mouse wheel's notches stop there, as in other Mac apps.
+    Wheel { by: f32, t_ns: u64, precise: bool = true }
     /// A wheel this list has no use for. Blood gives it to nobody else, so the screen hands it to the list around this one.
-    Past { dx: f32, dy: f32, t_ns: u64 }
+    Past { dx: f32, dy: f32, t_ns: u64, precise: bool = true }
     LineUp
     LineDown
     PageUp
@@ -65,7 +66,7 @@ pub struct Scroll {
     priv last_by: f32 = 0.0
     priv last_ns: u64 = 0
     priv moves: u64 = 0
-    /// It was sent to the end and hasn't been moved since.
+    /// It was moved to the end and hasn't been moved away since.
     priv holds_end: bool = false
     priv resting: bool = false
     priv waiting: bool = false
@@ -99,9 +100,11 @@ pub fn Scroll.top(s: Scroll, row: u64) -> f32 { ui.engine.points(s.list.rows.top
 /// The rows to draw.
 pub fn Scroll.shown(s: Scroll) -> ui.ListAt { s.list.shown() }
 
+/// Whoever comes to the end by going towards it stays there when rows are added, until they move away.
 pub fn Scroll.to(mut s: Scroll, offset: f32) {
-    s.holds_end = false
+    let was = s.offset()
     let _ = s.list.scroll_to(ui.engine.units(offset))
+    s.holds_end = s.at_end() && (offset > was || (s.holds_end && s.offset() >= was))
 }
 
 /// To the end, and it stays there until something moves it: the last rows are only measured once they show, and more may come.
@@ -178,7 +181,7 @@ pub fn Scroll.ours(s: Scroll, dx: f32, dy: f32) -> Option<f32> {
     if mine && by != 0.0 && s.can_move() { .Some(by) } else { .None }
 }
 
-priv fn Scroll.wheel(mut s: Scroll, by: f32, t_ns: u64) {
+priv fn Scroll.wheel(mut s: Scroll, by: f32, t_ns: u64, precise: bool) {
     let fresh = t_ns > s.last_ns + GESTURE_NS
     let shrinks = !fresh && by.abs() < s.last_by.abs() && by * s.last_by > 0.0
     s.fading = if shrinks { std.num.min(s.fading + 1, 100) } else if by == s.last_by { s.fading } else { 0 }
@@ -196,7 +199,7 @@ priv fn Scroll.wheel(mut s: Scroll, by: f32, t_ns: u64) {
     let was = s.offset()
     if s.pulled == 0.0 { s.to(was + rest) }
     let past = rest - (s.offset() - was)
-    if past * by <= 0.0 || past.abs() < 0.5 { return }
+    if !precise || past * by <= 0.0 || past.abs() < 0.5 { return }
     if s.let_go { return }
     // Momentum that arrives at the end still pulls a little before it lets go.
     if s.pulled == 0.0 { s.fading = 0 }
@@ -216,8 +219,8 @@ priv fn Scroll.drag_to(mut s: Scroll, at: f32, track: f32) {
 pub fn Scroll.on<Msg>(mut s: Scroll, what: ScrollIn, mut cmds: ui.Cmds<Msg>, wrap: |ScrollIn| -> Msg from {}) {
     let page = std.num.max(s.view() - PAGE_KEEPS, s.view() / 2.0)
     match what {
-        .Wheel { by, t_ns } => s.wheel(by, t_ns)
-        .Past { dx, dy, t_ns } => if s.ours(dx, dy) is .Some(by) { s.wheel(by, t_ns) } else { return }
+        .Wheel { by, t_ns, precise } => s.wheel(by, t_ns, precise)
+        .Past { dx, dy, t_ns, precise } => if s.ours(dx, dy) is .Some(by) { s.wheel(by, t_ns, precise) } else { return }
         .LineUp => s.to(s.offset() - PAGE_KEEPS)
         .LineDown => s.to(s.offset() + PAGE_KEEPS)
         .PageUp => s.to(s.offset() - page)

@@ -183,7 +183,7 @@ test "a bar shows as the Mac's setting says" {
 
 test "one timer of each kind waits, however many events there are" {
     let (a, w) = opened(100)
-    for _ in 0..50 { input(mut a, mut w, .Wheel { x: 50.0, y: 50.0, dy: -9.0 }) }
+    for _ in 0..50 { input(mut a, mut w, .Wheel { x: 50.0, y: 50.0, dy: -9.0, precise: true }) }
     assert a.timers.len() == 2
 }
 
@@ -286,4 +286,35 @@ test "Page Down, End and the bar work from the window" {
     input(mut a, mut w, .Move { x: 295.0, y: 30.0 })
     input(mut a, mut w, .Up { x: 295.0, y: 30.0 })
     assert a.down.offset() == 0.0
+}
+
+test "whoever is at the end follows new rows, until they move away" {
+    let ways: [(Vec<ScrollIn>, bool); 7] = [
+        ([.End], true)
+        ([.End, .Wheel { by: 20.0, t_ns: 1_000_000_000 }], true)
+        ([.End, .PageDown], true)
+        ([.Wheel { by: 9000.0, t_ns: 1_000_000_000, precise: false }], true)
+        ([.Grab { at: 5.0, track: 400.0 }, .Drag { at: 400.0, track: 400.0 }], true)
+        ([.End, .Wheel { by: -20.0, t_ns: 1_000_000_000, precise: false }], false)
+        ([.End, .PageUp], false)
+    ]
+    for (whats, follows) in ways {
+        let (a, w) = opened(100)
+        turn(mut a.down, whats)
+        settle(mut a, mut w)
+        let was = a.down.offset()
+        a.down.push(40.0)
+        settle(mut a, mut w)
+        assert a.down.at_end() == follows && a.down.offset() == (if follows { was + 40.0 } else { was })
+    }
+}
+
+test "a trackpad pulls past an end, and a mouse wheel's notches don't" {
+    for (precise, pulls) in [(true, true), (false, false)] {
+        let (a, w) = opened(100)
+        input(mut a, mut w, .Wheel { x: 50.0, y: 50.0, dy: -40.0, precise })
+        assert (a.down.pull() < 0.0) == pulls
+        input(mut a, mut w, .Wheel { x: 50.0, y: 50.0, dy: 0.0, dx: -40.0, precise })
+        assert (a.aside.pull() < 0.0) == pulls
+    }
 }
