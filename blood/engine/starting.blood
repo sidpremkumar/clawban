@@ -45,6 +45,12 @@ pub fn start(launch: outside.Launch, steps: bool) -> data.Agent needs { Starts }
     match (try in_pane(own, agent)) {
         .Ok(started) => {
             let out: data.Agent = started.clone()
+            // By this its token ends later, so it is the one that was issued, whatever the answer says.
+            if out.rex is .Some(pane) {
+                let own: json.Kept<data.RexPane> = pane.clone()
+                own.value.agent_id = agent
+                out.rex = .Some(own)
+            }
             if made is .Some(tree) {
                 out.branch = .Some(tree.branch.clone())
                 out.worktree_path = .Some(tree.path.clone())

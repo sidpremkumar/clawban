@@ -81,7 +81,7 @@ test "an agent that runs is on its card, and the one before is let go of only th
         if with_agent(true)? is .Everything(boards) && boards.cards[0].value.agent is .Some(pane) { old.rex = pane.value.rex.clone() }
         let made: Vec<str> = ["repos.make /work/garden clawban/eng-7-water main", "passes.issue", "agents.start $MADE pond $TOKEN", "passes.activate cb_new b"]
         let in_rex: Ran = starts_on(true, how(), [], .Some(old.clone()))?
-        assert in_rex.asked.slice(0, 4) == made && in_rex.asked.slice(4, in_rex.asked.len()) == ["agents.act old \"LetGo\"", "passes.revoke cb_1"] && in_rex.agent.is_some() && in_rex.left.is_empty()
+        assert in_rex.asked.slice(0, 4) == made && in_rex.asked.slice(4, in_rex.asked.len()) == ["agents.act old \"LetGo\"", "passes.revoke cb_1"] && in_rex.agent is .Some(now) && now.rex is .Some(own) && own.value.agent_id.text == "cb_new" && in_rex.left.is_empty()
         // The new one is on the card, so only this says that the one before is still there.
         let both: Ran = starts_on(true, how(), [("agents.act old", .Refused)], .Some(old))?
         assert both.agent.is_some() && both.left.len() == 1 && both.left[0].contains("couldn't let go")
@@ -120,7 +120,7 @@ test "from its ticket an agent starts only when that is still the card's issue" 
 test "an agent whose card is gone by the time it runs is stopped, with its token and its worktree" {
     provide { files.Fake } {
         let gone: Ran = starts_on(true, how(), [], .None, .Deleted)?
-        assert gone.asked.slice(4, gone.asked.len()) == ["agents.act rex:block:b {\"Settle\":{\"0\":true}}", "passes.revoke cb_1", "repos.remove $MADE given up"]
+        assert gone.asked.slice(4, gone.asked.len()) == ["agents.act rex:block:b {\"Settle\":{\"0\":true}}", "passes.revoke cb_new", "repos.remove $MADE given up"]
         assert gone.failed.len() == 1 && gone.starting == 0 && gone.inbox.is_empty() && gone.left.is_empty()
         let runs: Ran = starts_on(true, how(), [("agents.act", .TimedOut)], .None, .Deleted)?
         assert still_there(.Some("https://t3/new")).ends_with("couldn't be stopped: https://t3/new") && runs.failed[0].why.ends_with(still_there(.None)) && runs.left == [runs.failed[0].why.clone()] && !runs.asked.any({ line => line.starts_with("repos.remove") })

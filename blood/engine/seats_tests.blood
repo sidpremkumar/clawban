@@ -151,7 +151,7 @@ test "the one before goes only once the new one has the seat, and a thread that 
         let offer: Chair = .Free { launch: coordinator.clone(), was: .Some(sitting_in(in_rex)?), handoff: if has_left { .Some(left.clone()) } else { .None }, has_minion: true }
         let came: Seen = seats_on(offer, .Captain, [])?
         assert came.asked.slice(0, 5) == begun && came.asked.slice(5, came.asked.len()) == after && came.failed.is_empty()
-        assert came.told.len() == 1 && came.told[0] is .Crew { was: .Some(was), now, handoff, .. } && was.text == "old" && now.instructions_version == .Some(data.INSTRUCTIONS) && handoff.is_some() == has_left
+        assert came.told.len() == 1 && came.told[0] is .Crew { was: .Some(was), now, handoff, .. } && was.text == "old" && now.instructions_version == .Some(data.INSTRUCTIONS) && now.rex is .Some(pane) && pane.value.agent_id.text == "cb_new" && handoff.is_some() == has_left
         // One that Clawban can't let go of has lost its token all the same, and the new one stays.
         if in_rex {
             let open: Seen = seats_on(offer, .Captain, [("agents.act old", .TimedOut)])?
