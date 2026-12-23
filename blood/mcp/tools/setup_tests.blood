@@ -126,9 +126,7 @@ test "an icon is one emoji, a picture from the web or a file, or cleared" {
     let w: World = world()
     let set: fn(World, str) -> Did = { w, args => does(w, "set_board_icon", "{\"board_id\":\"garden\",$args}") }
     let edit: fn(Did) -> Option<data.BoardEdit> = { did => if did.commands().get_cloned(0) is .Some(.Board(.Edit { edits, .. })) { edits.get_cloned(0) } else { .None } }
-    for whole in ["🚀", "👩🏽‍🚀", "🇳🇱", "❤️"] {
-        assert edit(set(w, "\"emoji\":\" $whole🚀 rocket\"")) == .Some(.Icon(.Some(data.BoardIcon { emoji: .Some(whole.clone()) })))
-    }
+    for whole in ["🚀", "👩🏽‍🚀", "🇳🇱", "❤️"] { assert edit(set(w, "\"emoji\":\" $whole🚀 rocket\"")) == .Some(.Icon(.Some(data.BoardIcon { emoji: .Some(whole.clone()) }))) }
     assert set(w, r#""emoji":"🚀""#).words().starts_with("Set the icon of \"Garden\" to 🚀.") && set(w, r#""clear":true"#).words().starts_with("Cleared the icon of \"Garden\".") && edit(set(w, r#""clear":true"#)) == .Some(.Icon(.None))
     for wrong in [r#""emoji":":tada:""#, r#""emoji":"🚀","clear":true"#, r#""clear":false"#, r#""image_url":"http://example.com/a.png""#, r#""image_url":"/a.png""#, r#""image_path":"icon.png""#] { assert set(w, wrong).asks.is_empty() && !set(w, wrong).why.is_empty() }
     assert set(w, r#""image_url":"https://example.com/a.png""#).words().contains("to that image.") && edit(set(w, r#""image_url":"https://example.com/a.png""#)) == .Some(.IconFrom { path: "https://example.com/a.png" })

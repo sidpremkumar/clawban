@@ -76,7 +76,7 @@ priv fn tell_minion(call: Call) -> Said needs { data.Engine } fails { data.Refus
     if call.by is .MissionMate { .. } { fail refused("clawban_tell_minion is for the board's captain. You're a mission mate: report to the board with clawban_post_to_board.") }
     if board.minion.is_none() { fail refused("\"${board.name}\" has no minion: you run the board yourself.") }
     let answer: data.Answer = call.act("tell", .Crew(.Tell { board: board.id, seat: .Minion, card: .None, text, notes: [] }))?
-    said(with_notes("Sent to the minion of \"${board.name}\" (thread ${seat_of(board.minion)}).", answer), ToldInfo { board: board.id.text(), thread_id: seat_of(board.minion) })?
+    said(with_notes("Passed on to the minion of \"${board.name}\" (thread ${seat_of(board.minion)}).", answer), ToldInfo { board: board.id.text(), thread_id: seat_of(board.minion) })?
 }
 
 priv fn tell_mission_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
@@ -88,7 +88,7 @@ priv fn tell_mission_mate(call: Call) -> Said needs { data.Engine } fails { data
     let mission: data.Mission = call.mission(.Some(call.needed("mission")?), board)?
     if mission.mate.is_none() { fail refused("\"${mission.title}\" has no mate of its own yet (it starts when the user starts planning, or when they open the mission's tab). Until then you run it: use the mission tools yourself.") }
     let answer: data.Answer = call.act("tell", .Crew(.Tell { board: board.id, seat: .MissionMate(mission.id), card: .None, text, notes: [] }))?
-    said(with_notes("Sent to the mate of \"${mission.title}\" and kept on the message board.", answer), ToldMateInfo { mission: mission.title, thread_id: seat_of(mission.mate) })?
+    said(with_notes("Passed on to the mate of \"${mission.title}\" and kept on the message board.", answer), ToldMateInfo { mission: mission.title, thread_id: seat_of(mission.mate) })?
 }
 
 priv fn post_to_board(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
@@ -96,7 +96,8 @@ priv fn post_to_board(call: Call) -> Said needs { data.Engine } fails { data.Ref
     let text: str = call.needed("text")?
     if !(call.by is .MissionMate { .. }) { fail refused("clawban_post_to_board is for a mission's own mate. The board's captain talks to the user directly and reaches a mission mate with clawban_tell_mission_mate.") }
     let answer: data.Answer = call.act("post", .Crew(.Post { board: board.id, mission: .None, to: .None, text }))?
-    let has_captain: bool = board.captain.is_some()
-    let words: str = if has_captain { "Posted to the board, and the board's captain is told." } else { "Posted to the board. It has no captain to tell, so the user sees it on the message board." }
-    said(with_notes(words, answer), PostedInfo { mission: call.mission(.None, board)?.title, delivered: has_captain })?
+    // A note says that it isn't there yet.
+    let is_told: bool = board.captain.is_some() && answer.notes.is_empty()
+    let words: str = if is_told { "Posted to the board, and the board's captain is told." } else if board.captain.is_some() { "Posted to the board, but Clawban couldn't reach the board's captain yet." } else { "Posted to the board. It has no captain to tell, so the user sees it on the message board." }
+    said(with_notes(words, answer), PostedInfo { mission: call.mission(.None, board)?.title, delivered: is_told })?
 }

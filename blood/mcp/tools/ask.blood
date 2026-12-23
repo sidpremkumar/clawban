@@ -71,7 +71,7 @@ priv fn ask_board_mate(call: Call) -> Said needs { data.Engine, std.sys.Clock } 
     if is_in_rex { return said(with_notes("Asked $name. It runs on Rex, whose replies can't be read from here, so the answer will be in its chat ($at); tell the user.", answer), heard)? }
     let (words, is_done) = reply_in(thread, before)
     if words.is_empty() {
-        return said(with_notes("Asked $name, but it hasn't answered within ${PATIENCE_NS / 1_000_000_000} seconds (it may be busy). The question is delivered; its answer will be in its chat ($at). Tell the user and carry on without it.", answer), heard)?
+        return said(with_notes("Asked $name, but it hasn't answered within ${PATIENCE_NS / 1_000_000_000} seconds (it may be busy). The question ${if answer.notes.is_empty() { "is" } else { "will be" }} delivered; its answer will be in its chat ($at). Tell the user and carry on without it.", answer), heard)?
     }
     let reply: str = std.text.join(words, "\n\n")
     if reply.char_count() > LONGEST_SAID { reply = "${base.first_chars(reply, LONGEST_SAID)}…" }

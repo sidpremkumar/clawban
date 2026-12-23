@@ -6,12 +6,12 @@ fn a_chat(thread: str, status: data.AgentStatus, said: Vec<str> = []) -> (data.R
     for text in said { items.push(line(text, .Agent, .Words)) }
     (.Chat { thread: a_thread(thread), most: LOOKED_AT, before: .None }, .Chat(data.ChatPage { items, thread: data.Thread { id: a_thread(thread), runtime: .T3, status, title: "Chat" } }))
 }
-fn asks(w: World, args: str, later: Vec<(data.Read, data.Page)> = [], by: data.Caller = .Agent, thread: str = "t-review") -> Did {
+fn asks(w: World, args: str, later: Vec<(data.Read, data.Page)> = [], by: data.Caller = .Agent, thread: str = "t-review", move engine: data.Pretend = data.Pretend {}) -> Did {
     let call: Call = a_call("ask_board_mate", args, by, false)
     call.thread = .Some(a_thread(thread))
     let world: World = w.clone()
     world.more = [a_chat("t-captain", .Idle), a_chat("t-mate", .Idle)]
-    with_engine(world, call, data.Pretend {}, later)
+    with_engine(world, call, move engine, later)
 }
 fn asked(seat: data.Seat) -> Vec<data.Command> { [.Crew(.Tell { board: garden(), seat, card: .None, text: "Hi?", notes: [] })] }
 
@@ -32,6 +32,8 @@ test "a question nobody answers in time is delivered, and Rex's answers are read
     let late: Did = asks(w, "{\"board\":\"clawban://board/${board_id(GARDEN)}/mate\",\"question\":\"Hi?\"}")
     assert late.commands() == asked(.Captain) && late.waited_ms == 90_000 && late.at("answered") == "false" && late.at("reply") == ""
     assert late.words().contains("hasn't answered within 90 seconds") && late.words().contains("The question is delivered")
+    let waits: Did = asks(w, r#"{"board":"garden","question":"Hi?"}"#, [], .Agent, "t-review", noted())
+    assert waits.words().contains("The question will be delivered") && waits.words().ends_with("It waits until T3 Code is back.")
     w.boards[0].captain = .Some(json.keep(data.Coordinator { rex: .Some(json.keep(a_pane("session:a", "window:1", "block:1"))), started_at: NOW, thread_id: a_thread("rex:block:1") }))
     let rex: Did = asks(w, r#"{"board":"garden","question":"Hi?"}"#)
     assert rex.commands() == asked(.Captain) && rex.waited_ms == 0 && rex.words().contains("It runs on Rex") && !rex.reads.any({ r => r is .Chat { .. } })

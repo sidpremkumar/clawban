@@ -62,11 +62,13 @@ test "a captain tells its minion and a mission's mate, and the mate posts to the
     let (captain, mate): (data.Caller, data.Caller) = (roles(GARDEN)[0], roles(GARDEN)[1])
     let tell: fn(data.Seat) -> Vec<data.Command> = { seat => [.Crew(.Tell { board: garden(), seat, card: .None, text: "Water it", notes: [] })] }
     let minion: Did = with_engine(w, a_call("tell_minion", r#"{"message":"Water it"}"#, captain, true), noted())
-    assert minion.commands() == tell(.Minion) && minion.words() == "Sent to the minion of \"Garden\" (thread t-minion). It waits until T3 Code is back." && minion.at("thread_id") == "t-minion"
+    assert minion.commands() == tell(.Minion) && minion.words() == "Passed on to the minion of \"Garden\" (thread t-minion). It waits until T3 Code is back." && minion.at("thread_id") == "t-minion"
     let own: Did = does(w, "tell_mission_mate", r#"{"mission":"spring","text":"Water it"}"#, captain)
-    assert own.commands() == tell(.MissionMate(n<base.of.Mission>(1))) && own.words() == "Sent to the mate of \"Spring\" and kept on the message board." && own.at("thread_id") == "t-mate"
+    assert own.commands() == tell(.MissionMate(n<base.of.Mission>(1))) && own.words() == "Passed on to the mate of \"Spring\" and kept on the message board." && own.at("thread_id") == "t-mate"
     let post: Did = does(w, "post_to_board", r#"{"text":"Water it"}"#, mate)
     assert post.commands() == [.Crew(.Post { board: garden(), mission: .None, to: .None, text: "Water it" })] && post.at("mission") == "Spring" && post.at("delivered") == "true"
+    let late: Did = with_engine(w, a_call("post_to_board", r#"{"text":"Water it"}"#, mate, true), noted())
+    assert late.words() == "Posted to the board, but Clawban couldn't reach the board's captain yet. It waits until T3 Code is back." && late.at("delivered") == "false"
     assert does(w, "tell_mission_mate", r#"{"text":"x"}"#, captain).why == "Missing `mission`." && does(w, "tell_mission_mate", r#"{"mission":"autumn","text":"x"}"#, captain).why.contains("Open: \"Spring\".")
     for (tool, args) in [("tell_minion", r#"{"message":" "}"#), ("tell_mission_mate", r#"{"mission":"spring","text":" "}"#), ("post_to_board", "{}")] { assert does(w, tool, args, if tool == "post_to_board" { mate } else { captain }).why.starts_with("Missing `") }
     // The captain alone tells a mate, and a mate alone posts.

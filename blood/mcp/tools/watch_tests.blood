@@ -62,9 +62,7 @@ test "whoever has no seat on the board watches nothing there, unless for its cap
     let only: str = "Only \"Garden\"'s captain or minion can watch PRs (Clawban messages the thread that asked)."
     assert watches(w, args, .Agent, .Some("t-other")).is_no(only)
     // A card's agent, and the coordinators of another board that may look at this one.
-    for by in [roles(GARDEN)[3], roles(HOUSE)[0], roles(HOUSE)[1], roles(HOUSE)[2]] {
-        for args in [args.clone(), r#"{"board":"garden"}"#] { assert watches(w, args, by).is_no(only) }
-    }
+    for by in [roles(GARDEN)[3], roles(HOUSE)[0], roles(HOUSE)[1], roles(HOUSE)[2]] { for args in [args.clone(), r#"{"board":"garden"}"#] { assert watches(w, args, by).is_no(only) } }
     for by in roles(GARDEN) { assert held(w, "watch_pr", r#"{"board":"House","pr":"acme/trails#7"}"#, by).is_no("Access denied") }
     for i in 0..3 { assert watches(w, args, roles(GARDEN)[i]).commands() == watch(.None) }
     w.boards[0].captain = .None
