@@ -18,12 +18,12 @@ priv fn offered() -> Vec<data.Named> {
 /// "Same as default* | One: Big | ..", with a star at the chosen one.
 priv fn said(rows: [Row]) -> str { std.text.join(["${if r.under == "" { "" } else { "${r.under}: " }}${r.words}${if r.chosen { "*" } else { "" }}" for r in rows], " | ") }
 
-test "every model has a row, and a chosen one keeps its row when T3 doesn't list it any more" {
+test "every model has a row, and a chosen one that T3 doesn't list any more comes first" {
     let cases: Vec<(Vec<data.Named>, Option<data.T3Model>, str)> = [
         (offered(), .None, "Automatic* | One: Big | One: Small | Two: Deep")
         (offered(), model("two", "lab/deep"), "Automatic | One: Big | One: Small | Two: Deep*")
         // The same name at another provider is another model.
-        (offered(), model("two", "big-1"), "Automatic | One: Big | One: Small | Two: Deep | two: big-1*")
+        (offered(), model("two", "big-1"), "Automatic | two: big-1* | One: Big | One: Small | Two: Deep")
         ([], .None, "Automatic*"), ([], model("one", "big-1"), "Automatic | one: big-1*")
     ]
     for (all, chosen, words) in cases {

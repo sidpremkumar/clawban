@@ -101,9 +101,9 @@ fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a1
 fn Rig.outs(mut r: Rig) -> str {
     std.text.join([match one {
         .Do { n, command } => "do $n ${match command {
-            .Crew(.Start { seat, how, .. }) => "${seat_name(seat)}${if how.replace { " instead" } else { "" }}"
-            .Crew(.Seat { seat, thread, .. }) => "${seat_name(seat)} is ${if thread is .Some(them) { them.text.clone() } else { "nobody" }}"
-            .Crew(.Replace { seat, without_handoff, .. }) => "another ${seat_name(seat)}${if without_handoff { " without notes" } else { "" }}"
+            .Crew(.Start { seat, how, .. }) => "${seat.name()}${if how.replace { " instead" } else { "" }}"
+            .Crew(.Seat { seat, thread, .. }) => "${seat.name()} is ${if thread is .Some(them) { them.text.clone() } else { "nobody" }}"
+            .Crew(.Replace { seat, without_handoff, .. }) => "another ${seat.name()}${if without_handoff { " without notes" } else { "" }}"
             .Crew(.SendAgain { .. }) => "again", .Crew(.SendInbox { .. }) => "inbox", _ => "?"
         }}"
         .Keep => "keep", .Settings(_) => "settings", .Threads { project, .. } => "threads of ${project.text}", .Menu { .. } => "menu", .OpenChat(them) => "open ${them.text}", .CopyLink(_) => "link", .ShowCard(_) => "card", .OpenApp(app) => app_name(app), .Say { text } => text.clone()
@@ -262,6 +262,7 @@ test "a card's agent takes the captain's place until the user goes back or it is
     r.p.starting = [id(9)]
     r.news()
     assert r.says().contains("Rotate the lamps: starting")
+    assert r.a.s.menu(.Chats, { what => what }).lines().contains("Rotate the lamps — starting")
     r.p.cards = []
     r.news()
     assert r.a.s.talk() == .Some(thread("captain"))

@@ -12,13 +12,11 @@ namespace sidebar
     Review { url: str, on_github: bool }
 }
 
-/// The groups that have agents, in the order of `data.AgentGroup`, each with the places of its cards in `page.agents`.
-pub const GROUPS: [data.AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
-
+/// The groups that have agents, each with the places of its cards in `page.agents`.
 fn agent_rows(page: data.BoardsPage, folded: bool, now: base.Moment, mut out: Vec<Row>) {
     let start = out.len()
     let count: u64 = 0
-    for group in GROUPS {
+    for group in data.AGENT_GROUPS {
         let title = out.len()
         let n: u64 = 0
         for at in 0..page.agents.len() {
