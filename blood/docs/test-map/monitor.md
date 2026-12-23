@@ -59,19 +59,19 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/monitor/tests/acts.rs` `a_second_try_can_work` | `monitor/carried_tests.blood` "a finished thread in Done is settled once, in T3 and in Rex, and failures are tried three times" |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_hands_off_card_in_done_is_left_alone_in_t3_and_in_rex` | `monitor/carried_tests.blood` "a hands-off card in Done is left alone, which is said once, and one that went hands-off meanwhile too"; `rules/noticed_tests.blood` "the log says once told that a hands-off card in Done was left alone, and nothing is noted on it" |
 | `clawban-engine/src/monitor/tests/acts.rs` `completing_a_board_settles_what_is_finished` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `a_board_is_completed_although_a_thread_could_not_be_settled` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `a_board_is_completed_although_a_thread_could_not_be_settled` | `engine/doing_tests.blood` "the threads of a completed board's coordinators are filed away and taken back out, and one that fails keeps none of the others" |
 | `clawban-engine/src/monitor/tests/acts.rs` `completing_a_board_connects_to_t3_first` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `completing_a_board_says_once_that_there_is_no_connection` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `settling_by_itself_never_connects_to_t3` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `reopening_a_board_takes_back_only_its_coordinators` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `reopening_a_board_takes_back_only_its_coordinators` | `engine/doing_tests.blood` "the threads of a completed board's coordinators are filed away and taken back out, and one that fails keeps none of the others" |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_message_puts_a_finished_pane_to_work_whatever_its_old_hook_says` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_pane_at_work_refuses_a_second_agent_and_names_rex` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `settling_a_pane_passes_on_whether_the_board_approves_cloves_steps` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `settling_a_pane_passes_on_whether_the_board_approves_cloves_steps` | `engine/doing_tests.blood` "only the user's own hand gives the work in a worktree up, and lets the repository's commands run" |
 | `clawban-engine/src/monitor/tests/acts.rs` `completing_a_board_in_rex_counts_no_coordinator_and_speaks_of_panes` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_failed_message_changes_nothing` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `detaching_lets_go_of_a_pane_and_leaves_a_thread_be` | `engine/doing_tests.blood` "taking the agent off a card lets go of a pane and leaves a thread be"; `rules/noticed_tests.blood` "an agent that was let go of leaves its card, and one that took its place stays" |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_dry_run_keeps_the_boards_current_and_reaches_no_agent` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `an_agent_that_settles_a_thread_doesnt_connect_clawban_to_t3` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `an_agent_that_settles_a_thread_doesnt_connect_clawban_to_t3` | `engine/doing_tests.blood` "an act says whether the user did it, and none is done again by itself" |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `closing_a_pane_by_hand_keeps_the_agent_and_a_deleted_thread_takes_it_away` | `rules/noticed_tests.blood` "a thread that is gone takes its agent away and nothing else, and a closed pane leaves its agent" |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `how_a_pane_ended_outlives_its_closing_and_what_an_old_hook_says` | later: step 6: how a pane's exit is said; what outlives it is in `rules/noticed_tests.blood` |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `a_settled_pane_is_never_looked_at_again` | later: step 6: what follows from a look |
