@@ -144,6 +144,10 @@ impl shell.App<Win, Msg> for Scenes {
     }
 
     fn due(_s: Self) -> Option<u64> { .None }
+
+    // No text to lay out before a frame, and no box to write in.
+    fn prepare(mut _a: Self, _win: Win, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {}
+    fn typed(_a: Self, _win: Win, _slot: u32, move _heard: kit.composer.Heard) -> Option<Msg> { .None }
 }
 
 /// Only what a measured scene shows is read, as that screen would be on its own.
@@ -168,7 +172,7 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Composers, Live } {
         let s = try { open(std.sys.Env.var("MEASURE_SCENE"), std.sys.Env.var("MEASURE_DATA"), std.sys.Env.arg(0))? } catch {
             NoData { why } => {
                 std.sys.Stdio.eprintln("scenes: $why")

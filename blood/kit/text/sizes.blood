@@ -1,0 +1,24 @@
+namespace kit.text
+
+/// Beyond this many words it starts over, so that a long day of chat doesn't pile up.
+priv const MOST: u64 = 4096
+
+/// How wide words are that were measured before. A chat has the same few thousand again and again, and asking macOS is what
+/// laying out costs most. For all messages of a window, handed to `lay_message` inside its `measure`.
+pub struct Sizes { fonts: Vec<(ui.Font, Map<str, f32>)> = [], count: u64 = 0 }
+
+pub fn Sizes.of(mut s: Sizes, text: str, font: ui.Font, measure: |str, ui.Font| -> f32) -> f32 {
+    let at = s.fonts.view_of().find_index({ f => f.0 == font }) ?? s.fonts.len()
+    if at < s.fonts.len() && s.fonts[at].1.get_cloned(text) is .Some(w) { return w }
+    let w = measure(text, font)
+    // No fonts yet, or no window: the next time may know better.
+    if w <= 0.0 { return w }
+    if s.count >= MOST {
+        s = Sizes {}
+        at = 0
+    }
+    if at == s.fonts.len() { s.fonts.push((font, Map.new())) }
+    s.fonts[at].1.insert(text.clone(), w)
+    s.count += 1
+    w
+}

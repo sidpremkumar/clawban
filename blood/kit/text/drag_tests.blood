@@ -1,0 +1,73 @@
+/// Drags through Blood's own scene, as a window hands them on: the 20:00 replay of card 2c selected nothing on a busy Mac.
+namespace kit.text
+
+@derive(Copy)
+enum Hand { Down { x: f32, y: f32 }, Move { x: f32, y: f32 }, Up, Copy }
+
+struct Page { laid: Laid, sel: Selection = Selection {}, above: f32 = 200.0 }
+
+priv fn draw_page(a: Page, mut v: ui.View<Hand>) {
+    let t = kit.Theme.new(.Dark)
+    v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("above", ui.Box { w: .Fill, h: .Fixed { pt: a.above } }) { _ => }
+        v.col("body", ui.Box { w: .Fixed { pt: 400.0 } }) { mut v =>
+            let paint = Paint { bands: a.sel.bands, top: 0.0, bottom: 900.0 }
+            a.laid.draw(paint, t, 400.0, mut v, { _ => .Copy }, { move e => match e.kind {
+                .Down { button, .. } if button is .Left => .Send(.Down { x: e.x, y: e.y })
+                .Move => .Send(.Move { x: e.x, y: e.y })
+                .Up { .. } | .Cancel => .Send(.Up)
+                .Key { key, .. } if key == .Char { ch: 99 } && e.mods.cmd => .Send(.Copy)
+                _ => .Pass
+            } })
+        }
+    }
+}
+
+priv fn frame(mut a: Page, mut w: ui.Scene<Hand>) {
+    let shell = ui.FakeShell {}
+    let _ = a.sel.settle(a.laid, 1.0, { text, _, at => stops_of(text, at) })
+    w.invalidate()
+    let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_page)
+}
+
+priv fn input(mut a: Page, mut w: ui.Scene<Hand>, ev: ui.Input) {
+    w.input_with(mut a, ev, draw_page, { a, move m, move cmds =>
+        match m {
+            .Down { x, y } => a.sel.press(1, x, y, 1, false)
+            .Move { x, y } => if a.sel.dragging { a.sel.drag(x, y) }
+            .Up => a.sel.release()
+            .Copy => a.sel.ask_copy()
+        }
+        cmds
+    })
+}
+
+test "every drag selects: one after another, after a scroll, and with no frame between press, release and copy" {
+    let a = Page { laid: laid("Hello there\n\nSecond one", 400.0) }
+    let w = ui.Scene.open<Hand>(1024, 600.0, 900.0)
+    frame(mut a, mut w)
+    frame(mut a, mut w)
+    for n in 0..12 {
+        // The message is somewhere else every third time.
+        if n % 3 == 2 {
+            a.above = 30.0 + n.to_f32() * 20.0
+            frame(mut a, mut w)
+        }
+        let slow = n % 2 == 1
+        let (x, y): (f32, f32) = (61.0, a.above + 5.0)
+        let (to_x, to_y): (f32, f32) = (58.0, a.above + a.laid.lines[1].y + 5.0)
+        input(mut a, mut w, .Move { x, y })
+        input(mut a, mut w, .Down { x, y })
+        if !slow { frame(mut a, mut w) }
+        for step in 1..5 {
+            let part = step.to_f32() / 4.0
+            input(mut a, mut w, .Move { x: x + (to_x - x) * part, y: y + (to_y - y) * part })
+            if !slow { frame(mut a, mut w) }
+        }
+        input(mut a, mut w, .Up { x: to_x, y: to_y })
+        if !slow { frame(mut a, mut w) }
+        input(mut a, mut w, .Key { key: .Char { ch: 99 }, mods: ui.Mods { cmd: true } })
+        frame(mut a, mut w)
+        std.test.assert_eq("drag $n", a.sel.take_copied() ?? "", "there\nSecond")
+    }
+}

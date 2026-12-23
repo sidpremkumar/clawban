@@ -26,6 +26,8 @@ priv struct Pane<Win, Msg> {
     seen: bool = false
     /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
     gone: bool = false
+    /// The size the app last got `prepare` for, while nothing in it changed since.
+    ready: Option<ui.Size> = .None
     /// Whether the display wakes us for each of its frames.
     ticking: bool = false
     /// How many times in a row its newest frame didn't get on screen.
@@ -68,6 +70,30 @@ impl<A: App<Win, Msg>, Win, Msg> ui.App<Msg> for Seat<A, Win> {
     }
 }
 
+/// Hands the app what was done in a window: first in its boxes to write in, then the rest. A click ends what is read at once
+/// (`Native.listen`), so what was typed came before it, and Send finds all of it.
+fn Loop.answer<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, move boxes: Vec<(u32, kit.composer.Heard)>, events: [ui.engine.HostEvent]) needs { ui.WindowHost, Native } {
+    let win = l.panes[i].win
+    for (slot, heard) in move boxes { l.hear_box(win, slot, move heard) }
+    for ev in events { l.route(i, ev) }
+}
+
+/// The message goes to the box's own window, whose keyboard focus it may move.
+fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, win: Win, slot: u32, move heard: kit.composer.Heard) {
+    // What was heard before this may have ended the window, and the app can't draw it then.
+    if l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }
+    if App.typed(l.seat.app, win, slot, move heard) is .Some(msg) { l.send_to(win, msg) }
+}
+
+priv fn Loop.send_to<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, win: Win, move msg: Msg) {
+    for p in mut l.panes {
+        if p.win != win || p.gone { continue }
+        l.seat.win = .Some(p.win)
+        ui.dispatch(mut p.scene, mut l.seat, msg)
+        if p.scene.quit { l.quit = true }
+    }
+}
+
 /// Hands the app a message, as if a view had sent it.
 pub fn Loop.send<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move msg: Msg) {
     if l.panes.len() == 0 { return }
@@ -92,6 +118,7 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
             let mode = ui.SurfaceMode.Standard { start_hidden: true, min_w_pt: spec.min_w, min_h_pt: spec.min_h }
             let sh = ui.Window.open(spec.w, spec.h, spec.title, look, mode)
             if !sh.is_open() { continue }
+            for f in kit.text.slanted() { let _ = sh.font(f.0, f.1, 0) }
             Native.watch(sh.host_handle())
             l.opened += 1
             let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, spec.w, spec.h)
@@ -133,7 +160,10 @@ priv fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + 
     if !l.seat.changed { return }
     l.seat.changed = false
     l.sync_windows()
-    for p in mut l.panes { p.scene.invalidate() }
+    for p in mut l.panes {
+        p.ready = .None
+        p.scene.invalidate()
+    }
     l.bar_old = true
     let tints: Vec<f32> = []
     for tone in std.Variants.values<kit.Tone>() {
@@ -211,7 +241,7 @@ priv fn Loop.look_again<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>, no
 }
 
 /// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
-fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers } {
     let asks = App.asks(mut l.seat.app)
     for ask in move asks {
         match move ask {
@@ -220,6 +250,9 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
                     let picked = Native.popup(l.panes[i].shell.host_handle(), x, y, menu.lines())
                     if sent_by(menu, picked) is .Some(msg) { l.send(msg) }
                 }
+            }
+            .Box { win, slot, order } => {
+                if l.panes.view_of().find_index({ p => p.win == win && !p.gone }) is .Some(i) { compose(l.panes[i].shell.host_handle(), slot, order) }
             }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
@@ -236,15 +269,32 @@ priv fn wait_ms(misses: u64, moving: bool, due: Option<u64>, now: u64) -> u64 {
     if at <= now { 0 } else { std.num.min((at - now) / 1_000_000 + 1, most) }
 }
 
+/// Has the app lay out its text, unless it did for this size and nothing changed since. A key may come before `refresh` could
+/// say that something did.
+fn Pane.lay_text<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost } {
+    let size = p.scene.vp()
+    let ready = p.ready is .Some(was) && was.w == size.w && was.h == size.h
+    if ready && !seat.changed { return }
+    p.ready = .Some(size)
+    let host = p.shell.host_handle()
+    App.prepare(mut seat.app, p.win, size, { text, f => p.shell.measure_text(text, f.size_pt, f.face, "") }, { text, f, at =>
+        let out: Vec<f32> = []
+        let _ = ui.host_field_offsets(host, std.bytes.of_str(text), f.size_pt, f.face.to_u64(), at, mut out)
+        out
+    })
+}
+
 /// Lays out what changed, puts the native views where the new frame has their slots, and then shows both at once.
 priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
     let kind: ui.engine.FrameKind = .Idle
     seat.win = .Some(p.win)
     for _pass in 0..PASSES {
+        p.lay_text(mut seat)
         let k = p.scene.step_host(seat, mut p.shell)
         if k is .Idle { break }
         kind = k
         if !App.laid_out(mut seat.app, p.win, p.scene, ui.WindowHost.now_ns()) { break }
+        p.ready = .None
         p.scene.invalidate()
     }
     let moving = p.scene.wants_frame_now()
@@ -270,7 +320,7 @@ priv fn slot_at(s: ui.engine.SurfacePlacement) -> SlotAt {
 }
 
 /// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
-pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native } {
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers } {
     l.refresh()
     if l.quit || l.panes.len() == 0 { return false }
     l.look_around()
@@ -299,10 +349,12 @@ pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.S
     let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
     let events: [ui.engine.HostEvent; 32] = [none; 32]
     let wait = if l.seat.changed { 0 } else { wait_ms(misses, moving, due, ui.WindowHost.now_ns()) }
+    // Every order of the last turn is done, so a key finds the box as it is to be, and the one that has the keyboard now.
+    Native.listen()
     for i in 0..l.panes.len() {
         // The first one's wait ends for an event of any window.
         let n = l.poll(i, if i == 0 { wait } else { 0 }, mut events)
-        for ev in events[0..n] { l.route(i, ev) }
+        l.answer(i, composed(l.panes[i].shell.host_handle()), events[0..n])
     }
     loop {
         let line = Native.bar_picked()

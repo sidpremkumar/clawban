@@ -15,6 +15,9 @@ uint64_t shell_host(NSWindow *window);
 // Ends the loop's wait, so that it looks around again. Works from any thread (app.m).
 void shell_wake(void);
 
+// Leaves the events that come next in the queue until the loop has answered what it was told so far (app.m).
+void shell_hold(void);
+
 // Puts `view` in the slot that the app draws with `v.surface(key, slot, w, h)`. From then on the loop moves and clips it in
 // the same frame as everything around it, and hides it while no frame has the slot. nil empties the slot (slots.m).
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);

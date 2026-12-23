@@ -1,0 +1,255 @@
+/// The state of a box a message is written in. AppKit has the text people edit (`shell/native/composer.m`); this has what it
+/// was last told to be, answers its keys and says in `orders` what to do to it. None of it calls the system.
+namespace kit.composer
+
+/// What stands for a pill in the box's text: one character, as the caret sees it.
+pub const PILL: str = "\u{fffc}"
+
+/// What someone did in the box.
+@derive(Eq, Show)
+pub enum Heard {
+    /// The box as it is now, after edit number `edit`. `links` are its pills' Markdown in order, and `height` that of the text.
+    Text { edit: u64, text: str, links: Vec<str>, from: u64, to: u64, height: f32 }
+    Return
+    Steer
+    NewLine
+    Paste { text: str }
+    Up
+    Down
+    Tab
+    Escape
+    Focus
+    Blur
+}
+
+/// Something to do to the box.
+@derive(Eq)
+pub enum Order {
+    /// Its name for a screen reader, what it says while empty, its size and its colours.
+    Dress { label: str, hint: str, points: f32, colors: [kit.Srgb; 5] }
+    /// `from..to` becomes `parts` in one step to undo, or, when `fresh`, with nothing left to undo. The caret goes to `caret`.
+    Edit { edit: u64, from: u64, to: u64, parts: Vec<Part>, caret: u64, fresh: bool }
+    /// Where each look begins and ends and which it is, by threes.
+    Looks { parts: Vec<u32> }
+    /// Whether a list over the box, such as the cards after "@", takes the arrows and Tab.
+    List { open: bool }
+    Focus
+    /// The box is gone from the screen for good.
+    Close
+}
+
+/// Keys that a list over the box takes before the box does.
+@derive(Copy, Eq, Show)
+pub enum ListKey { Up, Down, Tab, Escape, Submit }
+
+/// What is left for the app to do.
+@derive(Copy, Eq, Show)
+pub enum Want {
+    Send
+    /// Send into the turn that runs, rather than after it.
+    Steer
+    List { key: ListKey }
+    /// The text or the caret moved: the list after "@" may have to open or close.
+    Look
+}
+
+pub struct Draft {
+    /// The box's own text, with `PILL` for each of `links`.
+    pub text: str = ""
+    pub links: Vec<str> = []
+    pub from: u64 = 0
+    pub to: u64 = 0
+    pub focused: bool = false
+    pub list_open: bool = false
+    /// Files are being dragged over it.
+    pub dropping: bool = false
+    pub height: f32 = 0.0
+    edits: u64 = 0
+    orders: Vec<Order> = []
+}
+
+pub fn Draft.new(markdown: str) -> Draft {
+    let d = Draft {}
+    d.set(markdown)
+    d
+}
+
+/// What to do to the box since the last time this was asked.
+pub fn Draft.take_orders(mut d: Draft) -> Vec<Order> { std.mem.replace(mut d.orders, []) }
+
+pub fn Draft.is_empty(d: Draft) -> bool { d.text.trim_view().is_empty() }
+
+priv fn pills_before(text: str, end: u64) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    loop {
+        at = std.text.find_sub_in(text, at, end, PILL) ?? break
+        n += 1
+        at += PILL.len()
+    }
+    n
+}
+
+priv fn Draft.markdown_to(d: Draft, end: u64) -> str {
+    let out = ""
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < end {
+        let pill = std.text.find_sub_in(d.text, at, end, PILL) ?? end
+        out.push(d.text[at..pill])
+        if pill == end { break }
+        if n < d.links.len() { out.push(d.links[n]) }
+        n += 1
+        at = pill + PILL.len()
+    }
+    out
+}
+
+/// What the agent receives.
+pub fn Draft.markdown(d: Draft) -> str { d.markdown_to(d.text.len()) }
+
+/// Where the caret is in `markdown`.
+pub fn Draft.caret(d: Draft) -> u64 { d.markdown_to(d.to).len() }
+
+/// Puts the caret at a place in `markdown`; inside a link that is after its pill.
+pub fn Draft.set_caret(mut d: Draft, place: u64) {
+    let at: u64 = 0
+    let left = place
+    let n: u64 = 0
+    while at < d.text.len() && left > 0 {
+        let pill = std.text.find_sub_in(d.text, at, d.text.len(), PILL) ?? d.text.len()
+        if left <= pill - at || pill == d.text.len() {
+            at = d.text.floor_char_boundary(std.num.min(at + left, d.text.len()))
+            break
+        }
+        let link = if n < d.links.len() { d.links[n].len() } else { 0 }
+        left = left - (pill - at) - std.num.min(link, left - (pill - at))
+        n += 1
+        at = pill + PILL.len()
+    }
+    d.edit(at, at, [], at, false)
+}
+
+/// Puts other text in the box, with the caret at its end. What was undone before stays undone.
+pub fn Draft.set(mut d: Draft, markdown: str) {
+    let end = d.text.len()
+    d.edit(0, end, parts(markdown), std.u64.MAX, true)
+}
+
+/// Puts Markdown in the place of what is selected, with its links as pills: a mention, a quote, or what was pasted.
+pub fn Draft.insert(mut d: Draft, markdown: str) {
+    let (from, to) = (d.from, d.to)
+    d.edit(from, to, parts(markdown), std.u64.MAX, false)
+}
+
+/// Puts a mention in the place of the last `typed` bytes before the caret, such as "@pla".
+pub fn Draft.complete(mut d: Draft, typed: u64, markdown: str) {
+    let to = d.to
+    d.edit(to - std.num.min(typed, to), to, parts(markdown), std.u64.MAX, false)
+}
+
+pub fn Draft.focus(mut d: Draft) { d.orders.push(.Focus) }
+
+/// How the box looks and what it is called. For when it is first shown, and again when the theme, the zoom or the hint changes.
+pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme) {
+    d.orders.push(.Dress {
+        label: "Message", hint: hint.clone(), points: t.scaled(kit.TextRole.Body.points(t.device))
+        colors: [t.shade(.Text), t.shade(.TextFaint), t.shade(.Accent), t.shade(.Hairline), t.shade(.CodeBackground)]
+    })
+    // The letters that are there already take the new colours and size with their looks.
+    d.look()
+}
+
+pub fn Draft.close(mut d: Draft) { d.orders.push(.Close) }
+
+pub fn Draft.open_list(mut d: Draft, open: bool) {
+    if d.list_open == open { return }
+    d.list_open = open
+    d.orders.push(.List { open })
+}
+
+/// Does an edit here at once, so that the app sees it, and orders the box to do the same. `caret` past the end is behind what
+/// came in.
+priv fn Draft.edit(mut d: Draft, from: u64, to: u64, move parts: Vec<Part>, caret: u64, fresh: bool) {
+    let text = ""
+    let links: Vec<str> = []
+    for p in parts {
+        text.push(if p.link.is_empty() { p.text } else { PILL })
+        if !p.link.is_empty() { links.push(p.link.clone()) }
+    }
+    let first = pills_before(d.text, from)
+    let last = pills_before(d.text, to)
+    let all: Vec<str> = []
+    for i in 0..std.num.min(first, d.links.len()) { all.push(d.links[i].clone()) }
+    for link in move links { all.push(move link) }
+    for i in last..std.num.max(last, d.links.len()) { all.push(d.links[i].clone()) }
+    d.links = move all
+    let changed = from < to || !text.is_empty()
+    let at = if caret == std.u64.MAX { from + text.len() } else { caret }
+    d.text = "${d.text[..from]}${text}${d.text[to..]}"
+    d.from = at
+    d.to = at
+    d.edits += 1
+    d.orders.push(.Edit { edit: d.edits, from, to, parts: move parts, caret: at, fresh })
+    if changed { d.look() }
+}
+
+priv fn Draft.look(mut d: Draft) {
+    let out: Vec<u32> = []
+    for b in code_blocks(d.text) { for n in [b.from.to_u32(), b.to.to_u32(), BLOCK_BOX] { out.push(n) } }
+    for l in looks(d.text) { for n in [l.from.to_u32(), l.to.to_u32(), std.arena.Ordinal.index(l.look).to_u32()] { out.push(n) } }
+    d.orders.push(.Looks { parts: move out })
+}
+
+/// The box round a whole code block, after the numbers of `Look`.
+priv const BLOCK_BOX: u32 = 4
+
+/// Starts a line, going on with a list or into a code block.
+pub fn Draft.new_line(mut d: Draft) {
+    let (from, to) = (d.from, d.to)
+    let n = if from == to { kit.composer.new_line(d.text, to) } else { NewLine { from, to, text: "\n", caret: from + 1 } }
+    let caret = n.caret
+    let (a, b) = (n.from, n.to)
+    d.edit(a, b, [Part { text: n.text.clone() }], caret, false)
+}
+
+/// Answers what was done in the box. `sendable` is whether there is somebody to send to and something to send.
+pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Want> {
+    match move heard {
+        .Text { edit, text, links, from, to, height } => {
+            // Told before it did the last edit: what it says next is newer.
+            if edit < d.edits { return .None }
+            d.height = height
+            let changed = text != d.text
+            if !changed && d.from == from && d.to == to { return .None }
+            d.text = move text
+            d.links = move links
+            d.from = from
+            d.to = to
+            if changed { d.look() }
+            .Some(.Look)
+        }
+        .Return => if d.list_open { .Some(.List { key: .Submit }) } else { if sendable { .Some(.Send) } else { .None } }
+        .Steer => if sendable { .Some(.Steer) } else { .None }
+        .NewLine => {
+            d.new_line()
+            .Some(.Look)
+        }
+        .Paste { text } => {
+            d.insert(text)
+            .Some(.Look)
+        }
+        .Up => .Some(.List { key: .Up })
+        .Down => .Some(.List { key: .Down })
+        .Tab => .Some(.List { key: .Tab })
+        .Escape => .Some(.List { key: .Escape })
+        .Focus => {
+            d.focused = true
+            .None
+        }
+        .Blur => {
+            d.focused = false
+            .None
+        }
+    }
+}

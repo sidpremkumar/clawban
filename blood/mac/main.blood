@@ -3,13 +3,14 @@ namespace mac
 @derive(Copy, Eq)
 pub enum Win { Main }
 
-@derive(Copy)
 pub enum Msg {
     Do { it: Command }
     System { is: shell.System }
     Choose { row: u64 }
     /// A right click on a row, in points of the window's content.
     RowMenu { row: u64, x: f32, y: f32 }
+    /// On the text page.
+    Text { it: TextMsg }
     Closed
     Reopened
     Quit
@@ -24,9 +25,18 @@ pub struct Mac {
     said: str = "Nothing yet"
     chosen: u64 = 0
     asks: Vec<shell.Ask<Win, Msg>> = []
+    /// `mac text` shows `page` instead of the rows.
+    shows_text: bool = false
+    page: TextPage
 }
 
-priv fn Mac.set_theme(mut a: Mac) { a.theme = kit.Theme.new(a.menu.mode.resolve(a.system.dark), .Mac, a.menu.zoom, a.system.contrast) }
+priv fn Mac.set_theme(mut a: Mac) {
+    a.theme = kit.Theme.new(a.menu.mode.resolve(a.system.dark), .Mac, a.menu.zoom, a.system.contrast)
+    if a.shows_text {
+        a.page.dress(a.theme)
+        a.page.hand_over(mut a.asks)
+    }
+}
 
 priv fn Mac.run(mut a: Mac, it: Command) {
     a.said = "$it"
@@ -51,7 +61,15 @@ impl shell.App<Win, Msg> for Mac {
 
     fn menus(a: Self) -> shell.Menu<Msg> { menu_bar(a.menu) }
 
-    fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) { draw_rows(a, mut v) }
+    fn prepare(mut a: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+        if a.shows_text { a.page.prepare(size, a.theme.zoom.factor(), mut a.asks, measure, stops) }
+    }
+
+    fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
+        if a.shows_text { a.page.draw(a.theme, mut v) } else { draw_rows(a, mut v) }
+    }
+
+    fn typed(_a: Self, _win: Win, _slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Text { it: .Typed { heard: move heard } }) }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         match msg {
@@ -65,6 +83,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.set_theme()
             }
             .RowMenu { row, x, y } => a.asks.push(.Menu { win: .Main, x, y, menu: row_menu(row) })
+            .Text { it } => a.page.update(it.clone(), mut a.asks, mut cmds)
             // The app stays in the menu bar.
             .Closed => a.open = false
             .Reopened => a.open = true
@@ -101,17 +120,19 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
     shell.live_frame<Mac, Win, Msg>(host, ev, place)
 }
 
-/// `mac [light|dark]`, or `mac parts [light|dark]` for the scene viewer. Without a word it looks like the rest of the Mac.
+/// `mac [light|dark|text]`, or `mac parts [light|dark]` for the scene viewer. Without a word it looks like the rest of the Mac.
+/// "text" is the page of `text.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Composers, Live } {
         if std.sys.Env.arg(0) is .Some(what) && what == "parts" {
             open_parts(if std.sys.Env.arg(1) is .Some(look) && look == "light" { .Light } else { .Dark })
             return 0
         }
-        let a = Mac { theme: kit.Theme.new(.Dark) }
+        let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new() }
         match std.sys.Env.arg(0) ?? "" {
             "light" => a.menu.mode = .Light
             "dark" => a.menu.mode = .Dark
+            "text" => a.shows_text = true
             _ => {}
         }
         a.set_theme()

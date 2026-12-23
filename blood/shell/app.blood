@@ -43,6 +43,8 @@ pub enum Ask<Win, Msg> {
     /// Opens a menu at a point of the window's content. The picked item's message comes back like any other.
     Menu { win: Win, x: f32, y: f32, menu: Menu<Msg> }
     Copy { text: str }
+    /// Something to do to the box to write in that `win` shows in `slot`.
+    Box { win: Win, slot: u32, order: kit.composer.Order }
     /// Has VoiceOver say something: when it is done with what it says now, or at once if it is urgent.
     Say { text: str, urgent: bool = false }
 }
@@ -52,10 +54,15 @@ pub trait App<Win, Msg> {
     /// The menu bar. The first menu goes into the app's own, which macOS names.
     fn menus(a: Self) -> Menu<Msg>
     fn windows(a: Self) -> Vec<Spec<Win>>
+    /// Before a window that someone sees is drawn, when the app or the window's size changed: lays out text for `kit.text`, which
+    /// needs the window's fonts. `measure` is how wide text is, `stops` how far each of some places in it is from its left end.
+    fn prepare(mut a: Self, win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>)
     fn draw(a: Self, win: Win, mut v: ui.View<Msg>)
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>)
     /// The message an event is for this app, if it cares.
     fn hear(a: Self, event: Event<Win>) -> Option<Msg>
+    /// The message for what someone did in a box to write in. It comes back to the scene of `win`, for `cmds.focus`.
+    fn typed(a: Self, win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg>
     fn asks(mut a: Self) -> Vec<Ask<Win, Msg>>
     /// Looks at a frame before it is shown, such as to learn how high rows turned out. True draws it again.
     fn laid_out(mut a: Self, win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool

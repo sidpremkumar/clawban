@@ -50,10 +50,12 @@ impl App<Two, Told> for Pair {
     fn asks(mut a: Self) -> Vec<Ask<Two, Told>> { std.mem.replace(mut a.asks, []) }
     fn laid_out(mut _a: Self, _win: Two, _scene: ui.Scene<Told>, _now_ns: u64) -> bool { false }
     fn due(_a: Self) -> Option<u64> { .None }
+    fn prepare(mut _a: Self, _win: Two, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {}
+    fn typed(_a: Self, _win: Two, _slot: u32, move _heard: kit.composer.Heard) -> Option<Told> { .None }
 }
 
 test "a window that ends inside AppKit's own loop keeps its place, and the menu bar its lines, until the turn changes them" {
-    provide { ui.WindowHost, Native } {
+    provide { ui.WindowHost, Native, Composers } {
         let cases: [Vec<Two>; 3] = [[.Second], [.First], []]
         for left in cases {
             let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: left.clone() }
