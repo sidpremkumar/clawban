@@ -17,13 +17,13 @@ fn thread(block: str = BLOCK) -> base.TextId<base.of.Thread> { base.TextId<base.
 fn ok(output: str) -> outside.Ran { outside.Ran { status: 0, output: output.clone(), errors: "" } }
 fn no(errors: str) -> outside.Ran { outside.Ran { status: 1, output: "", errors: errors.clone() } }
 
-fn owner(seat: outside.PaneRole = .Captain) -> outside.PaneOwner {
+fn owner(seat: outside.PaneRole = .Seat(.Captain)) -> outside.PaneOwner {
     outside.PaneOwner {
         agent: base.TextId<base.of.Agent> { text: AGENT.clone() }, token_file: "/data/tokens/$AGENT", board: board_id(), board_name: "Web App", seat
     }
 }
 
-fn id<K>(n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0x4000, lo: n } } }
+fn id<K>(n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0xabcdef12_0000_4000, lo: n } } }
 fn board_id() -> base.Id<base.of.Board> { id<base.of.Board>(1) }
 
 /// A session with these panes in one window.

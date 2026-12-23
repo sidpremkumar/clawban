@@ -29,7 +29,7 @@ const CLOSE: str = "run rex --autostart=false block close -s $SESSION $BLOCK"
 fn sessions_with(label: str) -> outside.Ran { ok("{\"sessions\":[{\"session_id\":\"$SESSION\",\"label\":\"$label\"}]}") }
 fn new_pane() -> outside.Ran { ok("{\"session_id\":\"$SESSION\",\"window_id\":\"$WINDOW\",\"block_id\":\"$BLOCK\"}") }
 
-fn launch(prompt: str = "Fix the login.", model: str = "", folder: str = "/work/web", seat: outside.PaneRole = .Captain) -> outside.Launch {
+fn launch(prompt: str = "Fix the login.", model: str = "", folder: str = "/work/web", seat: outside.PaneRole = .Seat(.Captain)) -> outside.Launch {
     outside.Launch {
         title: "Fix login", prompt: prompt.clone(), works_in: .Rex { folder: folder.clone(), cli: .Claude, args: ["--verbose", "--dangerously-skip-permissions"], owner: owner(seat) }
         model: .Some(model.clone()), base_branch: "main", branch: .Some("clawban/task"), worktree: .Git
@@ -57,8 +57,8 @@ test "an agent starts in its board's session, with a full path and no shell" {
         let new = "run rex --autostart=true new clawban-web-app --window Fix login --cwd /work/web --shell=none $rest"
         let add = "run rex --autostart=true window new Fix login -s $SESSION -c /work/web --shell=none --focus=false $rest"
         for (ls, seat, role, command) in [
-            (sessions_with("other"), outside.PaneRole.Card(card), "card", new.clone()), (no("could not connect"), .Minion, "minion", new.clone())
-            (sessions_with("clawban-web-app"), .Captain, "mate", add.clone())
+            (sessions_with("other"), outside.PaneRole.Card(card), "card", new.clone()), (no("could not connect"), .Seat(.Minion), "minion", new.clone())
+            (sessions_with("clawban-web-app"), .Seat(.Captain), "mate", add.clone())
         ] {
             w.answers([ls.clone(), new_pane()])
             provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
@@ -247,6 +247,14 @@ test "all panes are listed in order, without starting Rex" {
             assert pane.cli == .Codex && is_agent(pane.agent_id.text) && pane_of(w.known, all[2].id) == .Some(pane)
         } }
         for asked in outside.asked(w.system) { assert asked.starts_with("run rex --autostart=false ") }
+        // What one session can't say hides no other; when none says anything, that is told.
+        let two = ok(r#"{"sessions":[{"session_id":"session:b","label":"b"},{"session_id":"session:a","label":"a"}]}"#)
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            w.answers([two.clone(), ok("<html>"), session(["block:7"]), runs()])
+            assert [one.id.text.clone() for one in outside.Agents.threads(.None)?] == ["rex:block:7"]
+            w.answers([two, ok("<html>"), ok("<html>")])
+            assert if (try outside.Agents.threads(.None)) is .Err(e) { e.fault == .Unreadable } else { false }
+        } }
     }
 }
 

@@ -96,7 +96,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
 }
 
 /// As it stands in the pane and in the log. A mission's mate is a mate like a captain, as in the Rust app.
-priv fn role_of(seat: outside.PaneRole) -> str { match seat { .Card(_) => "card", .Captain | .MissionMate(_) => "mate", .Minion => "minion" } }
+priv fn role_of(seat: outside.PaneRole) -> str { match seat { .Card(_) => "card", .Seat(.Minion) => "minion", .Seat(_) => "mate" } }
 
 /// Where a pane finds programs. Written out in full, since nothing there would put a home folder for a `~`.
 priv fn path_for(home: str) -> str {
@@ -236,16 +236,22 @@ priv fn client(answer: str) -> Option<str> {
     .None
 }
 
-/// Every pane in Rex, in the order of the names the user sees. Rex isn't started for it.
+/// Every pane in Rex, in the order of the names the user sees. Rex isn't started for it. A session that doesn't answer is left out, as
+/// in the Rust app; it fails when that leaves nothing.
 fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<data.Thread>
     needs { outside.Programs, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     let until = std.sys.Clock.now() + LOOK_MS * MS
     let all: Vec<(str, str, str, data.Thread)> = []
+    let trouble: Option<outside.Failed> = .None
     for (session, session_name) in sessions(read_rex(secrets, ["ls", "--json"], until)?)? {
-        // One that ended meanwhile is left out.
-        for window in inspect(secrets, session, until)? {
+        let hangs = false
+        let windows = inspect(secrets, session, until) catch { e => {
+            trouble = .Some(e)
+            continue
+        } }
+        for window in windows {
             for block in window.blocks {
-                let program = program_of(secrets, session, block.id, until) catch { e => if e.fault is .TimedOut | .NotReady { fail e } else { Program {} } }
+                let program = if hangs { Program {} } else { program_of(secrets, session, block.id, until) catch { e => { hangs = e.fault == .TimedOut; Program {} } } }
                 let id = base.TextId<base.of.RexBlock> { text: block.id.clone() }
                 let pane = pane_of(state, thread_of(id)) ?? data.RexPane {
                     agent_id: base.TextId<base.of.Agent> { text: new_agent()? }, block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
@@ -262,6 +268,7 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
             }
         }
     }
+    if trouble is .Some(e) { if all.is_empty() { fail e } }
     all.sort_by_key({ one => (one.0.clone(), one.1.clone(), one.2.clone()) })
     [thread.clone() for (_, _, _, thread) in all]
 }
