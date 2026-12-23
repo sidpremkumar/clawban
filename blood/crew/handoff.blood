@@ -111,7 +111,7 @@ fn session_of(text: str) -> Option<str> {
     for i in 0..std.num.min<u64>(lines.len(), HEADER_LINES) {
         let line: str = lines[i].replace("**", "").replace("`", "").trim().clone()
         for name in ["session:", "session_id:", "session id:", "digest_session_id:"] {
-            if !std.text.lower(line).starts_with(name) { continue }
+            if !std.text.ascii_lower_str(line).starts_with(name) { continue }
             return filled(.Some(line[name.len()..].clone()))
         }
     }
@@ -139,7 +139,7 @@ priv fn heading(line: str) -> Option<(str, bool)> {
     let words: str = without(line, ["#", "-", "*", "•", " ", "\t", "__"])
     for (name, aliases) in SECTIONS {
         for alias in aliases {
-            if !std.text.lower(words).starts_with(alias) { continue }
+            if !std.text.ascii_lower_str(words).starts_with(alias) { continue }
             // The bold may end before the colon or after it.
             let rest: str = without(words[alias.len()..].clone(), ["**", "__"])
             for mark in [":", " —", " -"] {

@@ -27,6 +27,8 @@ test "a handoff's sections go by many names, and one with nothing under it is mi
         (DIGEST, []), ("**Objective**: ship\n- Status — fine\n### Remaining\nTwo cards\n**Next step:** merge\nBlocked: no", [])
         // Said in passing, "in progress" is no heading.
         ("## Goal\n## Current state\nIn progress\n## Next action\n\n# Notes\nmore", ["Goal", "Open items", "Next action", "Blockers"])
+        // The Kelvin sign is longer than the "k" it is lowered to, so cutting at a heading's length would land inside it.
+        ("Bloc\u{212A}ers: none\nRis\u{212A}s: none", ["Goal", "Current state", "Open items", "Next action", "Blockers"])
         ("", ["Goal", "Current state", "Open items", "Next action", "Blockers"])
     ]
     for (text, missing) in cases { assert missing_sections(text) == missing }
