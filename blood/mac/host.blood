@@ -24,10 +24,18 @@ priv enum Doing { Runs, Ended { said: str } }
 
 bundle Hosts = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, engine.Codes }
 
-/// `socket` is where the engines of this data folder answer, and `program` the engine's own.
+/// What the engine's program gets of this one's environment: all of it, and always which data folder is meant.
+fn env_for(folder: str) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = ["CLAWBAN_HOME=$folder"]
+    for (key, value) in std.sys.Env.vars() { if key != "CLAWBAN_HOME" { env.push("$key=$value") } }
+    env
+}
+
+/// `socket` is where the engines of this data folder answer, `program` the engine's own and `env` what it gets. It is started with nothing
+/// open but its input, its output and what it prints errors to, and none of them leads to another program's socket.
 ///
 /// One that can't begin says why in a line on its standard output, a `data.Refused`, and ends. Otherwise it writes nothing there.
-layer Beside(socket: str, build: str, program: str, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>): data.EngineHost, Wishes needs { Hosts } {
+layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>): data.EngineHost, Wishes needs { Hosts } {
     fn answer(number: u64, granted: bool, why: str) { engine.tell_granted(socket, build, number, granted, why) }
 
     fn hello(mine: str) -> Option<str> { engine.build_at(socket, mine, ANSWER_MS) }
@@ -37,7 +45,7 @@ layer Beside(socket: str, build: str, program: str, own: Shared<std.sync.Mutex<O
         loop {
             wait_to_start(starts)?
             // Nobody answered, so if ours is still there, it hangs.
-            let is_there = Shared.with_mutex(own) { mut o => o.started(program) }
+            let is_there = Shared.with_mutex(own) { mut o => o.started(program, env) }
             if !is_there { fail data.Refused { why: "Clawban's engine can't be started. Install Clawban again." } }
             loop {
                 if engine.build_at(socket, build, ANSWER_MS).is_some() { return }
@@ -72,10 +80,12 @@ priv fn Own.put(mut o: Own, move child: std.sys.IoChild) needs { std.sys.Process
     if std.mem.replace(mut o.child, .Some(move child)) is .Some(old) { std.sys.IoChild.abort(move old) }
 }
 
-priv fn Own.started(mut o: Own, program: str) -> bool needs { std.sys.Process } {
+priv fn Own.started(mut o: Own, program: str, env: Vec<str>) -> bool needs { std.sys.Process } {
     if o.child.take() is .Some(old) { std.sys.IoChild.abort(move old) }
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true }
-    if move (try std.sys.spawn_io(std.sys.command(program), options)) is .Ok(child) {
+    let command = std.sys.command(program)
+    command.env = .Some(env.clone())
+    if move (try std.sys.spawn_io(command, options)) is .Ok(child) {
         o.put(move child)
         true
     } else { false }

@@ -12,6 +12,13 @@ while (my $s = $l->accept) {
 "#
 priv fn line(reply: data.Reply) -> str { std.json.encode<engine.Says>(engine.Says { v: data.WIRE, reply: reply.clone() }) }
 
+/// Can't begin, and says with what it was started: how the path of its data folder begins, then each number that is open beyond the
+/// three it should have or is a socket.
+priv const LOOKS: str = r#"#!/bin/bash
+for i in {0..60}; do if [ -S /dev/fd/$i ] || { [ $i -gt 2 ] && [ -e /dev/fd/$i ]; }; then more="$more $i"; fi; done
+echo "{\"why\":\"${CLAWBAN_HOME:0:9}$more\",\"quoted\":\"\"}"
+"#
+
 /// What becomes of a start with `text` as the engine's program, or with none, and then of its end.
 priv fn how_it_goes(text: str) -> Vec<str> needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
@@ -27,7 +34,7 @@ priv fn how_it_goes(text: str) -> Vec<str> needs { std.sys.Host, engine.Codes } 
     // Two were started just now, so a program that dies at once is given up after three more.
     let starts = Shared.new_mutex<Starts>(Starts { at_ms: [(std.sys.Clock.now() / MS).to_i64() for _ in 0..2] })
     defer Shared.release_mutex<Starts>(move starts)
-    provide { Beside(socket, "7", program, own, starts) } {
+    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts) } {
         let started: str = try { data.EngineHost.start()?; "up" } catch { data.Refused { why, .. } => why.clone() }
         let there = data.EngineHost.hello("7") ?? "nobody"
         let ended: str = try { data.EngineHost.end()?; "over" } catch { data.Refused { why, .. } => why.clone() }
@@ -40,6 +47,12 @@ test "the app starts its engine, says why it can't, and has ended it when it qui
         assert how_it_goes(ANSWERS)? == ["up", "7", "over", "nobody"]
         let why = "Your boards are from an older Clawban."
         assert how_it_goes("#!/bin/sh\necho '${std.json.encode<data.Refused>(data.Refused { why: why.clone() })}'\n")? == [why, "nobody", "over", "nobody"]
+        // What this program has open stays with it.
+        let mine = std.r#test.TempDir.new_in("/tmp", "open")?
+        defer std.r#test.TempDir.close_quiet(move mine)
+        let listener = std.sys.Unix.listen(mine.join("socket")?, 1)?
+        defer std.sys.Net.close_quiet(move listener)
+        assert how_it_goes(LOOKS)?[0] == "/private/"
         assert how_it_goes("")?[0] == "Clawban's engine can't be started. Install Clawban again."
     }
 }
