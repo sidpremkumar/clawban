@@ -171,6 +171,8 @@ test "what a sync says of issues goes to its own rules, and what it has to send 
                 let done: Done = o.act_all([data.Ask { change: "p", by, command: command.clone() }], AT)
                 assert why(done.answers[0]) == "Only what a rule planned goes to Linear." && done.after.is_empty()
             }
+            let settle: Done = o.act_all([data.Ask { change: "p", by, command: .Crew(.Settle { board: HOME, seat: .Captain, settled: true }) }], AT)
+            assert why(settle.answers[0]).starts_with("Only what a rule planned settles") && settle.after.is_empty()
         }
     }
 }
