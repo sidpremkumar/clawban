@@ -3,6 +3,9 @@
 The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` and `poller`. Those of `services` are in
 `engine.md`. A row that waits is filled by the pull request that brings what it tests.
 
+Other than Rust: the first message the user types to an agent themselves is news when T3 said before that there was none yet. Rust
+only notes it, as it can't tell that from a message it couldn't read before.
+
 | Rust test | Blood |
 | --- | --- |
 | `clawban-engine/src/monitor/real_eyes.rs` `a_folders_repo_is_known_for_a_while_and_then_goes` | later: step 6: what follows from a look |
