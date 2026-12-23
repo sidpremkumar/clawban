@@ -5,6 +5,9 @@ namespace screens.board
 @derive(Eq) pub enum Out {
     /// For the engine. `went` hears how it went, by the same number.
     Do { n: u64, command: data.Command }
+    /// The board's page, read again from now on, for `fresh` with the same number, also when it says the same. If there is none, `went`
+    /// hears that.
+    Fresh { n: u64 }
     Go(Goes)
     /// A page for the browser, or for Linear's app. This and `Pull` come only from a press, and only with a web address.
     Browse { url: str }
@@ -56,10 +59,12 @@ pub struct Screen {
     /// The card whose pull requests alone are in the list.
     about: str = ""
     count: u64 = 0
-    /// Commands whose result the board shows already. A page that comes before they ended may be older than what they did.
+    /// Commands whose result the board shows already. A page may be older than what they did unless it was read after the last one ended:
+    /// that one is asked for then, by the number in `awaits`, and until it is there the board stays as the user left it.
     ahead: Vec<u64> = []
-    is_late: bool = false
-    syncing: Option<u64> = .None
+    awaits: Option<u64> = .None
+    /// Those that are being synced, one command each.
+    syncing: Vec<(u64, base.Id<base.of.Board>)> = []
     adds: Vec<Adding> = []
     /// Titles of cards that weren't made. Each waits until its field is free.
     drafts: Vec<NewCard> = []
@@ -86,14 +91,25 @@ pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64, mut cmds:
     if !same { s.leave() }
     s.seen = revision
     s.page = .Some(page.clone())
-    if s.ahead.is_empty() { s.again(mut cmds) } else { s.is_late = true }
+    if s.ahead.is_empty() && s.awaits.is_none() { s.again(mut cmds) }
+}
+
+/// The page that `Out.Fresh` asked for.
+pub fn Screen.fresh(mut s: Screen, n: u64, page: data.BoardPage, revision: u64, mut cmds: ui.Cmds<In>) {
+    if s.on_show() != .Some(page.board.id) { return }
+    s.seen = revision
+    s.page = .Some(page.clone())
+    // Else the user did something since, and another one is asked for after that.
+    if s.awaits != .Some(n) { return }
+    s.awaits = .None
+    s.again(mut cmds)
 }
 
 /// No board is on show, or another one will be: that one starts without a filter, and with its lists closed.
 pub fn Screen.leave(mut s: Screen) {
     if s.typed() is .Some(new) { s.drafts.push(new) }
     s.ahead = []
-    s.is_late = false
+    s.awaits = .None
     s.filter = ""
     s.bar.clear()
     s.bar.tools = .None
@@ -115,9 +131,8 @@ pub fn Screen.close_lists(mut s: Screen) {
 /// Shows the page again, as another minute or another theme wants.
 pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(page) = s.page else { return }
-    s.is_late = false
     s.board.show(board.narrowed(columns(page, s.site), s.filter))
-    fill_next(mut s.next, page, s.inbox, s.syncing.is_some(), s.site)
+    fill_next(mut s.next, page, s.inbox, s.is_syncing(), s.site)
     s.bar.title = page.board.name.clone()
     s.bar.tools = .Some(tools(page, s.captain_open))
     let asked = ui.Cmds.new<board.ListIn>()
@@ -125,7 +140,8 @@ pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     asked.drain({ move effect => cmds.push((move effect).map({ move what => In.List(move what) })) })
     for i in 0..s.drafts.len() {
         let new = s.drafts[i].clone()
-        if new.board == .Some(page.board.id) && new.column is .Some(column) && s.board.write(column.text(), new.title) {
+        if new.board != .Some(page.board.id) { continue }
+        if s.board.write(s.on_board(page, if new.column is .Some(c) { c.text() } else { "" }), new.title) {
             let _ = s.drafts.try_remove(i)
             return s.hears_board()
         }
@@ -140,7 +156,17 @@ fn Screen.listed(s: Screen) -> Vec<board.Column> {
     [board.Column { cards: [card.clone() for card in c.cards if card.id == s.about], ..c.clone() } for c in all]
 }
 
-/// What the user typed for new cards and the engine doesn't surely have, so that it comes back when the app opens again.
+priv fn Screen.is_syncing(s: Screen) -> bool { s.on_show() is .Some(on) && s.syncing.view_of().any({ one => one.1 == on }) }
+
+/// That column if it is on show, else the one where new work goes, else the first on show. Without any it is empty.
+priv fn Screen.on_board(s: Screen, page: data.BoardPage, column: str) -> str {
+    let new = if column_for(page.board) is .Some(c) { c.id.text() } else { "" }
+    for id in [column.clone(), new] { if s.board.cols.view_of().any({ c => c.id == id }) { return id.clone() } }
+    if s.board.cols.is_empty() { "" } else { s.board.cols[0].id.clone() }
+}
+
+/// What the user typed for new cards and the engine doesn't surely have, so that it comes back when the app opens again. Those for a
+/// board that is gone are in it, too: only the window knows which boards there are, and it leaves them out when it keeps this.
 pub fn Screen.unsent(s: Screen) -> Vec<NewCard> {
     let out = s.drafts.clone()
     for one in s.adds { out.push(one.new.clone()) }
@@ -186,22 +212,29 @@ priv fn Screen.pass(s: Screen, move asked: ui.Cmds<board.In>, mut cmds: ui.Cmds<
 pub fn Screen.new_card(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(page) = s.page else { return }
     if s.board.cols.is_empty() { return }
-    let to = if column_for(page.board) is .Some(c) { c.id.text() } else { "" }
-    if !s.board.cols.view_of().any({ c => c.id == to }) { to = s.board.cols[0].id.clone() }
-    s.on(.Board(.Picked { id: to, what: .Add }), mut cmds)
+    s.on(.Board(.Picked { id: s.on_board(page, ""), what: .Add }), mut cmds)
 }
 
 /// How a command of this screen ended. The window says why one failed; here the board is as the engine has it, and a title comes back.
 pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) {
     let failed = !(how is .Done)
-    if s.syncing == .Some(n) {
-        s.syncing = .None
-        s.is_late = true
+    let shows = failed
+    if s.awaits == .Some(n) {
+        s.awaits = .None
+    } else if s.syncing.view_of().find_index({ one => one.0 == n }) is .Some(i) {
+        let _ = s.syncing.try_remove(i)
+        shows = true
     } else if s.adds.view_of().find_index({ one => one.n == n }) is .Some(i) {
         if s.adds.try_remove(i) is .Some(one) && failed { s.drafts.push(one.new.clone()) }
-    } else if !s.ahead.contains(n) { return }
-    s.ahead.retain({ one => one != n })
-    if (failed || s.is_late) && s.ahead.is_empty() { s.again(mut cmds) } else if failed { s.is_late = true }
+    } else if s.ahead.contains(n) {
+        s.ahead.retain({ one => one != n })
+        if !failed && s.ahead.is_empty() {
+            s.count += 1
+            s.awaits = .Some(s.count)
+            s.outs.push(.Fresh { n: s.count })
+        }
+    }
+    if shows && s.ahead.is_empty() && s.awaits.is_none() { s.again(mut cmds) }
 }
 
 priv fn Screen.asks(mut s: Screen, command: data.Command) -> u64 {
@@ -211,7 +244,11 @@ priv fn Screen.asks(mut s: Screen, command: data.Command) -> u64 {
 }
 
 /// For what the board shows at once.
-priv fn Screen.saves(mut s: Screen, command: data.Command) { s.ahead.push(s.asks(command)) }
+priv fn Screen.saves(mut s: Screen, command: data.Command) {
+    s.ahead.push(s.asks(command))
+    // A page that is on its way knows nothing of this.
+    s.awaits = .None
+}
 
 priv fn Screen.all_missions(mut s: Screen) {
     s.site.mission = .None
@@ -359,7 +396,7 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
             .Settle { card, is } => if base.Id.parse<base.of.Card>(card) is .Some(id) { let _ = s.asks(.Agent(.Settle { card: id, settled: is, remove_worktree: false })) }
             .Issue { card } => if s.row(card) is .Some(row) && row.issue_url is .Some(url) { s.browses(url) }
             .CopyCard { card } => if s.row(card) is .Some(row) { s.outs.push(.Copy { text: row.issue_url.clone() ?? first_pull(row) ?? "clawban://card/$card" }) }
-            // The engine reads GitHub on its own.
+            // docs/features.md has a line for it.
             .Refresh => {}
             .Menu { row, x, y } => s.outs.push(.Menu { of: .Row(row), x, y })
         }
@@ -397,8 +434,8 @@ priv fn Screen.option(mut s: Screen, pick: board.OptionPick, mut cmds: ui.Cmds<I
             s.site.shows_done = is
             s.again(mut cmds)
         }
-        .Sync => if s.syncing.is_none() {
-            s.syncing = .Some(s.asks(.Board(.Sync { board: on })))
+        .Sync => if !s.is_syncing() {
+            s.syncing.push((s.asks(.Board(.Sync { board: on })), on))
             s.again(mut cmds)
         }
         .OpenLinear => if s.team_page() is .Some(url) { s.browses(url) }
@@ -436,7 +473,7 @@ fn Screen.apps(s: Screen) -> Vec<str> {
 priv fn Screen.options(s: Screen) -> board.Options {
     let .Some(page) = s.page else { return board.Options {} }
     board.Options {
-        shows_done: s.site.shows_done, review: page.board.review.is_some(), linear: page.board.linear.is_some(), syncing: s.syncing.is_some(), can_sync: true
+        shows_done: s.site.shows_done, review: page.board.review.is_some(), linear: page.board.linear.is_some(), syncing: s.is_syncing(), can_sync: true
         opens_linear: s.team_page().is_some(), due_today: page.board.due_today.is_some(), captains_canvas: page.main_canvas.is_some()
         canvases: [board.LinkedCanvas { id: c.value.id.text.clone(), title: c.value.title.clone() } for c in page.board.linked_canvases]
     }
