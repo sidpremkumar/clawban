@@ -1,0 +1,73 @@
+namespace screen
+
+priv const FRAMES: u64 = 2400
+priv const FRAME_NS: u64 = 8_333_333
+
+priv fn at_part(sorted: [u64], permille: u64) -> f64 { sorted[(sorted.len() - 1) * permille / 1000].to_f64() / 1.0e6 }
+
+priv fn report(name: str, mut times: Vec<u64>) needs { std.sys.Stdio } {
+    times.sort_by { a, b => a.cmp(b) }
+    let late = times.len() - [t for t in times if t <= FRAME_NS].len()
+    std.sys.Stdio.eprintln("$name: p50 ${at_part(times, 500)}  p95 ${at_part(times, 950)}  p99 ${at_part(times, 990)}  max ${at_part(times, 1000)} ms, $late over 8.33")
+}
+
+/// Scrolls with no window: one wheel event and one display tick a frame, 120 frames a second for 20 seconds. Each time is
+/// one whole turn of the loop: routing, update, breaking new lines, layout and encoding the frame. The wall time also has
+/// the wait for the GPU in it, as a headless Blood window draws to a picture and waits for that.
+priv fn sweep(name: str, width: f32, height: f32, by: f32) needs { ui.WindowHost, Native, std.sys.Clock, std.sys.Stdio } {
+    let sh = ui.Window.open(width, height, "", .Light, .Headless)
+    defer sh.close()
+    let a = App.new(COUNT, width, height)
+    let w = ui.Scene.open<Msg>(4096, width, height)
+    let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let events: [ui.engine.HostEvent; 32] = [none; 32]
+    let times: Vec<u64> = Vec.with_capacity<u64>(FRAMES)
+    let cpu: Vec<u64> = Vec.with_capacity<u64>(FRAMES)
+    let first: u64 = 0
+    let start: u64 = 0
+    let moved: u64 = 0
+    // The first turn, which opens the screen, is counted by itself.
+    for i in 0..FRAMES + 1 {
+        if i > 0 {
+            // Up for ten seconds, then down.
+            let dy = if i <= FRAMES / 2 { by } else { -by }
+            let _ = ui.WindowHost.post_event(sh.host_handle(), 3, 0, (width * 8.0).to_i64(), (height * 6.0).to_i64())
+            let _ = ui.WindowHost.post_event(sh.host_handle(), 6, 4_194_304, 0, (dy * 16.0).to_i64())
+            let _ = ui.WindowHost.post_event(sh.host_handle(), 1, 0, 0, 0)
+        }
+        let was = a.talk.list.offset()
+        let c0 = Native.cpu_ns()
+        let t0 = std.sys.Clock.now()
+        if i > 0 {
+            let _ = sh.poll_inputs_with(0, mut events, mut w, mut a, ui.OutlineText {}, draw, { a, move m, move cmds =>
+                update(mut a, m)
+                cmds
+            })
+        }
+        let kind = frame(mut a, mut w, mut sh)
+        let _ = sh.present(mut w, kind, w.wants_frame_now())
+        let t1 = std.sys.Clock.now()
+        let c1 = Native.cpu_ns()
+        if i == 0 {
+            first = c1 - c0
+            start = t1
+            continue
+        }
+        times.push(t1 - t0)
+        cpu.push(c1 - c0)
+        if a.talk.list.offset() != was { moved += 1 }
+        let due = start + i * FRAME_NS
+        if due > t1 { std.sys.Clock.sleep(std.time.nanos(due - t1)) }
+    }
+    std.sys.Stdio.eprintln("$name, ${width}x$height, $by points a frame: ${times.len()} frames, $moved moved, first frame ${first.to_f64() / 1.0e6} ms CPU")
+    report("  CPU a frame", mut cpu)
+    report("  wall time a frame", mut times)
+}
+
+pub fn bench() -> u8 needs { ui.WindowHost, Native, std.sys.Clock, std.sys.Stdio } {
+    sweep("window", WIN_W, WIN_H, 20.0)
+    sweep("window, fast", WIN_W, WIN_H, 200.0)
+    sweep("board-drag.md's size", 1400.0, 900.0, 20.0)
+    sweep("board-drag.md's size, fast", 1400.0, 900.0, 200.0)
+    0
+}

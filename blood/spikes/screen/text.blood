@@ -1,0 +1,96 @@
+namespace screen
+
+/// How a run of words looks.
+@derive(Copy, Eq, Show)
+pub enum Look { Plain, Bold, Mono, Link, Emoji }
+
+/// Words of one look, as a message has them.
+@derive(Eq, Show)
+pub struct Run { look: Look, text: str }
+
+/// A run, or part of one, on one line, and how wide it is drawn.
+@derive(Eq, Show)
+pub struct Piece { look: Look, text: str, w: f32 }
+
+@derive(Eq, Show)
+pub struct Line { pieces: Vec<Piece> }
+
+priv fn is_emoji(c: u32) -> bool {
+    (c >= 0x1f000 && c <= 0x1faff) || (c >= 0x2600 && c <= 0x27bf) || c == 0xfe0f || c == 0x200d
+}
+
+/// Puts each emoji in a run of its own, because Blood 0.0.19 draws them in colour only as an icon. An emoji made of
+/// several, such as a family, stays whole.
+pub fn part_emoji(runs: [Run]) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for run in runs {
+        let part = ""
+        let look = run.look
+        let at: u64 = 0
+        while at < run.text.len() {
+            let c = std.text.decode_char(run.text, at)
+            at += c.len
+            let next = if is_emoji(c.c) { Look.Emoji } else { run.look }
+            if next != look {
+                if part.len() > 0 { out.push(Run { look, text: std.mem.replace(mut part, "") }) }
+                look = next
+            }
+            part.push_char(c.c)
+        }
+        if part.len() > 0 { out.push(Run { look, text: move part }) }
+    }
+    out
+}
+
+/// Breaks runs into lines at most `width` wide. Blood draws a text in one look, so a line with a link or code in it is a
+/// row of texts, and where such a line ends is ours to work out. A new line in a run starts a line here. A word wider than the line gets a line of its own.
+pub fn wrap(runs: [Run], width: f32, measure: |str, Look| -> f32) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    let pieces: Vec<Piece> = []
+    let used: f32 = 0.0
+    // The width of the space before the next word, and none where two runs touch, as in "(link)".
+    let gap: Option<f32> = .None
+    for run in runs {
+        let space = measure(" ", run.look)
+        let starts = true
+        for part in run.text.split("\n") {
+            if !starts {
+                lines.push(Line { pieces: std.mem.replace(mut pieces, []) })
+                used = 0.0
+                gap = .None
+            }
+            starts = false
+            let joins = false
+            let first = true
+            for word in part.split(" ") {
+                if !first { gap = .Some(space) }
+                first = false
+                if word.len() == 0 { continue }
+                let w = measure(word, run.look)
+                let before = gap ?? 0.0
+                let last = pieces.len()
+                if last > 0 && gap is .Some(_) && used + before + w > width {
+                    lines.push(Line { pieces: std.mem.replace(mut pieces, []) })
+                    used = 0.0
+                    pieces.push(Piece { look: run.look, text: word.clone(), w })
+                } else if last > 0 && joins {
+                    pieces[last - 1].text.push(" ")
+                    pieces[last - 1].text.push(word)
+                    pieces[last - 1].w += before + w
+                    used += before
+                } else {
+                    if last > 0 {
+                        pieces[last - 1].w += before
+                        used += before
+                    }
+                    pieces.push(Piece { look: run.look, text: word.clone(), w })
+                }
+                used += w
+                gap = .None
+                joins = true
+            }
+        }
+    }
+    if pieces.len() > 0 { lines.push(Line { pieces: move pieces }) }
+    lines
+}
