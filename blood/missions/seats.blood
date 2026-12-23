@@ -42,7 +42,7 @@ fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Op
     if !is_fresh(m) {
         step.next.push(.Crew(.Post { board: step.board.id, mission: .Some(m.id), to: .Some("mission mate: ${m.title}"), text: "Mission handed to its own mate." }))
         if step.board.captain.is_some() {
-            step.tell_captain("[Clawban] \"${m.title}\" moved to its own mate. It was handed the mission's phase (${phase_name(m.phase)}), decisions, notes, plan and stages; from now on it plans and builds this mission and the user talks to it in the mission's tab. Reach it with clawban_tell_mission_mate; it reports with clawban_post_to_board.")
+            step.tell_captain("[Clawban] \"${m.title}\" moved to its own mate. It was handed the mission's phase (${m.phase.label()}), decisions, notes, plan and stages; from now on it plans and builds this mission and the user talks to it in the mission's tab. Reach it with clawban_tell_mission_mate; it reports with clawban_post_to_board.")
         }
         return
     }
