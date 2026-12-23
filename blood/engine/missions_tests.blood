@@ -157,7 +157,7 @@ test "what waits for the user goes along with the user's words to a coordinator,
 test "what a sync says of issues goes to its own rules, and what it has to send goes out after the save" {
     provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
         let o: Owner = opened("one")?
-        let done: Done = o.act_all([noticing(.Issues { board: HOME, issues: [], states: [], milestones: .None, read_at: AT })], AT)
+        let done: Done = o.act_all([noticing(.Issues { board: HOME, team: base.TextId<base.of.LinearTeam> { text: "t" }, project: .None, issues: [], states: [], milestones: .None, read_at: AT })], AT)
         assert done.answers.len() == 1 && done.answers[0] is .Ok(said) && said.notes == ["from the sync"]
         assert done.after.len() == 1 && titles(opened("two")?)[0] == "synced"
         let .Card(.PushIssue(push)) = done.after[0] else { assert false; return }
