@@ -36,6 +36,11 @@ pub struct Request {
     pub body: Vec<u8> = []
     pub timeout_ms: u64 = 30_000
     pub max_bytes: u64 = 33_554_432
+    /// How many redirects it may follow: `https` to `https` only, and without `headers`.
+    pub redirects: u32 = 0
+    /// For an address that isn't ours, such as a board's icon: the start of the content type it takes, `image/`. Then only
+    /// `https` on port 443 will do, and only a host whose every address anybody can reach, also after each redirect.
+    pub guarded: Option<str> = .None
 }
 
 @derive(Eq) pub struct Response {

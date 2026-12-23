@@ -1,0 +1,143 @@
+/// One fake for all the services, for the tests of `monitor` and `engine`. It lies in a `_tests` file, so that no program
+/// has it. It knows what the test put in, changes none of it, and says what it was asked.
+namespace outside
+
+pub struct Known {
+    pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub chats: Vec<data.ChatPage> = []
+    pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
+    pub names: Vec<(data.Source, Vec<data.Named>)> = []
+    /// What `start`, `save`, `make` and `query` give, each from its front.
+    pub started: Vec<data.Agent> = [], pub saved: Vec<data.IssueLink> = [], pub made: Vec<str> = [], pub series: Vec<data.Series> = []
+    /// What fails, by how its line in `asked` begins, and why.
+    pub fails: Vec<(str, Failed)> = []
+    /// A line each, such as `github.act https://example.com/7 {"Merge":{…}}`.
+    pub asked: Vec<str> = []
+}
+
+/// Notes the call, fails if it should, and gives what the fake knows.
+priv fn told(state: Shared<std.sync.Mutex<Known>>, line: str) -> Known fails { Failed } {
+    Shared.with_mutex(state) { mut k =>
+        k.asked.push(line.clone())
+        for (start, why) in k.fails { if line.starts_with(start) { fail why.clone() } }
+        k.clone()
+    }
+}
+
+priv fn named(state: Shared<std.sync.Mutex<Known>>, who: str, what: data.Source) -> Vec<data.Named> fails { Failed } {
+    for (source, found) in told(state, "$who.names ${std.json.encode<data.Source>(what)}")?.names {
+        if source == what { return found.clone() }
+    }
+    []
+}
+
+pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { Failed } {
+        let known: Known = told(state, "agents.look ${std.json.encode(threads)}")?
+        let out: Vec<Option<data.Agent>> = []
+        for id in threads {
+            let seen: Option<data.Agent> = .None
+            for agent in known.agents { if agent.thread_id == id { seen = .Some(agent.clone()) } }
+            out.push(seen)
+        }
+        out
+    }
+    fn start(launch: Launch) -> data.Agent fails { Failed } {
+        let _ = told(state, "agents.start ${launch.title}")?
+        Shared.with_mutex(state) { mut k => first(mut k.started, "a start")? }
+    }
+    fn act(thread: base.TextId<base.of.Thread>, what: AgentAct) fails { Failed } {
+        let _ = told(state, "agents.act ${thread.text} ${std.json.encode<AgentAct>(what)}")?
+    }
+    fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed } {
+        for page in told(state, "agents.chat ${thread.text}")?.chats { if page.thread.id == thread { return page.clone() } }
+        fail Failed { fault: .NotFound, why: "The fake has no such chat." }
+    }
+    fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed } {
+        let out: Vec<data.Thread> = []
+        for t in told(state, "agents.threads")?.threads { if project.is_none() || t.project == project { out.push(t.clone()) } }
+        out
+    }
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "agents", what)? }
+}
+
+/// `issues` gives all it has, whatever the query.
+pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "linear", what)? }
+    fn issues(what: IssueQuery) -> Vec<data.Issue> fails { Failed } {
+        told(state, "linear.issues ${std.json.encode<IssueQuery>(what)}")?.issues
+    }
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.IssueLink fails { Failed } {
+        let which: str = if issue is .Some(id) { id.text.clone() } else { "new" }
+        let _ = told(state, "linear.save $which ${std.json.encode<data.IssueChange>(change)}")?
+        Shared.with_mutex(state) { mut k => first(mut k.saved, "a saved issue")? }
+    }
+    fn archive(issue: base.TextId<base.of.LinearIssue>) fails { Failed } { let _ = told(state, "linear.archive ${issue.text}")? }
+    fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { Failed } {
+        let _ = told(state, "linear.save_milestone $project $name")?
+        data.Named { id: milestone.clone() ?? "m-new", more: text.clone(), name: name.clone() }
+    }
+    fn new_project(name: str, teams: Vec<str>) -> data.Named fails { Failed } {
+        let _ = told(state, "linear.new_project $name")?
+        data.Named { id: "p-new", name: name.clone() }
+    }
+}
+
+/// `look` finds by address and `find` by branch; `search` gives all.
+pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
+    fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed } {
+        let out: Vec<data.Pull> = []
+        for p in told(state, "github.look ${std.text.join(pulls, " ")}")?.pulls { if pulls.contains(p.pull.url) { out.push(p.pull.clone()) } }
+        out
+    }
+    fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed } {
+        let out: Vec<data.Pull> = []
+        for p in told(state, "github.find $folder ${std.text.join(branches, " ")}")?.pulls {
+            if p.pull.branch is .Some(branch) && branches.contains(branch) { out.push(p.pull.clone()) }
+        }
+        out
+    }
+    fn search(query: str) -> Vec<data.Pull> fails { Failed } {
+        let out: Vec<data.Pull> = []
+        for p in told(state, "github.search $query")?.pulls { out.push(p.pull.clone()) }
+        out
+    }
+    fn open(pull: str) -> data.PullPage fails { Failed } {
+        for page in told(state, "github.open $pull")?.pulls { if page.pull.url == pull { return page.clone() } }
+        fail Failed { fault: .NotFound, why: "The fake has no such pull request." }
+    }
+    fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "github", what)? }
+}
+
+pub layer FakeGrafana(state: Shared<std.sync.Mutex<Known>>): Grafana {
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "grafana", what)? }
+    fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { Failed } {
+        let _ = told(state, "grafana.query ${what.datasource} $minutes")?
+        Shared.with_mutex(state) { mut k => first(mut k.series, "a series")? }
+    }
+}
+
+pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "repos", what)? }
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind) -> str fails { Failed } {
+        let _ = told(state, "repos.make $folder $branch $base_branch")?
+        Shared.with_mutex(state) { mut k => first(mut k.made, "a worktree")? }
+    }
+    fn remove(worktree: str) fails { Failed } { let _ = told(state, "repos.remove $worktree")? }
+    fn set_clove(folder: str, on: bool) fails { Failed } { let _ = told(state, "repos.clove $folder $on")? }
+}
+
+test "the fake says what it was asked, finds what it was given and fails where it should" {
+    let busy: Failed = Failed { fault: .Busy { until: .None }, why: "Later." }
+    let page: data.PullPage = data.PullPage { pull: data.Pull { checks: .Passing, number: 7, review: .None, state: .Open, title: "Sow", url: "u/7" } }
+    let state: Shared<std.sync.Mutex<Known>> = Shared.new_mutex<Known>(Known { pulls: [page], made: ["/w/1"], fails: [("linear.archive", busy)] })
+    defer Shared.release_mutex<Known>(move state)
+    provide { FakeGitHub(state), FakeLinear(state), FakeRepos(state) } {
+        assert GitHub.look(["u/7", "u/8"])?.len() == 1 && GitHub.open("u/7")?.pull.title == "Sow"
+        GitHub.act("u/7", .RerunFailed)?
+        assert (try GitHub.open("u/8")).is_err() && (try Linear.archive(base.TextId<base.of.LinearIssue> { text: "i" })).is_err()
+        assert Repos.make("/r", "b", "main", .Git)? == "/w/1" && (try Repos.make("/r", "c", "main", .Git)).is_err()
+    }
+    let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+    assert asked.len() == 7 && asked[2] == "github.act u/7 \"RerunFailed\"" && asked[4] == "linear.archive i"
+}

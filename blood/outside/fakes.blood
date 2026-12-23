@@ -23,7 +23,8 @@ priv fn first<T>(mut from: Vec<T>, what: str) -> T fails { Failed } {
 pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Programs, Secrets, Desktop {
     fn ask(request: Request) -> Response fails { Failed } {
         Shared.with_mutex(state) { mut s =>
-            s.asked.push("${request.method} ${request.url}")
+            let guard: str = if request.guarded is .Some(kind) { " guarded $kind" } else { "" }
+            s.asked.push("${request.method} ${request.url}$guard")
             first(mut s.web, request.url)?
         }
     }
