@@ -2,7 +2,7 @@
 namespace screens.canvases
 
 priv struct Shown { s: Screen, t: kit.Theme }
-priv struct Rig { a: Shown, w: ui.Scene<In>, page: data.CanvasesPage, board: data.BoardPage }
+priv struct Rig { a: Shown, w: ui.Scene<In>, page: data.CanvasesPage, board: data.BoardPage, kept: Option<base.TextId<base.of.Canvas>> = .None }
 
 const NOW: base.Moment = base.Moment { ms: 1_790_000_000_000 }
 
@@ -36,7 +36,7 @@ priv fn rig(place: Place = .Panel) -> Rig {
 
 /// The engine has the pages as they are in the rig now.
 priv fn Rig.news(mut r: Rig) {
-    r.a.s.show(r.board.clone(), r.page.clone())
+    r.a.s.show(r.board.clone(), r.page.clone(), r.kept)
     r.settle()
 }
 
@@ -126,9 +126,16 @@ test "a tab shows its canvas and the app keeps the pick" {
     r.page.canvases = r.page.canvases.slice(0, 2)
     r.news()
     assert r.a.s.on_show() == .Some(cv("status"))
-    // Another board starts anew.
-    r.a.s.picked = .Some(cv("plan"))
+    // Another board starts with what the app kept for it, and what is picked there stays, whatever the app still says.
+    r.kept = .Some(cv("plan"))
     r.board = a_board(2)
+    r.news()
+    assert r.is_on("plan")
+    r.press("Status, favorite")
+    r.news()
+    assert r.is_on("status") && r.outs() == "keep status\n"
+    r.kept = .None
+    r.board = a_board(1)
     r.news()
     assert r.a.s.picked is .None && r.outs() == ""
 }
