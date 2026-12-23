@@ -47,7 +47,7 @@ line here is open**, that is until every line says "merged".
 | The Inbox | 8 | 6a | being built | – |
 | Canvases: their tabs, menus and sheets | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
-| Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | in PR #623 | 330 / 200, with the next one |
+| Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | in PR #625 | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | not begun |  |
 | Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
