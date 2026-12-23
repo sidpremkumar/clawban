@@ -87,9 +87,9 @@ priv fn card_command(mut boards: data.Workspace, command: data.CardCommand, by: 
                 boards.cards[i].value.agent = .Some(agent)
             }
         }
-        .LinkIssue { card, issue, take_title, board } => link_issue(mut boards, card, asked_issue(now, issue)?, board, take_title, now.seen)?
+        .LinkIssue { card, issue, take_title, board } => link_issue(mut boards, card, issue, board, take_title, now)?
         .ImportIssue { board, issue, column } => {
-            return data.Outcome { answer: import_issue(mut boards, board, asked_issue(now, issue)?, column, now)?, next: [] }
+            return data.Outcome { answer: import_issue(mut boards, board, issue, column, now)?, next: [] }
         }
         .Together(all) => { return together(mut boards, all, by, now)? }
         .MoveIssue { .. } => fail no("Only Clawban itself moves an issue after its card.")
