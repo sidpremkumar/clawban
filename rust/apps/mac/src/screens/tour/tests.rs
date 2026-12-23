@@ -258,8 +258,8 @@ fn a_filmed_step_moves_and_a_held_one_stands_still() {
     let after_three_seconds = |scene: &str| {
         let mut rig = rig_at(scene);
         let before = places(&rig);
-        for _ in 0..180 {
-            rig.rt.frame(1.0 / 60.0);
+        for _ in 0..3 {
+            rig.rt.frame(1.0);
         }
         (before, places(&rig))
     };
