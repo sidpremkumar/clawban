@@ -12,7 +12,7 @@ layer Owes: data.MissionRules {
             .Noticed(.NoteTold { mission, note }) if by == .Clawban && OWED == (data.Owed.Mission { mission, note }) => {
                 boards.boards[0].value.name = "told"
                 log.push("Garden: told")
-                next.push(.Crew(.NotifyUser { board: HOME, card: .None, mission: .Some(mission), title: "t", text: "n", action: .None }))
+                next.push(.Crew(.NotifyUser { board: .Some(HOME), card: .None, mission: .Some(mission), title: "t", text: "n", action: .None }))
             }
             // Goes wrong halfway, after a card was moved.
             .Noticed(.NoteTold { note: .ChecksAsked(.Minion), .. }) => {
@@ -151,6 +151,7 @@ test "what waits for the user goes along with the user's words to a coordinator,
             let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go.", deliver: .AfterTurn, reset_loop: true })
             let done: Done = o.act_all([data.Ask { change: change.clone(), by, command: send }], AT)
             assert done.after.len() == 1 && done.after[0].command is .Agent(.Send { text: said, reset_loop: true, .. }) && said == text && done.after[0].by_user == (by == .User)
+            o.send_ended(text_id(thread))
         }
     }
 }

@@ -190,31 +190,39 @@ fn asked_again(m: data.Mission, by: data.RunBy) -> str {
     "[Clawban] The user pressed Run checks again on mission \"${m.title}\" (after fixes). Clawban has asked the ${who_runs(by)} ${if by == .Mate { "(you) " } else { "" }}to run both checks again from the start; earlier results are cleared. Tell the user they are running."
 }
 
-/// Nothing was ever started on it, so cancelling its mission may delete it: it had no agent and no pull request, the user
-/// hasn't taken it over, and it isn't done.
-priv fn Site.is_unstarted(s: Site, card: data.Card) -> bool {
-    card.agent.is_none() && card.past_thread_ids.is_empty() && card.labelled_prs.is_empty() && !(card.hands_off ?? false) && !s.is_done(card)
+/// Its cards, and what cancelling it would touch.
+fn touched_by_cancel(m: data.Mission, site: Site) -> (Vec<base.Id<base.of.Card>>, data.CancelPreview) {
+    let (cards, unstarted): (Vec<base.Id<base.of.Card>>, Vec<base.Id<base.of.Card>>) = ([], [])
+    let (running, in_linear, open_prs): (Vec<str>, u32, u32) = ([], 0, 0)
+    for i in 0..site.cards.len() {
+        let card: view data.Card = site.cards[i].value
+        if card.mission_id != .Some(m.id) || card.pending_archive { continue }
+        cards.push(card.id)
+        // Nothing was ever started on it: it had no agent and no pull request, the user hasn't taken it over, and it isn't done.
+        if card.agent.is_none() && card.past_thread_ids.is_empty() && card.labelled_prs.is_empty() && !(card.hands_off ?? false) && !site.is_done(card) {
+            unstarted.push(card.id); if card.linear.is_some() && !(card.local_only ?? false) { in_linear += 1 }
+        }
+        let .Some(agent) = card.agent else { continue }
+        if !(agent.value.settled ?? false) && agent.value.is_live() { running.push(card.title.clone()) }
+        for pull in agent.value.pull_requests { let state: str = site.state_word(pull.value); if state != "merged" && state != "closed" { open_prs += 1 } }
+    }
+    (cards, data.CancelPreview { unstarted, in_linear, running, open_prs })
 }
 
 /// Ends a mission that was started: nothing waits on the user any more, and its cards leave it. Agents and pull requests are
 /// left alone. Returns what to do with the cards, and the message.
 fn cancel(mut m: data.Mission, site: Site, delete_unstarted: bool, now: base.Moment) -> (Vec<data.Command>, str) {
+    let (cards, touched) = touched_by_cancel(m, site)
     let next: Vec<data.Command> = []
-    let running: Vec<str> = []
-    let deleted: u64 = 0
-    for kept in site.cards[..] {
-        let card: view data.Card = kept.value
-        if card.mission_id != .Some(m.id) || card.pending_archive { continue }
-        next.push(.Card(.Edit { card: card.id, edits: [.Mission(.None)] }))
-        if delete_unstarted && site.is_unstarted(card) { next.push(.Card(.Delete { card: card.id })); deleted += 1 }
-        let .Some(kept_agent) = card.agent else { continue }
-        let agent: view data.Agent = kept_agent.value
-        if !(agent.settled ?? false) && agent.is_live() { running.push("\"${card.title}\"") }
+    for card in cards {
+        next.push(.Card(.Edit { card, edits: [.Mission(.None)] }))
+        if delete_unstarted && touched.unstarted.contains(card) { next.push(.Card(.Delete { card })) }
     }
+    let deleted: u64 = if delete_unstarted { touched.unstarted.len() } else { 0 }
     let was: str = phase_name(if m.phase == .Build && !m.questions.is_empty() { .Planning } else { m.phase })
     let s: str = "[Clawban] The user cancelled mission \"${m.title}\" (it was in $was). Stop work on it: start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no longer part of any mission."
     if deleted > 0 { s.push(" $deleted unstarted card${plural(deleted)} ${if deleted == 1 { "was" } else { "were" }} deleted.") }
-    if !running.is_empty() { s.push(" These cards still have a running agent, which Clawban did not stop: ${std.text.join(running, ", ")}. Tell the user, and leave stopping them to them.") }
+    if !touched.running.is_empty() { s.push(" These cards still have a running agent, which Clawban did not stop: ${std.text.join(touched.running.map({ title => "\"$title\"" }), ", ")}. Tell the user, and leave stopping them to them.") }
     s.push(" Confirm to the user in one line that the mission is cancelled.")
     m.phase = .Cancelled
     m.questions = []

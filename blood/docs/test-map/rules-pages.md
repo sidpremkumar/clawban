@@ -10,10 +10,10 @@
 | `clawban-domain/src/bridge/tests.rs` `a_completed_board_has_nothing_on_the_bridge` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
 | `clawban-domain/src/bridge/tests.rs` `stepping_through_the_list_stops_at_the_ends` | later: step 8: `screens.bridge`: moving through the list |
 | `clawban-domain/src/bridge/tests.rs` `selection_initializes_to_first_and_auto_advances_on_resolution` | later: step 8: `screens.bridge`: moving through the list |
-| `clawban-domain/src/bridge/tests.rs` `a_paused_mission_offers_its_continue` | later: step 6: `missions`: what a mission's page says |
-| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 6: `missions`: what a mission's page says |
-| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 6: `missions`: what a mission's page says |
-| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 6: `missions`: what a mission's page says |
+| `clawban-domain/src/bridge/tests.rs` `a_paused_mission_offers_its_continue` | `missions/page_tests.blood` "no Continue is offered while a decision waits" |
+| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 8: the list in the yard |
+| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 8: the list in the yard |
+| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 8: the list in the yard |
 | `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | later: step 6: `monitor`: reminders to the user |
 | `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | later: step 6: `monitor`: reminders to the user |
 | `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | later: step 6: `monitor`: reminders to the user |
@@ -40,8 +40,8 @@
 | `clawban-domain/src/search/tests.rs` `mentions_are_the_cards_and_boards_that_were_given_and_no_copies` | later: step 8: `screens.captain`: the composer's mentions |
 | `clawban-domain/src/search/tests.rs` `mentions_find_other_boards_and_canvases` | later: step 8: `screens.captain`: the composer's mentions |
 | `clawban-domain/src/search/tests.rs` `mentions_find_captains_and_mates_by_their_handle` | later: step 8: `screens.captain`: the composer's mentions |
-| `clawban-domain/src/search/tests.rs` `settings_are_found_by_words_and_by_claudes_answer` | later: step 8: `screens.settings`: finding a setting |
-| `clawban-domain/src/search/tests.rs` `a_search_wants_every_word_and_puts_titles_first` | later: step 8: `screens.settings`: finding a setting |
+| `clawban-domain/src/search/tests.rs` `settings_are_found_by_words_and_by_claudes_answer` | later: step 8: `screens.settings`: asking Claude where a setting is |
+| `clawban-domain/src/search/tests.rs` `a_search_wants_every_word_and_puts_titles_first` | `screens/settings/settings_tests.blood` "a search wants every word and puts titles first" |
 | `clawban-domain/src/search/tests.rs` `claudes_answer_is_read_even_wrapped_in_prose` | later: step 8: `screens.settings`: finding a setting |
 | `clawban-domain/src/search/tests.rs` `claude_is_told_every_section_and_the_question` | later: step 8: `screens.settings`: finding a setting |
 | `clawban-domain/src/yard/tests.rs` `questions_then_approvals_then_cards` | later: step 8: `screens.captain`: the next steps over the chat |
@@ -81,7 +81,7 @@
 | `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 8: the board names a card after the link that was pasted |
 | `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | not covered: nothing in the app calls the function |
-| `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | later: step 7: `mcp.tools` finds a card by a pull request or a branch |
+| `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | `mcp/tools/lookup_tests.blood` "a card is found as agents name it" |
 | `clawban-domain/src/pr/tests/action.rs` `every_spelling_becomes_a_quoted_reference` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it" |
 | `clawban-domain/src/pr/tests/action.rs` `preview_writes_each_value_single_quoted` | later: step 8: the page of a pull request shows a command with its values before it runs |
 | `clawban-domain/src/pr/tests/action.rs` `variables_carry_the_values_on_one_line` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went", `github/acts_tests.blood` "zsh gives every value back as one word, whatever quotes stand around it" |

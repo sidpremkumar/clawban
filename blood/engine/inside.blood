@@ -3,14 +3,18 @@
 namespace engine
 
 /// What one of them asks, and where the answer goes. Closed without one, the engine is gone.
-pub linear struct Question { call: data.Call, back: std.sync.Sink<data.Reply> }
+pub linear struct Question { what: Within, back: std.sync.Sink<Told> }
+
+/// `Wish` is only for `InKeeps`.
+pub enum Within { Call(data.Call), Wish(Wish) }
+pub enum Told { Reply(data.Reply), Granted(Granted) }
 
 /// Where they ask. The engine looks at it whenever `bell` wakes it.
 /// `door` and `bell` are for `Inside`.
 pub linear struct Desk { priv questions: std.sync.Channel<Question>, pub door: std.sync.Sink<Question>, pub bell: std.sys.Waker }
 
 /// It waits for news.
-linear struct Waiting { back: std.sync.Sink<data.Reply>, after: u64, until: u64 }
+linear struct Waiting { back: std.sync.Sink<Told>, after: u64, until: u64 }
 
 pub fn Desk.open(mut hub: Hub) -> Desk fails { std.sys.IoError } {
     let bell: std.sys.Waker = hub.bell()?
@@ -27,7 +31,7 @@ pub fn Desk.close(d: Desk) {
     }
 }
 
-priv fn hang_up(move back: std.sync.Sink<data.Reply>) {
+priv fn hang_up(move back: std.sync.Sink<Told>) {
     back.close()
     back.release()
 }
@@ -37,9 +41,11 @@ fn gone(move w: Waiting) {
     hang_up(move back)
 }
 
-priv fn answer(move back: std.sync.Sink<data.Reply>, move reply: data.Reply) {
+priv fn answer(move back: std.sync.Sink<Told>, move reply: data.Reply) { give(move back, .Reply(reply)) }
+
+priv fn give(move back: std.sync.Sink<Told>, move told: Told) {
     // Whoever asked may have stopped waiting.
-    let _ = back.send(move reply)
+    let _ = back.send(move told)
     back.release()
 }
 
@@ -56,10 +62,14 @@ pub layer Inside(desk: std.sync.Sink<Question>, bell: std.sys.Waker): data.Engin
     }
 }
 
-priv fn asked(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move call: data.Call) -> data.Reply fails { data.Gone } {
-    let back: std.sync.Channel<data.Reply> = std.sync.Channel.new<data.Reply>(1)
+fn asked(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move call: data.Call) -> data.Reply fails { data.Gone } {
+    match asked_of(desk, bell, .Call(call))? { .Reply(reply) => reply, _ => fail data.Gone { may_have_acted: true } }
+}
+
+fn asked_of(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move what: Within) -> Told fails { data.Gone } {
+    let back: std.sync.Channel<Told> = std.sync.Channel.new<Told>(1)
     defer std.sync.Channel.release(move back)
-    match move desk.send(Question { call: move call, back: back.sink() }) {
+    match move desk.send(Question { what: move what, back: back.sink() }) {
         .Ok(_) => bell.wake()
         .Err(.Full { item } | .Closed { item }) => {
             let Question { back: unheard, .. } = move item
@@ -72,9 +82,16 @@ priv fn asked(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move call: dat
 
 /// Answers all that was asked inside since the last time. What it does shares a save, as over the socket.
 fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>) needs { Serves } {
-    let (asks, backs): (Vec<data.Ask>, Vec<std.sync.Sink<data.Reply>>) = ([], [])
+    let (asks, backs): (Vec<data.Ask>, Vec<std.sync.Sink<Told>>) = ([], [])
     loop {
-        let .Ok(Question { call, back }) = desk.questions.try_recv() else { break }
+        let .Ok(Question { what, back }) = desk.questions.try_recv() else { break }
+        let call: data.Call = match move what {
+            .Call(call) => call
+            .Wish(wish) => {
+                give(move back, .Granted(s.owner.grant(wish, today())))
+                continue
+            }
+        }
         match move call {
             // They tell what they saw, and nobody else's word comes this way.
             .Act(ask) => if ask.by == .Clawban {
@@ -101,7 +118,8 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
         n += 1
     }
     if !after.is_empty() { Outside.after(after) }
-    if !asks.is_empty() { s.tell_all(mut hub) }
+    s.send_waiting()
+    s.tell_all(mut hub)
     let (now, last): (u64, u64) = (std.sys.Clock.now(), s.owner.last())
     let i: u64 = 0
     while i < waits.len() {
