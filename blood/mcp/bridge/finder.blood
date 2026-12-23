@@ -1,0 +1,78 @@
+/// Where the server says how to reach it, and which token to show.
+namespace mcp.bridge
+
+/// What the environment says, "" for what it doesn't. `main` reads it, nothing else.
+struct Env {
+    home: str = "", root: str = "", config: str = ""
+    /// Set but empty still means that the caller has a token of its own.
+    token_file: Option<str> = .None
+    thread: str = "", agent: str = "", block: str = ""
+}
+
+/// Why there is no answer. The agent reads it.
+@derive(Eq) struct Trouble { why: str }
+fn no(why: str) -> Trouble { Trouble { why: why.clone() } }
+
+/// What `mcp.json` says.
+@derive(std.Json, Eq) struct Address { port: u16 = 0, token: str = "" }
+
+/// Finds the server, again at each try: each one has another port and token.
+struct Finder { folder: str, name: str, token_file: Option<str> }
+
+const MOST_FILE: u64 = 65_536
+const MOST_TOKEN: u64 = 4_096
+
+/// `is_installed`: this is the bridge of the installed app. Any other never reads that app's folder, whatever the environment says.
+fn Finder.new(env: Env, is_installed: bool) -> Finder needs { std.sys.Fs } fails { Trouble } {
+    if env.root.is_empty() && env.config.is_empty() && !env.home.starts_with("/") { fail no("HOME isn't set, so Clawban's folder can't be found. Set CLAWBAN_HOME.") }
+    let told: str = if env.config.is_empty() { env.root.clone() } else { std.path.parent(env.config) ?? "" }
+    let name: str = if env.config.is_empty() { "mcp.json" } else { (std.path.file_name(env.config) ?? "") }
+    let place: store.Place = try {
+        let own: store.Place = store.Place.of_the_installed_app(if env.home.starts_with("/") { env.home } else { "/" })?
+        if is_installed && (told.is_empty() || told == own.path()) { own } else { store.Place.for_development(if told.is_empty() { .None } else { .Some(told.clone()) }, env.home)? }
+    } catch {
+        store.BadPlace.InstalledApp => fail no("This is a development build's bridge. It doesn't talk to the installed Clawban.")
+        store.BadPlace.NotAbsolute => fail no("CLAWBAN_HOME and CLAWBAN_MCP_CONFIG have to be full paths without \"..\".")
+        store.BadPlace.Disk { why } => fail no("Clawban's folder can't be looked at: $why.")
+    }
+    Finder { folder: place.path(), name, token_file: env.token_file.clone() }
+}
+
+/// The caller has a token of its own, and never gets to use another.
+fn Finder.is_scoped(f: Finder) -> bool { f.token_file.is_some() }
+
+/// `.None` when no server has been here.
+fn Finder.find(f: Finder) -> Option<Address> needs { std.sys.Fs } fails { Trouble } {
+    let own: Option<str> = if f.token_file is .Some(path) { .Some(own_token(path)?) } else { .None }
+    let text: str = read(f.folder, f.name, MOST_FILE) ?? return .None
+    let said: Address = std.json.decode<Address>(text) catch { std.json.Bad { .. } => return .None }
+    if own is .Some(token) { said.token = token }
+    // The one installed before this app was written in Blood may still run there. It takes no agent of ours.
+    if said.port == 0 || said.token.is_empty() || said.token.contains("\r") || said.token.contains("\n") { .None } else { .Some(said) }
+}
+
+priv fn own_token(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    if path.trim().is_empty() { fail no("CLAWBAN_TOKEN_FILE is set but empty; refusing fallback to mcp.json.") }
+    let text: str = read(std.path.parent(path) ?? "", std.path.file_name(path) ?? "", MOST_TOKEN) ?? fail no("Scoped token file missing, non-regular, or unreadable; refusing fallback to mcp.json.")
+    if text.trim().is_empty() { fail no("Scoped token file is empty; refusing fallback to mcp.json.") }
+    text.trim().clone()
+}
+
+/// An ordinary file. A link isn't followed, and no folder is made.
+priv fn read(folder: str, name: str, most: u64) -> Option<str> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(folder) ?? false) { return .None }
+    let bytes: Option<Vec<u8>> = try { files.Folder.open(folder)?.load(name, most)? } catch { files.Failed { .. } => .None }
+    let text: str = std.text.from_utf8(bytes?) ?? return .None
+    .Some(text)
+}
+
+/// The installed app that `program` is a part of. Only its bridge may open it.
+fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } {
+    let path: str = std.sys.Fs.resolve(program) ?? return .None
+    let parts: Vec<str> = [part.clone() for part in path.split("/Contents/MacOS/")]
+    if parts.len() != 2 || parts[1].contains("/") { return .None }
+    let info: str = read("${parts[0]}/Contents", "Info.plist", MOST_FILE)?
+    let after: Vec<str> = [part.clone() for part in info.split("<key>CFBundleIdentifier</key>")]
+    if after.len() == 2 && after[1].trim_start().starts_with("<string>$INSTALLED</string>") { .Some(parts[0].clone()) } else { .None }
+}
+const INSTALLED: str = "com.sidpremkumar.clawban"
