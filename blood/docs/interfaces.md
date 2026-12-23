@@ -372,7 +372,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `tell_mate`, `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
 | `ask_board_mate` | `CrewCommand.Tell`, then `Read.Chat` until there is a reply |
 | `post_to_board`, `notify_user` | `CrewCommand.Post`, `NotifyUser` |
-| `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss`, `Withdraw`, `Discuss` |
+| `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss` (`by: mate` is `on_own`), `Withdraw`, `Discuss` |
 | `start_mission` | `MissionCommand.Propose` |
 | `mission_ask` | `MissionCommand.Ask` |
 | `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`; `CardCommand.Edit` for its cards; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
