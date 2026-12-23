@@ -81,8 +81,9 @@ report and shows a fresh screen in the same process, one for each fault. The thi
 
 ### A tap can be lost
 
-Twice, on a very busy Mac, the first tap after coming back to the app did nothing. Which of these it was hasn't been traced, but
-Blood's `ui` package 0.0.19 (`ios/BloodViewController.m`, "BVC") can lose a tap in three ways, without a word:
+With the Mac's load above 100 the first UI test failed 2 of 2 times, always because the first tap after coming back to the app was
+lost; on a calm Mac (load 14 and 17) it passed 2 of 2. The causes below were read in the source, not shown by a run. Blood's `ui`
+package 0.0.19 (`ios/BloodViewController.m`, "BVC") can lose a tap in three ways, without a word:
 
 1. **The app isn't active yet.** From "will resign active" to "did become active" every event is refused (BVC 210-222, 253). A
    finger that goes down in that time is never told to Blood, so lifting it presses nothing.
