@@ -27,28 +27,45 @@ pub struct Theme {
     pub zoom: Zoom
     /// Follows macOS's Increase Contrast.
     pub contrast: bool
+    /// Another number for other colours or sizes: what was made from a theme keeps it, to know when to be made again.
+    pub mark: u64
+    priv shades: [Srgb; 35]
     priv colors: [ui.Color; 35]
     priv over: Over
 }
 
 /// The grounds over which see-through colours are exact. Over the others they are close.
-@derive(Copy)
 struct Over {
     /// For edges and fills: between the darkest and the lightest, so that they are about as far off over either.
     middle: Srgb
-    /// For text: over any darker one it has more contrast than in Rust, in both looks, and never less.
+    /// For text, which so keeps the contrast the theme's own colour has over the darker ones too, to about a hundredth.
     lightest: Srgb
+    /// How colours change from the one above to this is matched too.
+    darkest: Srgb
 }
 
-pub fn Theme.new(look: Look, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme {
-    let over = Over.of([shade_in(g, look, contrast) for g in GROUNDS])
-    let row = shade_in(.SidebarRowSelected, look, contrast).seen_over(shade_in(.Sidebar, look, contrast))
+/// In the app's own colours.
+pub fn Theme.new(look: Look, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme { Theme.of(Palette.plain(look), device, zoom, contrast) }
+
+pub fn Theme.of(p: Palette, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme {
+    let shades = p.shades
+    if contrast { for (faint, stronger) in STRONGER { shades[std.arena.Ordinal.index(faint)] = p.shade(stronger) } }
+    let over = Over.of([shades[std.arena.Ordinal.index(g)] for g in GROUNDS])
+    let sidebar = shades[std.arena.Ordinal.index(Tone.Sidebar)]
+    let row = shades[std.arena.Ordinal.index(Tone.SidebarRowSelected)].seen_over(sidebar)
     let colors: [ui.Color; 35] = [ui.Color.clear(); 35]
-    for s in shades() {
-        colors[std.arena.Ordinal.index(s.tone)] = shade_in(s.tone, look, contrast).over(match s.tone { .Text | .TextDim | .TextFaint => over.lightest, .SidebarText | .SidebarMuted => row, _ => over.middle })
+    let mark = mixed(14_695_981_039_346_656_037, zoom.factor())
+    for tone in std.Variants.values<Tone>() {
+        let (ground, other) = match tone { .Text | .TextDim | .TextFaint => (over.lightest, over.darkest), .SidebarText | .SidebarMuted => (row, sidebar), _ => (over.middle, over.darkest) }
+        let c = shades[std.arena.Ordinal.index(tone)].over(ground, other)
+        colors[std.arena.Ordinal.index(tone)] = c
+        for part in [c.r, c.g, c.b, c.a] { mark = mixed(mark, part) }
     }
-    Theme { look, device, zoom, contrast, colors, over }
+    Theme { look: p.look, device, zoom, contrast, mark, shades, colors, over }
 }
+
+/// FNV-1a, a number at a time.
+priv fn mixed(mark: u64, part: f32) -> u64 { std.u64.wrapping_mul(mark ^ part.to_bits().to_u64(), 1_099_511_628_211) }
 
 /// What lines, washes and text lie on.
 const GROUNDS: [Tone; 5] = [.Canvas, .Sidebar, .Column, .Card, .CardHover]
@@ -59,14 +76,14 @@ fn Over.of(grounds: Vec<Srgb>) -> Over {
         if g.luminance() < low.luminance() { low = g }
         if g.luminance() > high.luminance() { high = g }
     }
-    Over { middle: low.blended(high, 0.45), lightest: high }
+    Over { middle: low.blended(high, 0.45), lightest: high, darkest: low }
 }
 
 /// For drawing an edge or a fill that is see-through, or is to be: its opacity times `by`.
-pub fn Theme.laid(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.middle) }
+pub fn Theme.laid(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.middle, t.over.darkest) }
 
 /// The same for text and symbols.
-pub fn Theme.written(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.lightest) }
+pub fn Theme.written(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.lightest, t.over.darkest) }
 
 /// White on dark, black on light.
 pub fn Theme.ink(t: Theme) -> Srgb { if t.look is .Dark { white(1.0) } else { black(1.0) } }
@@ -82,14 +99,7 @@ pub fn Theme.font(t: Theme, role: TextRole) -> ui.Font {
 pub fn Theme.scaled(t: Theme, points: f32) -> f32 { points * t.zoom.factor() }
 
 /// A colour as it is written, for mixing and measuring. Drawing takes `color`.
-pub fn Theme.shade(t: Theme, tone: Tone) -> Srgb { shade_in(tone, t.look, t.contrast) }
-
-priv fn shade_in(tone: Tone, look: Look, contrast: bool) -> Srgb {
-    let wanted = tone
-    if contrast { for (faint, stronger) in STRONGER { if faint == tone { wanted = stronger } } }
-    for s in shades() { if s.tone == wanted { return if look is .Dark { s.dark } else { s.light } } }
-    Srgb { r: 0.0, g: 0.0, b: 0.0 }
-}
+pub fn Theme.shade(t: Theme, tone: Tone) -> Srgb { t.shades[std.arena.Ordinal.index(tone)] }
 
 /// Neutral ink for see-through washes: white on dark, black on light.
 pub fn Theme.wash(t: Theme, opacity: f64) -> ui.Color { t.laid(t.ink(), opacity) }
