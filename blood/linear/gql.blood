@@ -30,7 +30,7 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
 /// A team, a project, a state or a milestone.
 @derive(std.Json) struct NamedRow {
     color: Option<str> = .None, description: Option<str> = .None, id: str, key: Option<str> = .None, name: str, position: Option<f64> = .None
-    state: Option<str> = .None, teams: Option<Rows<Ref>> = .None, @std.Json(rename: "type") kind: Option<str> = .None, url: Option<str> = .None
+    state: Option<str> = .None, teams: Option<Rows<NamedRow>> = .None, @std.Json(rename: "type") kind: Option<str> = .None, url: Option<str> = .None
 }
 @derive(std.Json) struct TeamRow { projects: Option<Rows<NamedRow>> = .None, states: Option<Rows<NamedRow>> = .None }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct ProjectRow { project_milestones: Page<NamedRow>, url: Option<str> = .None }
@@ -191,15 +191,20 @@ priv fn gql_names(key: outside.Secret, what: data.Source) -> Vec<data.Named> nee
     }
 }
 
-/// The user's projects that are still going on, newest first; `more` has the ids of their teams. Five hundred are plenty.
+/// A team without a key goes by its name.
+fn in_teams(project: data.Named, teams: Vec<data.Named>) -> data.Named {
+    data.Named { more: std.text.join([if t.more.is_empty() { t.name.clone() } else { t.more.clone() } for t in teams], ", "), teams: [t.id.clone() for t in teams], ..project.clone() }
+}
+
+/// The user's projects that are still going on, newest first, with their teams. Five hundred are plenty.
 priv fn my_projects(key: outside.Secret) -> Vec<data.Named> needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
     let me: str = "{\"isMe\":{\"eq\":true}}"
     let filter: str = "{\"or\":[{\"members\":{\"some\":$me}},{\"lead\":$me}],\"completedAt\":{\"null\":true},\"canceledAt\":{\"null\":true}}"
-    let query: str = "query($$filter: ProjectFilter, $$after: String) { projects(first: 100, after: $$after, filter: $$filter, orderBy: updatedAt) { nodes { id name url teams(first: 10) { nodes { id } } } $PAGE } }"
+    let query: str = "query($$filter: ProjectFilter, $$after: String) { projects(first: 100, after: $$after, filter: $$filter, orderBy: updatedAt) { nodes { id name url teams(first: 10) { nodes { id key name } } } $PAGE } }"
     let (out, after): (Vec<data.Named>, Option<str>) = ([], .None)
     for _ in 0..5 {
         let page: Page<NamedRow> = ask(key, query, "{\"filter\":$filter,\"after\":${std.json.encode<Option<str>>(after)}}", true)?.projects ?? { fail unreadable() }
-        for row in page.nodes { out.push(named(row, if row.teams is .Some(teams) { std.text.join([t.id.clone() for t in teams.nodes], ",") } else { "" })) }
+        for row in page.nodes { out.push(in_teams(named(row, ""), if row.teams is .Some(teams) { [named(t, t.key.clone() ?? "") for t in teams.nodes] } else { [] })) }
         if !page.page_info.has_next_page { break }
         after = .Some(page.page_info.end_cursor.clone() ?? { fail unreadable() })
     }
