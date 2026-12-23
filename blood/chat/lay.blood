@@ -178,7 +178,9 @@ fn Talk.lay(c: Talk, row: Row, room: Room, t: kit.Theme, index: kit.text.LinkInd
     match item.body {
         .Words { who: .You, text, pictures } => {
             let who = if item.by.is_empty() { "You" } else { item.by.clone() }
-            if !item.at.is_empty() || !item.by.is_empty() { n.byline(if item.at.is_empty() { who } else { "$who · ${item.at}" }, true, room, t, { s, f => sizes.of(s, f, measure) }) }
+            if !item.at.is_empty() { who = "$who · ${item.at}" }
+            if item.waits { who.push(" · waits for the end of the turn") }
+            if !item.at.is_empty() || !item.by.is_empty() || item.waits { n.byline(who, true, room, t, { s, f => sizes.of(s, f, measure) }) }
             n.bubble(c, row, text, pictures, room, t, index, mut sizes, measure)
         }
         .Words { who: .Agent, text, .. } => {

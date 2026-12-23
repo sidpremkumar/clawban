@@ -87,7 +87,7 @@ fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
         return
     }
     for r in page.requests { if !page.items.any({ i => i.id == r.id }) { items.push(asking(r)) } }
-    for i in page.waiting { items.push(chat.Item { by: "${name_of(i.by)} · waits for the end of the turn", ..item_of(i) }) }
+    for i in page.waiting { items.push(chat.Item { waits: true, ..item_of(i) }) }
     c.screen.talks[at].show(items, page.more)
     c.screen.talks[at].running = page.thread.status.is_active()
     c.screen.talks[at].note = match page.thread.status { .Interrupted => "Interrupted", .Failed => "Failed", .Missing => "This chat is gone.", _ => "" }
