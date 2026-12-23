@@ -307,7 +307,7 @@ priv fn finished_on(boards: data.Workspace, id: base.Id<base.of.Board>) -> Vec<b
         if card.value.board_id != id || card.value.pending_archive { continue }
         let .Some(kept) = card.value.agent.clone() else { continue }
         let agent: data.Agent = kept.value
-        if (agent.settled ?? false) || !(agent.status is .Completed | .Idle) || agent.background_work.is_some() || needs_input(agent) { continue }
+        if (agent.settled ?? false) || !(agent.status is .Completed | .Idle) || agent.background_work.is_some() || agent.needs_input() { continue }
         if agent.pull_requests.any({ pull => !(pull.value.state is .Some(.Merged) | .Some(.Closed)) }) { continue }
         if crew.any({ one => one.1.runs_in() == agent.runs_in() && data.same_thread(one.1.thread_id, agent.thread_id) }) { continue }
         done.push(card.value.id)
