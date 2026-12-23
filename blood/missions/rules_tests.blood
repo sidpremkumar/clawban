@@ -63,7 +63,6 @@ test "an answer becomes the next decision in the user's words" {
 
 test "a caller hears of its own step in the answer, and another by a message" {
     let w: World = World.new()?
-    w.phase(.Approve)
     let m: data.Mission = w.m()
     m.review_requested_at = .Some(data.LONG_AGO)
     m.mate = .Some(json.keep(data.Coordinator { started_at: data.LONG_AGO, thread_id: base.TextId<base.of.Thread> { text: "t-mate" } }))
@@ -71,6 +70,7 @@ test "a caller hears of its own step in the answer, and another by a message" {
     w.set(m)
     assert w.does(mate(), .Answer { mission: mission_id(), question: nil<base.of.Question>(), answer: "The last" }) == ""
     assert w.told() == "" && w.last.answer.notes[0].starts_with("[Clawban] Decision D2")
+    w.phase(.Approve)
     assert w.does(.User, .SendBack { mission: mission_id(), plan_revision: .None, note: .Some("Add an offline banner") }) == ""
     assert w.m().phase == .Planning && w.m().review_requested_at.is_none()
     assert w.told().starts_with("mate: [Clawban] The user wants to keep planning") && w.told().contains("They said: Add an offline banner Resubmit")
@@ -93,4 +93,49 @@ test "keys from a newer build stay through every step" {
     let w: World = World.new()?
     assert w.does(mate(), submitting(numbered(2), [])) == ""
     assert w.boards.missions.values_view()[0][0].extras == [json.Extra { key: "fromTheFuture", raw: "{\"kept\":true}" }]
+}
+
+/// A mission without what an agent may still change while its plan waits: its notes, its review and what the build missed.
+priv fn frozen(m: data.Mission) -> data.Mission {
+    data.Mission { escapes: [], notes: .None, review: .None, review_requested_at: .None, updated_at: LATER, ..m.clone() }
+}
+
+test "nothing an agent sends changes a plan that waits, but a new plan" {
+    let w: World = World.new()?
+    let id: base.Id<base.of.Mission> = mission_id()
+    assert w.does(mate(), submitting(numbered(2), [.Acceptance([criterion("AC-1", "S1")])])) == ""
+    let (seat, m): (data.Coordinator, data.Mission) = (data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-min" } }, w.m())
+    w.boards.boards[0].value.minion = .Some(json.keep(seat))
+    m.questions = [json.keep(data.Question { id: nil<base.of.Question>(), question: "Which edit wins?" })]
+    w.set(m)
+    let card: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 4, lo: 1 } }
+    w.boards.cards.push(json.keep(data.Card { board_id: board_id(), column_id: nil<base.of.Column>(), created_at: LATER, id: card, sort_order: w.boards.boards[0].value.sort_order, title: "Loose", updated_at: LATER }))
+    let edits: Vec<data.MissionEdit> = [.Title("T"), .Goal("G"), .AgentDefaults(["50"]), .BaseBranch("feat/x"), .Scoping([]), .Acceptance([]), .Acceptance([criterion("AC-2", "S2")])]
+    let refused: Vec<data.MissionCommand> = [
+        .Answer { mission: id, question: nil<base.of.Question>(), answer: "The last" }, .Ask { mission: id, question: data.QuestionDraft { question: "Another?" } }
+        .Prove { mission: id, stage: .Some("S1"), card: .None, proof: "Saw it", head: .Some("abc1234567890"), meets: [data.PassingDraft { id: "AC-1", evidence: .Some("Saw it") }] }
+        .Amend { mission: id, amendment: data.AmendmentDraft { affected_stages: ["S1"], reason: "r", summary: "s" } }, .Continue { mission: id, stage: .None }
+        .Check { mission: id, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Fine" } }, .RequestChecks { mission: id, by: .Mate }
+    ]
+    for change in edits { refused.push(.Edit { mission: id, edits: [change.clone()] }) }
+    let free: Vec<data.MissionCommand> = [.Edit { mission: id, edits: [.Notes("Changed")] }]
+    let callers: Vec<data.Caller> = [
+        mate(), .Captain { board: board_id() }, .Agent, .Minion { board: board_id() }, .CardAgent { board: board_id(), card }, .MissionMate { board: board_id(), mission: nil<base.of.Mission>() }
+    ]
+    for (all, is_free) in [(refused.clone(), false), (free, true)] {
+        for what in all {
+            for by in callers {
+                let ways: Vec<data.MissionCommand> = [what.clone()]
+                for way in ways {
+                    let own: World = w.clone()
+                    let said: str = own.does(by, way)
+                    assert if by == mate() { (said == "") == is_free } else { is_free || said != "" }
+                    // `does` itself sees to it that a refusal changes nothing at all.
+                    assert frozen(own.m()) == frozen(w.m())
+                }
+            }
+        }
+    }
+    let own: World = w.clone()
+    assert own.does(.User, refused[0]) == "" && own.m().decisions.len() == 2
 }

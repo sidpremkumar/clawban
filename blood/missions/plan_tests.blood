@@ -132,7 +132,7 @@ test "scoping and criteria change only while it is planned" {
         m.phase = phase
         if frozen { m.original_plan_digest = .Some("sha256:0") }
         w.set(m)
-        assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Title("New"), .Acceptance([criterion("AC-1", "S1")])] }).contains(wanted)
+        assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Notes("New"), .Acceptance([criterion("AC-1", "S1")])] }).contains(wanted)
         assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Scoping([])] }).contains(wanted)
     }
 }
@@ -167,7 +167,7 @@ test "an agent leaves alone what the user reads beside a plan that waits" {
     let w: World = World.new()?
     let id: base.Id<base.of.Mission> = mission_id()
     let cases: Vec<(data.MissionEdit, str)> = [
-        (.Goal("Trails sync"), "ask them to change it or to press Keep planning"), (.BaseBranch("feat/sync"), "ask them to change it or to press Keep planning")
+        (.Title("Trails"), "ask them to change it or to press Keep planning"), (.Goal("Trails sync"), "ask them to change it or to press Keep planning"), (.BaseBranch("feat/sync"), "ask them to change it or to press Keep planning")
         (.AgentDefaults(["50 trails"]), "Send a new plan if this has to change")
     ]
     // Free while it is planned, and the user's own at any time.
@@ -182,6 +182,6 @@ test "an agent leaves alone what the user reads beside a plan that waits" {
         let own: World = w.clone()
         assert own.does(.User, edit) == "" && own.m() != w.m()
     }
-    assert w.does(mate(), .Edit { mission: id, edits: [.Title("Offline trails"), .Notes("n")] }) == "" && w.m().title == "Offline trails"
+    assert w.does(mate(), .Edit { mission: id, edits: [.Notes("n")] }) == "" && w.m().notes == .Some("n")
     assert w.does(mate(), submitting(numbered(2), [.AgentDefaults(["80 trails"])])) == "" && w.m().agent_defaults == ["80 trails"]
 }

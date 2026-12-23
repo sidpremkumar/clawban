@@ -6,7 +6,7 @@ Five things differ from Rust on purpose. A refusal says why in Clawban's words a
 outside, in `quoted`; Rust puts both in one sentence. And the SHA-256 under a digest is Apple's, passed in, so the tests here
 compare the exact text that Rust hashes. The user approves a plan, or sends it back, by its revision: when another one came in
 meanwhile they are asked to read it again. Rust takes the newest.
-While a plan waits for the user, an agent can't change the mission's goal, base branch or assumptions, which Rust lets it do.
+While a plan waits for the user, an agent changes nothing they read or approve but by a new plan. Rust lets it change the title, goal, base branch and assumptions.
 A stage may name at most 50 write scopes, which Rust doesn't limit: each is held against every file of the repository.
 
 ## `clawban-domain/src/mission/tests/validator.rs`

@@ -164,14 +164,21 @@ priv fn same_plan(m: data.Mission, seen: Option<u32>) fails { data.Refused } {
     if m.phase == .Approve && m.plan_revision != seen { fail no("The plan changed since you opened it. Read it again.", m.title) }
 }
 
-/// While a plan waits, an agent leaves alone what the user reads along with it and no new revision would show.
+/// While a plan waits, an agent leaves alone what the approval freezes and what the user reads along with it: no new
+/// revision would show it. Only a new plan changes it. Notes are nowhere on that page.
 priv fn check_waiting(m: data.Mission, edits: Vec<data.MissionEdit>) fails { data.Refused } {
     if m.phase != .Approve { return }
     for change in edits {
-        if change is .AgentDefaults(_) { fail no("The plan waits for the user's approval. Send a new plan if this has to change.", m.title) }
-        // A plan doesn't bring these two.
-        if change is .Goal(_) || change is .BaseBranch(_) {
-            fail no("The plan waits for the user's approval. If this has to change, ask them to change it or to press Keep planning.", m.title)
+        // No `_` here: whoever adds an edit has to say which it is.
+        match change {
+            .Notes(_) => {}
+            // `edit` refuses these two itself, for the user as well.
+            .Scoping(_) | .Acceptance(_) => {}
+            .AgentDefaults(_) => fail no("The plan waits for the user's approval. Send a new plan if this has to change.", m.title)
+            // A plan doesn't bring these.
+            .Title(_) | .Goal(_) | .BaseBranch(_) => {
+                fail no("The plan waits for the user's approval. If this has to change, ask them to change it or to press Keep planning.", m.title)
+            }
         }
     }
 }
@@ -185,6 +192,8 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             step.tell(m, kept_planning(m, note))
         }
         .Answer { question, answer: words, .. } => {
+            // A decision is part of what the approval freezes. A plan with an open question comes only from an older file.
+            if step.by != .User && m.phase == .Approve { fail no("The plan waits for the user's approval, so only they answer now, on the question's card.", m.title) }
             let at: u64 = answer(mut m, question, words, voice(step.by), step.now.seen.at)?
             step.tell(m, answered(m, m.decisions[at].value))
         }
