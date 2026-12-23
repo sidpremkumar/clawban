@@ -55,8 +55,8 @@ fn Event.state(e: Event, cli: Cli) -> Option<base.HookState> {
     if name == "UserPromptSubmit" { return .Some(.Running) }
     if name == "PermissionRequest" { return .Some(.Waiting) }
     if cli != .Claude || name != "Notification" { return .None }
-    // Other kinds only tell the user something.
-    match std.text.ascii_lower_str(e.text(KIND) ?? "") { "" | "permission_prompt" | "elicitation_dialog" | "idle_prompt" => .Some(.Waiting), _ => .None }
+    // These only tell the user something. Any other kind, also one that nobody here knows, may ask for a yes.
+    match std.text.ascii_lower_str(e.text(KIND) ?? "") { "auth_success" | "elicitation_complete" | "elicitation_response" => .None, _ => .Some(.Waiting) }
 }
 
 /// The file's content. Its keys are in the order of the alphabet.
