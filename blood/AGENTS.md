@@ -6,11 +6,12 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 ## Commands
 
 ```sh
-blood/scripts/check.sh                                       # what every change has to pass, about 15 seconds
+blood/scripts/check.sh                                       # what every change has to pass; names the slow steps that it left out
+blood/scripts/check.sh --all                                 # with all of them
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
-blood/scripts/engine/check.sh                                # after a change to engine or store: kills the engine 100 times while it saves, and all of the next line, a minute
+blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds
-blood/scripts/mcp/check.sh                                   # after a change to mcp, or to who may speak to the engine: engine, server and bridge as programs, 10 seconds
+blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
@@ -67,7 +68,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `rex.hook` | `base`, `files`, `json`, `store` | no | `clawban-rex-hook`, a program of its own in `rex/hook`: agents in Rex start it at each of their events, and it writes how they are doing |
 | `t3` | `base`, `data`, `json`, `keys`, `outside` | yes | T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here |
 | `skills` | `base`, `data`, `json`, `outside` | no | The skills and slash commands that agents' command lines know, for T3 Code and Rex: `skills.skills`. The engine asks it |
-| `screens.board` | `base`, `board`, `data`, `hands`, `json`, `kit`, `screens.settings`, `ui` | no | The page `Board` as `board` draws it: `columns`, `fill_next`, `tools`, each from the page and a `Site`, which is what the window adds. `NewCard`, `board_for` and `column_for` are a new card, for the board and the menu bar. `hands` only for its tests |
+| `screens.board` | `base`, `board`, `data`, `hands`, `json`, `kit`, `screens.settings`, `shell`, `ui` | no | `Screen` is the whole screen: the page comes in through `show`, what the user did waits in `outs`, and `went` hears how a command ended. The page `Board` as `board` draws it: `columns`, `fill_next`, `tools`, each from the page and a `Site`, which is what the window adds. `NewCard`, `board_for` and `column_for` are a new card, for the board and the menu bar |
 | `screens.bridge` | `base`, `data`, `hands`, `json`, `kit`, `screens.pulls`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked, with the forms that answer an agent and a mission. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went`. `hands` only for its tests |
 | `screens.captain` | `base`, `data`, `hands`, `json`, `kit`, `shell`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, who sits in the board's seats, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went`. `hands` only for its tests |
 | `screens.card` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | A card's page from the pages `Card` and `Board`: title, facts, due date, notes and menu. `Screen.show`, `close`, `save`, `went`, `draw`, `draw_over`; what only the window can do is a `Wish`. `hands` only for its tests |
@@ -184,7 +185,10 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.
-- `check.sh` runs them plain, with `--asan` and with `--ubsan`. They don't run Objective-C: play a case for that.
+- `check.sh` always runs the facts, `blood check`, lint and all tests. It goes by what changed since the branch left `feat/blood-port`
+  (`--base REF` for another): with `--asan` and `--ubsan` it runs the changed packages that have native code, and the native scripts and
+  `engine/check.sh` and `mcp/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+- Tests don't run Objective-C: play a case for that.
 
 ## The user's Mac
 
@@ -209,9 +213,10 @@ answer is exit 0, or exit 1 with the reason:
 | Command | Before | Refuses beside |
 | --- | --- | --- |
 | `blood/scripts/facts.py busy check` | Blood's `check.sh` (asks it itself) | a measurement |
-| `blood/scripts/facts.py busy` | a window (`play.sh` asks it itself), a simulator, a release build | a measurement |
+| `blood/scripts/facts.py busy` | a simulator, a release build | a measurement |
+| `blood/scripts/facts.py busy play` | a window that a script plays in (`play.sh` asks it itself) | a measurement, a run of the tests with `--asan` or `--ubsan` |
 | `blood/scripts/facts.py busy timed` | the second run of a `(timed)` test (`check.sh` asks it itself) | a measurement, the Rust check |
-| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check |
+| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check, a run with `--asan` or `--ubsan` |
 
 - **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 30 minutes and says for
   whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.

@@ -247,7 +247,7 @@ test "a board from before inboxes, captains and colours of one's own still reads
     let file: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(old)?
     let .Some(.Board(page)) = page_for(file.value, .Board(file.value.boards[0].value.id), now().seen) else { assert false; return }
     let row: view data.CardRow = page.cards[0]
-    assert !row.hands_off && row.parent.is_none() && row.issue == .Some("ENG-1") && row.says == .Some("Finished") && row.needs.is_some()
+    assert !row.hands_off && row.parent.is_none() && row.issue == .Some("ENG-1") && row.issue_url == .Some("u") && row.says == .Some("Finished") && row.needs.is_some()
     let written: str = std.json.encode<json.Kept<data.Workspace>>(file)
     for made_up in ["inbox", "captain", "customColorHex", "completedAt", "createTicketForSessions", "assignee", "handsOff", "localOnly", "titleBaseline", "loopState", "importedFrom", "parent"] { assert !written.contains("\"$made_up") }
     assert written.contains("\"colorHex\":\"#f2c94c\"")

@@ -5,7 +5,7 @@ namespace screens.bridge
 /// What the user has put into the form of an item and not sent.
 struct Typed { key: str, ask: str, secret: bool = false, words: ui.TextField = ui.TextField {}, marks: Vec<u64> = [], more: bool = false }
 
-/// What an item asks now.
+/// What an item asks now. `url` is one that may be opened, and there is none when the agent gave another.
 struct Asked { id: str, choices: Vec<kit.Choice>, kind: data.RequestKind = .Question, many: bool = false, text: str, url: Option<str> = .None }
 
 /// None too for an agent whose question isn't known here. Then it is answered in its app.
@@ -19,7 +19,7 @@ fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<Asked> {
             if all.is_empty() { return .None }
             let one: data.Request = all[0].clone()
             let choices: Vec<kit.Choice> = one.choices.map({ c => kit.Choice { text: c.label.clone(), title: c.label.clone(), detail: c.detail.clone() ?? "" } })
-            .Some(Asked { id: one.id.clone(), choices, kind: one.kind, many: one.many && one.kind == .Question, text: one.text.clone(), url: one.url.clone() })
+            .Some(Asked { id: one.id.clone(), choices, kind: one.kind, many: one.many && one.kind == .Question, text: one.text.clone(), url: one.url.clone().filter({ url => base.is_web(url) }) })
         }
         _ => .None
     }
@@ -99,7 +99,7 @@ priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: Asked, i: u64, m
     if picked.is_empty() && text.is_none() { return }
     match row.what {
         .Question { mission, question, .. } => s.asks(key, .Mission(.Answer { mission, question: question.id, answer: if picked.is_empty() { text ?? "" } else { picked[0].clone() } }))
-        .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked, text })) }
+        .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked, text }), ask.kind == .Secret) }
         _ => {}
     }
     // A secret is typed again when it couldn't be sent.
