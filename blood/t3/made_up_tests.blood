@@ -24,6 +24,7 @@ struct World {
     token: Option<str> = .Some("sample-token")
     /// Behind the gate for dry runs.
     dry: bool = false
+    by_user: bool = false
     apps: Vec<str> = []
     /// One for each connection, from the front. Then `Does`.
     plays: Vec<Play> = []
@@ -145,14 +146,14 @@ fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
     if play.token is .Some(known) { secrets.insert(outside.T3_TOKEN.clone(), known.clone()) }
     let files: Map<str, Vec<u8>> = Map.new()
     files.insert("$folder/userdata/server-runtime.json", std.bytes.of_str("{\"host\":\"0.0.0.0\",\"port\":3773}"))
-    let system = Shared.new_mutex<outside.System>(outside.System { files, secrets, apps: play.apps.clone() })
+    let system = Shared.new_mutex<outside.System>(outside.System { folders: with_models(folder, mut files), files, secrets, apps: play.apps.clone() })
     defer Shared.release_mutex<outside.System>(move system)
     let world = Shared.new_mutex<World>(World { path: "$folder/userdata/statev2.sqlite", plays: play.plays.clone(), ran: play.ran.clone(), pauses: play.pauses.clone() })
     defer Shared.release_mutex<World>(move world)
     let got: Option<outside.Failed> = .None
     let kept: Option<str> = .None
     provide { std.sys.Random.Fixed, outside.FakeSystem(system) } { provide { MadeUp(world) } {
-        let done = if play.dry { provide { outside.DryRun } { try act(folder, thread(thread_id), what) } } else { try act(folder, thread(thread_id), what) }
+        let done = if play.dry { provide { outside.DryRun } { try act(folder, thread(thread_id), what, play.by_user) } } else { try act(folder, thread(thread_id), what, play.by_user) }
         if done is .Err(why) { got = .Some(why.clone()) }
         if (try outside.Secrets.get(outside.T3_TOKEN)).ok() is .Some(.Some(secret)) { kept = .Some(secret.expose()) }
     } }

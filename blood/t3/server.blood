@@ -31,9 +31,8 @@ fn port_in(runtime: str) -> Option<u64> {
     let known = parsed(runtime)
     let port: u64 = 0
     if known.get_view("port") is .Some(said) { port = said.as_u64()? } else {
-        let parts = text_in(known, "origin")?.split(":")
-        if parts.len() != 3 { return .None }
-        port = (try std.num.parse_u64(parts[2].split("/")[0])).ok()?
+        let origin = std.url.parse(text_in(known, "origin")?) catch { std.Malformed { .. } => return .None }
+        port = origin.port?.to_u64()
     }
     if port == 0 || port > 65_535 { .None } else { .Some(port) }
 }

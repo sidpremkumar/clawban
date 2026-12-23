@@ -39,7 +39,7 @@ fn choices(kind: data.RequestKind, request: std.json.Value) -> Vec<Choice> {
 
 priv fn declines(decision: str) -> bool { decision == "decline" || decision == "cancel" }
 
-/// Takes the answer to T3, after connecting to it when that wasn't done yet. `request` is the turn item that asks.
+/// Takes the answer to T3. `request` is the turn item that asks.
 fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str>)
     needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     e.begin()
@@ -64,7 +64,6 @@ fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str
         if taken.len() != 1 { fail failed(.Refused, "Pick one of the choices.") }
         let fields: Vec<(str, str)> = [("requestId", quoted(id)), ("decision", quoted(taken[0].says))]
         if declines(taken[0].says) && words != "" { fields.push(("feedback", quoted(words))) }
-        e.connected()?
         return e.tell("runtime-request.respond", fields)?
     }
     let questions = objects_in(asked, "questions")
@@ -83,7 +82,6 @@ fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str
         let said = std.text.join(all, ", ")
         lines.push(if questions.len() == 1 { "My answer to your question \"$question\": $said" } else { "Q: $question\nA: $said" })
     }
-    e.connected()?
     e.tell("runtime-request.respond", [("requestId", quoted(id)), ("answers", object(answers))]) catch { why => {
         if !is_session_gone(why) { fail why.clone() }
         // T3 has closed the session that asked, and refuses. A message starts a new one.
@@ -100,8 +98,10 @@ fn is_session_gone(why: outside.Failed) -> bool {
     why.fault == .Refused && said.contains("provider session") && said.contains("not found")
 }
 
-priv fn Errand.connected(e: Errand) needs { outside.Programs, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
-    if outside.Secrets.get(outside.T3_TOKEN)?.is_none() { connect_by(e.due)? }
+/// Before anything goes to T3's server.
+fn Errand.connected(e: Errand) needs { outside.Programs, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
+    if e.connects && outside.Secrets.get(outside.T3_TOKEN)?.is_none() { connect_by(e.due)? }
+    let _ = token()?
 }
 
 /// T3 writes the secret to a file for the agent. Clawban doesn't keep it, and takes it out of what T3 says. An empty one declines.

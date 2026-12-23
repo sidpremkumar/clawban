@@ -23,9 +23,6 @@ fn Web.parse(url: str) -> Option<Web> {
     .Some(Web { host: std.text.ascii_lower_str(host.to_owned()), path: rest[std.num.min(slash + 1, rest.len())..].clone() })
 }
 
-/// Whether it is an `http` or `https` address with a host, and nothing in it that no address has: a space or a control sign.
-pub fn is_web(url: str) -> bool { Web.parse(url) is .Some(_) && url.skip_bytes(0, { b => b > ' ' && b != 127 }) == url.len() }
-
 /// The parts of the path of an address at `host` or `www.host`.
 priv fn path_at(url: str, host: str) -> Vec<str> {
     let .Some(web) = Web.parse(url) else { return [] }
