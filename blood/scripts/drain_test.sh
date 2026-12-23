@@ -12,8 +12,8 @@ clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit
     shell/native/{app,composer,menu,moving,slots}.m -o build/drain_test <<'END'
 #import "shell.h"
 void shell_start(void), shell_watch(uint64_t), shell_bar(const uint8_t *, size_t), shell_drain(void);
-typedef struct { uint32_t slot, shown; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius; uint32_t over; } SlotAt;
-void shell_slots_place(uint64_t, const SlotAt *, size_t, uint64_t), shell_moving_run(uint64_t, uint64_t);
+typedef struct { uint32_t slot, shown; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut[4], light; } SlotAt;
+void shell_slots_place(uint64_t, const SlotAt *, size_t), shell_moving_run(uint64_t, uint64_t);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_close(uint64_t, uint32_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
 uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t);
@@ -24,6 +24,8 @@ void *blood_mac_nswindow(uint64_t host) { (void)host; return (void *)CFAutorelea
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
 
 static NSHashTable *g_made;
+// The text views themselves: AppKit's checking of what was typed holds a closed one for some seconds more.
+static NSHashTable *g_texts;
 static bool g_watched = true;
 
 static void turn(uint64_t host) {
@@ -44,7 +46,7 @@ static void turn(uint64_t host) {
     @autoreleasepool {
         NSScrollView *box = nil;
         for (NSView *slot in g_open.contentView.subviews) if ([slot.subviews.firstObject isKindOfClass:NSScrollView.class]) box = slot.subviews.firstObject;
-        if (box) [g_made addObject:box], [g_made addObject:box.documentView];
+        if (box) [g_made addObject:box], [g_texts addObject:box.documentView];
         [g_made addObject:NSApp.mainMenu.itemArray[1].submenu];
     }
     shell_composer_close(host, 1);
@@ -59,14 +61,15 @@ static void draw_twice(uint64_t host) {
         shell_slot_put(host, 2, view);
     }
     SlotAt at[] = { { .slot = 2, .shown = 1, .w = 50, .h = 50 }, { .slot = MOVING_SLOTS, .shown = 1, .x = 60, .w = 9, .h = 9 } };
-    shell_slots_place(host, at, 2, 0);
+    shell_slots_place(host, at, 2);
     shell_moving_run(host, 1);
     @autoreleasepool { for (NSView *slot in g_open.contentView.subviews) if ([slot.subviews.firstObject isKindOfClass:ShellMoving.class]) [g_made addObject:slot], [g_made addObject:slot.subviews.firstObject]; }
     shell_slot_put(host, 2, nil);
-    shell_slots_place(host, at, 0, 0);
+    shell_slots_place(host, at, 0);
 }
 
-static NSUInteger left(void) { @autoreleasepool { return g_made.allObjects.count; } }
+static NSUInteger count(NSHashTable *of) { @autoreleasepool { return of.allObjects.count; } }
+static NSUInteger left(void) { return count(g_made); }
 
 int main(void) {
     shell_start();
@@ -75,7 +78,7 @@ int main(void) {
         NSMenu *main = NSApp.mainMenu = [NSMenu new];
         for (NSString *title in @[@"App", @"Window"]) [main addItemWithTitle:title action:nil keyEquivalent:@""].submenu = [[NSMenu alloc] initWithTitle:title];
         NSApp.windowsMenu = main.itemArray[1].submenu;
-        g_made = [NSHashTable weakObjectsHashTable];
+        g_made = [NSHashTable weakObjectsHashTable], g_texts = [NSHashTable weakObjectsHashTable];
     }
     turn(1);
     NSUInteger before = left();
@@ -94,9 +97,15 @@ int main(void) {
     NSUInteger drawn = left() - closed;
     shell_drain();
     NSUInteger undrawn = left() - closed;
+    NSUInteger texts = count(g_texts);
+    for (int i = 0; i < 300 && count(g_texts); i++) {
+        @autoreleasepool { [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]; }
+        shell_drain();
+    }
+    NSUInteger held = count(g_texts);
     printf("drawing leaves %lu of its 3 views, %lu after the pool\n", drawn, undrawn);
-    printf("a turn leaves %lu of its 4 things, %lu after the pool, %lu after 40 turns; every window was known: %s\n", before, after, closed, g_watched ? "yes" : "no");
-    return !(before > 1 && after <= 1 && closed <= 1 && g_watched && drawn && !undrawn);
+    printf("a turn leaves %lu of its 3 things, %lu after the pool, %lu after 40 turns; %lu text views, %lu once AppKit has checked them; every window was known: %s\n", before, after, closed, texts, held, g_watched ? "yes" : "no");
+    return !(before > 1 && after <= 1 && closed <= 1 && texts && !held && g_watched && drawn && !undrawn);
 }
 END
 build/drain_test
