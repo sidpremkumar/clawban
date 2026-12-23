@@ -82,7 +82,7 @@ priv fn Rig.shift_f10(mut r: Rig) { r.input(.Key { key: .F { n: 10 }, mods: ui.M
 priv fn Rig.focus(mut r: Rig, at: ui.Id) { r.input(.Focus { id: at }) }
 priv fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
 
-priv fn Rig.rect(r: Rig, at: ui.Id) -> ui.Rect { r.w.rect_of(at) ?? ui.Rect {} }
+priv fn Rig.rect(r: Rig, at: ui.Id) -> ui.Rect { r.w.rect_of(at) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
 priv fn Rig.middle(r: Rig, at: ui.Id) -> Pt {
     let .Some(q) = r.w.rect_of(at) else { return Pt { x: -9999.0, y: -9999.0 } }
     Pt { x: q.x + q.w / 2.0, y: q.y + q.h / 2.0 }
@@ -265,6 +265,7 @@ test "a completed board has a check in its row, under a title that folds" {
     assert !r.has(r.board(5)) && r.has(r.a.s.press_id("offer-billing"))
     // As in Rust: the line over them ends where the edge begins, which is 5 points wide, and they have 4 points above and below.
     r = rig(page())
+    r.click(r.a.s.press_id("fold-completed"))
     let (line, edge, first, end) = (r.rect(r.a.s.at.child("inside").child("line")), r.rect(r.a.s.edge_id()), r.rect(r.a.s.press_id("fold-completed")), r.rect(r.board(5)))
     assert line.x == 0.0 && line.w == r.a.s.width - 5.0 && line.w == edge.x && line.h == 1.0
     assert first.y == line.y + 5.0 && end.y + end.h == 696.0
