@@ -121,6 +121,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
     if hub.input(id).len() > MOST_BYTES { return refuse(mut hub, id, "That is too much at once.") }
     let .Some(line) = hub.take_line(id) else { return }
     if !hub.is_still(id, guest.peer) { return refuse(mut hub, id, "Another program uses this connection now.") }
+    if !hub.input(id).is_empty() { return refuse(mut hub, id, "One call at a time.") }
     let call: data.Call = heard(line) catch { data.Refused { why, .. } => return refuse(mut hub, id, why) }
     if !call.may_come_from(guest.peer.program) { return refuse(mut hub, id, "Clawban's engine doesn't take that from this program.") }
     if !guest.has_said_hello && !(call is .Hello { .. }) { return refuse(mut hub, id, "Say hello first.") }
