@@ -72,7 +72,7 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
 budget in `scripts/budget.txt`, but for step 5's product: 5,032 lines, 32
-over, if every package there fills its share. The captain accepted up to 5,170. The PR that goes over says so.
+over, if every package there fills its share. The captain accepted up to 5,282. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
