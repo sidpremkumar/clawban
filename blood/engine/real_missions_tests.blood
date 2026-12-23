@@ -106,14 +106,20 @@ test "no secret gets into a notification, whole or cut off, whoever has it made"
             let all: Vec<data.Ask> = [
                 noticing(.Agent { card: FIRST, agent: .Some(asks), happened: [.Asks] })
                 noticing(.Agent { card: FIRST, agent: .Some(idle.clone()), happened: [.PullReady { pull: "https://github.com/acme/garden/pull/7", title: words.clone() }] })
-                data.Ask { change: words.clone(), by: captain, command: .Crew(.NotifyUser { board: HOME, card: .Some(FIRST), mission: .None, title: words.clone(), text: words.clone(), action: .None }) }
-                data.Ask { change: "u$words", by: .User, command: .Crew(.NotifyUser { board: HOME, card: .None, mission: .None, title: "The beds", text: words.clone(), action: .None }) }
+                data.Ask { change: words.clone(), by: captain, command: .Crew(.NotifyUser { board: .Some(HOME), card: .Some(FIRST), mission: .None, title: words.clone(), text: words.clone(), action: .None, kind: .Question }) }
+                data.Ask { change: "u$words", by: .User, command: .Crew(.NotifyUser { board: .Some(HOME), card: .None, mission: .None, title: "The beds", text: words.clone(), action: .None }) }
                 asked_by(mate, .Ask { mission: OTHERS, question: data.QuestionDraft { question: words.clone() } })
             ]
-            let shown: Vec<str> = []
+            let (shown, kinds): (Vec<str>, Vec<data.Telling>) = ([], [])
             for ask in all {
-                for errand in o.act_all([ask.clone()], AT).after { if errand.command is .Crew(.NotifyUser { title, text, .. }) { shown.push("$title: $text") } }
+                for errand in o.act_all([ask.clone()], AT).after {
+                    if errand.command is .Crew(.NotifyUser { title, text, kind, .. }) {
+                        shown.push("$title: $text")
+                        kinds.push(kind)
+                    }
+                }
             }
+            assert kinds[2] == .Question && kinds[3] == .Notice
             assert shown.len() == all.len()
             for one in shown { assert !one.contains(secret[0..12]) && one.contains("beds") }
         }

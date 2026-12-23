@@ -57,6 +57,18 @@ pub fn Draft.draw<Msg>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui
     }
 }
 
+/// A `plain` box: only its frame and the text, at least `lines` lines high.
+pub fn Draft.draw_plain<Msg>(d: Draft, key: str, slot: u32, lines: u32, t: kit.Theme, mut v: ui.View<Msg>, move focus: Msg) {
+    let least = t.scaled(kit.TextRole.Body.points(t.device)) * 1.35 * lines.to_f32()
+    let frame = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border: .Some(t.color(if d.focused { .FocusRing } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD })
+    let side = 10.0 - BLOCK_ROOM
+    v.col(key, ui.Box { style: frame, pad: ui.Insets { left: side, top: 8.0, right: side, bottom: 8.0 } }) { mut v =>
+        v.surface("text", slot, .Fill, .Fixed { pt: std.num.max(d.text_height(t), least) })
+        v.on_input { move e => if e.kind is .Focus { .Send(focus) } else { .Pass } }
+        v.decorative()
+    }
+}
+
 priv fn draw_send<Msg>(dress: Dress, ready: bool, t: kit.Theme, mut v: ui.View<Msg>, on: |Press| -> Msg) {
     if dress.button is .Send {
         let steers = if dress.steers { "⌘⇧⏎ steers the running turn. " } else { "" }

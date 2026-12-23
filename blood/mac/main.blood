@@ -6,7 +6,7 @@ pub enum Win { Main }
 pub enum Msg {
     Do { it: Command }
     Canvas { it: CanvasMsg }
-    Page { slot: u32, it: shell.PageEvent }
+    Page { slot: u32, it: kit.WebEvent }
     System { is: shell.System }
     Choose { row: u64 }
     /// A right click on a row, in points of the window's content.
@@ -134,7 +134,7 @@ impl shell.App<Win, Msg> for Mac {
             .Reopened => .Some(.Reopened)
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
-            .Front { .. } | .Seen { .. } | .Picture { .. } | .NoPicture { .. } => .None
+            .Folder { .. } | .Front { .. } | .Seen { .. } | .Picture { .. } | .NoPicture { .. } => .None
         }
     }
 
@@ -147,7 +147,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn due(_a: Self) -> Option<u64> { .None }
 
-    fn pages(a: Self, _win: Win) -> Vec<shell.Page> { a.canvas_pages() }
+    fn pages(a: Self, _win: Win) -> Vec<kit.WebPage> { a.canvas_pages() }
 
     fn page_html(a: Self, _win: Win, slot: u32) -> str { a.canvas_html(slot) }
 }

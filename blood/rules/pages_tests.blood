@@ -361,14 +361,17 @@ test "a card is in the first group that fits, and in one that asks only while it
         if step == 6 { row.agent = .Some(.Completed) }
         if step == 7 { row.background = false }
         if step == 8 { row.finished_at = .None }
-        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3)
+        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3) && row.has_group() == wanted.is_some()
     }
     // One that a coordinator has goes to the user when its time is over.
     row.needs = .Some(.Look)
     row.held_until = .Some(at)
     assert row.group(at) == .Some(.WithCaptain) && row.group(NOW.plus(base.Span { ms: until + 1 })) == .Some(.YourTurn)
+    // Held alone is a group too.
+    row.needs = .None
+    assert row.group(at) == .Some(.WithCaptain) && row.has_group()
     row.agent = .None
-    assert row.group(at).is_none()
+    assert row.group(at).is_none() && !row.has_group()
 }
 
 test "the sidebar hears which review board it is, and why the last sync failed" {

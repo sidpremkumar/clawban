@@ -11,12 +11,20 @@ namespace engine
     pub command: data.Command, pub by_user: bool
     /// Whose own ask it is, when that is a captain, a minion or a mission's mate.
     pub asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = .None
+    /// What counts as heard once this message got through.
+    pub heard: Option<data.Noticed> = .None
     /// Who lost their seat in a pane of Rex by a `Crew.Seat`. The boards don't know them any more.
     pub leaver: Option<data.Coordinator> = .None
+    /// Whose token ends, as their card is gone.
+    pub ends: Option<base.TextId<base.of.Agent>> = .None
     /// Which hold on its thread an `Agent.Send` has.
     pub turn: u64 = 0
     /// The change whose answer waits for this one.
     pub change: str = ""
+    /// What is to be read for the command, which nobody did yet. Then nothing else is done.
+    pub looks: Vec<Lookup> = []
+    /// What `change` asked for is saved, and stays also when this fails.
+    pub is_extra: bool = false
 }
 
 pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, Pocket, Passes, Chairs, Lates }
@@ -30,6 +38,10 @@ pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repo
 pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Reach } fails { data.Gone } {
     let (failed, is_cut, is_apart): (Vec<(u64, outside.Failed)>, bool, bool) = ([], false, false)
     for i in 0..errands.len() {
+        if !errands[i].looks.is_empty() {
+            match (try looked_up(errands[i].looks)) { .Ok(seen) => Lates.found(errands[i].change, seen), .Err(why) => Lates.over(errands[i].change, .Refused(unread(why))) }
+            continue
+        }
         if errands[i].command is .Card(.PushIssue(push)) {
             let went: data.Went = if is_cut { .NotSent } else { pushed(push) }
             is_cut = went is .NotSent | .Unknown
@@ -45,7 +57,10 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
             // That it is a dry run is in the answer already.
-            Lates.over(errands[i].change, if came is .Err(why) && why.fault != .DryRun { .Refused(refusal(why)) } else { .Did(more) })
+            let reply: data.Reply = if came is .Err(why) && why.fault != .DryRun {
+                if errands[i].is_extra { .Did(data.Answer { made: [], notes: ["The board is there, but not its icon. ${safely(why)}"] }) } else { .Refused(refusal(why)) }
+            } else { .Did(more) }
+            Lates.over(errands[i].change, reply)
         }
         if came is .Err(why) { if !(no_t3 && is_said) { failed.push((i, why.clone())) } }
     }
@@ -60,8 +75,8 @@ fn may_have_happened(why: outside.Failed) -> bool { why.fault is .TimedOut | .Un
 /// What shows only at a look what the act did to it. What else the engine does with a thread it says itself.
 priv fn looked_at(command: data.Command) -> Option<data.Topic> {
     match command {
-        .Agent(.Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread }) => .Some(.LookAtThread(thread.clone()))
-        .Pull(.Act { pull, act }) => if act is .Merge { .. } | .Labels { .. } | .Comment { .. } | .Reply { .. } | .Resolve { .. } { .Some(.LookAtPull(pull.clone())) } else { .None }
+        .Agent(.Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread }) => .Some(.LookAtThread(thread.clone()))
+        .Pull(.Act { pull, act }) => if act is .Merge { .. } | .Review { .. } | .Reviewers { .. } | .Labels { .. } | .Comment { .. } | .Reply { .. } | .Resolve { .. } { .Some(.LookAtPull(pull.clone())) } else { .None }
         _ => .None
     }
 }
@@ -102,6 +117,8 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
+        .Card(.Delete { .. }) => { if errand.ends is .Some(agent) { Passes.revoke(agent) }; .Ok(()) }
+        .Board(.Delete { board }) => { Passes.end_on(board); .Ok(()) }
         .Board(what) => match first(what)? {
             .Ok(answer) => { more = answer.clone(); .Ok(()) }
             .Err(why) => .Err(why.clone())
@@ -116,7 +133,9 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
 priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, deliver: data.Deliver, reset_loop: bool, mut more: data.Answer) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let came: Result<(), outside.Failed> = try delivered(errand, thread, deliver, mut more)
     Chairs.sent(errand.turn)
+    // After `TimedOut` nothing counts as heard: an Inbox item that a coordinator hears twice is better than one it never hears.
     if came is .Err(why) { return .Err(why.clone()) }
+    if errand.heard is .Some(what) { tell(what)? }
     if (errand.by_user || reset_loop || errand.asked_by.is_some()) && boards_now()? is .Some(boards) {
         for c in boards.cards {
             if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) {

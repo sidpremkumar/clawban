@@ -8,15 +8,19 @@ pub shareable service Bearers {
     fn whose(hash: str, boards: data.Workspace) -> Bearer;
     /// Doesn't hold up the engine: when too many wait already, this one is lost.
     fn denied(what: data.Denial);
+    /// All secrets there are now, for what the engine writes down.
+    fn secrets() -> keys.Redactor;
 }
 pub layer NoBearers: Bearers {
     fn whose(hash: str, boards: data.Workspace) -> Bearer { .Nobody }
     fn denied(what: data.Denial) {}
+    fn secrets() -> keys.Redactor { keys.Redactor.new() }
 }
 /// `log` is where another thread takes them and writes them down.
-pub layer KnownBearers(tokens: Shared<std.sync.Mutex<Tokens>>, log: std.sync.Sink<data.Denial>): Bearers {
+pub layer KnownBearers(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>, log: std.sync.Sink<data.Denial>): Bearers {
     fn whose(hash: str, boards: data.Workspace) -> Bearer { Shared.with_mutex(tokens) { mut t => t.whose(hash, boards) } }
     fn denied(what: data.Denial) { let _ = log.try_send(what.clone()).is_ok() }
+    fn secrets() -> keys.Redactor { Shared.with_mutex(redactor) { mut r => r.clone() } }
 }
 
 /// Answers `data.Read.Who`.
@@ -24,6 +28,9 @@ fn known(boards: data.Workspace, token: Option<str>, block: Option<base.TextId<b
     if token is .Some(hash) {
         return match Bearers.whose(hash, boards) {
             .Pane { agent, block: its_pane, board, seat } => {
+                // Its token ends only after the save that took the board or the card away.
+                if !boards.boards.any({ b => b.value.id == board }) { return .Nobody }
+                if seat is .Card(card) && !has_card(boards, card) { return .Nobody }
                 let by: data.Caller = match seat { .Card(card) => .CardAgent { board, card }, .Seat(seat) => caller_in(board, seat) }
                 .Is { agent: .Some(agent.clone()), block: .Some(its_pane.clone()), by, is_confined: true }
             }
@@ -38,20 +45,21 @@ fn known(boards: data.Workspace, token: Option<str>, block: Option<base.TextId<b
         for card in boards.cards {
             let .Some(agent) = card.value.agent else { continue }
             if !data.same_thread(agent.value.thread_id, id) { continue }
-            // One that the user began and put on the board stays theirs.
-            let is_ours: bool = agent.value.runs_in() == .T3 && (agent.value.launched_by_clawban ?? agent.value.title_prefixed.is_some())
-            return .Is { agent: .None, block: .None, by: .CardAgent { board: card.value.board_id, card: card.value.id }, is_confined: is_ours }
+            return .Is { agent: .None, block: .None, by: .CardAgent { board: card.value.board_id, card: card.value.id }, is_confined: agent.value.is_ours_in_t3() }
         }
     }
     .Is { agent: .None, block: block.clone(), by: .Agent, is_confined: false }
 }
+
+/// One that is being deleted counts as gone, though it stays until its issue is in Linear's archive.
+fn has_card(boards: data.Workspace, card: base.Id<base.of.Card>) -> bool { boards.cards.any({ c => c.value.id == card && !c.value.pending_archive }) }
 
 priv fn caller_in(board: base.Id<base.of.Board>, seat: data.Seat) -> data.Caller {
     match seat { .Captain => .Captain { board }, .Minion => .Minion { board }, .MissionMate(mission) => .MissionMate { board, mission } }
 }
 
 /// The seat that `is_it` picks out, and who sits there. A mission's mate comes first: it may do less than a captain.
-priv fn seat_by(boards: data.Workspace, is_it: |data.Coordinator| -> bool) -> Option<(base.Id<base.of.Board>, data.Seat, data.Coordinator)> {
+fn seat_by(boards: data.Workspace, is_it: |data.Coordinator| -> bool) -> Option<(base.Id<base.of.Board>, data.Seat, data.Coordinator)> {
     for b in boards.boards {
         for m in boards.missions.lookup(b.value.id.text()) ?? [] {
             if m.value.mate is .Some(who) && is_it(who.value) { return .Some((b.value.id, .MissionMate(m.value.id), who.value.clone())) }

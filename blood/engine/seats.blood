@@ -72,10 +72,10 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
         // The minion first, so that a captain who starts along with it hears of it.
         if errand.command is .Crew(.Start { seat: .Minion, .. }) { minions.push(errand.clone()) } else if o.may_send(errand, at) is .Some(own) { out.push(own) }
     }
-    for ask in asks {
-        if ask.command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.let_loose(now.thread_id) }
-        // Whoever sits down by hand ends the trouble with the start.
-        if ask.command is .Crew(.Seat { board, seat, .. }) { o.starts.retain({ s => s.board != board || s.seat != seat || s.ended.is_none() }) }
+    for i in 0..asks.len() {
+        if asks[i].command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.let_loose(now.thread_id) }
+        // Whoever sits down by hand ends the trouble with the start. Nobody does when it was refused.
+        if answers[i].is_ok() && asks[i].command is .Crew(.Seat { board, seat, .. }) { o.starts.retain({ s => s.board != board || s.seat != seat || s.ended.is_none() }) }
     }
     o.follow_pushes(asks, answers, out)
     for one in out { minions.push(one.clone()) }

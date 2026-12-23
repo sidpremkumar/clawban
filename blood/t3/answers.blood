@@ -1,4 +1,4 @@
-/// The user's answers to what a thread waits for.
+/// The answers to what a thread waits for. Only the user answers approvals.
 namespace t3
 
 const ITEM: str = "SELECT type, payload_json FROM orchestration_v2_projection_turn_items
@@ -46,8 +46,11 @@ fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str
     let rows = e.db.rows(ITEM, [e.thread.clone(), request.clone()])?
     let gone = failed(.NotFound, "That question isn't open any more.")
     if rows.is_empty() { fail gone }
+    let known = request_kind(rows[0].text(0) ?? "")
+    // Before anything is connected, sent or written.
+    if !e.by_user && known != .Some(.Question) { fail failed(.Refused, "Only the user answers that, in Clawban or T3.") }
+    let .Some(kind) = known else { fail gone }
     let asked = json.parsed(rows[0].text(1) ?? "")
-    let .Some(kind) = request_kind(rows[0].text(0) ?? "") else { fail gone }
     if !still_waits(asked) { fail gone }
     let offered = choices(kind, asked)
     let taken: Vec<Choice> = []
