@@ -17,14 +17,14 @@ priv fn loaded() -> Rig {
 
 test "the canvas on show has its page, which loads again for another version or other colours alone" {
     let r = rig()
-    assert r.a.s.wants() == .Some(cv("status")) && r.a.s.web() == [] && r.says().contains("Loading canvas…")
+    assert r.a.s.wants() == .Some(cv("status")) && r.a.s.web() == [] && r.reads("Loading canvas…")
     // Late, and not on show any more.
     r.a.s.came(cv("plan"), a_page("plan", 1))
     assert r.a.s.web() == []
     r.a.s.came(cv("status"), a_page("status", 2))
     r.settle()
     let first = r.a.s.web()
-    assert first.len() == 1 && first[0].slot == 7 && r.says().contains("group, Canvas: Status\n") && !r.says().contains("Loading canvas")
+    assert first.len() == 1 && first[0].slot == 7 && r.reads("group, Canvas: Status\n") && !r.reads("Loading canvas")
     assert r.a.s.web_html(7).contains("<p>status 2</p>") && r.a.s.web_html(8) == ""
     r.a.s.came(cv("status"), a_page("status", 2))
     r.news()
@@ -87,17 +87,17 @@ test "a page that can't be shown says why, and Tab reaches Try Again" {
     let r = rig()
     r.a.s.came(cv("status"), .Failed { why: "The file is gone" })
     r.settle()
-    assert r.says().contains("Couldn't load this canvas") && r.says().contains("The file is gone")
+    assert r.reads("Couldn't load this canvas") && r.reads("The file is gone")
     for _ in 0..60 { if !r.w.a11y.speak(r.w.focused()).starts_with("Try Again") { r.input(.Key { key: .Tab }) } }
     assert r.w.a11y.speak(r.w.focused()).starts_with("Try Again")
     r.input(.Key { key: .Enter })
-    assert r.outs() == "again status\n" && r.says().contains("Loading canvas…")
+    assert r.outs() == "again status\n" && r.reads("Loading canvas…")
     // The engine has it, but WebKit stopped.
     r.a.s.came(cv("status"), a_page("status", 2))
     let first = r.a.s.web()[0].version
     assert r.a.s.heard(7, .Failed { why: "It stopped" }) && r.a.s.web() == []
     r.settle()
-    assert r.says().contains("It stopped")
+    assert r.reads("It stopped")
     r.press("Try Again")
     assert r.outs() == "" && r.a.s.web()[0].version != first
 }
@@ -191,11 +191,11 @@ test "an answer is good for twenty seconds, and a page can't ask without end" {
 
 test "the button has the page ask Grafana again, and says so while it waits" {
     let bare = loaded()
-    assert !bare.says().contains("Grafana")
+    assert !bare.reads("Grafana")
     let r = asking()
     let _ = r.asks(1, "latency")
     r.settle()
-    assert r.says().contains("Loading Grafana data…")
+    assert r.reads("Loading Grafana data…")
     r.a.s.answered(a_query("p95"), 60, .Ok(data.Series {}))
     r.settle()
     let _ = r.outs()
