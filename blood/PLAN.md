@@ -91,6 +91,9 @@ sum of both totals, 135,212, is a ceiling that doesn't go up.
 Then step 7 gave 250 lines of product to step 5 and 250 of tests to step 6. Step 7's 7,750 and 4,750 are firm: whoever sees that its
 packages don't fit says so before the lines are written.
 
+The engine's side of the settings, `engine/settings.blood` and `engine/checking.blood` with their tests, counts in step 8, whose screen it is
+for. No total changed.
+
 Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays.
 
 - Each step reports its count when it closes, with native code in it. Generated files are counted apart, and so is `blood/spikes/`,
