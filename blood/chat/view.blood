@@ -10,7 +10,7 @@ priv const BELOW: f32 = 110.0
 pub fn Screen.draw(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        s.draw_header(t, mut v)
+        if s.has_bar { s.draw_header(t, mut v) }
         v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if c.is_empty() { kit.empty_state(mut v, "nothing", .Empty, "bubble.left", "No messages yet", "", t) { _ => } } else {
                 kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v) })

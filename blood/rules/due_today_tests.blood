@@ -117,4 +117,7 @@ test "a board for another day takes what was asked for over the last such board"
     assert with_issues(mut w, asks("2026-12-12", [.Name("New")]), more, settings)?.answer.notes == ["Added 1 new tickets."]
     assert w.boards[5].value.name == "Due Sat, Dec 12" && w.boards.len() == 7
     assert why_not(mut w, asks("Friday", []), seen) == "That is no day. Write it like 2026-03-14. [Friday]"
+    // Nothing is made without the icon that was asked for.
+    let web: data.BoardEdit = .IconFrom { path: "https://example.com/a.png" }
+    assert why_not(mut w, asks("2026-12-11", [web]), more) == "Give today's board an icon from the web once it is there." && w.boards.len() == 7
 }

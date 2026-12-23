@@ -53,6 +53,8 @@ test "who calls is known by its token, else by a pane or a thread that is on a b
             let who: data.Known = known(staffed()?, if token == "" { .None } else { .Some(token.clone()) }, if block_name == "" { .None } else { .Some(block(block_name)) }, if thread == "" { .None } else { .Some(thread_id(thread)) })
             std.test.assert_eq("$token/$block_name/$thread", seen_as(who), want)
         }
+        // A token keeps its place when its board is gone.
+        assert seen_as(known(data.Workspace {}, .Some("h"), .None, .None)) == "card 2 cb_9 b-9 confined"
         // Only an agent in T3 Code that Clawban started is held to its card. An older file says so by the title.
         for (launched, titled, is_held) in [(Option.Some(false), Option.Some(true), false), (.None, .Some(false), true), (.None, .None, false)] {
             let boards: data.Workspace = staffed()?

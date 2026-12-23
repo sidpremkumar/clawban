@@ -328,3 +328,16 @@ test "every control has a name and is reached with Tab" {
         for name in names { assert seen.contains(name) }
     }
 }
+
+test "Tab goes on from the native box that someone types in" {
+    let r = rig(1600.0)
+    r.go("captain")
+    let next: Vec<str> = []
+    for at in 0..LONG.len() {
+        r.tell(.Typed { at, heard: .Focus })
+        assert r.w.focused() == r.a.s.box_id(at) && r.w.rect_of(r.a.s.box_id(at)) is .Some(_)
+        r.input(.Key { key: .Tab })
+        next.push(r.w.a11y.speak(r.w.focused()))
+    }
+    std.test.assert_eq(std.text.join(next, " | "), next[0] != "" && next[0] != next[1], true)
+}

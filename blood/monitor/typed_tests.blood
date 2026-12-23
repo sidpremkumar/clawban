@@ -61,6 +61,9 @@ test "what the user types to an agent in T3 is said once, and an answer isn't, b
             Shared.with_mutex(night) { mut n => n.asks = [] }
             for (when, is_asking, typed, want) in rounds {
                 let there: data.Workspace = boards([if is_asking { asks.clone() } else { runs.clone() }])
+                // Once the mate of an open mission, which it has left.
+                let left: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: at(0), thread_id: runs.thread_id.clone() }
+                let _ = there.missions.put(there.boards[0].value.id.text(), [json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: .Some(json.keep(left)), phase: .Build, title: "Grow" })])
                 Shared.with_mutex(night) { mut n => n.boards = there.clone() }
                 Shared.with_mutex(known) { mut k =>
                     k.said = Map.new()

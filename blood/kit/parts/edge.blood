@@ -1,0 +1,56 @@
+/// The line at the side of a panel, which is dragged, or moved with the arrow keys, to make the panel wider.
+namespace kit
+
+/// How far an arrow key moves it.
+priv const NUDGE: f32 = 10.0
+/// How much of the panel takes the pointer.
+pub const EDGE_WIDE: f32 = 5.0
+
+/// `Nudge` is how far it goes to the right.
+@derive(Copy, Eq) pub enum EdgeIn { Down { x: f32 }, Move { x: f32 }, Up, Cancel, Nudge { by: f32 } }
+
+/// Which side of its panel it is on.
+@derive(Copy, Eq) pub enum Side { Left, Right }
+
+/// In hand: where the pointer took it, and how wide the panel was.
+@derive(Copy) pub struct Edge { pub side: Side = .Right, held: Option<(f32, f32)> = .None }
+
+/// The panel's width after that, within what `limit` makes of it. True when the user is done with another width, which is then to keep.
+pub fn Edge.on(mut e: Edge, what: EdgeIn, mut width: f32, limit: |f32| -> f32) -> bool {
+    let way: f32 = if e.side is .Right { 1.0 } else { -1.0 }
+    match what {
+        .Down { x } => e.held = .Some((x, width))
+        .Move { x } => if e.held is .Some((from, was)) { width = limit(was + (x - from) * way) }
+        .Up => return std.mem.replace(mut e.held, .None) is .Some((_, was)) && was != width
+        .Cancel => if std.mem.replace(mut e.held, .None) is .Some((_, was)) { width = was }
+        .Nudge { by } => {
+            let was = width
+            width = limit(was + by * way)
+            return width != was
+        }
+    }
+    false
+}
+
+/// It takes the height of what it is in. `label` says whose width it is.
+pub fn edge<Msg>(mut v: ui.View<Msg>, key: str, label: str, e: Edge, width: f32, color: ui.Color, send: |EdgeIn| -> Msg from {}) {
+    v.row(key, ui.Box { w: pt(EDGE_WIDE), h: .Fill, justify: if e.side is .Right { .End } else { .Start } }) { mut v =>
+        v.describe(0, "$label width, ${width.to_u64()}")
+        v.rect("line", ui.Box { w: pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color) }) })
+    }
+    let held = e.held is .Some(_)
+    v.on_input { move e =>
+        let x = e.rect.x + e.x
+        let what: EdgeIn = match e.kind {
+            .Down { button: .Left, .. } => .Down { x }
+            .Move => if held { .Move { x } } else { return .Pass }
+            .Up { .. } => .Up
+            .Cancel => .Cancel
+            .Key { key: .Escape, .. } => if held { .Cancel } else { return .Pass }
+            .Key { key: .Right, .. } => .Nudge { by: NUDGE }
+            .Key { key: .Left, .. } => .Nudge { by: -NUDGE }
+            _ => return .Pass
+        }
+        .Send(send(what))
+    }
+}

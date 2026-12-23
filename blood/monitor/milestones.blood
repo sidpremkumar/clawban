@@ -61,7 +61,7 @@ pub fn sync_missions(boards: data.Workspace, board: base.Id<base.of.Board>) -> M
     let .Some(link) = on.value.linear else { return done }
     let .Some(project) = link.value.project_id else { return done }
     let all: Vec<json.Kept<data.Mission>> = boards.missions.get_cloned_str(board.text()) ?? []
-    let synced: Vec<data.Mission> = [m.value.clone() for m in all if m.value.sync_to_linear && m.value.phase != .Cancelled && (may_write(m.value) || milestone_of(m.value, project).is_some())]
+    let synced: Vec<data.Mission> = [m.value.clone() for m in all if m.value.is_synced() && (may_write(m.value) || milestone_of(m.value, project).is_some())]
     if synced.is_empty() { return done }
     // Whether one that isn't in the list is gone. Not when Linear named none at all by the tools: that may not have been understood.
     let is_whole: bool = true
