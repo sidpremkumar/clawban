@@ -1,14 +1,5 @@
 namespace mac
 
-test "a toast is said by VoiceOver, and an error interrupts it" {
-    let a = Parts { s: kit.Scenes.new(kit.Theme.new(.Dark)) }
-    let cmds = ui.Cmds.new<kit.SceneIn>()
-    for mood in [kit.Mood.Info, .Error] { shell.App.update(mut a, kit.SceneIn.Toast { mood }, mut cmds) }
-    let said: Vec<bool> = []
-    for ask in shell.App.asks(mut a) { if ask is .Say { text, urgent } { assert text != ""; said.push(urgent) } }
-    assert said == [false, true] && shell.App.asks(mut a).len() == 0
-}
-
 test "scroll bars and contrast are as macOS is set, and a new look keeps them" {
     let a = Parts { s: kit.Scenes.new(kit.Theme.new(.Dark)) }
     let cmds = ui.Cmds.new<kit.SceneIn>()

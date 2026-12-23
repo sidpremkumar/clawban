@@ -15,6 +15,7 @@ pub enum Msg {
     Text { it: TextMsg }
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
+    Chat { it: chat.In }
     /// The engine's threads brought something.
     Came { it: Came }
     /// "Try Again", when the engine stopped too often.
@@ -55,11 +56,12 @@ pub struct Mac {
     notice: str = ""
 }
 
-priv fn Mac.work(a: Mac) -> recover.Work { recover.Work { screen: if a.shows_text { "text" } else { "" }, draft: a.page.draft.markdown() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { screen: if a.shows_text { "text" } else { "" }, draft: a.page.draft.markdown(), chats: a.window.chats.unsent() } }
 
-priv fn Mac.restore(mut a: Mac, move back: recover.Start) {
+fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.shows_text = back.work.screen == "text"
     a.page.draft.set(back.work.draft)
+    a.window.chats.bring_back(back.work.chats)
     if a.shows_text { a.page.draft.focus() }
     a.notice = back.notice.clone()
 }
@@ -142,6 +144,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn prepare(mut a: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         if a.shows_text { a.page.prepare(size, a.theme.zoom.factor(), mut a.asks, measure, stops) }
+        if a.shows_window && a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(size.w - a.window.side.wide(), a.theme, measure, stops) }
     }
 
     fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
@@ -151,7 +154,10 @@ impl shell.App<Win, Msg> for Mac {
         }
     }
 
-    fn typed(_a: Self, _win: Win, _slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Text { it: .Typed { heard: move heard } }) }
+    fn typed(a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> {
+        if a.shows_window { return .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
+        .Some(.Text { it: .Typed { heard: move heard } })
+    }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
@@ -167,6 +173,7 @@ impl shell.App<Win, Msg> for Mac {
             .System { is } => {
                 a.system = is
                 a.window.side.bars = is.bars
+                a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
@@ -174,6 +181,13 @@ impl shell.App<Win, Msg> for Mac {
             .Text { it } => a.page.update(it.clone(), mut a.asks, mut cmds)
             // None of them has a button of its own.
             .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            .Chat { it } => {
+                let asked = ui.Cmds.new<chat.In>()
+                a.window.chats.screen.update(it.clone(), mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
+                let later = a.window.heed_chat(a.window.chats.screen.take())
+                if later != "" { a.not_yet(later, mut cmds) }
+            }
             .Side { what } => a.on_side(what.clone(), mut cmds)
             .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
             .Again => {
@@ -188,18 +202,25 @@ impl shell.App<Win, Msg> for Mac {
             .NotLeft { why } => a.show(kit.Toast { mood: .Warning, title: "How the window is left can't be saved.", detail: why.clone(), key: "left" }, mut cmds)
             .Unsaved => a.tell("What you type can't be saved right now.", mut cmds)
             // The app stays in the menu bar.
-            .Closed => a.open = false
-            .Reopened => a.open = true
+            .Closed => {
+                a.open = false
+                a.window.shows_chat(false)
+            }
+            .Reopened => {
+                if !a.open { a.window.shows_chat(true) }
+                a.open = true
+            }
             .Quit => {
                 a.window.is_due = true
                 cmds.quit()
             }
         }
+        a.window.read()
         a.window.look(a.open)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }
 
-    fn hear(_a: Self, event: shell.Event<Win>) -> Option<Msg> {
+    fn hear(a: Self, event: shell.Event<Win>) -> Option<Msg> {
         match event {
             .QuitAsked => .Some(.Quit)
             .CloseAsked { .. } => .Some(.Closed)
@@ -207,19 +228,35 @@ impl shell.App<Win, Msg> for Mac {
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
-            .Folder { .. } | .Seen { .. } | .Picture { .. } | .NoPicture { .. } => .None
+            .Folder { .. } => .None
+            .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
+            .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)
+            .NoPicture { id, .. } => a.window.chats.pictured(id, .None, 0, 0)
         }
     }
 
     fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> {
         a.window.menus(mut a.asks)
+        let _ = a.window.heed_chat(a.window.chats.screen.take())
+        a.asks.append_move(std.mem.replace(mut a.window.chats.asks, []))
         for one in a.toasts.to_say() { a.asks.push(.Say { text: one.text.clone(), urgent: one.urgent }) }
         std.mem.replace(mut a.asks, [])
     }
 
-    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool { a.shows_window && a.window.side.measured(scene) }
+    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
+        if !a.shows_window { return false }
+        let moved = a.window.side.measured(scene)
+        if a.window.chats.screen.laid_out(scene) { moved = true }
+        // The view came to where older entries are to be read.
+        let had = a.window.orders.len()
+        let _ = a.window.heed_chat(a.window.chats.screen.take())
+        a.window.read()
+        if a.window.orders.len() > had { a.window.asked += 1 }
+        moved
+    }
 
-    fn due(_a: Self) -> Option<u64> { .None }
+    /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
+    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() { .None } else { .Some(a.window.asked) } }
 
     fn pages(a: Self, _win: Win) -> Vec<kit.WebPage> { a.canvas_pages() }
 
@@ -280,10 +317,10 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
 /// The window, and the engine's threads beside it. Quitting ends the engine, and with that whatever a thread still waits for.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
 ) needs { Screen, std.sys.Clock, Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link(build, wants, orders, long, came, tries) }
+        let threads = fork { run_link(build, wants, orders, said, long, came, tries) }
         run_window(mut l, mut s, link, held, prefs, trouble)
         // From here on nobody opens the app again.
         s.kept.end()
@@ -319,7 +356,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     if prefs is .Some(p) { a.restore_left(p.file) }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}) } {
-        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.long, link.came, link.tries)
+        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.long, link.came, link.tries)
     }
 }
 
@@ -337,7 +374,8 @@ priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Nati
 priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host } {
     let kept = recover.watched()
     let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new() }
-    a.restore(kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped"))
+    let back = kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped")
+    a.restore(without_gone(move back))
     a.set_theme()
     (a, Saving { kept })
 }
