@@ -21,9 +21,10 @@ priv fn is_web(url: str) -> bool {
 }
 
 /// What pressing a link of a message does. Only the web and Clawban's own places leave as a link, and a path only for a file
-/// that a message may name. For everything else, such as `javascript:` or a program, nothing happens.
+/// that a message may name. For everything else, such as `javascript:`, `file:` or a program, nothing happens.
 fn leaving(url: str) -> Option<Out> {
     if is_web(url) || kit.text.AppLink.parse(url) is .Some(_) { return .Some(.Open { url: url.clone() }) }
+    if !url.starts_with("/") && !url.starts_with("~/") { return .None }
     if kit.text.media_at(url, "") is .Some(m) && !m.remote { .Some(.File { path: m.at }) } else { .None }
 }
 

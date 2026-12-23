@@ -818,6 +818,24 @@ test "only web addresses and links of Clawban's own leave as links" {
     }
 }
 
+test "a file leaves only by the name of a picture or a video, and never as a file: link" {
+    for (to, path) in [
+        ("/tmp/pier.png", "/tmp/pier.png"), ("~/tide.mp4", "~/tide.mp4")
+        ("/tmp/pier.command", ""), ("/tmp/pier.sh", ""), ("/tmp/pier", ""), ("/Applications/Pier.app", ""), ("/tmp/pier.png.app", ""), ("/tmp/pier.png.command", "")
+        ("/tmp/pier.png/", ""), ("/tmp/pier.png%2Frun.command", "")
+        ("file:///tmp/pier.png", ""), ("FILE:///tmp/pier.png", ""), ("file://localhost/tmp/tide.mp4", ""), ("file:///Applications/Pier.app", "")
+    ] {
+        let (a, w) = staged([talk([words("a", .Agent, "Hello")])])
+        for it in [In.Open { url: to.clone() }, In.OpenShot { path: to.clone() }] {
+            heard(mut a, mut w, it.clone())
+            let sent = [path.clone() for o in a.outs if o is .File { path }]
+            assert sent.len() == (if path.is_empty() { 0u64 } else { 1 }) && sent.all({ one => one == path })
+            assert !a.outs.any({ o => o is .Open { .. } })
+            a.outs.clear()
+        }
+    }
+}
+
 test "a chat full of pictures comes to rest, and holds only those near the view" {
     let (a, w) = staged([talk([words("p$i", .Agent, "![Pier $i](/tmp/$i.png)") for i in 0..100])])
     for i in 0..100 { heard(mut a, mut w, .Picture { path: "/tmp/$i.png", image: .None, w: 400.0, h: 300.0 }) }

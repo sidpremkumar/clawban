@@ -46,7 +46,8 @@ fn Scenes.heed(mut s: Scenes) -> bool {
                 again = true
             }
             .Open { url } => s.chat[0].talks[0].note = "Opened $url"
-            .File { path } => s.chat[0].talks[0].note = "Opened $path"
+            // Until the shell can look at the file itself (card 2c), none is opened.
+            .File { path } => s.chat[0].talks[0].note = "Not opened: $path"
             .Copy { text } => s.asks.push(.Copy { text: move text })
             .Say { text, urgent } => s.asks.push(.Say { text: move text, urgent })
             .Box { slot, order } => s.asks.push(.Box { win: .Main, slot, order: move order })
