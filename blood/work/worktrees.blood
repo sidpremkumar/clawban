@@ -139,7 +139,7 @@ priv fn words(e: outside.Failed) -> str {
 priv fn counted(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
 
 /// Makes every check. What can't be found out is a reason to stay.
-priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree needs { outside.Programs, std.sys.Fs } {
+priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree needs { outside.Programs, std.sys.Clock, std.sys.Fs } {
     let out = outside.Worktree { path: at.path.clone(), branch: at.branch.clone(), head: .None, kind: at.kind }
     if at.is_link { out.why_not.push("The path is a link to another folder") }
     if at.repo == at.path || is_inside(at.repo, at.path) { out.why_not.push("It is the repository itself") }
@@ -157,14 +157,20 @@ priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree nee
         .Ok(all) => out.used_by = user_of(all, at.path)
         .Err(e) => out.why_not.push("Whether a program uses it isn't known: $e")
     }
-    let status = try said(git(at.path, ["status", "--porcelain", "--untracked-files=all"]))
+    // Ignored folders come by their own name, and not all that is in them.
+    let status = try outside.Programs.run(git(at.path, ["status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching"]))
     match status {
-        .Ok(text) => {
-            let n = text.lines().len()
+        .Ok(ran) => if ran.status != 0 { out.why_not.push("Uncommitted changes can't be looked for: ${words(unhappy("git", ran))}") } else {
+            // Of a folder it can't read git only says so, and ends well.
+            if !ran.errors.trim().is_empty() { out.why_not.push("Git can't read all of it: ${ran.errors.trim().lines()[0]}") }
+            let (n, ignored) = read_status(ran.output)
             if n > 0 { out.why_not.push(counted(n, "uncommitted change")) }
+            let left = Left.new()
+            look_at_ignored(mut out, at.repo, ignored, mut left)
         }
         .Err(e) => out.why_not.push("Uncommitted changes can't be looked for: ${words(e)}")
     }
+    look_for_others(mut out, seen.listed)
     // A clone isn't in git's list.
     let is_unborn = false
     if out.head.is_none() {
@@ -178,10 +184,20 @@ priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree nee
         if (try said(git(at.path, ["symbolic-ref", "--short", "HEAD"]))) is .Ok(name) { out.branch = .Some(name.trim()) }
     }
     let is_merged = if why is .Merged(known) { is_in_merged(mut out, known) } else { false }
+    let apart = try is_apart(at)
+    if apart is .Err(e) { out.why_not.push("Whose repository it has isn't known: ${words(e)}") }
+    let is_alone = if apart is .Ok(yes) { yes } else { true }
     if !is_merged && !is_unborn {
-        match unpushed(at.path) {
+        match (if is_alone { try only_at_head(at) } else { unpushed(at.path) }) {
             .Ok(n) => if n > 0 { out.why_not.push(counted(n, "unpushed commit")) }
             .Err(e) => out.why_not.push("Unpushed commits can't be looked for: ${words(e)}")
+        }
+    }
+    if is_alone {
+        let more = try only_in_clone(at, out.head)
+        match more {
+            .Ok(whys) => for one in whys { out.why_not.push(one.clone()) }
+            .Err(e) => out.why_not.push("Whether its clone holds more isn't known: ${words(e)}")
         }
     }
     out
@@ -244,7 +260,7 @@ priv fn is_hidden(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exis
 
 /// All worktrees of a repository: those git lists, and Clove's clones, also when Clove itself is gone. One whose path can't be read
 /// is listed too, and stays.
-fn worktrees_of(folder: str, home: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> needs { outside.Programs, std.sys.Fs, std.tasks.Tasks } fails { outside.Failed } {
+fn worktrees_of(folder: str, home: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> needs { outside.Programs, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { outside.Failed } {
     let repo = real(folder) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
     let seen = Seen { listed: listed(repo), users: users() }
     let clones = real("$repo.clove") ?? "$repo.clove"
@@ -280,7 +296,7 @@ fn worktrees_of(folder: str, home: str, merged: Vec<data.Pull>) -> Vec<outside.W
     }
 }
 
-priv fn sized(at: Place, merged: Vec<data.Pull>, seen: Seen) -> outside.Worktree needs { outside.Programs, std.sys.Fs } {
+priv fn sized(at: Place, merged: Vec<data.Pull>, seen: Seen) -> outside.Worktree needs { outside.Programs, std.sys.Clock, std.sys.Fs } {
     let out = check(at, .Merged(merged.clone()), seen)
     let size = said(outside.Run { tool: "du", args: ["-sk", at.path.clone()], timeout_ms: SIZE_MS, reads: true }) ?? ""
     let kb: Option<u64> = try std.num.parse_u64(size.split("\t")[0].trim())
@@ -289,15 +305,17 @@ priv fn sized(at: Place, merged: Vec<data.Pull>, seen: Seen) -> outside.Worktree
 }
 
 /// Fails with every reason why it stays. Whoever uses it is one only when `is_left`.
-fn may_go(path: str, why: outside.Going, is_left: bool) -> Place needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+fn may_go(path: str, why: outside.Going, is_left: bool) -> Place needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     let at = place_of(path)?
     let seen = check(at, why, Seen { listed: listed(at.repo), users: users() })
+    // Nobody was asked about these.
+    if !seen.ignored.is_empty() { seen.why_not.push("It holds files that git ignores: ${few(seen.ignored)}") }
     if seen.used_by is .Some(who) { if is_left { seen.why_not.push("$who is using it") } }
     if !seen.why_not.is_empty() { fail refused("The worktree stays. ${std.text.join(seen.why_not, "; ")}.") }
     at
 }
 
-fn remove_worktree(path: str, why: outside.Going, steps: bool) needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+fn remove_worktree(path: str, why: outside.Going, steps: bool) needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     let at = may_go(path, why, true)?
     // The paths that were checked, with every link already followed.
     let run = if at.kind is .Clove { clove(at.repo, if steps { ["rm"] } else { ["rm", "--no-teardown"] }) } else { git(at.repo, ["worktree", "remove"]) }
@@ -305,6 +323,8 @@ fn remove_worktree(path: str, why: outside.Going, steps: bool) needs { outside.P
     run.args.push(at.path.clone())
     run.reads = false
     run.timeout_ms = CHANGE_MS
+    // The checks took a moment, and only what they looked at may go.
+    if real(at.path) != .Some(at.path.clone()) || real(at.repo) != .Some(at.repo.clone()) { fail refused("The worktree stays, since another folder took its place meanwhile.") }
     let ran = outside.Programs.run(run)?
     if ran.status == 0 { return }
     if at.kind is .Clove && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
