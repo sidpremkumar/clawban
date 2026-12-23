@@ -212,8 +212,7 @@ fn cancel(mut m: data.Mission, site: Site, delete_unstarted: bool, now: base.Mom
         if delete_unstarted && touched.unstarted.contains(card) { next.push(.Card(.Delete { card })) }
     }
     let deleted: u64 = if delete_unstarted { touched.unstarted.len() } else { 0 }
-    let was: str = if m.phase == .Build && !m.questions.is_empty() { data.Phase.Planning.label() } else { m.phase.label() }
-    let s: str = "[Clawban] The user cancelled mission \"${m.title}\" (it was in $was). Stop work on it: start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no longer part of any mission."
+    let s: str = "[Clawban] The user cancelled mission \"${m.title}\" (it was in ${m.phase_label()}). Stop work on it: start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no longer part of any mission."
     if deleted > 0 { s.push(" $deleted unstarted card${plural(deleted)} ${if deleted == 1 { "was" } else { "were" }} deleted.") }
     if !touched.running.is_empty() { s.push(" These cards still have a running agent, which Clawban did not stop: ${std.text.join(touched.running.map({ title => "\"$title\"" }), ", ")}. Tell the user, and leave stopping them to them.") }
     s.push(" Confirm to the user in one line that the mission is cancelled.")

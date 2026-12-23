@@ -212,6 +212,9 @@ pub fn Autonomy.label(autonomy: Autonomy) -> str { if autonomy == .RunToEnd { "R
 
 pub fn Phase.is_open(phase: Phase) -> bool { !(phase is .Done | .Cancelled) }
 
+/// The phase as the user sees it: a build whose mate asks something is planned again.
+pub fn Mission.phase_label(m: Mission) -> str { (if m.phase == .Build && !m.questions.is_empty() { Phase.Planning } else { m.phase }).label() }
+
 /// Whether the user is reading its plan, or the new one of an amendment. Nothing may change under their eyes then.
 pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amendments.any { a => a.value.status == .Pending } }
 
