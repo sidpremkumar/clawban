@@ -48,6 +48,7 @@ layer NoSync: data.SyncRules {
 layer NothingOutside: engine.Outside {
     fn after(errands: Vec<engine.Errand>) {}
     fn send(messages: Vec<engine.Message>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
 }
 
 priv fn serve(place: store.Place) needs { Needs } fails { Stop } {
@@ -55,7 +56,7 @@ priv fn serve(place: store.Place) needs { Needs } fails { Stop } {
     defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
     provide { rules.Rules, Nobody, NoSync, NothingOutside, engine.OnThisMac, engine.NoBearers, engine.InStore(place, held), engine.Callers(engine.Own.read()), engine.MacZone } {
         try {
-            let owner = engine.Owner.start("${std.os.current_pid()}", place, held, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
+            let owner = engine.Owner.start("${std.os.current_pid()}", place, held, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
             let listener = engine.listen(place, owner.folder)?
             defer std.sys.Net.close_quiet(move listener)
             let hub = engine.Hub.open(listener)?

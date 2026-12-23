@@ -26,6 +26,13 @@ test "Linear's own order places a new card, and an archived issue makes none" {
     let _ = s.pass()
     assert s.w.cards.len() == 2
     for card in s.w.cards { assert card.value.sort_order.value == (if card.value.title == "A" { 9.5 } else { 0.0 }) }
+    // One that moves in Linear comes first in its new column, wherever Linear has it there, and goes on moving with its agent.
+    for i in [1u64, 0] {
+        s.edit(i, { mut issue => issue.state = base.TextId<base.of.LinearState> { text: "s-prog" } })
+        let _ = s.pass()
+    }
+    let (a, b): (u64, u64) = if s.card(0).title == "A" { (0, 1) } else { (1, 0) }
+    assert s.state_of(a) == "s-prog" && s.state_of(b) == "s-prog" && s.card(a).sort_order.value < s.card(b).sort_order.value && s.card(a).auto_move.is_none()
 }
 
 test "what the user edited wins, what only Linear changed comes in, and both agree after one sync" {
