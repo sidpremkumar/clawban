@@ -1,6 +1,6 @@
 # The missions over a chat
 
-The tabs, the proposal and the plan are `screens.missions`. What a press does to a mission is done by the rules of `missions`.
+The tabs, the proposal, the plan, the build and the closing checks are `screens.missions`. What a press does to a mission is done by the rules of `missions`.
 
 | Rust test | Blood |
 | --- | --- |
@@ -10,7 +10,7 @@ The tabs, the proposal and the plan are `screens.missions`. What a press does to
 | `mac/src/screens/missions/header.rs` `a_folded_mission_goes_on_to_its_wave_or_its_stage` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
 | `mac/src/screens/missions/tray.rs` `the_board_asks_the_first_decision_of_each_mission_under_way` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
 | `mac/src/screens/missions/tray.rs` `the_tray_leaves_the_chat_most_of_the_panel` | `screens/missions/missions_tests.blood` "it takes no more of the panel than it needs, and half of it at most" |
-| `mac/src/screens/missions/build.rs` `a_wave_says_what_starts_and_what_waits` | later: step 8: `screens.missions`: the build |
+| `mac/src/screens/missions/build.rs` `a_wave_says_what_starts_and_what_waits` | `screens/missions/missions_tests.blood` "a Continue says what starts at once, what waits, and what goes on once it is pressed" |
 | `mac/src/screens/missions/plan_facts.rs` `replaced_criteria_dont_count_and_those_met_on_an_older_commit_count_apart` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
 | `mac/src/screens/missions/state.rs` `a_new_review_opens_on_its_own_worst_lens` | `screens/missions/missions_tests.blood` "a review opens on its worst lens, and a new one on its own" |
 | `mac/src/screens/missions/overview.rs` `the_details_say_how_much_they_hold` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
@@ -25,10 +25,10 @@ The tabs, the proposal and the plan are `screens.missions`. What a press does to
 | `mac/src/screens/missions/tests.rs` `a_proposal_runs_as_picked_or_is_declined` | `screens/missions/missions_tests.blood` "a proposal runs as picked or is declined, and nothing begins by itself" |
 | `mac/src/screens/missions/tests.rs` `a_plan_goes_back_with_what_is_missing` | `screens/missions/missions_tests.blood` "what the user typed stays until the engine has it" |
 | `mac/src/screens/missions/tests.rs` `a_plan_is_only_approved_without_its_review_after_asking` | `screens/missions/missions_tests.blood` "a plan is only approved without its review after asking" |
-| `mac/src/screens/missions/tests.rs` `an_amendment_is_approved_or_rejected_by_the_user` | later: step 8: `screens.missions`: the amendments |
+| `mac/src/screens/missions/tests.rs` `an_amendment_is_approved_or_rejected_by_the_user` | `screens/missions/missions_tests.blood` "a change to an approved plan is the user's, one by one, and nothing presses it twice" |
 | `mac/src/screens/missions/tests.rs` `a_paused_build_goes_on_when_the_user_says_so` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
 | `mac/src/screens/missions/tests.rs` `a_mate_is_asked_for_the_plans_canvas_once` | `screens/missions/missions_tests.blood` "a mission's coordinator is asked for its canvas once, and one that is there opens" |
-| `mac/src/screens/missions/tests.rs` `the_closing_checks_run_again_or_are_waived` | later: step 8: `screens.missions`: the closing checks |
+| `mac/src/screens/missions/tests.rs` `the_closing_checks_run_again_or_are_waived` | `screens/missions/missions_tests.blood` "the closing checks run again, or the user finishes without them after a question" |
 | `mac/src/screens/missions/tests.rs` `a_mission_is_cancelled_from_any_open_phase` | `screens/missions/missions_tests.blood` "a mission is cancelled from its menu, after it said what that touches" |
 | `mac/src/screens/missions/tests.rs` `a_tab_shows_its_mission_and_the_filter_goes_with_it` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
 | `mac/src/screens/missions/tests.rs` `a_question_says_whose_it_is_except_on_its_missions_own_tab` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
@@ -39,12 +39,12 @@ The tabs, the proposal and the plan are `screens.missions`. What a press does to
 | `mac/src/screens/missions/tests.rs` `the_bridge_moves_a_mission_on_as_its_own_tab_does` | later: step 8: `screens.bridge`: a mission's rows |
 | `mac/src/screens/missions/tests.rs` `a_folded_mission_keeps_what_it_waits_for` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
 | `mac/src/screens/missions/tests.rs` `each_question_of_a_mission_keeps_its_own_answer` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
-| `mac/src/screens/missions/tests.rs` `tab_reaches_the_boards_own_tab` | later: step 8: `screens.missions`: Tab on the board's own tab |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_the_boards_own_tab` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_what_a_mission_asks` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
-| `mac/src/screens/missions/tests.rs` `tab_reaches_a_folded_mission` | later: step 8: `screens.missions`: Tab on a folded mission |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_a_folded_mission` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_a_plan_to_approve` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |
-| `mac/src/screens/missions/tests.rs` `tab_reaches_an_amendment` | later: step 8: `screens.missions`: the amendments |
-| `mac/src/screens/missions/tests.rs` `tab_reaches_the_closing_checks` | later: step 8: `screens.missions`: the closing checks |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_an_amendment` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_the_closing_checks` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_message_board` | later: step 8: `screens.inbox`: the message board between the coordinators |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_what_is_asked_first` | later: step 8: `screens.missions`: Tab in a question |
 | `mac/src/screens/missions/tests.rs` `a_popover_opens_and_closes_with_the_keyboard` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |

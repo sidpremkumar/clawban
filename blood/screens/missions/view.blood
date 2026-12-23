@@ -18,14 +18,17 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         if on is .Some(i) { draw_header(mut v, s, s.rows[i], t) }
         if s.parts.len() == 0 { return }
         let whole = if s.room > 0.0 { s.room } else { v.vp().h }
-        let asks = if on is .Some(i) { s.rows[i].mission.phase == .Approve || s.rows[i].mission.questions.len() > 0 } else { false }
+        let asks = if on is .Some(i) { s.rows[i].mission.phase == .Approve || s.rows[i].mission.questions.len() > 0 } else { s.parts.any({ part => part is .Waits(_) }) }
         let most = std.num.max(whole * (if asks { 0.54 } else { 0.34 }), 140.0)
         v.col("body", ui.Box { h: kit.pt(std.num.min(s.list.total(), most)) }) { mut v =>
             kit.scroll(mut v, "mission", if on is .Some(_) { "Mission" } else { "Missions that wait on you" }, s.list, kit.ScrollLook { bars: s.bars }, t, { what => In.Scroll { what } }) { mut v, i =>
                 match s.parts[i] {
                     .Overview => part(mut v, "overview") { mut v => if on is .Some(r) { draw_overview(mut v, s, s.rows[r], t) } }
                     .Plan => part(mut v, "plan") { mut v => if on is .Some(r) { draw_plan(mut v, s, s.rows[r], t) } }
-                    .Proposal(id) => part(mut v, id.text()) { mut v => if s.row(id) is .Some(r) { draw_proposal(mut v, s, s.rows[r].mission, t) } }
+                    .Build => part(mut v, "build") { mut v => if on is .Some(r) { draw_build(mut v, s, s.rows[r], t) } }
+                    .Checks => part(mut v, "checks") { mut v => if on is .Some(r) { draw_checks(mut v, s, s.rows[r], t) } }
+                    .Waits(id) => part(mut v, "waits-${id.text()}", { mut v => if s.row(id) is .Some(r) { draw_waits(mut v, s, s.rows[r], t) } }, 10.0)
+                    .Proposal(id) => part(mut v, id.text(), { mut v => if s.row(id) is .Some(r) { draw_proposal(mut v, s, s.rows[r].mission, t) } }, 10.0)
                 }
             }
         }
@@ -34,7 +37,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
 }
 
 @inline
-priv fn part(mut v: ui.View<In>, key: str, body: |mut ui.View<In>| -> ()) { v.col(key, ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, top: 2.0, bottom: 10.0 } }) { mut v => body(mut v) } }
+priv fn part(mut v: ui.View<In>, key: str, body: |mut ui.View<In>| -> (), top: f32 = 2.0) { v.col(key, ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, top, bottom: 12.0 - top } }) { mut v => body(mut v) } }
 
 /// Something that is pressed and drawn by its own hand: `face` lies over the button and says nothing to a screen reader.
 @inline
@@ -202,12 +205,10 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
 priv fn draw_next(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
     let id = row.mission.id
     if row.mission.phase == .Approve { kit.button(mut v, "review", "Review plan", kit.ButtonLook { kind: .Primary }, t, .Fold) }
-    for press in row.next { if press is .Continue { wave, stages, shared } {
-        let of = std.text.join(stages, ", ")
-        let titles: Vec<str> = []
-        for one in row.stages { if stages.contains(one.tag) { titles.push("${one.tag} ${one.stage.title}") } }
-        act_button(mut v, "continue", if shared { "Continue W$wave · $of" } else { "Continue $of" }, kit.ButtonLook { kind: .Primary, tip: "Starts ${std.text.join(titles, ", ")}" }, s, id, .Continue, t)
-    } }
+    if continue_of(row) is .Some(go) {
+        let of = std.text.join(go.stages, ", ")
+        act_button(mut v, "continue", if go.shared { "Continue W${go.wave} · $of" } else { "Continue $of" }, kit.ButtonLook { kind: .Primary, tip: go.titles(row) }, s, id, .Continue, t)
+    }
 }
 
 /// Nothing exists until the user says so.
@@ -282,15 +283,15 @@ priv fn draw_linear(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme
     }
 }
 
-/// What lies over the window: a menu, a place the planner looked, a question, or the tooltip. The window draws it last, in a stack that fills
-/// it. `key` is the last part of `s.above`.
+/// What lies over the window: a menu, more of what a control stands for, a question, or the tooltip. The window draws it last, in a stack
+/// that fills it. `key` is the last part of `s.above`.
 pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     kit.tooltip(mut v, s.layers, t)
     let Some(over) = s.over else { return }
     if s.layers.open.len() == 0 { return }
     match over {
         .Menu(_) => kit.menu(mut v, key, "Mission actions", s.layers.open[0], [kit.MenuItem { label: "Cancel mission…", kind: .Danger }], t.scaled(170.0), t, { what => In.Pick { what } })
-        .Scope(lens) => if s.on is .Some(id) && s.row(id) is .Some(r) && scoped(s.rows[r].mission, lens) is .Some(found) { draw_scope(mut v, key, s, found, t) }
+        .Peek { mission, what } => if s.row(mission) is .Some(r) { draw_peek(mut v, key, s, s.rows[r], what, t) }
         .Ask { mission, act } => if s.row(mission) is .Some(r) { draw_ask(mut v, key, s, s.rows[r], act, t) }
     }
 }
@@ -298,12 +299,13 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
 priv fn draw_ask(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, act: Act, t: kit.Theme) {
     let m: view data.Mission = row.mission
     let cancels = act == .Cancel
-    let title = if cancels { "Cancel \"${m.title}\"?" } else { "Approve \"${m.title}\" before the 5-lens review finishes?" }
+    let finishes = act == .FinishAnyway
+    let title = if cancels { "Cancel \"${m.title}\"?" } else if finishes { "Finish \"${m.title}\" without every check passing?" } else { "Approve \"${m.title}\" before the 5-lens review finishes?" }
     let look = kit.SheetLook { title, w: t.scaled(440.0), h: t.scaled(if cancels { 300.0 } else { 210.0 }) }
     kit.sheet(mut v, key, look, t, .Layer { what: .Close }, { mut _v => }, { mut v =>
         v.col("words", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             if !cancels {
-                let words = "The minion hasn't finished vetting rev ${m.plan_revision ?? 1} yet. Approving now creates ${kit.counted(row.stages.len(), "stage card")} and freezes the plan without waiting for the 5-lens verdict."
+                let words = if finishes { "The mission closes and its tab goes away. Nothing is merged." } else { "The minion hasn't finished vetting rev ${m.plan_revision ?? 1} yet. Approving now creates ${kit.counted(row.stages.len(), "stage card")} and freezes the plan without waiting for the 5-lens verdict." }
                 v.text_box("about", words, .Fill, .Hug, t.words(mut v, .Body, .Text))
                 return
             }
@@ -322,6 +324,6 @@ priv fn draw_ask(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, 
     }, { mut v =>
         v.space()
         kit.button(mut v, "no", if cancels { "Keep mission" } else { "Cancel" }, kit.ButtonLook {}, t, .Layer { what: .Close })
-        kit.button(mut v, "yes", if cancels { "Cancel mission" } else { "Approve anyway" }, kit.ButtonLook { kind: if cancels { .PrimaryDanger } else { .Primary } }, t, .Yes)
+        kit.button(mut v, "yes", if cancels { "Cancel mission" } else if finishes { "Finish anyway" } else { "Approve anyway" }, kit.ButtonLook { kind: if cancels { .PrimaryDanger } else { .Primary } }, t, .Yes)
     })
 }

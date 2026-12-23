@@ -17,31 +17,43 @@ namespace screens.missions
 }
 
 /// What a press does to a mission. Each is one command of the user's.
-@derive(Copy, Eq, Show) pub enum Act { Plan, Decline, Approve, SendBack, ApproveAnyway, Cancel, Continue, Canvas, Sync }
+@derive(Copy, Eq, Show) pub enum Act {
+    Plan, Decline, Approve, SendBack, ApproveAnyway, Cancel, Continue, Rerun, FinishAnyway, Canvas, Sync
+    /// A change to the approved plan, by its number.
+    Amend { seq: u32, approved: bool }
+}
+
+/// Those that ask first.
+priv fn asks_first(act: Act) -> bool { act is .Cancel | .ApproveAnyway | .FinishAnyway }
+
+/// What a control of the open mission shows more of, beside it.
+@derive(Copy, Eq) pub enum Peek { Scope(data.ScopeLens), Proof(base.Id<base.of.Stage>), Digest }
 
 pub enum In {
     /// To a mission's tab, or the board's own.
     Tab { mission: Option<base.Id<base.of.Mission>> }
     Act { mission: base.Id<base.of.Mission>, act: Act }
-    /// Asks before `Cancel` or `ApproveAnyway`; `from` gets the focus back. `Yes` goes ahead, `Layer(.Close)` doesn't.
+    /// Asks before one that can't be taken back; `from` gets the focus back. `Yes` goes ahead, `Layer(.Close)` doesn't.
     Ask { mission: base.Id<base.of.Mission>, act: Act, from: ui.Id }
     Delete
     Yes
     Menu { mission: base.Id<base.of.Mission>, from: ui.Id }
     Pick { what: kit.MenuIn }
-    Scope { lens: data.ScopeLens, from: ui.Id }
+    Peek { what: Peek, from: ui.Id }
     Layer { what: kit.LayerIn }
     Autonomy { mission: base.Id<base.of.Mission>, pick: kit.Pick }
     Note { mission: base.Id<base.of.Mission>, what: kit.FieldIn }
     Lens { mission: base.Id<base.of.Mission>, lens: data.Lens }
     Details { mission: base.Id<base.of.Mission> }
     Whole { mission: base.Id<base.of.Mission> }
+    Amendments { mission: base.Id<base.of.Mission> }
     /// The newer plan, from its top.
     Newest
     Fold
     Wish(Wish)
     Tabs { what: kit.ScrollIn }
     Scroll { what: kit.ScrollIn }
+    Found { what: kit.ScrollIn }
 }
 
 /// A lens the user picked or closed, and the review they did it in: a new one opens on its own worst.
@@ -56,6 +68,8 @@ struct Own {
     details: bool = false
     whole: bool = false
     picked: Option<Picked> = .None
+    /// Whether they opened or folded the amendments, and the newest that waited then: a newer one opens them.
+    amendments: Option<(u32, bool)> = .None
     /// What the engine hasn't answered yet, with the note that went along, and why it didn't take the last one.
     waits: Option<Act> = .None
     sent: str = ""
@@ -63,10 +77,10 @@ struct Own {
 }
 
 /// What lies over the window.
-@derive(Copy, Eq) enum Over { Menu(base.Id<base.of.Mission>), Scope(data.ScopeLens), Ask { mission: base.Id<base.of.Mission>, act: Act } }
+@derive(Copy, Eq) enum Over { Menu(base.Id<base.of.Mission>), Peek { mission: base.Id<base.of.Mission>, what: Peek }, Ask { mission: base.Id<base.of.Mission>, act: Act } }
 
 /// A row of what is under the header.
-@derive(Copy, Eq) enum Part { Overview, Plan, Proposal(base.Id<base.of.Mission>) }
+@derive(Copy, Eq) enum Part { Overview, Plan, Build, Checks, Waits(base.Id<base.of.Mission>), Proposal(base.Id<base.of.Mission>) }
 
 /// The least a row can be high; the layout finds out how high it is.
 priv const GUESS: f32 = 60.0
@@ -80,6 +94,8 @@ pub struct Screen {
     pub room: f32 = 0.0
     /// As many stages at once as the settings allow.
     pub at_once: u32 = 2
+    /// How far the user's clock is ahead of UTC.
+    pub zone_minutes: i64 = 0
     pub bars: kit.Bars = .WhenScrolling
     pub outs: Vec<Out> = []
     /// The mission whose tab is open, and the one whose cards alone the board shows.
@@ -97,13 +113,15 @@ pub struct Screen {
     parts: Vec<Part> = []
     list: kit.Scroll
     tabs: kit.Scroll
+    /// The text of a `Peek`.
+    found: kit.Scroll
     layers: kit.Layers = kit.Layers.new()
     over: Option<Over> = .None
     /// Whether cancelling deletes the cards nobody has started.
     deletes: bool = true
 }
 
-pub fn Screen.new(at: ui.Id, above: ui.Id) -> Screen { Screen { at, above, list: kit.Scroll.new([]), tabs: kit.Scroll.new([], .Across) } }
+pub fn Screen.new(at: ui.Id, above: ui.Id) -> Screen { Screen { at, above, list: kit.Scroll.new([]), found: kit.Scroll.new([]), tabs: kit.Scroll.new([], .Across) } }
 
 fn is_started(m: data.Mission) -> bool { !(m.phase is .Proposed | .Done | .Cancelled) }
 
@@ -132,7 +150,7 @@ pub fn Screen.show(mut s: Screen, board: data.BoardPage, page: data.MissionsPage
     if s.on is .Some(id) && !s.has_tab(id) { s.on = .None }
     if s.filter is .Some(id) && s.row(id).is_none() { s.set_filter(.None) }
     if s.reading is .Some((id, _)) && !s.has_plan(id) { s.reading = .None }
-    let gone = match s.over { .Some(.Menu(id)) => !s.may(id, .Cancel), .Some(.Ask { mission, act }) => !s.may(mission, act), .Some(.Scope(_)) => !s.shows_plan(), .None => false }
+    let gone = match s.over { .Some(.Menu(id)) => !s.may(id, .Cancel), .Some(.Ask { mission, act }) => !s.may(mission, act), .Some(.Peek { mission, what }) => !s.has_peek(mission, what), .None => false }
     if gone { s.close() }
     s.arrange()
 }
@@ -155,6 +173,17 @@ priv fn Screen.close(mut s: Screen) {
 
 fn Screen.has_tab(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.row(id) is .Some(i) && is_started(s.rows[i].mission) }
 fn Screen.has_plan(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.row(id) is .Some(i) && s.rows[i].mission.phase == .Approve }
+/// Whether what a control of that mission shows is still there.
+fn Screen.has_peek(s: Screen, id: base.Id<base.of.Mission>, what: Peek) -> bool {
+    if s.on != .Some(id) || s.folded { return false }
+    let .Some(r) = s.row(id) else { return false }
+    let m: view data.Mission = s.rows[r].mission
+    match what {
+        .Scope(lens) => (m.phase is .Approve | .Build) && scoped(m, lens).is_some()
+        .Proof(stage) => m.phase == .Build && s.rows[r].stages.any({ one => one.stage.id == stage && has_proof(one.stage) })
+        .Digest => m.phase == .Build && m.original_plan_digest.is_some()
+    }
+}
 fn Screen.shows_plan(s: Screen) -> bool { s.on is .Some(id) && !s.folded && s.has_plan(id) }
 
 /// The rows under the header. Where the user is in them stays while they are the same.
@@ -163,9 +192,12 @@ priv fn Screen.arrange(mut s: Screen) {
     match s.on {
         .Some(id) => if !s.folded {
             parts.push(.Overview)
-            if s.has_plan(id) { parts.push(.Plan) }
+            if s.row(id) is .Some(r) { match s.rows[r].mission.phase { .Approve => parts.push(.Plan), .Build => parts.push(.Build), .Checks => parts.push(.Checks), _ => () } }
         }
-        .None => for r in s.rows { if r.mission.phase == .Proposed { parts.push(.Proposal(r.mission.id)) } }
+        .None => {
+            for r in s.rows { if continue_of(r).is_some() { parts.push(.Waits(r.mission.id)) } }
+            for r in s.rows { if r.mission.phase == .Proposed { parts.push(.Proposal(r.mission.id)) } }
+        }
     }
     let count: u64 = s.rows.filter({ r => is_started(r.mission) }).len() + 1
     if s.tabs.len() != count {
@@ -200,13 +232,14 @@ fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
     }
     s.rows[r].next.any({ press => match press {
         .Plan => act == .Plan, .Decline => act == .Decline, .Approve => act == .Approve, .SendBack => act == .SendBack, .ApproveAnyway => act == .ApproveAnyway
-        .Cancel(_) => act == .Cancel, .Continue { .. } => act == .Continue, _ => false
+        .Cancel(_) => act == .Cancel, .Continue { .. } => act == .Continue, .Rerun => act == .Rerun, .FinishAnyway => act == .FinishAnyway
+        .ResolveAmendment => act is .Amend { seq, .. } && m.amendments.any({ a => a.value.seq == seq && a.value.status == .Pending })
     } })
 }
 
 /// Whether the page offers it at all, though it may have to wait.
 fn offers(row: data.MissionRow, act: Act) -> bool {
-    row.next.any({ press => match press { .Approve => act == .Approve, .ApproveAnyway => act == .ApproveAnyway, _ => false } })
+    row.next.any({ press => match press { .Approve => act == .Approve, .ApproveAnyway => act == .ApproveAnyway, .FinishAnyway => act == .FinishAnyway, _ => false } })
 }
 
 fn Screen.has_project(s: Screen) -> bool { s.board is .Some(page) && page.board.linear is .Some(link) && link.value.project_id.is_some() }
@@ -220,6 +253,12 @@ fn Screen.canvas_of(s: Screen, m: data.Mission) -> Option<str> {
 
 fn Screen.autonomy(s: Screen, m: data.Mission) -> data.Autonomy {
     if s.own_at(m.id) is .Some(i) && s.own[i].autonomy is .Some(picked) { picked } else { m.autonomy }
+}
+
+/// Whether the amendments are unfolded. By themselves they are while one waits.
+fn Screen.amends(s: Screen, m: data.Mission) -> bool {
+    let newest = newest_pending(m)
+    if s.own_at(m.id) is .Some(i) && s.own[i].amendments is .Some((then, open)) && newest <= then { open } else { newest > 0 }
 }
 
 /// The lens whose findings show.
@@ -240,7 +279,14 @@ priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act) {
         .ApproveAnyway => .Mission(.Approve { mission: id, plan_revision: revision, skip_review: true })
         .SendBack => .Mission(.SendBack { mission: id, plan_revision: revision, note: if note == "" { .None } else { .Some(note.clone()) } })
         .Cancel => .Mission(.Cancel { mission: id, delete_unstarted: s.deletes && s.unstarted(id) > 0 })
-        .Continue => .Mission(.Continue { mission: id, stage: .None })
+        .Continue => {
+            // The wave by its name: should another one wait by then, the engine refuses.
+            let .Some(go) = continue_of(s.rows[r]) else { return }
+            .Mission(.Continue { mission: id, stage: .Some("W${go.wave}") })
+        }
+        .Rerun => .Mission(.Rerun { mission: id })
+        .FinishAnyway => .Mission(.FinishAnyway { mission: id })
+        .Amend { seq, approved } => .Mission(.ResolveAmendment { mission: id, seq, approved })
         .Sync => .Mission(.SyncToLinear { mission: id, on: !m.sync_to_linear })
         .Canvas => {
             let .Some(seat) = s.seat_of(m) else { return }
@@ -294,7 +340,7 @@ pub fn Screen.open(mut s: Screen, mission: Option<base.Id<base.of.Mission>>) {
 }
 
 priv fn Screen.ask(mut s: Screen, mission: base.Id<base.of.Mission>, act: Act, from: ui.Id, mut cmds: ui.Cmds<In>) {
-    if !(act is .Cancel | .ApproveAnyway) || !s.may(mission, act) { return }
+    if !asks_first(act) || !s.may(mission, act) { return }
     s.close()
     s.over = .Some(.Ask { mission, act })
     s.deletes = true
@@ -310,6 +356,7 @@ fn Screen.tabs_id(s: Screen) -> ui.Id { s.at.child("tabs").child("missions") }
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let again = s.list.measured(w, s.list_id())
     if s.tabs.measured(w, s.tabs_id()) { again = true }
+    if s.over is .Some(.Peek { .. }) && s.found.measured(w, s.sheet_id().child("found").child("text")) { again = true }
     if s.layers.measured(w, now_ns) { again = true }
     // The plan stands before the user now. A newer one only does once they asked for it.
     if s.reading is .None && s.shows_plan() && s.on is .Some(id) && s.row(id) is .Some(r) && w.rect_of(s.plan_id()) is .Some(_) {
@@ -327,7 +374,7 @@ fn Screen.plan_id(s: Screen) -> ui.Id { s.list_id().child("rows").child("strip")
 pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {
         .Tab { mission } => s.open(mission)
-        .Act { mission, act } => if !(act is .Cancel | .ApproveAnyway) { s.act(mission, act) }
+        .Act { mission, act } => if !asks_first(act) { s.act(mission, act) }
         .Ask { mission, act, from } => s.ask(mission, act, from, mut cmds)
         .Delete => s.deletes = !s.deletes
         .Yes => if s.over is .Some(.Ask { mission, act }) {
@@ -342,9 +389,10 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Pick { what: .Layer { what } } => s.layer(what, mut cmds)
         .Pick { what: .Pick { .. } } => if s.over is .Some(.Menu(mission)) && s.layers.open.len() > 0 { s.ask(mission, .Cancel, s.layers.open[0].from, mut cmds) }
-        .Scope { lens, from } => {
+        .Peek { what, from } => if s.on is .Some(mission) && s.has_peek(mission, what) {
             s.close()
-            s.over = .Some(.Scope(lens))
+            s.over = .Some(.Peek { mission, what })
+            s.found = kit.Scroll.new([GUESS])
             s.layers.on(.Open { from }, mut cmds)
         }
         .Layer { what } => s.layer(what, mut cmds)
@@ -361,6 +409,10 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Details { mission } => if s.own_at(mission) is .Some(i) { s.own[i].details = !s.own[i].details }
         .Whole { mission } => if s.own_at(mission) is .Some(i) { s.own[i].whole = !s.own[i].whole }
+        .Amendments { mission } => if s.own_at(mission) is .Some(i) && s.row(mission) is .Some(r) {
+            let open = s.amends(s.rows[r].mission)
+            s.own[i].amendments = .Some((newest_pending(s.rows[r].mission), !open))
+        }
         .Newest => {
             s.reading = .None
             if s.parts.len() > 1 { s.list.to(s.list.top(1)) }
@@ -374,6 +426,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Wish(wish) => s.outs.push(.Wish(wish.clone()))
         .Tabs { what } => s.tabs.on(what, mut cmds, { what => .Tabs { what } })
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+        .Found { what } => s.found.on(what, mut cmds, { what => .Found { what } })
     }
 }
 

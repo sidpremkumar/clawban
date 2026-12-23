@@ -173,6 +173,8 @@ test "the scene of the missions takes what is pressed, and a plan that goes back
     assert settle(mut a, mut scene, mut sh)
     shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: id, act: .Approve } }, mut cmds)
     assert a.s.missions.page.missions[0].mission.phase == .Done && a.s.missions.s.on is .None
+    shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: screens.missions.made_up_id(2), act: .Amend { seq: 2, approved: true } } }, mut cmds)
+    assert a.s.missions.page.missions[1].mission.phase == .Checks
 }
 
 test "a picture of the chat's is asked of the shell, drawn once it is there, and given back" {

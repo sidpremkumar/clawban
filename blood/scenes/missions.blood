@@ -9,6 +9,7 @@ pub struct MissionsScene { pub s: screens.missions.Screen, board: data.BoardPage
 fn MissionsScene.new() -> MissionsScene {
     let root = ui.key("window").child("scene")
     let on = MissionsScene { s: screens.missions.Screen.new(root.child("all").child("panel").child("missions"), root.child("all").child("above")), board: screens.missions.made_up_board(), page: screens.missions.made_up_missions() }
+    screens.missions.made_up_change(mut on.page.missions[1])
     on.board.board.live_mission_id = .Some(on.page.missions[0].mission.id)
     on.show()
     on
@@ -36,13 +37,19 @@ fn MissionsScene.on(mut on: MissionsScene, move what: screens.missions.In, mut c
     for one in std.mem.replace(mut on.s.outs, []) {
         let .Do(.Mission(command)) = one else { continue }
         let (id, over) = match command {
-            .Approve { mission, .. } | .Cancel { mission, .. } => (mission, true), .SendBack { mission, .. } | .Plan { mission, .. } | .Continue { mission, .. } | .SyncToLinear { mission, .. } => (mission, false)
+            .Approve { mission, .. } | .Cancel { mission, .. } | .FinishAnyway { mission } => (mission, true), .SendBack { mission, .. } | .Plan { mission, .. } | .Continue { mission, .. } | .SyncToLinear { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } => (mission, false)
             _ => continue
         }
         for i in 0..on.page.missions.len() { if on.page.missions[i].mission.id == id {
             if over { on.page.missions[i].mission.phase = .Done }
             if command is .SyncToLinear { on: syncs, .. } { on.page.missions[i].mission.sync_to_linear = syncs }
             if command is .SendBack { .. } { on.reviewed(i) }
+            // A build that was let go asks no more, and one whose change is decided comes to its closing checks.
+            if command is .Continue { .. } { let left = on.page.missions[i].next.filter({ press => !(press is .Continue { .. }) }); on.page.missions[i].next = move left }
+            if command is .ResolveAmendment { seq, approved, .. } {
+                for one in mut on.page.missions[i].mission.amendments { if one.value.seq == seq { one.value.status = if approved { .Approved } else { .Rejected } } }
+                screens.missions.made_up_closing(mut on.page.missions[i])
+            }
         } }
         on.s.answered(id, "")
     }

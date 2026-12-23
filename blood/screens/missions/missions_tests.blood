@@ -96,6 +96,19 @@ priv fn Rig.types(mut r: Rig, text: str) {
     r.input(.Commit { text: text.clone() })
 }
 
+/// Where Tab goes, until it comes round.
+priv fn Rig.stops(mut r: Rig) -> Vec<str> {
+    let names: Vec<str> = []
+    for _ in 0..60 {
+        r.key(.Tab)
+        let name = r.w.a11y.speak(r.w.focused())
+        assert name != ""
+        if names.contains(name) { break }
+        names.push(name)
+    }
+    names
+}
+
 /// What was asked of the engine and of the window, a word each.
 priv fn Rig.outs(mut r: Rig) -> str {
     let out: Vec<str> = []
@@ -106,6 +119,9 @@ priv fn Rig.outs(mut r: Rig) -> str {
             .Do(.Mission(.SendBack { plan_revision, note, .. })) => "back ${plan_revision ?? 0} ${note ?? "-"}"
             .Do(.Mission(.Cancel { delete_unstarted, .. })) => if delete_unstarted { "cancel and delete" } else { "cancel" }
             .Do(.Mission(.Continue { stage, .. })) => "continue ${stage ?? "-"}"
+            .Do(.Mission(.ResolveAmendment { seq, approved, .. })) => "amend $seq $approved"
+            .Do(.Mission(.Rerun { .. })) => "rerun"
+            .Do(.Mission(.FinishAnyway { .. })) => "finish"
             .Do(.Mission(.SyncToLinear { on, .. })) => "sync $on"
             .Do(.Mission(.ShowLive { mission, .. })) => if mission is .Some(id) { "show ${name_of(id)}" } else { "show the board" }
             .Do(.Crew(.Tell { seat, text, .. })) => "tell ${if seat == .Captain { "the captain" } else { "the mate" }} ${text.contains(canvas_words())}"
@@ -292,7 +308,7 @@ test "a folded mission keeps what it waits for in reach, and says what goes on" 
     assert r.shows("Continue W2 · S2, S3") && r.shows("Starts S2 Splice the long ones, S3 Label the hooks")
     let _ = r.outs()
     r.press("Continue W2")
-    assert r.outs() == "continue -"
+    assert r.outs() == "continue W2"
     r.a.s.answered(made_up_id(2), "")
     r.page.missions[1].next = [.Continue { wave: 3, stages: ["S3"], shared: false }]
     r.news()
@@ -352,16 +368,145 @@ test "a review opens on its worst lens, and a new one on its own" {
     assert r.shows("REVIEW BY") && r.shows("The review blocked this plan. Keep planning to fix it.")
 }
 
+test "a build shows its stages, what was proven, and all that a Continue starts" {
+    let r = rig()
+    // On the board's tab it waits with its own words, before the proposals.
+    for words in ["Sort the ropes is paused", "Continue to Wave 2 (S2, S3)?", "S3: Label the hooks", "Start planning a mission?"] { assert r.shows(words) }
+    r.press("Continue to Wave 2 (S2, S3)")
+    assert r.outs() == "continue W2"
+    r.a.s.answered(made_up_id(2), "")
+    r.press("Sort the ropes, cards done")
+    for words in ["S1, PR open: Count the ropes", "S1 proof stale, abc1234 → def5678", "S2, Not started: Splice the long ones", "One Continue authorizes all of Wave 2 (S2, S3); starts once S1 merges."] { if !r.shows(words) { assert words == "is on screen" } }
+    r.press("#12")
+    r.press("Continue to Wave 2 (S2, S3)")
+    r.press("Continue to Wave 2 (S2, S3)")
+    assert r.outs() == "show 2, https://example.com/harbour/pull/12, continue W2"
+    r.a.s.answered(made_up_id(2), "")
+    r.press("S1 proof stale")
+    for words in ["S1 proof · from the PR description · abc1234", "Walked the pier twice and counted 41 ropes both times.", "Proof stale (abc1234 → def5678): commits were pushed after it was recorded."] { assert r.shows(words) }
+    // The proof is taken back, and what showed it goes with it.
+    r.page.missions[1].stages[0].stage.proof = .None
+    r.news()
+    assert r.a.s.over is .None && r.shows("no proof")
+    r.page.missions[1].mission.questions = [json.keep(data.Question { id: made_up_id(70), question: "Hemp or steel?" })]
+    r.page.missions[1].next = []
+    r.news()
+    assert r.shows("Waiting on your decision") && !r.shows("Continue to")
+}
+
+test "a change to an approved plan is the user's, one by one, and nothing presses it twice" {
+    let r = rig()
+    made_up_change(mut r.page.missions[1])
+    r.news()
+    r.press("Sort the ropes, cards done")
+    for words in ["1 amendment pending", "AMENDMENTS (2) · ESCAPES (1)", "Amendment 2, PENDING: Splice twice", "AC-2 → AC-2b", "(S2) Every long rope is spliced twice", "Proof: a pull test of each", "New brief for S2: Splice each long rope twice.", "Two ropes belong to the next harbour."] { if !r.shows(words) { assert words == "is on screen" } }
+    r.press("Plan amended, digest 77d0e4b2")
+    for words in ["Original (never changes)", "sha256:9f3ab201", "Effective (1 approved amendment)", "Frozen on Fri, Jan 2"] { assert r.shows(words) }
+    // Another mission comes to the front: this one's doesn't turn into that one's.
+    made_up_change(mut r.page.missions[0])
+    r.page.missions[0].mission.phase = .Build
+    r.board.board.live_mission_id = .Some(made_up_id(1))
+    r.news()
+    assert r.a.s.over is .None
+    r.press("Sort the ropes, cards done")
+    let _ = r.outs()
+    for (name, want) in [("Approve amendment 2", "amend 2 true"), ("Reject", "amend 2 false")] {
+        r.press(name)
+        r.press(name)
+        assert r.outs() == want
+        r.a.s.answered(made_up_id(2), "")
+        r.settle()
+    }
+    // Folded it stays so until a newer one comes, though no more wait than before.
+    r.press("AMENDMENTS (2)")
+    r.news()
+    assert !r.shows("Amendment 2, ")
+    r.page.missions[1].mission.amendments[1].value.status = .Approved
+    r.page.missions[1].mission.amendments.push(json.keep(data.Amendment { seq: 3, summary: "Tar them", reason: "Rain." }))
+    r.news()
+    assert r.shows("Amendment 3, PENDING: Tar them")
+    // One that was decided elsewhere is over, whatever the screen was about to send.
+    r.page.missions[1].mission.amendments[2].value.status = .Rejected
+    r.news()
+    for seq in [1u32, 3, 4] { r.a.s.on(.Act { mission: made_up_id(2), act: .Amend { seq, approved: true } }, mut ui.Cmds.new<In>()) }
+    assert r.outs() == ""
+}
+
+test "the closing checks run again, or the user finishes without them after a question" {
+    let r = rig()
+    made_up_closing(mut r.page.missions[1])
+    r.news()
+    r.press("Sort the ropes, cards done")
+    for words in ["Run by the minion", "Performance sweep: FAIL", "Finding a rope takes a minute.", "The hooks aren't in order.", "Bug sweep: Running…", "A check failed: the mate proposes fixes as new cards."] { if !r.shows(words) { assert words == "is on screen" } }
+    let _ = r.outs()
+    r.press("Run checks again")
+    r.press("Run checks again")
+    assert r.outs() == "rerun"
+    r.a.s.answered(made_up_id(2), "")
+    // Not again before the mate has the request.
+    r.page.missions[1].next = [.FinishAnyway, .Cancel(data.CancelPreview {})]
+    r.news()
+    r.press("Run checks again")
+    r.press("Finish anyway")
+    assert r.outs() == "" && r.shows("Finish \"Sort the ropes\" without every check passing?") && r.shows("Nothing is merged.")
+    r.key(.Escape)
+    assert r.a.s.over is .None && r.outs() == ""
+    r.a.s.on(.Act { mission: made_up_id(2), act: .FinishAnyway }, mut ui.Cmds.new<In>())
+    assert r.outs() == ""
+    r.press("Finish anyway")
+    r.a.s.on(.Yes, mut ui.Cmds.new<In>())
+    assert r.outs() == "finish"
+}
+
+test "a Continue says what starts at once, what waits, and what goes on once it is pressed" {
+    for (after, after3, shared, starts, on) in [
+        ("", "", true, "", "Authorized Wave 2 (S2, S3): up to 3 run in parallel, and the next one starts as each merges.")
+        ("", "S1", true, "One Continue authorizes all of Wave 2: S2 starts immediately; S3 starts once S1 merges.", "Authorized Wave 2 (S2, S3): S2 can start now; the others wait on S1 to merge.")
+        ("S1", "S1", true, "One Continue authorizes all of Wave 2 (S2, S3); starts once S1 merges.", "Authorized Wave 2 (S2, S3); starts after S1 merges.")
+        ("S1", "", false, "S2 builds on S1, so it starts once that PR is merged.", "Asked the mate to start S2; it starts after S1 merges.")
+        ("", "", false, "", "Asked the mate to start S2.")
+    ] {
+        let row = made_up_missions().missions[1].clone()
+        for i in 1..3u64 {
+            let of = if i == 1 { after.clone() } else { after3.clone() }
+            row.stages[i].unblocked = of == ""
+            row.stages[i].after = if of == "" { [] } else { [move of] }
+            row.stages[i].stage.continued_at = .Some(base.Moment { ms: 1 })
+        }
+        if !shared { row.stages.truncate(2) }
+        let .Some(go) = let_go(row) else { assert false; return }
+        assert go.starts(row) == starts && go.goes_on(row, 3) == on
+        // Nothing was pressed yet, a stage before it isn't up, or it runs to the end: there is nothing to say.
+        let other = row.clone()
+        other.stages[1].stage.continued_at = .None
+        assert let_go(other) is .None
+        other = row.clone()
+        other.stages[0].stands = .Working
+        assert let_go(other) is .None
+        row.mission.autonomy = .RunToEnd
+        assert let_go(row) is .None
+    }
+}
+
+test "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" {
+    for (at, wanted) in [
+        ("build", "Board|Build: Sort the ropes|Plan amended|S1 proof stale|#12|AMENDMENTS (2)|Approve amendment 2|Reject|Continue to Wave 2"), ("checks", "Run checks again|Finish anyway|Mission actions")
+        ("folded", "Build: Sort the ropes|Continue W2|Show on board"), ("board", "Board|Continue to Wave 2|Run to the end|Start planning|Not now")
+    ] {
+        let r = rig()
+        if at == "build" { made_up_change(mut r.page.missions[1]) }
+        if at == "checks" { made_up_closing(mut r.page.missions[1]) }
+        r.news()
+        if at != "board" { r.press("Sort the ropes, cards done") }
+        if at == "folded" { r.press("Build: Sort the ropes") }
+        let names = r.stops()
+        for want in wanted.split("|") { if !names.any({ n => n.starts_with(plain(want)) }) { assert want == "reached" } }
+    }
+}
+
 test "every control is reached with Tab, has a name, and gets the focus back" {
     let r = planned()
-    let names: Vec<str> = []
-    for _ in 0..60 {
-        r.key(.Tab)
-        let name = r.w.a11y.speak(r.w.focused())
-        assert name != ""
-        if names.contains(name) { break }
-        names.push(name)
-    }
+    let names = r.stops()
     for want in ["Board", "Light the pier", "Approve: Light the pier", "Make plan canvas", "Mission actions", "Details", "Show all", "Code: Covered", "What's missing", "Keep planning", "Approve anyway"] {
         if !names.any({ n => n.starts_with(plain(want)) }) { assert want == "reached" }
     }

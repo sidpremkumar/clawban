@@ -129,6 +129,107 @@ fn chain_sum(row: data.MissionRow) -> str {
     out
 }
 
+fn pending(m: data.Mission) -> u64 { m.amendments.filter({ a => a.value.status == .Pending }).len() }
+/// The number of the newest that waits, or 0.
+fn newest_pending(m: data.Mission) -> u32 {
+    let out: u32 = 0
+    for a in m.amendments { if a.value.status == .Pending { out = std.num.max(out, a.value.seq) } }
+    out
+}
+fn has_proof(stage: data.Stage) -> bool { (stage.proof ?? "") != "" }
+
+/// "abc1234 → def5678" while the pull request has moved on since the proof.
+fn proof_diff(one: data.StageRow) -> str {
+    if !one.stale_proof { return "" }
+    "${first_of(one.stage.proof_head_sha ?? "", 7)} → ${first_of(one.head ?? "", 7)}"
+}
+
+/// The pull request its card shows: the last open one, else the last.
+fn pull_of(one: data.StageRow) -> Option<data.Pull> {
+    let .Some(card) = one.card else { return .None }
+    let out: Option<data.Pull> = .None
+    for pull in card.pulls { if pull.state == .Open || !(out is .Some(had) && had.state == .Open) { out = .Some(pull.clone()) } }
+    out
+}
+
+fn stand_words(stand: data.Stand) -> (str, kit.Tone) { match stand { .NotStarted => ("Not started", .TextFaint), .Working => ("Agent working", .Amber), .PrOpen => ("PR open", .Accent), .Merged => ("Merged", .Green) } }
+fn check_words(state: data.CheckState) -> (str, kit.Tone) { match state { .Pending => ("Starting…", .TextFaint), .Running => ("Running…", .Amber), .Passed => ("PASS", .Green), .Failed => ("FAIL", .Red) } }
+
+/// The stages of a wave that haven't started. `shared` when it has more, started or not.
+struct Go { wave: u32, stages: Vec<str>, shared: bool }
+
+/// What the user is asked to press Continue for.
+fn continue_of(row: data.MissionRow) -> Option<Go> {
+    for press in row.next { if press is .Continue { wave, stages, shared } { return .Some(Go { wave, stages: stages.clone(), shared }) } }
+    .None
+}
+
+/// What they pressed it for already, while some of it hasn't started.
+fn let_go(row: data.MissionRow) -> Option<Go> {
+    let m: view data.Mission = row.mission
+    if m.phase != .Build || m.autonomy != .PauseEachStage || m.questions.len() > 0 { return .None }
+    let all = waves(row)
+    for w in 0..all.len() {
+        let left = all[w].filter({ i => row.stages[i].stands == .NotStarted })
+        if left.len() == 0 {
+            if all[w].all({ i => row.stages[i].stands is .PrOpen | .Merged }) { continue }
+            return .None
+        }
+        if w == 0 || left.any({ i => row.stages[i].stage.continued_at.is_none() }) { return .None }
+        return .Some(Go { wave: w.to_u32() + 1, stages: left.map({ i => row.stages[i].tag.clone() }), shared: all[w].len() > 1 })
+    }
+    .None
+}
+
+/// "Wave 2 (S2, S3)", or a stage that is alone in it.
+fn Go.name(go: Go) -> str { if go.shared { "Wave ${go.wave} (${std.text.join(go.stages, ", ")})" } else { std.text.join(go.stages, ", ") } }
+
+fn Go.titles(go: Go, row: data.MissionRow) -> str {
+    let titles: Vec<str> = []
+    for one in row.stages { if go.stages.contains(one.tag) { titles.push("${one.tag} ${one.stage.title}") } }
+    "Starts ${std.text.join(titles, ", ")}"
+}
+
+/// The stages they build on that haven't merged, those that wait for none, and the others.
+priv fn Go.waits(go: Go, row: data.MissionRow) -> (Vec<str>, Vec<str>, Vec<str>) {
+    let (before, ready, rest): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for one in row.stages { if row.stages.any({ of => go.stages.contains(of.tag) && of.after.contains(one.tag) }) { before.push(one.tag.clone()) } }
+    for one in row.stages { if go.stages.contains(one.tag) { if one.unblocked { ready.push(one.tag.clone()) } else { rest.push(one.tag.clone()) } } }
+    (before, ready, rest)
+}
+
+/// What a press starts at once and what of it waits. Empty when all of it starts.
+fn Go.starts(go: Go, row: data.MissionRow) -> str {
+    let (before, ready, rest) = go.waits(row)
+    if before.len() == 0 { return "" }
+    let (on, merge) = (std.text.join(before, ", "), if before.len() > 1 { "merge" } else { "merges" })
+    if !go.shared { "${go.name()} builds on $on, so it starts once ${if before.len() > 1 { "those PRs merge" } else { "that PR is merged" }}." }
+    else if ready.len() == 0 { "One Continue authorizes all of ${go.name()}; starts once $on $merge." }
+    else { "One Continue authorizes all of Wave ${go.wave}: ${std.text.join(ready, ", ")} starts immediately; ${std.text.join(rest, ", ")} starts once $on $merge." }
+}
+
+/// What goes on after it was pressed.
+fn Go.goes_on(go: Go, row: data.MissionRow, most: u32) -> str {
+    let (before, ready, _) = go.waits(row)
+    let (on, merge) = (std.text.join(before, ", "), if before.len() > 1 { "merge" } else { "merges" })
+    if !go.shared { return if before.len() == 0 { "Asked the mate to start ${go.name()}." } else { "Asked the mate to start ${go.name()}; it starts after $on $merge." } }
+    if before.len() == 0 { "Authorized ${go.name()}: up to $most run in parallel, and the next one starts as each merges." }
+    else if ready.len() == 0 { "Authorized ${go.name()}; starts after $on $merge." }
+    else { "Authorized ${go.name()}: ${std.text.join(ready, ", ")} can start now; the others wait on $on to merge." }
+}
+
+/// "AMENDMENTS (1) · ESCAPES (2)".
+fn changes_title(m: data.Mission) -> str {
+    let out: Vec<str> = []
+    if m.amendments.len() > 0 { out.push("AMENDMENTS (${m.amendments.len()})") }
+    if m.escapes.len() > 0 { out.push("ESCAPES (${m.escapes.len()})") }
+    std.text.join(out, " · ")
+}
+
+/// The start of a commit's or a digest's name.
+fn first_of(name: str, most: u64) -> str { name[0..std.num.min(name.len(), most)].clone() }
+fn short_digest(digest: str) -> str { first_of(digest.replace("sha256:", ""), 8) }
+
 /// "2 agents are running and 1 PR is open on its cards. …" Empty when nothing goes on.
 fn left_alone(preview: data.CancelPreview) -> str {
     let (agents, prs) = (preview.running.len(), preview.open_prs.to_u64())
