@@ -38,6 +38,15 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             check_start(.None, there, how)?
         }
         .Agent(.ResetLoop { .. }) => fail no(ONLY_THE_USER)
+        // Which kind it is only `t3` knows for sure, and it asks once more: of an approval, a sign-in or a secret it takes the user's word alone.
+        .Agent(.Answer { thread, .. }) => {
+            if by is .Minion { .. } | .CardAgent { .. } { fail no("Only the captain, a mission's mate or the user's own agent passes on what the user answered.") }
+            for card in boards.cards[..] {
+                if has_thread(card.value, thread) && card.value.agent is .Some(agent) && agent.value.waiting_kind is .Some(kind) && kind != .Question {
+                    fail no_for("Only the user can answer that: an approval, a sign-in or a secret is theirs alone. Tell them to use the card's Answer button in Clawban.", card.value.title)
+                }
+            }
+        }
         .Agent(.Send { thread, reset_loop, .. }) => check_loop(boards, thread, reset_loop, by)?
         .Canvas(.Delete { board, canvas, with_favorite }) => {
             let there: view data.Board = boards.boards[board_at(boards, board)?].value

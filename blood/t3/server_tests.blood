@@ -82,12 +82,13 @@ test "without a token only what the user did connects first, and a new title or 
         ]
         for (id, what, sent) in cases {
             for by_user in [true, false] {
+                let is_theirs = what is .Answer { .. }
                 let ran: Vec<outside.Ran> = [outside.Ran { status: 0, output: "sample-token\n", errors: "" }, outside.Ran { status: 0, output: "", errors: "" }]
                 let it = went(World { token: .None, by_user, ran, pauses: [set("r2", "running")] }, BUSY, id, what)?
                 let connects = by_user && sent > 0
                 assert it.token == (if connects { Option<str>.Some("sample-token") } else { .None })
                 if connects { assert it.failed.is_none() && it.said.len() == sent && it.said[0] == asks } else {
-                    assert it.said.is_empty() && it.failed == .Some(failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code."))
+                    assert it.said.is_empty() && it.failed == .Some(if is_theirs { failed(.Refused, ONLY_THE_USER) } else { failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code.") })
                 }
             }
         }
