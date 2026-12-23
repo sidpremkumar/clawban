@@ -117,6 +117,11 @@ test "another runtime is asked about while somebody works on the board" {
     quiet.press("Repository")
     quiet.press("kettle")
     assert quiet.edits() == [.T3(.None), .Rex(.Some(data.RexWorkspace { repo_path: "/made-up/kettle", repo_title: "Kettle", use_clove: false }))]
+    // Back in T3 Code it is as it was, and nothing of Rex goes along.
+    quiet.a.s.answered("No.")
+    quiet.settle()
+    quiet.press("T3 Code")
+    assert quiet.saves().is_empty() && quiet.outs() == ""
 
     let row = data.CardRow { id: id(5), title: "Paint the door", board: id(1), column: id(11), order: json.Order { value: 1.0 } }
     for (status, busy) in [(data.AgentStatus.Running, true), (.Waiting, true), (.Completed, false)] {

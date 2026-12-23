@@ -431,10 +431,12 @@ fn Rig.tabs(mut r: Rig, times: u64) -> str needs { std.test.Asserts } {
 }
 
 test "every control has a name and is reached with Tab" {
-    let seen = rig(chores()).tabs(70)
+    let r = rig(chores())
+    let seen = r.tabs(70)
     for name in ["cart", "Emoji", "Hand cards", "Settle T3", "Review pull requests", "Color of Doing", "Name of Doing", "Role of Doing", "Move Doing up", "Remove Doing", "Add Column", "Open Settings", "Delete Board", "Cancel", "Save"] { assert seen.contains(name) }
     let page = chores()
     page.board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/kettle", repo_title: "Kettle" }))
-    let more = rig(move page).tabs(100)
+    let rex = rig(move page)
+    let more = rex.tabs(100)
     for name in ["Hand cards", "Repository", "Give each agent", "Base branch", "Create worktrees with Clove", "Run the repository's Clove", "Remove clean worktrees", "Move cards", "Move to In Review", "Settle Rex", "Captain command line", "Card agents command line", "Review pull requests", "Remove Doing", "Delete Board", "Save"] { assert more.contains(name) }
 }
