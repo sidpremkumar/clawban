@@ -7,5 +7,8 @@ test "an odd field is none, and loses nothing of the rest" {
     assert object_in(all, "o").is_some() && object_in(all, "l").is_none() && object_in(all, "z").is_none()
     assert (objects_in(all, "l") ?? []).len() == 2 && objects_in(all, "o").is_none() && objects_in(all, "b").is_none()
     assert objects_of(std.json.Value.parse("[7,{}]")?).map({ move l => l.len() }) == .Some(1) && objects_of(all).is_none()
+    let more = parsed(r#"{"t":" x ","e":" ","n":7}"#)
+    assert filled(more, "t") == .Some("x") && filled(more, "e").is_none() && filled(more, "n").is_none() && keys_in(more) == ["t", "e", "n"]
+    for none in ["", "{", "[1]", "7"] { assert keys_in(parsed(none)).is_empty() }
     for bad in ["", "[]", "7", "{\"a\":", "null"] { std.test.assert_eq(bad, object_of(bad).is_none(), true) }
 }

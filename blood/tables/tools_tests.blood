@@ -47,10 +47,11 @@ test "each role has the recorded tools" {
             std.test.assert_eq(role, ours.len(), theirs.len())
             for name in ours { assert theirs.any({ line => line.ends_with(" = \"clawban_$name\"") }) }
         }
-        // Closed to every role.
+        // Closed to every role: exactly these, and none of them is a role's as well.
         let own: Vec<str> = []
         lines(roles.get("interactive_only")?, "", mut own)
-        for t in tools() { if own.any({ line => line.ends_with(" = \"clawban_${t.name}\"") }) { assert t.who == Who {} } }
-        assert own.len() == 3
+        let ours = tools().filter({ t => t.who.interactive_only })
+        assert own.len() == 3 && ours.len() == 3
+        for t in ours { assert t.who == INTERACTIVE && own.any({ line => line.ends_with(" = \"clawban_${t.name}\"") }) }
     }
 }
