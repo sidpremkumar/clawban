@@ -141,6 +141,11 @@ test "a see-through colour looks as in Rust over every ground of a theme, dark, 
             for tone in [Tone.Accent, .Blue, .Indigo, .Amber, .Green, .Purple, .Red, .Cyan, .AmberText, .RedText, .Spark] { all.push(Srgb { a: by, ..t.shade(tone) }) }
         }
         for c in all { for g in grounds { assert off(t.laid(c), c, g) <= 6 } }
+        // Shadows, by the strengths the Rust app gives them.
+        for on_dark in [0.16f64, 0.25, 0.28, 0.35, 0.6] {
+            let c = black(if t.look is .Dark { on_dark } else { on_dark * 0.32 })
+            for g in grounds { assert off(t.shadow(on_dark), c, g) <= 6 }
+        }
     }
 }
 
