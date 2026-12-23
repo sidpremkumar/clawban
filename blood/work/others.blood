@@ -32,9 +32,8 @@ priv fn make(folder: str, under: str) needs { std.sys.Fs } fails { outside.Faile
     for name in folder[under.len() + 1..].clone().split("/") {
         at = "$at/$name"
         std.sys.Fs.create_dir_mode(at, NEW_FOLDER_MODE) catch { e => if !(e.kind is .Exists) { fail e } }
-        // What is there already may be something else, and only above `folder` a link.
-        let kind = if at == folder { std.sys.Fs.lstat(at)?.kind } else { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))?.kind }
-        if !(kind is .Dir) { fail refused("$at isn't a folder.") }
+        // What is there already may be something else. A link will do when it leads to a folder.
+        if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))?.kind is .Dir) { fail refused("$at isn't a folder.") }
     }
 }
 
