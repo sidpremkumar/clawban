@@ -80,6 +80,9 @@ pub fn Zoom.smaller(z: Zoom) -> Zoom { Zoom { tenths: std.num.max(z.tenths - 1, 
 
 pub fn Zoom.factor(z: Zoom) -> f32 { z.tenths.to_f32() / 10.0 }
 
+/// The text size set in an iPhone's Settings, which goes far beyond the Mac's: to 3.1.
+pub fn Zoom.of_phone(size: f32) -> Zoom { Zoom { tenths: std.num.clamp(size * 10.0 + 0.5, 7.0, 31.0).to_u8() } }
+
 /// The nearest step to a saved size. One that isn't a number is actual size.
 pub fn Zoom.nearest(size: f64) -> Zoom {
     if !std.f64.is_finite(size) { return Zoom.actual() }
