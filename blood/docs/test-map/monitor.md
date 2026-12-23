@@ -3,14 +3,13 @@
 The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` and `poller`. Those of `services` are in
 `engine.md`. A row that waits is filled by the pull request that brings what it tests.
 
-Stricter than Rust: when T3 knows none of several threads, as with a new database, their agents are gone only when it still says so
-five minutes later. `monitor/watcher_tests.blood` has the cases.
+When T3 knows none of several threads, as with a new database, their agents are gone only when it still says so five minutes later. `monitor/watcher_tests.blood` has the cases.
 
 The thread of a captain, a minion or an open mission's mate isn't settled for a card in Done, neither when that is decided nor right
 before it happens. The cases are in `monitor/settling_tests.blood` and `rules/noticed_tests.blood`.
 
-Other than Rust: the first message the user types to an agent themselves is news when T3 said before that there was none yet. Rust
-only notes it, as it can't tell that from a message it couldn't read before.
+The first message the user types to an agent themselves is news when T3 said before that there was none yet. When T3 couldn't say,
+it is only noted, as it may be old. The cases are in `monitor/typed_tests.blood`.
 
 | Rust test | Blood |
 | --- | --- |
