@@ -31,8 +31,10 @@ pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repo
 ///
 /// Of what goes to Linear nothing follows a push that didn't get there, or of which nobody knows: what comes next was planned
 /// on it. The sync hears that it wasn't sent, and plans anew.
+///
+/// Of threads that are settled together only the first asks the user to connect to T3 Code, and only that one says it isn't.
 pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Reach } fails { data.Gone } {
-    let (failed, is_cut): (Vec<(u64, outside.Failed)>, bool) = ([], false)
+    let (failed, is_cut, is_apart): (Vec<(u64, outside.Failed)>, bool, bool) = ([], false, false)
     for i in 0..errands.len() {
         if !errands[i].looks.is_empty() {
             match (try looked_up(errands[i].looks)) { .Ok(seen) => Lates.found(errands[i].change, seen), .Err(why) => Lates.over(errands[i].change, .Refused(unread(why))) }
@@ -44,18 +46,25 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
             tell(.IssuePushed { push: push.clone(), went })?
             continue
         }
+        let (errand, settles, is_said): (Errand, bool, bool) = (errands[i].clone(), is_settle(errands[i].command), is_apart)
+        if is_apart && settles { errand.by_user = false }
         let more: data.Answer = data.Answer { made: [], notes: [] }
-        let came: Result<(), outside.Failed> = done(errands[i], mut more)?
+        let came: Result<(), outside.Failed> = done(errand, mut more)?
+        let no_t3: bool = if came is .Err(why) { settles && why.fault == .NotReady } else { false }
+        is_apart = is_apart || no_t3
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
             // That it is a dry run is in the answer already.
             let reply: data.Reply = if came is .Err(why) && why.fault != .DryRun { .Refused(refusal(why)) } else { .Did(more) }
             Lates.over(errands[i].change, reply)
         }
-        if came is .Err(why) { failed.push((i, why.clone())) }
+        if came is .Err(why) { if !(no_t3 && is_said) { failed.push((i, why.clone())) } }
     }
     failed
 }
+
+/// Of a board that is completed. One that takes a worktree away is the user's word for that card alone.
+fn is_settle(command: data.Command) -> bool { command is .Agent(.Settle { remove_worktree: false, .. }) | .Crew(.Settle { .. }) }
 
 fn may_have_happened(why: outside.Failed) -> bool { why.fault is .TimedOut | .Unreadable }
 
@@ -173,6 +182,7 @@ priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
         .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
         .Agent(.Stop { thread }) => outside.Agents.act(thread, .Stop, by)?
         .Agent(.SetModel { thread, model, options }) => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
+        .Agent(.Rename { thread, title }) => outside.Agents.act(thread, .Rename(title.clone()), by)?
         .Pull(.Act { pull, act }) => outside.GitHub.act(pull, act)?
         .App(what) => app_done(what)?
         _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
