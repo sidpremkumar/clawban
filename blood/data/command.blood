@@ -334,7 +334,9 @@ pub struct CardDraft {
     /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was.
     Agent { card: base.Id<base.of.Card>, agent: Option<Agent> }
     StartFailed { card: base.Id<base.of.Card>, why: str }
-    Crew { board: base.Id<base.of.Board>, seat: Seat, now: Coordinator, handoff: Option<HandoffDigest> }
+    /// Somebody took a seat. `was` is the thread that had it when that began, `.None` for an empty one: when another has it by now,
+    /// it is refused.
+    Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
     Pulls(Vec<Pull>)
     /// All of a board's issues and its team's states, never a part: a card whose issue is missing goes. `milestones` are those of
     /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for.

@@ -140,5 +140,5 @@ priv fn check_start(card: Option<data.Card>, board: data.Board, how: data.Start)
 /// Its agent is at work, or waits, on the user or on what it started.
 priv fn is_live(card: data.Card) -> bool {
     let .Some(agent) = card.agent.clone() else { return false }
-    is_active(agent.value.status) || agent.value.status == .Waiting || needs_input(agent.value)
+    agent.value.status.is_active() || agent.value.status == .Waiting || agent.value.needs_input()
 }

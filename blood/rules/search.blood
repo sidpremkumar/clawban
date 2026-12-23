@@ -33,7 +33,7 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
                 if best == 0 { continue }
             }
             let row: data.CardRow = card_row(boards, board, i, family, seen)
-            let place: u8 = match row.needs { .Some(.Failed) => 0, .Some(.Answer) => 1, .Some(_) => 2, .None => if is_working(agent.value) { 3 } else { 4 } }
+            let place: u8 = match row.needs { .Some(.Failed) => 0, .Some(.Answer) => 1, .Some(_) => 2, .None => if agent.value.is_working() { 3 } else { 4 } }
             found.push((best, place, (agent.value.updated_at ?? agent.value.started_at).ms, row))
         }
     }
