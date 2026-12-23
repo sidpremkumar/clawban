@@ -328,6 +328,7 @@ ones without a certificate our own builds have. A path or a pid could be another
   "not known". `Approve`, `SendBack`, `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
   The engine refuses all of these when they follow from another command, whatever the rules say, and the user's alone from any other
   caller. It looks inside a `Together` too, however deep. Until `missions` is plugged in, `Answer` and `Continue` are the user's alone.
+  `Approve` and `SendBack` name the plan's revision that was on screen, so a plan handed in just before the click isn't meant.
 - **`Together` is one tool call that changes several things of a mission**, its `Cards` included, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
