@@ -103,7 +103,7 @@ where its packages' rows add up to more.
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
+| `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 724 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
 | `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
@@ -452,6 +452,8 @@ Three things have to hold before any app starts the engine:
    were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
 3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp-server`, and only macOS says where that is
    (`Own.read`): no argument, environment or link does.
+4. **The bridge shows no token before the server has proved to be the one that wrote `mcp.json`**, at each request: after a crash another
+   program can have its port. The proof is `outside.server_proof`, over a question that is new each time and the port.
 
 `scripts/engine/check.sh` tries all three with programs of our own. This doesn't hold against a program that changes Clawban's
 own files.
@@ -520,6 +522,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
   from a real refusal by that, never by the text, and doesn't try again. Our own folder and `Secrets` aren't behind this gate.
+- The bridge starts one program, `/usr/bin/open`, with the full path of the installed app it lies in: `opening` decides. `HOME` decides
+  which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
+  opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
+  its app.
 - The app's guard, in `recover`, opens the app again after a fault: for the installed app `/usr/bin/open` with the bundle that
   `store.installed_app` names, an empty environment, and `CLAWBAN_HOME` in `--env` alone. It opens nothing when it can't tell which app it is in.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.

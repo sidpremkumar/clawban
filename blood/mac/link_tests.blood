@@ -2,8 +2,8 @@
 namespace mac
 
 priv struct Far {
-    /// How many engines there were. Nobody is there while `is_up` is false, and `can_start` says whether one comes up.
-    engine: u64 = 1, is_up: bool = true, can_start: bool = true, starts: u64 = 0
+    /// How often the folder is still held: first by an older engine that answers, then by one that doesn't. How many engines there were. Nobody is there while `is_up` is false, and `can_start` says whether one comes up.
+    engine: u64 = 1, is_up: bool = true, held: u64 = 0, can_start: bool = true, starts: u64 = 0
     events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = []
     /// A long command waits for this.
     may_go_on: bool = false
@@ -40,9 +40,14 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         }
     }
     fn answer(number: u64, granted: bool, why: str) { Shared.with_mutex(state) { mut f => f.answered.push((number, granted)) } }
-    fn hello(mine: str) -> Option<str> { Shared.with_mutex(state) { mut f => if f.is_up { .Some(mine.clone()) } else { .None } } }
+    fn quit() {}
+    fn hello(mine: str) -> Option<str> { Shared.with_mutex(state) { mut f => if f.held > 2 { .Some("older") } else if f.is_up { .Some(mine.clone()) } else { .None } } }
     fn start() fails { data.Refused } {
         Shared.with_mutex(state) { mut f =>
+            if f.held > 0 {
+                f.held -= 1
+                fail data.Refused { why: store.IN_USE }
+            }
             f.starts += 1
             if !f.can_start { fail data.Refused { why: "Clawban's engine stopped several times in a row." } }
             f.engine += 1
@@ -50,7 +55,10 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
             f.is_up = true
         }
     }
-    fn end() fails { data.Refused } {}
+    fn end() fails { data.Refused } {
+        Shared.with_mutex(state) { mut f => f.held -= 1 }
+        fail data.Refused { why: HELD }
+    }
 }
 
 /// The next that comes, within ten seconds.
@@ -155,6 +163,17 @@ test "commands go in order and once each, a long one holds up nobody, and a secr
             }
             ok.push(next(l) is .Some(.Ended { n: 1, how: .Did(_) }))
             set(state) { mut f => ok.push(f.asks.len() == 4) }
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "while an older engine has the boards the window says so once, and gets the new one by itself" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+        let held = with_link(Far { is_up: false, held: 3 }) { l, state =>
+            let ok: Vec<bool> = [next(l) is .Some(.Apart { gave_up: false, why }) && why.why == HELD, next(l) is .Some(.Joined)]
+            set(state) { mut f => ok.push(f.held == 0 && f.starts == 1) }
             ok
         }
         assert !held.contains(false)

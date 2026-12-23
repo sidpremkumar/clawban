@@ -1,0 +1,13 @@
+namespace base
+
+test "a token's server is known by scheme, host and port, and what is no address is no server" {
+    let kept: str = "https://grafana.example.com"
+    for (other, same) in [
+        (kept.clone(), true), (" grafana.example.com ", true), ("https://GRAFANA.example.com:443/team?a=b", true), ("http://grafana.example.com", false), ("http://grafana.example.com:443", false)
+        ("https://grafana.example.com:8443", false), ("https://grafana.example.com.evil.example", false), ("https://ada@grafana.example.com", false), ("ftp://grafana.example.com", false), ("", false)
+    ] {
+        std.test.assert_eq(other, is_same_server(kept, other), same)
+        assert is_same_server(other, kept) == same
+    }
+    for none in ["", "?", "https://", "a b", "https:///grafana.example.com", "https://grafana\n.example.com"] { std.test.assert_eq(none, is_same_server(none, none), false) }
+}

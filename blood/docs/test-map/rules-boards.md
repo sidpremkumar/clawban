@@ -110,13 +110,13 @@
 | `clawban-engine/src/command/tests/missions.rs` `what_was_seen_outside_counts` | `missions/build_tests.blood` "stages run side by side only with a place, a worktree and files of their own" |
 | `clawban-engine/src/command/tests/missions.rs` `the_live_mission_and_its_milestone_are_set` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one", `missions/seats_tests.blood` "a change in Linear is taken over, unless the mission changed too" |
 | `clawban-engine/src/command/tests/missions.rs` `opening_a_missions_chat_makes_it_live_and_tells_who_has_it` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one" |
-| `clawban-engine/src/command/tests/missions.rs` `picking_the_board_chat_clears_the_filter` | later: step 8: the window keeps which mission a board is narrowed to |
+| `clawban-engine/src/command/tests/missions.rs` `picking_the_board_chat_clears_the_filter` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_without_a_coordinator_wants_a_mate` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate" |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_is_cancelled_in_every_open_phase_past_proposed` | `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then" |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_that_ended_is_not_cancelled` | `missions/rules_tests.blood` "each phase takes only its own commands" |
 | `clawban-engine/src/command/tests/missions.rs` `cancelling_releases_the_cards_and_clears_what_waits_on_the_user` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
 | `clawban-engine/src/command/tests/missions.rs` `deleting_the_unstarted_cards_keeps_every_started_one` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
-| `clawban-engine/src/command/tests/missions.rs` `cancelling_clears_the_filter_that_shows_the_mission` | later: step 8: the window keeps which mission a board is narrowed to |
+| `clawban-engine/src/command/tests/missions.rs` `cancelling_clears_the_filter_that_shows_the_mission` | `screens/missions/missions_tests.blood` "a mission is cancelled from its menu, after it said what that touches" |
 | `clawban-engine/src/command/tests/missions.rs` `a_deleted_stage_card_does_not_hold_up_a_change_of_its_brief` | `missions/amendments_tests.blood` "a stage whose card the user deleted holds nothing up" |
 | `clawban-engine/src/command/tests/missions.rs` `a_caller_hears_its_own_step_in_the_answer_and_another_mate_as_an_errand` | `missions/rules_tests.blood` "a caller hears of its own step in the answer, and another by a message" |
 | `clawban-engine/src/command/tests/missions.rs` `a_stage_has_its_pull_request_and_says_when_its_proof_is_old` | `missions/page_tests.blood` "a mission's page says where each stage stands" |
