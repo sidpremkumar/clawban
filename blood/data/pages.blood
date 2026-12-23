@@ -66,9 +66,18 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
-    Pushes(Vec<base.Id<base.of.Card>>), Cards(Vec<Card>), Connections(Vec<ServiceRow>), Who(Known)
+    Pushes(Pushing), Cards(Vec<Card>), Connections(Vec<ServiceRow>), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
+}
+
+/// What a board's pass still waits for, and what it came to so far: since Linear's issues were taken for it last.
+@derive(std.Json, Eq) pub struct Pushing {
+    pub cards: Vec<base.Id<base.of.Card>> = []
+    /// Why Linear didn't take a change, for the user. It has Linear's words in it, so it is in no file and no log.
+    pub refused: Vec<str> = []
+    /// Something wasn't sent, nobody knows whether it arrived, or the boards couldn't take the answer. So the two may differ.
+    pub unsure: bool = false
 }
 
 /// Who somebody is by a token, a pane or a thread.
@@ -173,7 +182,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub suggested: Vec<Named> = []
 }
 
-/// The seat of a captain, a minion or a mission's mate that somebody has or is being started for.
+/// The seat of a captain, a minion or a mission's mate that somebody has or is being started for. The engine alone makes the rows a
+/// screen gets: the captain's, the minion's, then the mates' in the order of their missions.
 @derive(std.Json, Copy, Eq) pub struct SeatRow {
     pub needs_user: bool = false, pub seat: Seat
     /// Somebody new is on the way, in an empty seat or in the place of who is there.

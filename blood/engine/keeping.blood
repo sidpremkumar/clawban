@@ -22,10 +22,10 @@ pub enum Wish {
     Seated { board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str> }
     Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
     CardEnded(base.Id<base.of.Card>)
+    Acted(data.Topic)
     SendEnded(base.TextId<base.of.Thread>)
     /// For `InDrawer`.
     Canvas { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
-    Drawn { change: str, came: Result<data.Drawn, outside.Failed> }
 }
 
 pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Canvas { home: str, canvas: data.Canvas }, Done, Not(outside.Failed) }
@@ -147,9 +147,9 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Chair(command) => match (try o.chair(command, at)) { .Ok(chair) => .Chair(chair.clone()), .Err(data.Refused { why, .. }) => .Not(failed(.NotReady, why)) }
         .Card { card, how, by_user, ticket } => match (try o.ready(card, how, by_user, ticket)) { .Ok(ready) => .Ready(ready.clone()), .Err(data.Refused { why, .. }) => .Not(failed(.NotReady, why)) }
         .CardEnded(card) => { o.end_card(card); .Done }
+        .Acted(on) => { o.tell([on.clone()]); .Done }
         .SendEnded(thread) => { o.send_ended(thread); .Done }
         .Canvas { board, canvas } => o.canvas(board, canvas)
-        .Drawn { change, came } => { o.drawing_ended(change, came); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }
     }
 }

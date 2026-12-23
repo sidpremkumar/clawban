@@ -8,12 +8,39 @@ pub fn changed(old: data.Workspace, new: data.Workspace) -> Vec<data.Topic> {
     topics.boards(old, new)
     topics.missions(old, new)
     topics.missions(new, old)
+    topics.letters(old.outbox, new.outbox)
+    topics.letters(new.outbox, old.outbox)
     topics.found
 }
 
 priv struct Topics { found: Vec<data.Topic>, seen: Set<data.Topic> }
 
 priv fn Topics.add(mut t: Topics, topic: data.Topic) { if t.seen.insert(topic.clone()) { t.found.push(topic.clone()) } }
+
+/// The pages that show one of the pull requests `news`, and the keys of all that a card or a board has.
+fn shown_with(boards: data.Workspace, news: Set<str>) -> (Vec<data.Topic>, Set<str>) {
+    let (topics, keys): (Topics, Set<str>) = (Topics { found: [], seen: Set.new() }, Set.new())
+    for c in boards.cards {
+        for pull in pulls(c.value) {
+            let key: str = data.pull_key(pull.value.url)
+            if news.contains_str(key) { for topic in [data.Topic.Card(c.value.id), .Board(c.value.board_id), .Missions(c.value.board_id), .Pulls(c.value.board_id), .Pull(pull.value.url.clone())] { topics.add(topic) } }
+            let _ = keys.insert(key)
+        }
+    }
+    for b in boards.boards {
+        for watch in b.value.watched_prs {
+            let key: str = data.pull_key(watch.value.url)
+            if news.contains_str(key) { for topic in [data.Topic.Pulls(b.value.id), .Pull(watch.value.url.clone())] { topics.add(topic) } }
+            let _ = keys.insert(key)
+        }
+    }
+    (topics.found, keys)
+}
+
+/// A board shows the messages that were given up.
+priv fn Topics.letters(mut t: Topics, a: Vec<json.Kept<data.Letter>>, b: Vec<json.Kept<data.Letter>>) {
+    for l in a { if l.value.given_up.is_some() && !b.contains(l) { t.add(.Board(l.value.board)) } }
+}
 
 /// The boards of `a` whose missions `b` has otherwise, or not at all.
 priv fn Topics.missions(mut t: Topics, a: data.Workspace, b: data.Workspace) {

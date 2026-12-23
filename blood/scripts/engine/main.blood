@@ -9,10 +9,10 @@ const BUILD: str = "rounds"
 const MS: u64 = 1_000_000
 
 struct Stop { why: str }
-bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes, engine.Limits, std.tasks.Tasks }
+bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes, engine.Zones, engine.Limits, std.tasks.Tasks }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, engine.Codes, engine.Limits, std.tasks.PoolTasks } { run() }
+    provide { std.sys.Host, std.os.Libc, engine.Codes, engine.Zones, engine.Limits, std.tasks.PoolTasks } { run() }
 }
 
 priv fn run() -> u8 needs { Needs } {
@@ -53,7 +53,7 @@ layer NothingOutside: engine.Outside {
 priv fn serve(place: store.Place) needs { Needs } fails { Stop } {
     let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine) catch { e => fail Stop { why: e.refusal(place).why } })
     defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
-    provide { rules.Rules, Nobody, NoSync, NothingOutside, engine.OnThisMac, engine.NoBearers, engine.InStore(place, held), engine.Callers(engine.Own.read()) } {
+    provide { rules.Rules, Nobody, NoSync, NothingOutside, engine.OnThisMac, engine.NoBearers, engine.InStore(place, held), engine.Callers(engine.Own.read()), engine.MacZone } {
         try {
             let owner = engine.Owner.start("${std.os.current_pid()}", place, held, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
             let listener = engine.listen(place, owner.folder)?

@@ -1,0 +1,16 @@
+/// The time on the user's Mac.
+namespace engine
+
+pub shareable extern service Zones { fn minutes(seconds: i64) -> i32 = "engine_zone_minutes"; }
+
+pub shareable service Zone {
+    /// How far it is ahead of UTC now. It changes with a journey, and in spring and autumn, so nobody keeps it.
+    fn minutes() -> i64;
+}
+
+/// As macOS says at each question.
+pub layer MacZone: Zone needs { Zones, std.sys.Clock } {
+    fn minutes() -> i64 { zone_at(base.Moment.at(std.sys.Clock.wall())) }
+}
+
+fn zone_at(at: base.Moment) -> i64 needs { Zones } { Zones.minutes(at.ms / 1_000).to_i64() }

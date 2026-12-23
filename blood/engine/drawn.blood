@@ -2,18 +2,15 @@
 /// the answer says where it is. It is drawn beside the engine like all else outside, and the page is read when it is its turn.
 namespace engine
 
-/// How long whoever asked is kept waiting. Drawing and GitHub have limits of their own, which are shorter.
-const LONGEST_DRAWING_NS: u64 = 300 * SECOND_NS
 const NOT_KNOWN: str = "Clawban doesn't know whether the picture was made. Look for it, or ask for a new one."
 
 /// Draws for `carry_out`.
 pub shareable service Drawer {
-    /// Makes the picture, and says what came of it to whoever asked. After a trap or a time limit whoever runs `carry_out` says so with
-    /// `Owner.drawing_ended`; else the one who asked waits until its time is up.
+    /// Makes the picture, and says what came of it with `Lates.over`.
     fn draw(errand: Errand);
 }
 
-pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Drawer needs { Draws } {
+pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Drawer needs { Draws, Lates } {
     fn draw(errand: Errand) {
         let came: Result<data.Drawn, outside.Failed> = try {
             let .Canvas(what) = errand.command else { fail undrawn("That draws nothing.") }
@@ -21,9 +18,19 @@ pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Drawer n
             let (home, it): (str, data.Canvas) = match wished(desk, bell, .Canvas { board, canvas: canvas.clone() })? { .Canvas { home, canvas } => (home, canvas), .Not(why) => fail why, _ => fail gone_now() }
             draw(home, it, page_of(home, it.id)?, what)?
         }
-        let _ = (try wished(desk, bell, .Drawn { change: errand.change.clone(), came })).is_ok()
+        Lates.over(errand.change, reply_of(came))
     }
 }
+
+priv fn reply_of(came: Result<data.Drawn, outside.Failed>) -> data.Reply {
+    match came {
+        .Ok(drawn) => .Did(data.Answer { made: [], notes: [], drawn: .Some(drawn.clone()) })
+        .Err(why) => if why.fault == .DryRun { .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }) } else { .Refused(data.Refused { why: in_words(why), quoted: why.quoted.clone(), may_have_happened: may_have_happened(why) }) }
+    }
+}
+
+/// For whoever runs `carry_out`, after a trap or a time limit.
+pub fn not_known() -> data.Reply { .Refused(data.Refused { why: NOT_KNOWN, may_have_happened: true }) }
 
 priv fn page_of(home: str, canvas: base.TextId<base.of.Canvas>) -> str needs { Keeper, std.sys.Fs } fails { outside.Failed } {
     let page: Option<Vec<u8>> = try { Keeper.folder(home, .Canvases)?.load("${canvas.text}.html", MOST_BYTES)? } catch {
@@ -41,48 +48,3 @@ fn Owner.canvas(o: Owner, board: base.Id<base.of.Board>, canvas: base.TextId<bas
     }
     .Not(undrawn("That canvas isn't there any more."))
 }
-
-pub fn Owner.drawing_ended(mut o: Owner, change: str, came: Result<data.Drawn, outside.Failed>) { o.drawn.push((change.clone(), came.clone())) }
-
-/// An answer that waits for its picture, and the connections it goes to.
-struct Late { change: str, answer: data.Answer, to: Vec<u64> }
-
-/// Whether `ask` has its answer from here, now or later. The same change asked again, as after a lost connection, waits along.
-fn Server.puts_off(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, answer: data.Answer, after: Vec<Errand>) -> bool needs { Serves } {
-    if !(ask.command is .Canvas(.Draw { .. })) { return false }
-    if s.late.find_index({ l => l.change == ask.change }) is .Some(i) { s.late[i].to.push(id) }
-    else if after.any({ e => e.change == ask.change }) { s.late.push(Late { change: ask.change.clone(), answer: answer.clone(), to: [id] }) }
-    else {
-        // It was drawn, or is lost with the engine before this one. The boards don't remember where it is.
-        say(mut hub, id, not_known(), false)
-        return true
-    }
-    hub.keep(id, std.sys.Clock.now() + LONGEST_DRAWING_NS)
-    true
-}
-
-fn Server.awaits_picture(s: Server, id: u64) -> bool { s.late.any({ l => l.to.contains(id) }) }
-
-/// Answers all whose picture is there, or won't come.
-fn Server.show_drawn(mut s: Server, mut hub: Hub) needs { Serves } {
-    let all: Vec<(str, Result<data.Drawn, outside.Failed>)> = []
-    std.mem.swap(mut all, mut s.owner.drawn)
-    for (change, came) in all {
-        let .Some(late) = s.late.find({ l => l.change == change }) else { continue }
-        let reply: data.Reply = match came {
-            .Ok(drawn) => .Did(data.Answer { drawn: .Some(drawn.clone()), ..late.answer.clone() })
-            .Err(why) => if why.fault == .DryRun { .Did(data.Answer { dry_run: .Some(true), ..late.answer.clone() }) } else { .Refused(data.Refused { why: in_words(why), quoted: why.quoted.clone(), may_have_happened: why.fault == .TimedOut }) }
-        }
-        for id in late.to { say(mut hub, id, reply.clone(), false) }
-        s.late.retain({ l => l.change != change })
-    }
-}
-
-/// Nobody said in time what came of it.
-fn Server.gives_up_on(mut s: Server, mut hub: Hub, id: u64) needs { Serves } {
-    let left: Vec<Late> = [Late { to: l.to.filter({ other => other != id }), ..l.clone() } for l in s.late]
-    s.late = left
-    say(mut hub, id, not_known(), false)
-}
-
-priv fn not_known() -> data.Reply { .Refused(data.Refused { why: NOT_KNOWN, may_have_happened: true }) }

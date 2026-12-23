@@ -210,6 +210,17 @@ where its packages' rows add up to more.
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
   read it. So whoever carries out the pushes has to report each of them, also after a trap.
+  The page also has `refused`, why Linear didn't take a change, in Linear's own words, which go into no log; and `unsure`, when something
+  wasn't sent, may have arrived, or was answered and couldn't be taken. Both are there in the same step as the last answer, and begin
+  anew when the board's next `Noticed.Issues` is taken.
+- **What only the loops in the engine's process hear** `Event.is_inside` lists; over the socket it is never said. `Event.SyncNow { board }`
+  comes once for each `Board.Sync` that was accepted. `Topic.LookAtPull(url)` and `Topic.LookAtThread(thread)` come once after each act of
+  Clawban's that shows only at a look: a merge, labels, a comment, an answered or resolved review thread; a message taken back or
+  pushed, an answer, a stop. They come also after a time-out or an answer nobody can read, and after no other failure. If `missed` is
+  true one of these may be lost, and the next look at its usual time finds it.
+- `Noticed.Suggested { projects }` are all of the user's projects in Linear. The engine keeps them in memory, and `BoardsPage.suggested` has
+  those with a team and without a board. The app leaves out those that the user doesn't want to see: only it knows them.
+- **The time zone** is asked anew for each command with `engine.MacZone`, so that a journey or the change to summer time counts at once.
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
   `news` itself fails, only the agents whose turn it is are looked at.
@@ -372,10 +383,11 @@ with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` w
 `Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
 other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`. Every call through it comes back: after 30 seconds,
-or five and a half minutes for a start, a picture and a new ticket. A connection that breaks is tried once more, a command with the
+or five and a half minutes for a start, a picture, a new ticket, a sign-in, a key and what is put into another program's files. A connection that breaks is tried once more, a command with the
 same `change`, and an engine that isn't there is waited for up to 10 seconds. After a time limit nothing is asked again: `Gone` says
-that it may have happened. A start, a picture and a new ticket aren't asked again either: they are
-answered only once something outside is done, and the next engine wouldn't know them. Tests of screens, tools and watchers take `data.FakeEngine`.
+that it may have happened. Those that may take longer aren't asked again either: they are
+answered only once something outside is done, and the next engine wouldn't know them. The same
+`change` from another connection meanwhile waits for the same answer, which comes through `engine.Lates` (`engine/late.blood`). Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that

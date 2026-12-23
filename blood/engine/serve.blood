@@ -25,13 +25,15 @@ pub shareable service Who {
     has_said_hello: bool = false
     /// The last event it knows, while it waits for the next.
     waits_after: Option<u64> = .None
+    /// It waits for what comes of a command: `late.blood`.
+    waits_late: bool = false
 }
 
 /// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. How a message went it says
 /// with `Owner.sent`.
 pub shareable service Outside {
     /// `carry_out` says itself when an `Agent.Send` is over. After a trap or a time limit whoever runs it calls `Owner.send_ended`: until
-    /// then nothing else goes to its thread.
+    /// then nothing else goes to its thread. For a `Canvas.Draw` it says `Lates.over` with the errand's `change` and `not_known` then.
     fn after(errands: Vec<Errand>);
     /// Every one of these gets its `Owner.sent`, also when it ran into its time limit or the sending trapped (`.Failed`). One
     /// that doesn't is on its way for good: neither it nor what waits behind it goes out before the next engine.
@@ -41,14 +43,15 @@ pub shareable service Outside {
 pub struct Server {
     pub owner: Owner
     priv build: str
-    priv guests: Map<u64, Guest>
+    guests: Map<u64, Guest>
+    /// The commands that are answered later, the oldest first.
     late: Vec<Late> = []
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
     priv has_quit: bool
 }
 
-pub bundle Serves = { Rules, Saves, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Bearers }
+pub bundle Serves = { Rules, Saves, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Bearers, Zone }
 
 pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock } {
     Server { owner, build: build.clone(), guests: Map.new(), alone_ms: uptime_ms(), has_quit: false }
@@ -57,6 +60,11 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
 fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+/// For the rules. The user may have come to another zone since the last time.
+fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone } {
+    s.owner.seen.zone_minutes = Zone.minutes()
+    today()
+}
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
@@ -66,7 +74,6 @@ pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk
         while !s.is_over() {
             s.turn(mut hub, listener, waits.fold(FOREVER, { first, w => std.num.min<u64>(first, w.until) }))?
             s.hear(mut hub, desk, mut waits)
-            s.show_drawn(mut hub)
         }
     }
     for w in move waits { gone(move w) }
@@ -82,7 +89,7 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
             .Knock => s.let_in(mut hub, listener)
             .Came { id } => s.came(mut hub, id, mut acts)
             .Gone { id } => s.gone(id)
-            .Due { id } => if s.awaits_picture(id) { s.gives_up_on(mut hub, id) } else { s.tell_news(mut hub, id) }
+            .Due { id } => s.tell_news(mut hub, id)
         }
     }
     s.act(mut hub, acts)
@@ -143,7 +150,11 @@ priv fn Server.gone(mut s: Server, id: u64) needs { std.sys.Clock } {
 priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, data.Ask)>) needs { Serves } {
     let guest: Guest = s.guests.lookup(id) ?? return
     // One call after another: whoever waits for news has nothing else to say.
-    if guest.waits_after.is_some() || s.awaits_picture(id) { return refuse(mut hub, id, "One call at a time.") }
+    if guest.waits_after.is_some() || guest.waits_late {
+        guest.waits_late = false
+        s.guests.insert(id, guest)
+        return refuse(mut hub, id, "One call at a time.")
+    }
     if hub.input(id).len() > MOST_BYTES { return refuse(mut hub, id, "That is too much at once.") }
     let .Some(line) = hub.take_line(id) else { return }
     if !hub.is_still(id, guest.peer) { return refuse(mut hub, id, "Another program uses this connection now.") }
@@ -199,11 +210,16 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
     if acts.is_empty() { return }
     let asks: Vec<data.Ask> = []
     for (_, ask) in acts { asks.push(ask.clone()) }
-    let Done { answers, after } = s.owner.act_all(asks, today())
+    let Done { answers, after } = s.owner.act_all(asks, s.now())
     for i in 0..acts.len() {
-        if answers[i] is .Ok(answer) && s.puts_off(mut hub, acts[i].0, acts[i].1, answer, after) { continue }
+        let (id, ask): (u64, data.Ask) = acts[i]
+        if answers[i] is .Ok(_) && ask.command is .Canvas(.Draw { .. }) {
+            // Without an errand it was drawn too long ago to say where, or is lost with the engine before this one.
+            if s.waits(mut hub, id, ask) && !after.any({ e => e.change == ask.change }) { s.over(mut hub, ask.change, not_known()) }
+            continue
+        }
         let reply: data.Reply = match answers[i] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
-        say(mut hub, acts[i].0, reply, false)
+        say(mut hub, id, reply, false)
     }
     if !after.is_empty() { Outside.after(after) }
 }
@@ -230,8 +246,8 @@ priv fn Server.tell_news(mut s: Server, mut hub: Hub, id: u64) needs { Serves } 
     say(mut hub, id, .News(s.owner.news(s.owner.name, after)), false)
 }
 
-priv fn refuse(mut hub: Hub, id: u64, why: str) needs { Serves } { say(mut hub, id, .Refused(data.Refused { why: why.clone() }), true) }
+fn refuse(mut hub: Hub, id: u64, why: str) needs { Serves } { say(mut hub, id, .Refused(data.Refused { why: why.clone() }), true) }
 
-priv fn say(mut hub: Hub, id: u64, move reply: data.Reply, is_last: bool) needs { Serves } {
+fn say(mut hub: Hub, id: u64, move reply: data.Reply, is_last: bool) needs { Serves } {
     hub.say(id, "${std.json.encode<Says>(Says { v: data.WIRE, reply })}\n", is_last)
 }

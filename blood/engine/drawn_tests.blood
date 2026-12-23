@@ -35,7 +35,7 @@ priv fn reply_in(line: str) -> Option<data.Reply> {
 test "whoever asks for a picture is answered once it is there, and nobody else waits for it" {
     let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
     defer Shared.release_mutex<Vec<Errand>>(move state)
-    provide { std.sys.Host, Titles, Stranger, Collects(state), NoBearers } { provide { std.sys.Clock.Test } {
+    provide { std.sys.Host, Titles, Stranger, Collects(state), NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -53,34 +53,23 @@ test "whoever asks for a picture is answered once it is there, and nobody else w
         // Others go on meanwhile, and the same ask from another connection waits along without a second drawing.
         assert b.ask(listener, two, .Read(.Boards))? is .Page(_)
         assert b.at_once(listener, two, drawing_of("a"))? == "" && collected(state).len() == 1
-        b.server.owner.drawing_ended("other", .Ok(a_picture()))
-        b.server.show_drawn(mut b.hub)
-        assert heard_now(one) == "" && heard_now(two) == ""
-        b.server.owner.drawing_ended("a", .Ok(a_picture()))
-        b.server.show_drawn(mut b.hub)
+        b.server.over(mut b.hub, "a", reply_of(.Ok(a_picture())))
         for line in [heard_now(one), heard_now(two)] { assert reply_in(line) is .Some(.Did(answer)) && answer.drawn == .Some(a_picture()) }
-        // The picture isn't remembered with the change, so nothing says that it is there.
-        assert b.ask(listener, one, drawing_of("a"))? is .Refused(why) && why.why == NOT_KNOWN && why.may_have_happened && collected(state).len() == 1
+        // Whoever asks again hears where it is. An engine that never knew, or forgot, says so. Nothing is drawn again.
+        assert b.ask(listener, one, drawing_of("a"))? is .Did(answer) && answer.drawn == .Some(a_picture())
+        b.server.late = []
+        for _ in 0..2u64 { assert b.ask(listener, one, drawing_of("a"))? is .Refused(why) && why.why == NOT_KNOWN && why.may_have_happened }
+        assert collected(state).len() == 1
         // What went wrong comes back in words, and a dry run says that it is one.
         for (fault, says) in [(outside.Fault.NotReady, "No app."), (.TimedOut, "No app. It may have happened all the same")] {
             assert b.at_once(listener, one, drawing_of(says))? == ""
-            b.server.owner.drawing_ended(says, .Err(outside.Failed { fault, why: "No app.", quoted: "q" }))
-            b.server.show_drawn(mut b.hub)
+            b.server.over(mut b.hub, says, reply_of(.Err(outside.Failed { fault, why: "No app.", quoted: "q" })))
             assert reply_in(heard_now(one)) is .Some(.Refused(why)) && why.why.starts_with(says) && why.quoted == "q" && why.may_have_happened == (fault == .TimedOut)
         }
         assert b.at_once(listener, one, drawing_of("dry"))? == ""
-        b.server.owner.drawing_ended("dry", .Err(outside.Failed { fault: .DryRun, why: "Not now." }))
-        b.server.show_drawn(mut b.hub)
+        b.server.over(mut b.hub, "dry", reply_of(.Err(outside.Failed { fault: .DryRun, why: "Not now." })))
         assert reply_in(heard_now(one)) is .Some(.Did(answer)) && answer.dry_run == .Some(true) && answer.drawn.is_none()
-        // Nobody ever says what came of it.
-        assert b.at_once(listener, one, drawing_of("lost"))? == ""
-        std.sys.Clock.TestControl.advance(std.time.Duration { ns: LONGEST_DRAWING_NS.to_i64() + 1 })
-        b.server.turn(mut b.hub, listener)?
-        assert reply_in(heard_now(one)) is .Some(.Refused(why)) && why.why == NOT_KNOWN && why.may_have_happened
-        // It is one call at a time while it waits, too.
-        assert b.at_once(listener, one, drawing_of("last"))? == ""
-        assert b.at_once(listener, one, .Read(.Boards))?.contains("One call at a time.")
-    } }
+    }
 }
 
 /// Whether the app that asked for a picture reads `says`. It is drawn on this thread as `carry_out` would. Then the app quits.
@@ -130,14 +119,14 @@ test "the page is read when it is its turn, and what is gone by then is said" {
             let path: str = b.path.clone()
             let desk: Desk = Desk.open(mut b.hub)?
             defer desk.release()
-            provide { DrawsIt(DRAWN[..].to_vec(), false, wishes) } { provide { InDrawer(desk.door, desk.bell) } {
+            provide { DrawsIt(DRAWN[..].to_vec(), false, wishes) } { provide { InLates(desk.door, desk.bell) } { provide { InDrawer(desk.door, desk.bell) } {
                 scope {
                     let app = fork { asks_for_one(path, says, state) }
                     let is_good: bool = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
                     desk.close()
                     assert std.tasks.Task.join_ok(move app) && is_good
                 }
-            } }
+            } } }
             let drew: Vec<data.Wish> = Shared.with_mutex(wishes) { mut all => all.clone() }
             assert drew.len() == (if has_canvas && has_page { 1 } else { 0 }) && drew.all({ wish => wish is .Draw { html: "<p>Plan</p>", .. } })
         }
