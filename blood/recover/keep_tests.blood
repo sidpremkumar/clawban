@@ -1,0 +1,108 @@
+namespace recover
+
+priv const AT: std.time.Timestamp = std.time.Timestamp { ns: 1_800_000_000_000_000_000 }
+priv const TRAP: str = "blood trap: bounds_check in kit:kit.edit#5c785b0a at composer/box.blood:24: index 7 out of bounds for len 3\nbacktrace:\n  #0 kit_kit.edit_5c785b (0x102ee921c)\n  #1 0x102ee9944\n  #2 main (0x102f1e360)\n"
+
+priv fn later(s: i64) -> std.time.Timestamp { std.time.Timestamp { ns: AT.ns + s * 1_000_000_000 } }
+
+test "Blood's words become what, where and the calls" {
+    let .Some(f) = read_fault(TRAP) else { assert false; return }
+    assert f == Fault { what: "an index past the end (bounds_check)", place: "composer/box.blood:24", calls: ["kit:kit.edit", "kit_kit.edit_5c785b", "main"] }
+    let .Some(deep) = read_fault("blood crash: SIGSEGV (signal 11) addr=0x16d (possible stack overflow)\n") else { assert false; return }
+    assert deep.what == "calls too deep (SIGSEGV)" && deep.place.is_empty()
+}
+
+test "the report has nothing private in it, wherever Blood or a library prints it" {
+    let secrets = ["hunter2", "ghp_MadeUpToken123", "/Users/someone/plans", "Dear diary", "someone"]
+    let printed = "draft: Dear diary, my password is hunter2\n*** Terminating app due to uncaught exception, reason: 'Dear diary'\n"
+    printed.push("blood trap: hunter2 in ghp_MadeUpToken123-x at /Users/someone/plans/src/app.blood:3: Dear diary\nhint: hunter2\n")
+    printed.push("backtrace:\n  #0 Dear diary\n  #1 /Users/someone/plans (0x1)\n  #2 main (0x2)\n  #3 hunter2! (0x3)\nDear diary\n")
+    provide { files.Fake } {
+        let k: Keep = Keep.at("/keep")
+        assert k.save(Work { screen: "text", draft: "Dear diary, hunter2" })
+        let _ = k.begin(ms(AT), false)
+        assert k.stopped(printed, later(5)) == .Reopen
+        let report = k.get("crash-${ms(later(5))}.txt")
+        assert report == "When: 2027-01-15T08:00:05Z\nWhat: a fault of an unknown kind\nWhere: unknown\nOpen for: 5 s\nCalls:\n  main\n"
+        for s in secrets { assert !report.contains(s) }
+    }
+}
+
+test "text and screen come back with a sentence after a fault, without one after a normal end" {
+    provide { files.Fake } {
+        let k: Keep = Keep.at("/keep")
+        assert k.begin(ms(AT), false) == Start {}
+        let work = Work { screen: "text", draft: "Half a \"message\" 🎉\nand a line" }
+        assert k.save(work.clone()) && k.stopped(TRAP, later(100)) == .Reopen
+        let again = Keep.at("/keep")
+        assert again.begin(ms(later(101)), false) == Start { work: work.clone(), notice: "Clawban hit a bug and closed. Your text and screen are back." }
+        // A trap after the end, or one that another program printed, opens nothing.
+        k.end()
+        assert k.stopped(TRAP, later(110)) == .Nothing
+        assert k.begin(ms(later(200)), false) == Start { work: work.clone() }
+        // Killed from outside.
+        assert k.stopped("some log line\n", later(300)) == .Nothing
+        assert k.begin(ms(later(301)), false).notice.starts_with("Clawban didn't close normally")
+    }
+}
+
+test "the third fault within a minute asks, and the board opens however late the answer is" {
+    provide { files.Fake } {
+        let k: Keep = Keep.at("/keep")
+        assert k.save(Work { screen: "text", draft: "words" })
+        let answers: Vec<Next> = []
+        for s in [0i64, 5, 10] {
+            let _ = k.begin(ms(later(s)), false)
+            answers.push(k.stopped(TRAP, later(s + 1)))
+        }
+        assert answers == [.Reopen, .Reopen, .Ask]
+        for (s, board) in [(20i64, false), (900, true)] {
+            let back = k.begin(ms(later(s)), board)
+            assert back.work == Work { draft: "words" } && back.notice.contains("3 times")
+        }
+        // A slow one isn't one in a row.
+        assert k.stopped(TRAP, later(1000)) == .Reopen
+    }
+}
+
+test "broken files, many reports, too long a text and no folder don't stop it" {
+    provide { files.Fake } {
+        let k: Keep = Keep.at("/keep")
+        for bad in ["{", "[1]", "{\"draft\": 1}"] {
+            assert k.put("work.json", bad) && k.put("running", "not a number") && k.put("faults.json", bad)
+            assert k.begin(ms(AT), false).work == Work {}
+            assert k.get("work-broken.json") == bad
+        }
+        for s in 0i64..15 { let _ = k.stopped(TRAP, later(s)) }
+        assert k.get("crash-${ms(later(4))}.txt").is_empty() && !k.get("crash-${ms(later(5))}.txt").is_empty()
+        assert k.save(Work { draft: "short" }) && !k.save(Work { draft: std.text.repeat("0123456789", 400_001) })
+        assert k.begin(ms(later(20)), false).work.draft == "short"
+        // Nowhere to count a fault, so it never opens again by itself.
+        std.sys.Fs.remove_tree("/keep")?
+        assert !k.save(Work { draft: "more" }) && k.stopped(TRAP, AT) == .Nothing
+        let nowhere = Keep { folder: .None }
+        assert nowhere.save(Work { draft: "more" })
+    }
+}
+
+test "on a real disk everything is private, a save that was cut off is cleared" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("recover")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("keep")?
+        let k: Keep = Keep.at(path)
+        std.sys.write_text("$path/.work.json.0a1b2c3d.clawban-tmp", "half")?
+        let _ = k.begin(ms(AT), false)
+        assert std.sys.Fs.list(path)?.len() == 1 // Only `running`.
+        assert k.save(Work { draft: "text" }) && k.stopped(TRAP, later(1)) == .Reopen
+        let all = std.sys.Fs.list(path)?
+        assert all.len() == 4
+        for entry in all { assert std.sys.Fs.lstat("$path/${entry.name}")?.mode & 511 == 384 }
+    }
+}
+
+test "what is opened again is the bundle, with its folder, and `stopped` only for the message" {
+    assert bundle_of("/Applications/Some App.app/Contents/MacOS/app") == "/Applications/Some App.app" && bundle_of("/usr/bin/app").is_empty()
+    assert opening("/A.app", "", .Reopen) == ["-n", "-g", "/A.app"]
+    assert opening("/A.app", "/home", .Ask) == ["-n", "-g", "--env", "CLAWBAN_HOME=/home", "/A.app", "--args", "stopped"]
+}

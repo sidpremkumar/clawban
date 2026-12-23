@@ -14,7 +14,7 @@ blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itsel
 
 Blood is exactly 0.0.19, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
 
-**At every Blood update**, also play `drive/play.sh windows dialog`, `mac menus` and `mac write`. `shell/native/` knows three things about Blood's
+**At every Blood update**, also play `drive/play.sh windows dialog`, `mac menus`, `mac write` and `mac recover`. `shell/native/` knows three things about Blood's
 views that Blood doesn't promise: the one for dialogs is of the class `UiOverlayMetalView` (`slots.m`), the
 one that takes keys is of the class `UiMetalView` (`composer.m`, for Tab out of the box to write in), and all their classes start
 with `Ui` (`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell.
@@ -32,7 +32,8 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
 | `shell` | `base`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
+| `mac` | `base`, `kit`, `recover`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
+| `recover` | `files` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `scenes` | `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
@@ -56,7 +57,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `base.Span` | The time between two: `t.since(earlier)`, `Span.minutes(5)`, `.compact()` "3h", `.ago()` "3h ago" |
 | `base.Id<base.of.Card>` | A UUID that can only be a card's: `Id.parse`, `.text()`, JSON. `base.of` has every kind |
 | `base.TextId<base.of.Thread>` | An id someone else gave out, as they wrote it |
-| `files.Folder.open(path)`, `.save(name, bytes)`, `.load(name, most)`, `.remove(name)` | Bytes under a name, whole even after a crash or a power cut, readable only by the user. `.clear_leftovers()` once at the start. `save(…, .Ordered)` is for what is saved at every key. Tests provide `files.Fake` |
+| `files.Folder.open(path)`, `.save(name, bytes)`, `.load(name, most)`, `.remove(name)` | Bytes under a name, whole even after a crash or a power cut, readable only by the user. `.clear_leftovers()` once at the start. `.remove_older(".png", before)` for what piles up, `.path_of(name)` for what takes a path. `save(…, .Ordered)` is for what is saved at every key. Tests provide `files.Fake` |
 | `files.Failed` | What went wrong; `.text()` is a sentence without paths or content |
 | `kit.Theme.new(look, device, zoom)` | Everything to draw with. Make it once per change, pass it by reference |
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
@@ -77,6 +78,24 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 
 Put a new colour or size in those tables, never in a screen.
 
+## When something goes wrong
+
+A trap ends the whole app. `recover` has a second process, the guard, that then writes `crash-<time>.txt` without anything
+private in it and opens the app again, at the third time within a minute with only a message. `Mac.work` says what comes
+back: add the screen and the unsent text of every new screen there. So that it is rarely needed:
+
+- Read lists with `get_view(i)` and `let .Some(x) = … else { … }`. Write `v[i]` only where the line above proves `i`.
+- Cut text only at `floor_char_boundary` or a place `find` gave. `a - b` on unsigned numbers needs `a >= b` first, and sums of
+  outside numbers `checked_add`. `to_u8()` and its kind cut without a word: check the range before.
+- Anything from a file, the network or another program may be wrong: ids that are gone, lengths, sizes. Give each a limit, don't
+  write what you would refuse to read, and use `assert` and `requires` only for our own mistakes.
+- No recursion over outside data without a depth limit: a stack that runs over can't be caught.
+- Never print messages, tokens or paths.
+- Ship with `--symbols`, or the reports have no names of functions.
+
+`CLAWBAN_REOPEN=off` runs the app without all this, as `play.sh` does for the cases that aren't about it, and as a measurement
+of the app's own process should.
+
 ## Line budget
 
 `scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
@@ -91,6 +110,7 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 - Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
   `not covered: why` means never, `later: step 6: why` means then.
 - **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.
+- A case whose app opens again by itself has parts named `again` or `updated`: see the top of `play.sh`.
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.

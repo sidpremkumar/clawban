@@ -320,7 +320,11 @@ priv fn slot_at(s: ui.engine.SurfacePlacement) -> SlotAt {
 }
 
 /// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
-pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers } {
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers } { l.turn_keeping({ _ => }) }
+
+/// A turn that also shows the app to `keep`, to save what the user would miss after a fault: once what was typed is in it and
+/// before any press is answered, and again when all is.
+pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |A|) -> bool needs { ui.WindowHost, Native, Composers } {
     l.refresh()
     if l.quit || l.panes.len() == 0 { return false }
     l.look_around()
@@ -354,13 +358,16 @@ pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.S
     for i in 0..l.panes.len() {
         // The first one's wait ends for an event of any window.
         let n = l.poll(i, if i == 0 { wait } else { 0 }, mut events)
-        l.answer(i, composed(l.panes[i].shell.host_handle()), events[0..n])
+        l.answer(i, composed(l.panes[i].shell.host_handle()), [])
+        keep(l.seat.app)
+        l.answer(i, [], events[0..n])
     }
     loop {
         let line = Native.bar_picked()
         if line < 0 { break }
         if sent_by(l.bar, line) is .Some(msg) { l.send(msg) }
     }
+    keep(l.seat.app)
     !l.quit
 }
 

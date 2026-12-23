@@ -1,0 +1,71 @@
+# How the app comes back. First the guard hangs and then dies, with more printed than a pipe holds each time.
+launch text
+win Clawban
+keys
+click 300 300
+guard stop
+flood 300000
+type Half a message
+expect Half a message
+guard kill
+flood 300000
+type  about the pier
+expect Half a message about the pier
+procs 1
+quit
+# After a normal end everything is there without a word about it.
+launch
+win Clawban
+keys
+expect Half a message about the pier
+lacks our text
+type .
+see about the pier.
+shot 1-typed
+trap
+again
+win Clawban
+expect Clawban hit a bug and closed. Your text and screen are back.
+procs 2
+see Half a message about the pier.!
+shot 2-back
+keys
+trap
+again
+win Clawban
+keys
+trap
+again
+win Clawban stopped
+procs 1
+see three times
+shot 3-stopped
+press Open the Board
+win Clawban
+lacks Half a message
+procs 2
+see opened on the board
+shot 4-board
+menu Board/The Bridge
+see Half a message about the pier.!!!
+shot 5-text
+quit
+# The updater quits the app, puts a newer one in its place and opens it.
+launch
+win Clawban
+quit
+updated
+win Clawban
+expect Half a message about the pier.!!!
+lacks our text
+procs 2
+quit
+# The user quits while an update goes in, and nothing opens.
+launch
+win Clawban
+quit
+installed
+launch
+win Clawban
+lacks our text
+quit

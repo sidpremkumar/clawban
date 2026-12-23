@@ -40,6 +40,9 @@ priv fn Folder.file(f: Folder, doing: Doing, name: str) -> str fails { Failed } 
     std.path.join(f.path, name)
 }
 
+/// Where the file `name` is or would be, for what takes a path, such as a picture's view. Write only with `save`.
+pub fn Folder.path_of(f: Folder, name: str) -> str fails { Failed } { f.file(.Load, name)? }
+
 /// Replaces the file `name` with `bytes`. When that fails, it is as it was and nothing is left beside it.
 ///
 /// `.Stable` waits until the drive has the bytes for good. `.Ordered` is for what is saved at every key: just as whole after
@@ -77,14 +80,34 @@ pub fn Folder.remove(f: Folder, name: str) needs { std.sys.Fs } fails { Failed }
 /// Deletes what saves that were killed left behind, with the user's text in it. For the start, before anything else writes
 /// here: it would also take a file that is just being saved.
 pub fn Folder.clear_leftovers(f: Folder) needs { std.sys.Fs } fails { Failed } {
+    let _ = f.clear({ name, stat => name.starts_with(".") && name.ends_with(TEMP_SUFFIX) && !(stat.kind is .Dir) })?
+}
+
+/// Deletes the files whose names end with `ending`, such as ".png", and that were last written before `before`. Only ordinary
+/// files right in this folder: no links, nothing hidden and nothing in a folder inside it. Says how many went.
+pub fn Folder.remove_older(f: Folder, ending: str, before: std.time.Timestamp) -> u64 needs { std.sys.Fs } fails { Failed } {
+    // Without one it would be every file.
+    if ending.len() < 2 || !ending.starts_with(".") || ending.contains("/") { fail Failed { doing: .Clear, name: ending.clone(), why: .BadName } }
+    f.clear({ name, stat => stat.kind is .File && !name.starts_with(".") && name.ends_with(ending) && stat.modified.ns < before.ns })?
+}
+
+/// Deletes what `goes` picks. The others still go when one can't.
+priv fn Folder.clear(f: Folder, goes: |str, std.sys.Stat| -> bool) -> u64 needs { std.sys.Fs } fails { Failed } {
     let entries = std.sys.Fs.list(f.path) catch { e => fail failed(.Clear, "", e.kind) }
+    let gone: u64 = 0
     let bad: Option<Failed> = .None
     for entry in entries {
-        if !entry.name.starts_with(".") || !entry.name.ends_with(TEMP_SUFFIX) || entry.kind is .Dir { continue }
-        // The others still go when one doesn't.
-        std.sys.Fs.remove(std.path.join(f.path, entry.name)) catch { e => { bad = .Some(failed(.Clear, "", e.kind)) } }
+        let path = std.path.join(f.path, entry.name)
+        try {
+            // About the name itself: a link isn't followed, neither here nor by `remove`.
+            if goes(entry.name, std.sys.Fs.lstat(path)?) {
+                std.sys.Fs.remove(path)?
+                gone += 1
+            }
+        } catch { e => if !(e.kind is .NotFound) { bad = .Some(failed(.Clear, "", e.kind)) } }
     }
     if bad is .Some(e) { fail e }
+    gone
 }
 
 /// New content on the disk beside its target, not yet in its place.
