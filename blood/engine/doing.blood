@@ -7,7 +7,11 @@ namespace engine
 
 /// One thing to do outside. `by_user` is true only for what the user asked for in the app itself, and never for what a rule
 /// made of it. The engine sets it from the connection.
-@derive(Eq) pub struct Errand { pub command: data.Command, pub by_user: bool }
+@derive(Eq) pub struct Errand {
+    pub command: data.Command, pub by_user: bool
+    /// What counts as heard once this message got through.
+    pub heard: Option<data.Noticed> = .None
+}
 
 pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes }
 
@@ -59,7 +63,9 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
 /// A message to the agent of a card. Once it got through, and not when nobody knows whether it did, the engine hears that the user
 /// wrote, or that somebody else's is to reset the loop. Never both: the user's own resets it anyway. A coordinator is on no card.
 priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, reset_loop: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    // After `TimedOut` nothing counts as heard: an Inbox item that a coordinator hears twice is better than one it never hears.
     if (try simply(errand)) is .Err(why) { return .Err(why.clone()) }
+    if errand.heard is .Some(what) { tell(what)? }
     if (errand.by_user || reset_loop) && boards_now()? is .Some(boards) {
         for c in boards.cards {
             if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) {

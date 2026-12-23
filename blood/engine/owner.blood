@@ -200,7 +200,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
             continue
         }
         let by_user: bool = ask.by == .User && is_the_ask(ask.command, answer, command)
-        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command) } else { move command }, by_user })
+        after.push(if ask.by == .User { reminding(kept.value, settings, seen, command, by_user)? } else { Errand { command: move command, by_user } })
     }
     drop_completed(mut kept.value, at)
     // Before it is kept: the same change again hears what was so the first time.
@@ -260,12 +260,15 @@ priv fn is_the_users(what: data.MissionCommand, follows: bool) -> bool {
     }
 }
 
-/// The user's words to a coordinator, with what waits for the user, so that an answer in the chat settles that too.
-priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command) -> data.Command needs { data.MissionRules } {
+/// The user's words to a coordinator, with what is new and what waits for the user, so that an answer in the chat settles that too.
+priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by_user: bool) -> Errand needs { Rules, std.sys.Random } fails { data.Refused } {
     if command is .Agent(.Send { thread, text, deliver, reset_loop }) && seat_of(boards, thread) is .Some((board, seat)) {
-        return .Agent(.Send { thread: thread.clone(), text: "$text${data.MissionRules.reminders(boards, settings, seen, board, seat)}", deliver, reset_loop })
+        let aside: data.Aside = data.BoardRules.reminders(boards, board, seat, base.Fence.new(new_ids(1)?[0]))
+        let words: str = "$text${aside.text}${data.MissionRules.reminders(boards, settings, seen, board, seat)}"
+        let heard: Option<data.Noticed> = if aside.notes.is_empty() { .None } else { .Some(.Heard { board, seat, thread: thread.clone(), notes: aside.notes }) }
+        return Errand { command: .Agent(.Send { thread: thread.clone(), text: words, deliver, reset_loop }), by_user, heard }
     }
-    command.clone()
+    Errand { command: command.clone(), by_user }
 }
 
 /// What a mission's mate is told that carries on, after a `Replace` or at a new try. Whoever starts it asks then, not before:
