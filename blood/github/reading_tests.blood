@@ -232,7 +232,8 @@ test "all that polls waits while little of the hour's limit is left, and the use
 }
 
 test "the pull requests of branches are found, whose names are variables only" {
-    let found = "{\"data\":{\"rateLimit\":{\"remaining\":50,\"resetAt\":\"1970-01-01T01:00:00Z\"},\"repository\":{\"p0\":{\"nodes\":[${node(101, "\"state\":\"OPEN\"")},${node(100, "\"state\":\"CLOSED\"")}]},\"p1\":{\"nodes\":[${node(102, "\"state\":\"MERGED\"")}]}}}}"
+    let ours = "\"isCrossRepository\":false"
+    let found = "{\"data\":{\"rateLimit\":{\"remaining\":50,\"resetAt\":\"1970-01-01T01:00:00Z\"},\"repository\":{\"defaultBranchRef\":{\"name\":\"main\"},\"p0\":{\"nodes\":[${node(101, "\"state\":\"OPEN\",$ours")},${node(100, "\"state\":\"CLOSED\",$ours")}]},\"p1\":{\"nodes\":[${node(102, "\"state\":\"MERGED\",$ours")}]}}}}"
     let origin = ok("git@github.com:demo/trailhead.git\n")
     let d = Desk.new([origin.clone(), ok(found)])
     defer Desk.close(move d)
@@ -250,6 +251,22 @@ test "the pull requests of branches are found, whose names are variables only" {
         assert failure(try outside.GitHub.find("/app", ["a"])).fault is .NotFound
         d.says([ok("https://gitlab.com/o/r.git\n")])
         assert failure(try outside.GitHub.find("/app", ["a"])).why == "This repository isn't on GitHub."
+    }
+}
+
+test "a pull request of a fork's branch, or of the default one, isn't an agent's" {
+    let ours = "\"isCrossRepository\":false"
+    // The default branch, what the answer says of the one on `sow` and of the one on `main`, and what is found.
+    for (main, sow, on_main, numbers) in [
+        ("{\"name\":\"main\"}", ours.clone(), ours.clone(), [1u64].to_vec()), ("{\"name\":\"main\"}", "\"isCrossRepository\":true", ours.clone(), []), ("{\"name\":\"main\"}", "", "", []), ("null", ours.clone(), ours.clone(), [])
+        ("{\"name\":\"trunk\"}", ours.clone(), ours.clone(), [1, 2])
+    ] {
+        let d = Desk.new([ok("git@github.com:demo/trailhead.git\n"), ok("{\"data\":{\"repository\":{\"defaultBranchRef\":$main,\"p0\":{\"nodes\":[${node(1, sow)}]},\"p1\":{\"nodes\":[${node(2, on_main)}]}}}}")])
+        defer Desk.close(move d)
+        provide { Desks, Hub(d.wire), Gh(d.held) } {
+            std.test.assert_eq("$main $sow", [p.number for p in outside.GitHub.find("/app", ["sow", "main"])?], numbers.clone())
+            assert d.query(1).contains("defaultBranchRef{name}") && d.query(1).contains("isCrossRepository")
+        }
     }
 }
 

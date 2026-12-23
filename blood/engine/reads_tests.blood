@@ -75,13 +75,13 @@ test "whoever wants a page from outside waits for it, nobody else does, and who 
 }
 
 test "four pages are read at once, and what the user does never waits for them" {
-    let t: Todo = Todo { jobs: [Job { lane: "$READS$n", work: .Read { what: .Pull("$n"), wants: Needed {} } } for n in 0..6] }
+    let t: Todo = Todo { jobs: [Job { lanes: ["$READS$n"], work: .Read { what: .Pull("$n"), wants: Needed {} } } for n in 0..6] }
     for job in lanes([to_thread("a")]) { t.jobs.push(job.clone()) }
     let begun: Vec<str> = []
-    while t.begin() is .Some(job) { begun.push(job.lane.clone()) }
+    while t.begin() is .Some(job) { begun.push(job.lanes[0].clone()) }
     assert begun.len() == 5 && begun[4] == "a" && t.jobs.len() == 2
     t.busy.retain({ lane => lane != "${READS}0" })
-    assert t.begin() is .Some(job) && job.lane == "${READS}4" && t.begin().is_none()
+    assert t.begin() is .Some(job) && job.lanes == ["${READS}4"] && t.begin().is_none()
 }
 
 /// What came of it, and what was asked for it.
