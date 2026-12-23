@@ -31,11 +31,11 @@ priv fn issue(name: str, title: str) -> data.Issue {
     data.Issue { link: data.IssueLink { identifier: name.clone(), issue_id: text_id(name), url: "https://linear.app/acme/issue/$name" }, state: text_id("s"), team: text_id("t"), title: title.clone() }
 }
 priv fn thread(name: str, title: str, on: Option<data.OnCard>) -> data.Importable {
-    data.Importable { on, project: "website", what: .Thread(data.Thread { id: text_id(name), runtime: .T3, status: .Completed, title: title.clone(), updated_at: .Some(NOW) }) }
+    data.Importable { on: on.clone(), project: "website", what: .Thread(data.Thread { id: text_id(name), runtime: .T3, status: .Completed, title: title.clone(), updated_at: .Some(NOW) }) }
 }
 priv fn pane(name: str, title: str, cli: data.RexCli, on: Option<data.OnCard>) -> data.Importable {
     let place = data.RexPane { agent_id: text_id(""), block_id: text_id(name), cli, session_id: text_id("Website"), window_id: text_id("w"), worktree_kind: .None }
-    data.Importable { on, what: .Thread(data.Thread { folder: .Some("/work/site"), id: text_id("rex:$name"), pane: .Some(place), runtime: .Rex, status: .Running, title: title.clone() }) }
+    data.Importable { on: on.clone(), what: .Thread(data.Thread { folder: .Some("/work/site"), id: text_id("rex:$name"), pane: .Some(place), runtime: .Rex, status: .Running, title: title.clone() }) }
 }
 priv fn on_chores() -> Option<data.OnCard> { .Some(data.OnCard { board: id(1), card: id(7), name: "Chores" }) }
 

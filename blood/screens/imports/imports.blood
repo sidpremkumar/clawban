@@ -139,13 +139,22 @@ fn issue_key(issue: data.Issue) -> str { "issue-${issue.link.identifier}" }
 fn Import.shown(s: Import) -> Vec<u64> {
     if s.from == .Linear { return [i for i in 0..s.issues.len()] }
     let words: Vec<str> = if s.from == .Due { [] } else { [word.clone() for word in std.text.lower(s.field.value).split_whitespace()] }
-    [i for i in 0..s.all.len() if words.view_of().all({ word => fields_of(s.all[i]).any({ field => std.text.lower(field).contains(word) }) })]
+    [i for i in 0..s.all.len() if has_all(fields_of(s.all[i]), words)]
+}
+
+priv fn has_all(fields: Vec<str>, words: Vec<str>) -> bool {
+    for word in words { if !fields.any({ field => std.text.lower(field).contains(word) }) { return false } }
+    true
 }
 
 priv fn fields_of(one: data.Importable) -> Vec<str> {
     let .Thread(thread) = one.what else { return [] }
-    let pane: Vec<str> = if thread.pane is .Some(pane) { [cli_name(pane.cli), pane.session_id.text.clone()] } else { [] }
-    [thread.title.clone(), one.project.clone(), status_of(thread), thread.id.text.clone(), thread.folder.clone() ?? ""].concat(pane)
+    let out: Vec<str> = [thread.title.clone(), one.project.clone(), status_of(thread), thread.id.text.clone(), thread.folder.clone() ?? ""]
+    if thread.pane is .Some(pane) {
+        out.push(cli_name(pane.cli))
+        out.push(pane.session_id.text.clone())
+    }
+    out
 }
 
 fn cli_name(cli: data.RexCli) -> str { match cli { .Claude => "Claude Code", .Codex => "Codex", .Agy => "Antigravity" } }

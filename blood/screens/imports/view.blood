@@ -35,7 +35,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Import, t: kit.Theme) {
     }, { mut v =>
         v.row("goes", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text_box("words", s.foot(), .Fill, .Hug, t.words(mut v, .Meta, .TextFaint)) }
         kit.button(mut v, "close", if s.is_first { "Done" } else { "Cancel" }, kit.ButtonLook {}, t, .Close)
-        kit.button(mut v, "import", s.main(), kit.ButtonLook { kind: .Primary, disabled: !s.can_go(), busy: s.sent.is_some() }, t, .Go)
+        kit.button(mut v, "import", s.verb(), kit.ButtonLook { kind: .Primary, disabled: !s.can_go(), busy: s.sent.is_some() }, t, .Go)
     })
 }
 
@@ -51,7 +51,7 @@ priv fn Import.head(s: Import) -> (str, str, str) {
 }
 
 /// What the main button says.
-fn Import.main(s: Import) -> str {
+fn Import.verb(s: Import) -> str {
     match s.from {
         .Linear => "Import"
         .T3 => if s.current() is .Some(i) && s.all[i].on.is_some() { "Show Card" } else { "Import" }
