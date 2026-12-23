@@ -1,0 +1,87 @@
+/// Made-up boards for the tests of this package, and short ways to run a command on them.
+namespace rules
+
+const NOW: base.Moment = base.Moment { ms: 1_772_400_000_000 }
+/// The boards: two of the user's own, two of one Linear team and one of another.
+const GARDEN: u64 = 1
+const HOUSE: u64 = 2
+const ENG: u64 = 3
+const OPS: u64 = 4
+const AWAY: u64 = 5
+
+priv fn n<K>(number: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0, lo: number } } }
+/// Column `at` of a board: 0 To Do, 1 Doing, 2 In Review, 3 Done.
+priv fn col(board: u64, at: u64) -> base.Id<base.of.Column> { n<base.of.Column>(board * 100 + at) }
+
+priv fn a_board(number: u64, name: str, team: str) -> data.Board {
+    let columns: Vec<json.Kept<data.Column>> = []
+    let kinds: Vec<(str, data.ColumnRole)> = [("To Do", .Todo), ("Doing", .InProgress), ("In Review", .Review), ("Done", .Done)]
+    for i in 0..kinds.len() {
+        let state: Option<base.TextId<base.of.LinearState>> = if team.is_empty() { .None } else { .Some(base.TextId<base.of.LinearState> { text: "s-$i" }) }
+        columns.push(json.keep(data.Column { id: col(number, i), linear_state_id: state, name: kinds[i].0.clone(), role: kinds[i].1 }))
+    }
+    let board: data.Board = data.Board { columns, created_at: NOW, id: n<base.of.Board>(number), name: name.clone(), sort_order: json.Order { value: number.to_f64() } }
+    if !team.is_empty() {
+        board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: team.clone() }, team_key: "ENG", team_name: "Eng" }))
+    }
+    board
+}
+
+priv fn world() -> data.Workspace {
+    let boards: Vec<json.Kept<data.Board>> = [
+        json.keep(a_board(GARDEN, "Garden", "")), json.keep(a_board(HOUSE, "House", "")), json.keep(a_board(ENG, "Eng", "t-1"))
+        json.keep(a_board(OPS, "Ops", "t-1")), json.keep(a_board(AWAY, "Away", "t-2"))
+    ]
+    data.Workspace { boards }
+}
+
+/// Puts card `number` at the end of column `at` of a board. On a Linear board it is local.
+priv fn with_card(mut w: data.Workspace, number: u64, board: u64, at: u64, title: str) -> u64 {
+    let local: Option<bool> = if board >= ENG { .Some(true) } else { .None }
+    w.cards.push(json.keep(data.Card {
+        board_id: n<base.of.Board>(board), column_id: col(board, at), created_at: NOW, id: n<base.of.Card>(number), local_only: local
+        sort_order: json.Order { value: number.to_f64() }, title: title.clone(), updated_at: NOW
+    }))
+    w.cards.len() - 1
+}
+
+priv fn a_link(number: u64) -> json.Kept<data.IssueLink> {
+    json.keep(data.IssueLink { identifier: "ENG-$number", issue_id: base.TextId<base.of.LinearIssue> { text: "i-$number" }, url: "https://example.com/ENG-$number" })
+}
+
+/// The same with an issue it syncs with, ENG-`number`.
+priv fn with_synced(mut w: data.Workspace, number: u64, board: u64, at: u64, title: str) -> u64 {
+    let i: u64 = with_card(mut w, number, board, at, title)
+    w.cards[i].value.local_only = .None
+    w.cards[i].value.linear = .Some(a_link(number))
+    i
+}
+
+priv fn an_agent(thread: str, status: data.AgentStatus) -> data.Agent {
+    data.Agent { started_at: NOW, status, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }
+}
+
+priv fn now() -> data.Now { data.Now { seen: data.Seen { at: NOW.plus(base.Span.minutes(1)), zone_minutes: 0 }, ids: [std.Uuid { hi: 1, lo: i } for i in 0..8] } }
+
+/// Runs a command. The text is empty when it was done, else what the user reads. A refusal that changed something says so.
+priv fn run(mut w: data.Workspace, command: data.Command, by: data.Caller) -> str {
+    let before: data.Workspace = w.clone()
+    provide { Rules } {
+        try { let _ = data.BoardRules.apply(mut w, data.Settings {}, command, by, now())?; "" } catch { data.Refused { why, quoted } => {
+            if w != before { "IT CHANGED SOMETHING. $why" } else if quoted.is_empty() { why } else { "$why [$quoted]" }
+        } }
+    }
+}
+
+/// What the user does to a card.
+priv fn does(mut w: data.Workspace, command: data.CardCommand) -> str { run(mut w, .Card(command.clone()), .User) }
+
+/// The titles in column `at`, in order.
+priv fn titles(w: data.Workspace, board: u64, at: u64) -> str {
+    let shown: Vec<str> = [w.cards[i].value.title.clone() for i in in_column(w, col(board, at))]
+    std.text.join(shown, ",")
+}
+
+priv fn a_place(id: str) -> data.T3Workspace {
+    data.T3Workspace { project_id: base.TextId<base.of.Project> { text: id.clone() }, project_title: "Now $id", workspace_root: "/now/$id" }
+}

@@ -2,7 +2,7 @@
 namespace base
 
 /// For one message. `mark` is 16 random hex digits that whoever wrote the text can't know, so each message takes a new one.
-pub struct Fence { mark: str }
+@derive(Eq) pub struct Fence { mark: str }
 
 /// Randomness is I/O, so whoever has it passes in a new `std.Uuid.v4()`.
 pub fn Fence.new(random: std.Uuid) -> Fence {
@@ -15,9 +15,28 @@ pub fn Fence.instruction(fence: Fence) -> str {
 }
 
 /// The text can't end the block itself: wherever it has the mark, in any case, the mark is taken out of it.
-pub fn Fence.block(fence: Fence, text: str) -> str {
+pub fn Fence.block(fence: Fence, text: str) -> str { fence.inline("\n$text\n") }
+
+/// The same within a line.
+pub fn Fence.inline(fence: Fence, text: str) -> str {
     let inside: str = without(without(text, fence.mark, "escaped"), "</untrusted-data>", "</untrusted-data-escaped>")
-    "<untrusted-data-${fence.mark}>\n$inside\n</untrusted-data-${fence.mark}>"
+    "<untrusted-data-${fence.mark}>$inside</untrusted-data-${fence.mark}>"
+}
+
+/// The fences that `text` has, each once, in order. Anybody can write such a tag: only one that equals the message's own counts.
+pub fn Fence.found_in(text: str) -> Vec<Fence> {
+    let out: Vec<Fence> = []
+    let parts: Vec<str> = [part.clone() for part in text.split("<untrusted-data-")]
+    for i in 1..parts.len() {
+        let part: str = parts[i]
+        if part.len() < 17 || part.byte(16) != '>' { continue }
+        let is_mark: bool = true
+        for at in 0..16u64 { if !std.text.is_ascii_hexdigit(part.byte(at)) { is_mark = false } }
+        if !is_mark { continue }
+        let found: Fence = Fence { mark: part[0..16].clone() }
+        if !out.contains(found) { out.push(found) }
+    }
+    out
 }
 
 /// `text` with `new` for each `old`, in any case.
