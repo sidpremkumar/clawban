@@ -59,7 +59,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/captain/goldens.rs` `a_board_without_a_captain` | `screens/captain/panel_tests.blood` "a board without a captain says what one is, and starts it with its minion" |
+| `mac/src/screens/captain/goldens.rs` `a_board_without_a_captain` | `screens/captain/panel_tests.blood` "a board without a captain says what one is, and starts it, and no minion without it" |
 | `mac/src/screens/captain/goldens.rs` `an_agent_that_failed` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/goldens.rs` `a_conversation` | `scripts/drive/cases/chat/select.txt`, `scripts/drive/cases/chat/looks.txt` |
 | `mac/src/screens/captain/goldens.rs` `a_chat_loading` | later: step 8: needs the engine and its threads |

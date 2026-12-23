@@ -13,7 +13,7 @@ priv const SUMMARY: u64 = 70
 /// What a command of the panel is for.
 @derive(Copy, Eq)
 pub enum Wish {
-    /// Somebody new, whether the seat is empty or not. A captain gets a minion along with it, unless there is one.
+    /// Somebody new, whether the seat is empty or not. A captain gets a minion once it is there, unless there is one.
     Start
     /// Somebody new, who goes on from the notes of the one that is there. Without fresh ones that one is asked for them first.
     Replace
@@ -42,6 +42,8 @@ struct Asked {
     n: u64, board: base.Id<base.of.Board>, wish: Wish, seat: data.Seat
     /// Who sat there then, and what was stuck.
     was: Option<base.TextId<base.of.Thread>>, stuck: Vec<data.Stuck>, is_over: bool = false
+    /// A captain that is to have a minion, as the board has none.
+    is_alone: bool = false
 }
 
 /// The page shows what came of it, or somebody else did the same.
@@ -98,13 +100,23 @@ fn Panel.run(mut s: Panel, k: Known, wish: Wish, seat: data.Seat, turn: u64) {
         _ if s.is_changing(k, seat) => {}
         .Start => {
             s.asks(k, wish, seat, .Start { board, seat, how: FREELY })
-            if seat is .Captain && k.minion.is_none() && !s.is_changing(k, .Minion) { s.asks(k, wish, .Minion, .Start { board, seat: .Minion, how: FREELY }) }
+            if seat is .Captain { s.asked[s.asked.len() - 1].is_alone = k.minion.is_none() }
         }
         .Leave => s.asks(k, wish, seat, .Seat { board, seat, thread: .None })
         .Replace => s.asks(k, wish, seat, .Replace { board, seat })
         // It may have come back since, and then it has notes to give.
         .ReplaceLost => if standing_in(k.seats, seat) is .Gone { s.asks(k, wish, seat, .Replace { board, seat, without_handoff: true }) }
     }
+}
+
+/// A captain is there. Its minion starts only now, or it would sit there alone after a captain that was refused. The board may no longer
+/// be on show.
+fn Panel.joined(mut s: Panel, board: base.Id<base.of.Board>) {
+    let has_one = s.known is .Some(k) && k.id == board && (k.minion.is_some() || k.is_new_coming(.Minion))
+    if has_one || s.asked.view_of().any({ one => one.board == board && one.seat is .Minion }) { return }
+    s.count += 1
+    s.asked.push(Asked { n: s.count, board, wish: .Start, seat: .Minion, was: .None, stuck: [] })
+    s.outs.push(.Do { n: s.count, command: .Crew(.Start { board, seat: .Minion, how: FREELY }) })
 }
 
 fn Panel.asks(mut s: Panel, k: Known, wish: Wish, seat: data.Seat, move command: data.CrewCommand) {

@@ -110,14 +110,14 @@ fn Rig.outs(mut r: Rig) -> str {
     } for one in std.mem.replace(mut r.a.s.outs, [])], "; ")
 }
 
-test "a board without a captain says what one is, and starts it with its minion" {
+test "a board without a captain says what one is, and starts it, and no minion without it" {
     let r = rig(page())
     assert r.says().contains("No captain for this board") && r.says().contains("Start two T3 Code threads in harbour: a captain you talk to") && !r.says().contains("Another screen")
     assert r.a.s.inside() == .Nobody && r.a.s.talk() is .None
     let start = r.own(["nobody", "actions", "buttons", "start", "press"])
     r.click(start)
     r.click(start)
-    assert r.outs() == "do 1 captain; do 2 minion" && r.says().contains("Starting")
+    assert r.outs() == "do 1 captain" && r.says().contains("Starting")
     r.click(r.own(["nobody", "actions", "buttons", "existing", "press"]))
     assert r.outs() == ""
     assert r.a.s.went(1, .Refused(data.Refused { why: "No." })) && !r.a.s.went(1, .Done) && r.outs() == "No."
@@ -138,7 +138,8 @@ test "nobody is started over a captain that is there, or between the end of a st
     let r = rig(page())
     let start = r.own(["nobody", "actions", "buttons", "start", "press"])
     r.click(start)
-    assert r.outs() == "do 1 captain; do 2 minion" && !r.a.s.went(1, .Done) && !r.a.s.went(2, .Done)
+    assert r.outs() == "do 1 captain" && !r.a.s.went(1, .Done) && r.outs() == "do 2 minion"
+    assert !r.a.s.went(1, .Done) && !r.a.s.went(2, .Done) && r.outs() == ""
     r.settle()
     r.click(start)
     // The next page may still be from before.
@@ -154,13 +155,19 @@ test "nobody is started over a captain that is there, or between the end of a st
     r.news()
     r.click(start)
     assert r.outs() == "do 3 captain" && !r.a.s.went(3, .Done)
+    // No page showed the minion yet that followed the first.
+    assert r.outs() == ""
     // It is after another board, too, though no page showed the captain.
     for n in [2u64, 1] {
         r.p.board.id = id(n)
         r.news()
     }
     r.click(start)
-    assert r.outs() == "do 4 captain; do 5 minion"
+    assert r.outs() == "do 4 captain"
+    // Its minion follows it there as well.
+    r.p.board.id = id(2)
+    r.news()
+    assert !r.a.s.went(4, .Done) && r.outs() == "do 5 minion"
 }
 
 test "a board with no project leads to its settings, and one in Rex gets new panes only" {
@@ -176,7 +183,7 @@ test "a board with no project leads to its settings, and one in Rex gets new pan
     r.news()
     assert r.says().contains("Start two Rex panes in pier") && !r.says().contains("Use existing")
     r.click(r.own(["nobody", "actions", "buttons", "start", "press"]))
-    assert r.outs() == "do 1 captain"
+    assert r.outs() == "do 1 captain" && !r.a.s.went(1, .Done) && r.outs() == ""
 }
 
 test "why no captain started stands at the button, and one that may have started is looked for first" {
@@ -188,8 +195,8 @@ test "why no captain started stands at the button, and one that may have started
     r.settle()
     assert r.outs() == "T3 Code said no." && r.says().contains("no such project") && !r.says().contains("look in")
     r.click(start)
-    assert !r.says().contains("T3 Code said no.") && r.outs() == "do 3 captain"
-    assert r.a.s.went(3, .Refused(data.Refused { why: "T3 Code didn't answer in time.", may_have_happened: true }))
+    assert !r.says().contains("T3 Code said no.") && r.outs() == "do 2 captain"
+    assert r.a.s.went(2, .Refused(data.Refused { why: "T3 Code didn't answer in time.", may_have_happened: true }))
     r.settle()
     assert r.outs() == "T3 Code didn't answer in time. The captain may have started all the same: look in T3 Code before you start another."
     r.click(r.own(["nobody", "actions", "buttons", "trouble", "look", "press"]))
@@ -199,7 +206,7 @@ test "why no captain started stands at the button, and one that may have started
     r.click(start)
     r.p.board.id = id(2)
     r.news()
-    assert !r.says().contains("in time") && !r.says().contains("Starting") && !r.a.s.went(4, .Gone(data.Gone { may_have_acted: true }))
+    assert !r.says().contains("in time") && !r.says().contains("Starting") && !r.a.s.went(3, .Gone(data.Gone { may_have_acted: true }))
 }
 
 test "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" {

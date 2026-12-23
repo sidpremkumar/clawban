@@ -283,6 +283,7 @@ const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .N
 pub fn Panel.went(mut s: Panel, n: u64, how: How) -> bool {
     let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
     let (board, wish, seat, was) = (s.asked[i].board, s.asked[i].wish, s.asked[i].seat, s.asked[i].was.clone())
+    if how is .Done && std.mem.replace(mut s.asked[i].is_alone, false) { s.joined(board) }
     if how is .Done && !(s.known is .Some(k) && k.id == board && s.asked[i].shows(k)) {
         s.asked[i].is_over = true
         return false
@@ -297,8 +298,6 @@ pub fn Panel.went(mut s: Panel, n: u64, how: How) -> bool {
     }
     // Another board has nothing to say of it, and its own panel is somewhere else.
     if !on_show { return false }
-    // A captain and a minion start with one press, and why there is no captain counts for more.
-    if seat is .Minion && s.trouble is .Some(t) && t.board == board && t.seat is .Captain { return false }
     if seat is .Minion && wish is .Start { why = "The minion didn't start. $why" }
     let trouble = Trouble { board, wish, seat, was, why: why.clone(), quoted, look: if unsure { .Some(app) } else { .None } }
     s.outs.push(.Say { text: if unsure { "$why ${trouble.unsure_words(app)}" } else { why } })
