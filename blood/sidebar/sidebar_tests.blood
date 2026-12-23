@@ -637,7 +637,7 @@ test "an agent with work to review opens its pull request, and of several the us
 
 priv fn of(service: data.Service, state: data.ServiceState) -> data.ServiceRow { data.ServiceRow { service, state } }
 
-test "the foot says how the services stand, lists them, and offers Rex where there is no T3" {
+test "the foot says how the services stand, lists them, and offers Rex when told to" {
     let r = rig(page())
     assert services_words([]) == "Set up integrations" && services_words([of(.T3, .Works), of(.Linear, .Unchecked), of(.Grafana, .Off)]) == "2 integrations connected"
     assert services_words([of(.T3, .Works), of(.Linear, .NeedsSetup)]) == "Linear needs setup" && services_words([of(.T3, .Refused), of(.Linear, .Unreadable)]) == "2 integrations need attention"
@@ -649,7 +649,7 @@ test "the foot says how the services stand, lists them, and offers Rex where the
     assert r.has(list)
     r.key(.Escape)
     assert !r.has(list)
-    r.a.s.services = [of(.Rex, .Off)]
+    r.a.s.offers_rex = true
     r.settle()
     r.click(r.a.s.at.child("inside").child("rex").child("press"))
     assert r.outs() == [Out.OfferRex]

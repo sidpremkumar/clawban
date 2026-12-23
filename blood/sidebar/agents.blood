@@ -159,9 +159,6 @@ priv fn service_tone(s: data.ServiceState) -> kit.Tone {
 
 priv fn is_wanting(r: data.ServiceRow) -> bool { r.state is .NeedsSetup | .Refused | .Unreadable }
 
-/// Rex is on this Mac and not in use, and there is no T3.
-fn offers_rex(rows: [data.ServiceRow]) -> bool { rows.any({ r => r.service is .Rex && r.state is .Off }) && !rows.any({ r => r.service is .T3 }) }
-
 /// One line for all: what is wrong, or else how many there are. One nobody asked yet is no news.
 fn services_words(rows: [data.ServiceRow]) -> str {
     let (bad, on) = (0u64, 0u64)
@@ -177,7 +174,7 @@ fn services_words(rows: [data.ServiceRow]) -> str {
 
 priv fn draw_foot(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
     kit.rule(mut v, "foot-line", t, .SidebarBorder)
-    if offers_rex(s.services) {
+    if s.offers_rex {
         v.stack("rex", ui.Box { h: high(t), pad: ui.Insets { left: 6.0, right: 6.0, top: 3.0 } }) { mut v =>
             pressable(mut v, "Rex detected. Enable Rex Runtime.", false, "Rex is installed on this Mac. Click to enable Rex Runtime and import active sessions.", t, .OfferRex)
             face(mut v, SIDE, 6.0) { mut v =>

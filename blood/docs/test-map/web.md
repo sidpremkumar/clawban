@@ -6,7 +6,7 @@ in pull requests are tested there too: `github/` has no test of a guarded downlo
 | Rust test | Blood |
 | --- | --- |
 | `clawban-integrations/src/lib.rs` `one_tls_crypto_provider_is_linked` | not covered: Blood links no crypto of its own; Apple's networking does TLS |
-| `clawban-integrations/src/http/status.rs` `the_summary_names_what_is_wrong_else_counts` | `sidebar/sidebar_tests.blood` "the foot says how the services stand, lists them, and offers Rex where there is no T3" |
+| `clawban-integrations/src/http/status.rs` `the_summary_names_what_is_wrong_else_counts` | `sidebar/sidebar_tests.blood` "the foot says how the services stand, lists them, and offers Rex when told to" |
 | `clawban-integrations/src/http/ureq_client.rs` `a_post_carries_its_headers_and_length` | `scripts/web/ask_tests.blood` "a post carries its headers and its body, and nothing about the user" |
 | `clawban-integrations/src/http/ureq_client.rs` `a_redirect_is_handed_back_unless_asked_for` | `scripts/web/ask_tests.blood` "redirects are answers, or are followed over https without anything the caller sent" |
 | `clawban-integrations/src/http/ureq_client.rs` `size_and_time_are_capped` | `scripts/web/ask_tests.blood` "requests, their limits and what goes wrong", "the time limit is for all of it, and a cancelled task ends its request (timed)" |
