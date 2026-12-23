@@ -78,7 +78,7 @@ fn Watcher.settle_done(mut w: Watcher, boards: data.Workspace, rex: bool, now: b
         let loses: bool = false
         if what == .Settle {
             // Another agent on this card since then is settled like the first.
-            if w.settled.get_view(key) is .Some(settled) && settled == thread_of(on.agent) { continue }
+            if w.settled.get_view(key) is .Some(settled) && settled == data.thread_key(on.agent.thread_id) { continue }
             let .Some(at) = (w.settling.lookup(key) ?? Tries {}).next() else { continue }
             if at.ms > now.ms {
                 next = sooner(next, .Some(at))
@@ -109,7 +109,7 @@ fn Watcher.settle_done(mut w: Watcher, boards: data.Workspace, rex: bool, now: b
                 match carry(.Agent(.Settle { card: on.card, settled: true, remove_worktree: loses })) {
                     .Done => {
                         tries = Tries {}
-                        let _ = w.settled.put(key.clone(), thread_of(on.agent))
+                        let _ = w.settled.put(key.clone(), data.thread_key(on.agent.thread_id))
                         let _ = w.say(.SettledInDone { card: on.card, thread, on: true })?
                     }
                     .Refused => { tries = tries.failed(now) }

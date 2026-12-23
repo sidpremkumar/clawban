@@ -79,10 +79,7 @@ pub bundle Watches = { data.Engine, outside.Agents, outside.GitHub, Carries }
 /// An agent on a card, as the boards have it.
 struct OnCard { card: base.Id<base.of.Card>, agent: data.Agent }
 
-fn OnCard.unseen(on: OnCard) -> Look { Look { thread: thread_of(on.agent) } }
-
-/// The agent's thread, the same for each of T3's names for it.
-fn thread_of(agent: data.Agent) -> str { if agent.thread_id.text.starts_with("rex:") { agent.thread_id.text.clone() } else { data.thread_key(agent.thread_id) } }
+fn OnCard.unseen(on: OnCard) -> Look { Look { thread: data.thread_key(on.agent.thread_id) } }
 
 priv fn agents_on(boards: data.Workspace) -> Vec<OnCard> {
     let out: Vec<OnCard> = []
@@ -181,7 +178,7 @@ fn Watcher.tidy(mut w: Watcher, boards: data.Workspace, now: base.Moment) {
     // The thread on each card.
     let there: Map<str, str> = Map.new()
     for card in boards.cards {
-        let _ = there.put(card.value.id.text(), if card.value.agent is .Some(agent) { thread_of(agent.value) } else { "" })
+        let _ = there.put(card.value.id.text(), if card.value.agent is .Some(agent) { data.thread_key(agent.value.thread_id) } else { "" })
     }
     w.looks.retain { card, look => if there.get_view(card) is .Some(thread) { thread == look.thread } else { !is_time } }
     w.heard.retain { card, heard => if there.get_view(card) is .Some(thread) { thread == heard.thread } else { !is_time } }
@@ -239,7 +236,7 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
             look.unread = false
         })
         if agent.is_some() && !rex {
-            let i: u64 = w.heard.ensure(on.card.text(), Heard { thread: thread_of(on.agent) })
+            let i: u64 = w.heard.ensure(on.card.text(), Heard { thread: data.thread_key(on.agent.thread_id) })
             w.heard.with_value_mut(i, { mut heard => heard.owed = true })
         }
         let (told, happened) = w.compare(on, agent)
@@ -336,7 +333,7 @@ struct News { on: OnCard, agent: Option<data.Agent>, told: Told, happened: Vec<d
 /// What happened to the agent since its card had it as it is there. The first look is only what later ones are compared with, unless
 /// the agent was started since the watching began.
 fn Watcher.compare(w: Watcher, on: OnCard, seen: Option<data.Agent>) -> (Told, Vec<data.Happening>) {
-    let told: Told = Told { thread: thread_of(on.agent) }
+    let told: Told = Told { thread: data.thread_key(on.agent.thread_id) }
     let is_known: bool = false
     if w.told.get_view(on.card.text()) is .Some(known) {
         told = known.to_owned()

@@ -24,11 +24,11 @@ fn Watcher.find_new(mut w: Watcher, boards: data.Workspace) {
     for on in agents_on(boards) {
         let urls: Vec<str> = [pull.value.url.clone() for pull in on.agent.pull_requests]
         if w.had.get_view(on.card.text()) is .Some(before) {
-            if before.thread == thread_of(on.agent) {
+            if before.thread == data.thread_key(on.agent.thread_id) {
                 for url in urls { if !(before.urls.any({ old => data.pull_key(old) == data.pull_key(url) })) { w.labels.push(Label { card: on.card, url: url.clone() }) } }
             }
         }
-        let _ = now_has.put(on.card.text(), Had { thread: thread_of(on.agent), urls })
+        let _ = now_has.put(on.card.text(), Had { thread: data.thread_key(on.agent.thread_id), urls })
     }
     w.had = now_has
 }
