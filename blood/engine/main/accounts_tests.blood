@@ -116,7 +116,7 @@ test "a key that was just typed goes to its own service alone, with no redirect,
         for (sources, wants) in [(Option<str>.Some("[]"), "Acme: no data sources"), (.None, "Acme. Its data sources couldn't be read")] {
             let town: Town = Town {}
             let _ = town.says.remove(5)?
-            if sources is .Some(list) { town.says.push(("https://g.example.com/api/datasources", 200, list)) }
+            if sources is .Some(list) { town.says.push(("https://g.example.com/api/datasources", 200, list.clone())) }
             assert came(town.clone(), grafana).0 == [wants]
         }
         // It leads elsewhere, and nobody follows.
