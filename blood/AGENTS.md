@@ -69,7 +69,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows |
 | `t.scaled(32.0)` | A height that has to grow with the text |
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
-| `kit.Look`, `kit.LookMode` | Dark or Light; and what Settings holds: System, Dark, Light |
+| `base.LookMode`, `kit.Look` | What Settings holds: System, Dark, Light; and what is drawn, by `Look.of(mode, system_dark)` |
 | `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's |
 | `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
 | `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |
@@ -140,6 +140,8 @@ answer is exit 0, or exit 1 with the reason:
 - `[T; N]` takes a number, not a named constant. A labelled argument can't skip one with a default before it.
 - No `Copy` over 64 bytes: `lint` counts it as a finding. Parameters borrow anyway.
 - `ui.app.Runner` draws before the app can place a native view, so it trails by a frame: hence our loop in `shell`.
+- The loop has one autorelease pool, emptied each turn before it waits (`shell_drain`). Native code that it calls needs none
+  of its own; what may run on another thread, such as `shell_wake`, does.
 - Blood sees no right clicks, no system dark mode, no Increase Contrast, and can't type into its own editor of several lines.
 - A moving thing redraws the whole window at the display's rate, also when hidden: a spinner took 23% of a core. Use a Core
   Animation layer.

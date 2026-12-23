@@ -62,10 +62,10 @@ pub fn Read.shows(what: Read, topic: Topic) -> bool {
         .Inbox(.Some(board)) => topic == .Inbox(board)
         .Inbox(.None) => topic is .Inbox(_)
         .Missions(board) => topic == .Missions(board)
-        .Bridge => topic is .Boards || topic is .Card(_)
+        .Bridge => (topic is .Boards || topic is .Card(_) || topic is .Inbox(_) || topic is .Missions(_))
         .Pulls(board) => topic == .Pulls(board)
-        .Pull(_) => topic is .Pulls(_)
-        .Canvas { .. } => topic is .Board(_)
+        .Pull(url) => topic == .Pull(url.clone())
+        .Canvas { canvas, .. } => topic == .Canvas(canvas.clone())
         .Chat { thread, .. } => topic == .Chat(thread.clone())
         .Settings => topic is .Settings
         .Health => topic is .Health
