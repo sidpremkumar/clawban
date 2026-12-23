@@ -1,6 +1,9 @@
 /// A mission as the tools show it. A field with nothing to say is left out.
 namespace mcp.tools
 
+const PERFORMANCE: str = "Performance sweep (`performance`): look at the mission's merged PRs for regressions (main-thread work, extra redraws, repeated network or disk work, unbounded lists, memory), and measure in the running app where you can; report numbers when you have them."
+const BUGS: str = "Bug sweep (`bugs`): read every merged PR's diff together for bugs, edge cases and error paths, and for how the stages fit together; run the tests."
+
 @derive(std.Json) struct MissionInfo {
     id: str, title: str, goal: str, phase: data.Phase, autonomy: data.Autonomy, link: str
     @std.Json(omit_empty: true) milestone: Option<str>
@@ -10,13 +13,17 @@ namespace mcp.tools
     decisions: Vec<DecisionInfo>, agent_defaults: Vec<str>, waiting_on_user: Vec<str>
     @std.Json(omit_empty: true) plan: Option<str>
     @std.Json(omit_empty: true) plan_revision: Option<u32>
+    /// Only for whoever reviews the plan: what the verdict has to cover.
+    @std.Json(omit_empty: true) expected_lenses: Option<Vec<data.Lens>> = .None
     @std.Json(omit_empty: true) stages: Vec<StageInfo>
     /// A question came up in the build, so it is being planned again.
     @std.Json(omit_empty: true) replanning: Option<bool>
     @std.Json(omit_empty: true) checks: Option<Vec<CheckInfo>>
+    /// Only for whoever runs the closing checks: what each looks for.
+    @std.Json(omit_empty: true) sweeps: Vec<SweepInfo> = []
     @std.Json(omit_empty: true) review: Option<ReviewInfo>
-    @std.Json(omit_empty: true) scoping: Vec<ScopingInfo>
-    @std.Json(omit_empty: true) acceptance: Vec<CriterionInfo>
+    @std.Json(omit_empty: true) scoping: Option<Vec<ScopingInfo>>
+    @std.Json(omit_empty: true) acceptance: Option<Vec<CriterionInfo>>
     @std.Json(omit_empty: true) original_plan_digest: Option<str>
     @std.Json(omit_empty: true) effective_plan_digest: Option<str>
     @std.Json(omit_empty: true) frozen_at: Option<str>
@@ -26,16 +33,24 @@ namespace mcp.tools
 
 @derive(std.Json) struct DecisionInfo { id: str, question: str, answer: str }
 
+@derive(std.Json) struct SweepInfo { check: data.CheckKind, means: str }
+
 @derive(std.Json) struct StageInfo {
-    id: str, title: str, wave: u32
+    id: str, title: str
+    /// Only for whoever reviews the plan.
+    @std.Json(omit_empty: true) brief: Option<str> = .None
+    wave: u32
     /// Only when the plan says it: none isn't the same as not said.
     @std.Json(omit_empty: true) deps: Option<Vec<str>>
     @std.Json(omit_empty: true) write_scopes: Vec<str>
     @std.Json(omit_empty: true) size: Option<data.StageSize>
     @std.Json(omit_empty: true) card: Option<str>
-    status: str
+    @std.Json(omit_empty: true) card_title: Option<str> = .None
+    @std.Json(omit_empty: true) status: Option<str>
     @std.Json(omit_empty: true) pr: Option<u64> = .None
     @std.Json(omit_empty: true) pr_url: Option<str> = .None
+    /// All of them, and the card's title above, only for whoever runs the closing checks.
+    @std.Json(omit_empty: true) prs: Option<Vec<PullInfo>> = .None
     /// From here on only while it is built and checked. "missing" when nobody showed it working.
     @std.Json(omit_empty: true) proof: Option<str> = .None
     @std.Json(omit_empty: true) proof_source: Option<str> = .None
@@ -107,6 +122,8 @@ fn stage_tag(at: u64) -> str { "S${at + 1}" }
 
 priv fn time_of(at: Option<base.Moment>) -> Option<str> { if at is .Some(known) { .Some(iso(known)) } else { .None } }
 
+priv fn unless_empty<T: std.Clone>(all: Vec<T>) -> Option<Vec<T>> { if all.is_empty() { .None } else { .Some(all.clone()) } }
+
 /// `cards`: all of its board.
 fn mission_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
     let m: view data.Mission = row.mission
@@ -126,12 +143,39 @@ fn mission_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
         agent_defaults: m.agent_defaults.clone(), waiting_on_user: [q.value.question.clone() for q in m.questions]
         plan: m.plan.clone(), plan_revision: m.plan_revision, stages: [stage_info(row, i, cards) for i in 0..row.stages.len()]
         replanning: yes(m.phase == .Build && !m.questions.is_empty()), checks: if has_checks { .Some([check_info(c.value) for c in m.checks]) } else { .None }, review
-        scoping: [ScopingInfo { lens: s.value.lens, status: s.value.status, citations: s.value.citations.clone(), limit_reason: s.value.limit_reason.clone() } for s in m.scoping]
-        acceptance: [criterion_info(row, c.value) for c in m.acceptance]
+        scoping: unless_empty([ScopingInfo { lens: s.value.lens, status: s.value.status, citations: s.value.citations.clone(), limit_reason: s.value.limit_reason.clone() } for s in m.scoping])
+        acceptance: unless_empty([criterion_info(row, c.value) for c in m.acceptance])
         original_plan_digest: m.original_plan_digest.clone(), effective_plan_digest: m.effective_plan_digest.clone(), frozen_at: time_of(m.frozen_at)
         amendments: [amendment_info(a.value) for a in m.amendments]
         escapes: [EscapeInfo { stage: e.value.stage_tag.clone(), kind: e.value.kind, description: e.value.description.clone(), recorded_at: iso(e.value.recorded_at) } for e in m.escapes]
     }
+}
+
+/// With what its reviewer reads: every brief, and what the verdict has to cover.
+fn plan_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
+    let info: MissionInfo = mission_info(row, cards)
+    info.plan_revision = .Some(info.plan_revision ?? 0)
+    info.expected_lenses = .Some([.Product, .Architecture, .Design, .Devex, .Security])
+    info.scoping = .Some(info.scoping ?? [])
+    info.acceptance = .Some(info.acceptance ?? [])
+    for i in 0..info.stages.len() {
+        info.stages[i].brief = .Some(row.stages[i].stage.brief.clone())
+        info.stages[i].status = .None
+    }
+    info
+}
+
+/// With what the closing checks read: every pull request of its stages, and what each check looks for.
+fn build_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
+    let info: MissionInfo = mission_info(row, cards)
+    info.sweeps = [SweepInfo { check: .Performance, means: PERFORMANCE }, SweepInfo { check: .Bugs, means: BUGS }]
+    for i in 0..info.stages.len() {
+        info.stages[i].prs = .Some([])
+        let .Some(card) = cards.find({ card => row.stages[i].stage.card_id == .Some(card.id) }) else { continue }
+        info.stages[i].card_title = .Some(card.title.clone())
+        if card.agent is .Some(agent) { info.stages[i].prs = .Some([pull_info(pull.value) for pull in agent.value.pull_requests]) }
+    }
+    info
 }
 
 priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> StageInfo {
@@ -139,7 +183,7 @@ priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> Stag
     let deps: Option<Vec<str>> = if stage.deps is .Some(ids) { .Some([other.tag.clone() for other in row.stages if ids.contains(other.stage.id)]) } else { .None }
     let info: StageInfo = StageInfo {
         id: on.tag.clone(), title: stage.title.clone(), wave: on.wave, deps, write_scopes: stage.write_scopes ?? [], size: stage.size
-        card: if stage.card_id is .Some(id) { .Some(id.text()) } else { .None }, status: stand_name(on.stands)
+        card: if stage.card_id is .Some(id) { .Some(id.text()) } else { .None }, status: .Some(stand_name(on.stands))
     }
     if cards.find({ card => stage.card_id == .Some(card.id) }) is .Some(card) && card.agent is .Some(agent) && shown_pull(agent.value) is .Some(pull) {
         info.pr = .Some(pull.number)
