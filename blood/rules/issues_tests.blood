@@ -95,7 +95,7 @@ test "an issue that can't be a card says why and changes nothing" {
         (.LinkIssue { card: n<base.of.Card>(7), issue: "ENG-5", take_title: true, board: .None }, "That issue already syncs on another board. [ENG-5, card \"Has five\" on \"Eng\"]")
         (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-8", take_title: true, board: .Some(n<base.of.Board>(BARE)) }, "That board has no columns yet. [Bare]")
         (.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i-5" }, role: .Done, column: "Done" }, "Only Clawban itself moves an issue after its card.")
-        (.PushIssue(data.IssuePush { board: n<base.of.Board>(ENG), card: n<base.of.Card>(5), sent: data.AgreedIssue { title: "t" } }), "Only Clawban itself sends a card to Linear.")
+        (.PushIssue(data.IssuePush { board: n<base.of.Board>(ENG), card: n<base.of.Card>(5), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "t" } }), "Only Clawban itself sends a card to Linear.")
     ]
     for (command, why) in cases { assert why_not(mut w, .Card(command.clone()), seen) == why }
 }

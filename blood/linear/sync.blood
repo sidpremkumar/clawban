@@ -36,9 +36,7 @@ pub layer Sync: data.SyncRules {
         match command {
             .Noticed(.Issues { board, team, project, issues, states, milestones, read_at }) => {
                 // The user linked it to something else while Linear was read, or to nothing: the list is of another board, so to say.
-                let link: Option<json.Kept<data.LinearLink>> = if board_at(boards, board) is .Some(b) { boards.boards[b].value.linear.clone() } else { .None }
-                let is_for_it: bool = if link is .Some(l) { l.value.team_id == team && l.value.project_id == project } else { false }
-                if !is_for_it { return data.Outcome { answer: data.Answer { made: [], notes }, next } }
+                if !is_linked(boards, board, team, project) { return data.Outcome { answer: data.Answer { made: [], notes }, next } }
                 let remote: Remote = Remote { board, issues: issues.clone(), states: states.clone(), milestones: milestones.clone(), read_at }
                 let todo: Vec<data.IssuePush> = pull(mut boards, remote, now, mut notes)
                 for push in move todo { next.push(.Card(.PushIssue(push))) }
@@ -87,7 +85,7 @@ priv fn pull(mut boards: data.Workspace, remote: Remote, now: data.Now, mut told
             }
         }
         let card: data.Card = boards.cards[i].value.clone()
-        let push: data.IssuePush = data.IssuePush { board: remote.board, card: card.id, issue: .None, sent: card_fields(card, boards.boards[b].value, now.seen) }
+        let push: data.IssuePush = data.IssuePush { board: remote.board, card: card.id, issue: .None, team: link.value.team_id.clone(), project: link.value.project_id.clone(), sent: card_fields(card, boards.boards[b].value, now.seen) }
         let .Some(own) = card.linear.clone() else {
             if card.pending_archive { gone.push(i) } else if card.dirty {
                 push.change = all_of(push.sent)
@@ -159,6 +157,11 @@ priv fn settle(mut boards: data.Workspace, push: data.IssuePush, went: data.Went
     // Whoever knows how it ended needs no note any more.
     if push.issue.is_none() && went != .Unknown {
         for key in agreed.keys() { if key.starts_with(data.issue_note(push.card)) { let _ = agreed.shift_remove(key) } }
+    }
+    // The user linked it to something else meanwhile, or to nothing: the answer is another board's, so to say.
+    if !is_linked(boards, push.board, push.team, push.project) {
+        if boards.linear_sync.get_view_str(push.board.text()).is_some() { boards.linear_sync.insert(push.board.text(), agreed) }
+        return .None
     }
     let told: Option<str> = .None
     if card_at(boards, push.card) is .Some(i) {
@@ -628,6 +631,12 @@ priv fn noon(day: str, seen: data.Seen) -> Option<base.Moment> {
 priv fn is_working(card: data.Card) -> bool {
     let .Some(agent) = card.agent.clone() else { return false }
     match agent.value.status { .Preparing | .Queued | .Starting | .Running => true, _ => false }
+}
+
+/// Whether the board still syncs with that team and project.
+priv fn is_linked(boards: data.Workspace, board: base.Id<base.of.Board>, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>) -> bool {
+    let .Some(b) = board_at(boards, board) else { return false }
+    if boards.boards[b].value.linear is .Some(link) { link.value.team_id == team && link.value.project_id == project } else { false }
 }
 
 priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> Option<u64> {

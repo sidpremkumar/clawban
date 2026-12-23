@@ -247,22 +247,50 @@ test "a card linked, imported or made while Linear was read stays, though the li
     assert s.pass() == [] && s.w.cards.len() == 1 && s.card(0).title == "Old"
 }
 
-test "a list is dropped when the board has another link by now, or none" {
-    let .Some(json.Kept { value: link, .. }) = synced([]).w.boards[0].value.linear.clone() else { assert false; return }
+/// The link of a synced board as it was, and what else it may be by now: none, one to another team, and one to another project.
+priv fn links() -> Vec<Option<data.LinearLink>> {
+    let .Some(json.Kept { value: link, .. }) = synced([]).w.boards[0].value.linear.clone() else { return [] }
     let (team, project): (data.LinearLink, data.LinearLink) = (link.clone(), link.clone())
     team.team_id = base.TextId<base.of.LinearTeam> { text: "u" }
     project.project_id = .Some(base.TextId<base.of.LinearProject> { text: "p-2" })
-    for (now, wanted) in [(Option<data.LinearLink>.None, 2u64), (.Some(team), 2), (.Some(project), 2), (.Some(link), 1)] {
+    [.Some(link), .None, .Some(team), .Some(project)]
+}
+fn Side.links_to(mut s: Side, now: Option<data.LinearLink>) { s.w.boards[0].value.linear = if now is .Some(l) { .Some(json.keep(l.clone())) } else { .None } }
+
+test "a list is dropped when the board has another link by now, or none" {
+    let all: Vec<Option<data.LinearLink>> = links()
+    for i in 0..4 {
         let s: Side = synced(["A", "B"])
         s.at = s.at.plus(base.Span.minutes(10))
         // It has lost one card's issue and has a new state.
         s.states.push(data.Named { id: "s-new", more: "started", name: "Brewing" })
         let read: data.Command = a_list(s, 0, [s.issues[0].clone()], s.at)
-        s.w.boards[0].value.linear = if now is .Some(l) { .Some(json.keep(l.clone())) } else { .None }
-        let before: str = std.json.encode<data.Workspace>(s.w)
+        s.links_to(all[i])
+        let before: data.Workspace = s.w.clone()
         let came: data.Outcome = s.does(read)?
-        assert came.next.is_empty() && came.answer.notes.is_empty() && s.w.cards.len() == wanted
-        assert (std.json.encode<data.Workspace>(s.w) == before) == (wanted == 2)
+        assert came.next.is_empty() && came.answer.notes.is_empty() && (s.w == before) == (i > 0) && s.w.cards.len() == (if i > 0 { 2 } else { 1 })
+    }
+}
+
+test "an answer changes nothing on a board that has another link by now, but ends the wait for a new issue" {
+    let all: Vec<Option<data.LinearLink>> = links()
+    for i in 0..4 {
+        for what in ["title", "archive", "new"] {
+            for mood in [Mood.Fine, .No("no"), .Cut] {
+                let s: Side = synced(["A"])
+                match what { "title" => s.user(0, { mut c => c.title = "Mine" }), "archive" => s.user(0, { mut c => c.pending_archive = true }), _ => { let _ = s.adds("Mine") } }
+                let told: Vec<str> = []
+                let todo: Vec<data.IssuePush> = s.reads(mut told)
+                s.links_to(all[i])
+                s.mood = mood.clone()
+                let before: data.Workspace = s.w.clone()
+                s.sends(todo[0], mut told)
+                let is_open: bool = mood is .Cut
+                assert (s.w.cards == before.cards) == (i > 0 || is_open) && (i == 0 || told.is_empty())
+                assert std.json.encode<data.Workspace>(s.w).contains("\"new:") == (what == "new" && is_open)
+                if i > 0 { assert (s.w.linear_sync == before.linear_sync) == (what != "new" || is_open) }
+            }
+        }
     }
 }
 
@@ -566,7 +594,7 @@ test "a refused milestone is told without undoing the card, and a cancelled miss
 
 test "only Clawban itself runs a sync, and only what is a sync's" {
     let s: Side = synced(["A"])
-    let push: data.IssuePush = data.IssuePush { board: uid<base.of.Board>(1), card: uid<base.of.Card>(1), sent: data.AgreedIssue { title: "A" } }
+    let push: data.IssuePush = data.IssuePush { board: uid<base.of.Board>(1), card: uid<base.of.Card>(1), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "A" } }
     let before: data.Workspace = s.w.clone()
     let now: data.Now = s.now()
     provide { Sync } {

@@ -35,7 +35,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let watch: Command = .Pull(.Unwatch { board: board(), pull: "p", thread: .None })
     let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
     let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
-    let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), sent: AgreedIssue { title: "Water" } }))
+    let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: AgreedIssue { title: "Water" } }))
     // A call, and whether it may come from the app and from the MCP server.
     let cases: Vec<(Call, bool, bool)> = [
         (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),

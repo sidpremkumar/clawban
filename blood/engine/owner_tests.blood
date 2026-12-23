@@ -88,7 +88,7 @@ layer Syncs: data.SyncRules {
         match command {
             .Noticed(.Issues { board, .. }) => {
                 boards.cards[0].value.title = "synced"
-                next.push(.Card(.PushIssue(data.IssuePush { board, card: FIRST, sent: data.AgreedIssue { title: "synced" } })))
+                next.push(.Card(.PushIssue(data.IssuePush { board, card: FIRST, team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "synced" } })))
             }
             .Noticed(.IssuePushed { went, .. }) => { boards.cards[0].value.title = std.json.encode<data.Went>(went) }
             _ => fail data.Refused { why: "Not for a sync." }
