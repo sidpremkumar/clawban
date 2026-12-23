@@ -827,7 +827,7 @@ test "a file leaves only by the name of a picture or a video, and never as a fil
     ] {
         let (a, w) = staged([talk([words("a", .Agent, "Hello")])])
         for it in [In.Open { url: to.clone() }, In.OpenShot { path: to.clone() }] {
-            heard(mut a, mut w, it.clone())
+            heard(mut a, mut w, it)
             let sent = [path.clone() for o in a.outs if o is .File { path }]
             assert sent.len() == (if path.is_empty() { 0u64 } else { 1 }) && sent.all({ one => one == path })
             assert !a.outs.any({ o => o is .Open { .. } })
