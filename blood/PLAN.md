@@ -5,6 +5,7 @@
 
 Rewrite Clawban in [Blood](https://github.com/anomalyco/blood) 0.0.19, as released, with small Apple-native code beside it, until it
 can replace the Rust app. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
+What is still to be built, by whom, is in [docs/features.md](docs/features.md).
 What the seven trials found is in [docs/go-no-go.md](docs/go-no-go.md); fixes to the Rust app that must be carried over are in
 [docs/carry-over.md](docs/carry-over.md).
 
@@ -267,8 +268,8 @@ QA rounds: use both apps side by side, list what differs, fix, and repeat until 
 pass. This step also removes `blood/spikes/`, and `blood/proofs/` once what is worth keeping has
 moved into the real packages.
 
-- **Done when:** the last round found nothing serious, both closing sweeps pass, `carry-over.md` has no open row, and everything under
-  [Done when](#done-when) is ticked.
+- **Done when:** the last round found nothing serious, both closing sweeps pass, `carry-over.md` has no open row, every line of
+  [features.md](docs/features.md) says "merged", and everything under [Done when](#done-when) is ticked.
 - **Proof:** `blood/docs/sign-off.md`, with the last round's findings and what was not proven.
 
 ## The checkpoint, and what counts as better
@@ -429,7 +430,7 @@ been out for a while.
 - [ ] The 55 tools answer as Rust's do
 - [ ] Data goes from Rust to Blood and back with nothing lost
 - [ ] The whole app passes the rule above against Rust 0.1.514, or the user has seen the misses and decided
-- [ ] A QA round finds nothing serious, and `carry-over.md` has no open row
+- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged"
 - [ ] `blood/docs/sign-off.md` says all this, with what was not proven
 
 **Verify:** `blood/scripts/check.sh`, the measuring script against Rust 0.1.514, and the lab update run. The captain reruns them.

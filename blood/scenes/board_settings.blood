@@ -1,0 +1,31 @@
+/// A board's settings on a made-up board. Saving begins the sheet anew, and nothing is asked of an engine.
+namespace scenes
+
+fn made_up_sheet(t: kit.Theme) -> screens.board_settings.Screen {
+    let columns: Vec<json.Kept<data.Column>> = []
+    for (n, name, role) in [(1u64, "To Do", data.ColumnRole.Todo), (2, "Under way", .InProgress), (3, "Ashore", .Done)] { columns.push(json.keep(data.Column { id: id(n), name: name.clone(), role })) }
+    let page = data.BoardPage { board: data.Board { created_at: NOW, id: id(1), name: "Harbour", symbol: "shippingbox", sort_order: json.Order { value: 1.0 }, columns, captain_instructions: .Some("Tie up every open thread before you sail.") } }
+    screens.board_settings.Screen.new(ui.key("window").child("scene").child("all").child("sheet"), SETTINGS_SLOT, page, 1, data.Settings {}, t)
+}
+
+fn draw_sheet(t: kit.Theme, s: screens.board_settings.Screen, mut v: ui.View<Msg>) {
+    v.scope("scene", { move what: screens.board_settings.In => Msg.BoardSettings { what: move what } }) { mut v =>
+        v.stack("all", ui.Box.fill()) { mut v =>
+            screens.board_settings.draw(mut v, "sheet", s, t)
+            screens.board_settings.draw_over(mut v, "above", s, t)
+        }
+    }
+}
+
+/// The box's orders go to the shell. True when the sheet is done.
+fn sheet_outs(mut s: screens.board_settings.Screen, mut asks: Vec<shell.Ask<Win, Msg>>) -> bool {
+    let done = false
+    for one in std.mem.replace(mut s.outs, []) {
+        match one {
+            .Box { slot, order } => asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .Do(_) | .Close => done = true
+            _ => ()
+        }
+    }
+    done
+}

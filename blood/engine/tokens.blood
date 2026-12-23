@@ -169,8 +169,9 @@ pub fn Tokens.end_on(mut t: Tokens, board: base.Id<base.of.Board>, mut redactor:
 
 /// Whose token has this hash. Hashes are compared, which gives away nothing about a token.
 ///
-/// A mission's mate from the Rust app, or whose list that app has written since, stands there as a captain. The pane says
-/// which mission it is, and without that look the mate could do what only the captain may.
+/// An entry with neither card, minion nor mission may be a captain's or a mission mate's: the list tells them apart only by the mission.
+/// So without a mission in its entry a token is the captain's only while the captain sits in that pane. Before anybody sits there
+/// it opens nothing yet, and in a pane that is somebody else's it opens nothing at all.
 pub fn Tokens.whose(t: Tokens, hash: str, boards: data.Workspace) -> Bearer {
     for one in t.panes {
         let p: view PaneToken = one.value
@@ -179,16 +180,16 @@ pub fn Tokens.whose(t: Tokens, hash: str, boards: data.Workspace) -> Bearer {
         let seat: outside.PaneRole = match p.role {
             .Card => if p.card is .Some(card) { .Card(card) } else { return .Nobody }
             .Minion => .Seat(.Minion)
-            .Mate => if (if p.mission.is_some() { p.mission } else { mission_in(boards, p.board, block) }) is .Some(mission) { .Seat(.MissionMate(mission)) } else { .Seat(.Captain) }
+            .Mate => if p.mission is .Some(mission) { .Seat(.MissionMate(mission)) } else {
+                match in_pane_of(boards, block) {
+                    .Some((.MissionMate { board, mission }, _)) if board == p.board => .Seat(.MissionMate(mission))
+                    .Some((.Captain { board }, _)) if board == p.board => .Seat(.Captain)
+                    .Some(_) => return .Nobody
+                    .None => return .NotYet
+                }
+            }
         }
         return .Pane { agent: p.agent.clone(), block, board: p.board, seat }
     }
     .Nobody
-}
-
-priv fn mission_in(boards: data.Workspace, board: base.Id<base.of.Board>, block: base.TextId<base.of.RexBlock>) -> Option<base.Id<base.of.Mission>> {
-    for mission in boards.missions.lookup(board.text()) ?? [] {
-        if mission.value.mate is .Some(mate) && mate.value.rex is .Some(pane) && pane.value.block_id == block { return .Some(mission.value.id) }
-    }
-    .None
 }
