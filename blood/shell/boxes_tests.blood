@@ -7,7 +7,7 @@ priv enum Side { Left, Right }
 priv enum Wrote { In { win: Side, ends: bool }, Key { key: ui.KeyIn, down: bool }, Send }
 
 /// Two windows with a box each. Writing moves the keyboard to the box's window, and Escape ends that window.
-priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], keys: Vec<(ui.KeyIn, bool)> = [], has_field: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
+priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], keys: Vec<(ui.KeyIn, bool)> = [], has_field: bool = false, has_secret: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
 
 impl App<Side, Wrote> for Desk {
     fn theme(a: Self) -> view kit.Theme { a.theme }
@@ -18,6 +18,7 @@ impl App<Side, Wrote> for Desk {
             v.button("write", "Write", .Send)
             v.button("next", "Next", .Send)
             if a.has_field { v.text_field("field", "Name", ui.TextField {}, ui.FieldSpec {}, { move _ => .Send }) }
+            if a.has_secret { kit.field(mut v, "secret", "Key", typed_before(), kit.FieldLook { secret: true }, a.theme, { move _ => Wrote.Send }) }
         }
     }
     fn update(mut a: Self, msg: Wrote, mut cmds: ui.Cmds<Wrote>) {
@@ -81,6 +82,33 @@ test "a click on Send in the same turn as a letter comes after the letter" {
     }
 }
 
+priv fn Loop.show(mut l: Loop<Desk, Side, Wrote>, i: u64) needs { ui.WindowHost, Native } { Pane.frame(mut l.panes[i], mut l.seat) }
+
+priv fn typed_before() -> ui.TextField {
+    let f = ui.TextField {}
+    f.set("ab")
+    f
+}
+
+test "what an input method hasn't finished in a secret is neither drawn nor spoken in a window" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.seat.app.has_secret = true
+        l.panes[0].scene.invalidate()
+        l.outline(0)
+        assert kit.is_there(l.panes[0].scene, ui.key("page").child("secret").child("text"))
+        let id = ui.key("page").child("secret").child("text")
+        l.panes[0].scene.input(mut l.seat, .Focus { id })
+        l.outline(0)
+        l.panes[0].scene.input(mut l.seat, .Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+        l.show(0)
+        // Without a surface a frame has no letters. This lays them out.
+        l.outline(0)
+        assert std.text.from_utf8_lossy(l.panes[0].scene.slab.shown.field_text.view_of()) == "****"
+        assert l.panes[0].scene.a11y.speak(id) == "Key, text field, **"
+    }
+}
+
 test "Tab in the same turn as Focus goes on from the box" {
     provide { ui.WindowHost, Native, Composers, files.Fake } {
         let l = desk()
@@ -116,6 +144,10 @@ test "Return and Space that are held down press a button once, and a field gets 
                 assert l.seat.app.sent_after.len() == presses
             }
         }
+        // Nor does ⌘Return, which sends a review or a comment: held down it goes no further than the first time.
+        let cmd: u32 = 1
+        assert ui.engine.mac_mods(cmd | again) == ui.Mods { cmd: true }
+        for (mods, is_kept) in [(cmd | again, true), (cmd, false)] { assert is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: ui.engine.HOST_KEY_ENTER, b: 0, t_ns: 0 }) == is_kept }
         // Another key repeats as it did.
         assert !is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: again, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 0 })
         l.seat.app.has_field = true

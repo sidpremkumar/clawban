@@ -1,6 +1,8 @@
 /// Comments on lines and the review they go out with, without a window or GitHub.
 namespace screens.review
 
+/// The first file with another line taken out: what is the third line here still reads the same.
+priv const CHANGED: str = "@@ -1,3 +1,4 @@ fn water\n let a = 1\n-let b = 9\n+let b = 3\n+let c = 4\n let d = 5"
 /// The page as it is at its commit. The user didn't open it.
 fn at_head() -> data.PullPage { let page = with_files(); page.pull.head = .Some(HEAD); page }
 priv fn key(mut d: Desk, key: ui.KeyIn, shift: bool = false, cmd: bool = false) { d.input(.Key { key, mods: ui.Mods { shift, cmd } }) }
@@ -16,7 +18,7 @@ priv fn review(verdict: data.PullVerdict, text: str, comments: Vec<data.PullComm
 
 /// A press on a line of a file's diff. With Shift it is as the list tells it, for a scene's press knows no keys.
 priv fn press(mut d: Desk, file: u64, line: u64, more: bool = false) {
-    let q = hands.rect(d.w, d.a.s.diffs_id().child("rows").child("strip").child("line-$file-$line"))
+    let q = hands.rect(d.w, d.a.s.diffs_id().child("rows").child("strip").child(d.a.s.line_key(file, line)))
     let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
     if more { return tell(mut d, .Diffs { what: .Press { y: y - hands.rect(d.w, d.a.s.diffs_id()).y, more } }) }
     for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { d.input(ev) }
@@ -51,6 +53,53 @@ test "the arrows go along the lines that can be written about, and Shift takes m
     assert at(parts) == "0:1-1"
     key(mut parts, .Down)
     assert at(parts) == "0:3-3"
+}
+
+/// Down so many lines, and then the page is read again and is another one.
+priv fn again(plain: u64, more: u64, change: |mut data.PullPage|) -> Desk needs { std.test.Asserts } {
+    let (d, page) = (on_files(at_head()), at_head())
+    down(mut d, plain, more)
+    change(mut page)
+    d.a.s.take(.Pull(page))
+    d.settle()
+    d
+}
+
+test "the keyboard stays on a line while the page is read again, as long as it reads the same" {
+    // What else is on the page, a file before it, or a line before it that has gone: the line is the same one, and the keyboard goes on from it.
+    let d = again(2, 1, { mut p => p.checks = [] })
+    assert at(d) == "0:2-3" && d.w.focused() == d.a.s.line_id(0, 3)
+    key(mut d, .Down)
+    assert at(d) == "0:4-4" && d.w.focused() == d.a.s.line_id(0, 4)
+    let after = again(2, 1, { mut p => p.files = [a_file("a.rs", .Some("@@ -1 +1 @@\n a")), p.files[0].clone()] })
+    assert at(after) == "1:2-3" && after.w.focused() == after.a.s.line_id(1, 3)
+    // One of the lines picked with it reads otherwise: the keyboard stays, and they are picked no more.
+    let one = again(2, 1, { mut p => p.files[0].patch = .Some(CHANGED) })
+    assert at(one) == "0:3-3" && one.w.focused() == one.a.s.line_id(0, 3)
+    // The line itself does, or its file is gone.
+    assert at(again(2, 0, { mut p => p.files[0].patch = .Some(CHANGED) })) == "none"
+    assert at(again(2, 0, { mut p => { let _ = p.files.try_remove(0) } })) == "none"
+    // Scrolled out of sight it is still there for the keys.
+    let long = at_head()
+    long.files[0].patch = .Some("@@ -1,300 +1,300 @@\n${std.text.join([" let n = $n" for n in 0u64..300], "\n")}")
+    let far = on_files(long)
+    down(mut far, 1)
+    far.a.s.files.list.to(3000.0)
+    far.settle()
+    assert far.a.s.files.list.first() > 50 && far.w.focused() == far.a.s.line_id(0, 1)
+    key(mut far, .Down)
+    assert at(far) == "0:2-2" && far.a.s.files.list.first() < 50
+    // End goes over lines that turn out to be higher than they were taken for, and ends where the last one can be seen, with the keyboard on it.
+    long.files[0].patch = .Some("@@ -1,300 +1,300 @@\n${std.text.join([" $n ${"the tide is high ".repeat(40)}" for n in 0u64..300], "\n")}")
+    let tall = on_files(long)
+    down(mut tall, 1)
+    for (press, want) in [(ui.KeyIn.End, 300u64), (.Home, 1), (.End, 300)] {
+        key(mut tall, press)
+        tall.settle()
+        let (line, around) = (hands.rect(tall.w, tall.a.s.line_id(0, want)), hands.rect(tall.w, tall.a.s.diffs_id()))
+        assert at(tall) == "0:$want-$want" && tall.w.focused() == tall.a.s.line_id(0, want)
+        assert line.h > 30.0 && line.y >= around.y - 1.0 && line.y + line.h <= around.y + around.h + 1.0
+    }
 }
 
 test "a comment on lines goes out once with its side, its lines and the commit that was read" {
