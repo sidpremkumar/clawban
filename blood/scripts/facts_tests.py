@@ -95,12 +95,21 @@ class Lines(unittest.TestCase):
                 p = root / name
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text("x\n" * count)
+            (root / "third_party/v/LICENSE").write_text("MIT\n")
+            (root / "third_party/v/UPSTREAM.md").write_text("Pinned: " + "a" * 40 + "\n")
             with mock.patch.multiple(facts, ROOT=root, files=lambda: files, MOST=10), contextlib.redirect_stdout(said):
                 self.assertEqual(facts.lines(), [])
             out = said.getvalue()
             self.assertIn("step W: product 12 of 15, tests 8 of 10", out)
             self.assertIn("without proofs/, which step 12 removes: product 10, tests 0", out)
             self.assertIn("vendored (third_party/): 500", out)
+            # Missing LICENSE or unpinned UPSTREAM.md under third_party/<pkg>/ fails.
+            (root / "third_party/v/LICENSE").unlink()
+            (root / "third_party/v/UPSTREAM.md").write_text("unpinned\n")
+            with mock.patch.multiple(facts, ROOT=root, files=lambda: files, MOST=10), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(facts.lines(), ["third_party/v: missing LICENSE", "third_party/v: UPSTREAM.md must exist and name a pinned 40-hex commit SHA"])
+            (root / "third_party/v/LICENSE").write_text("MIT\n")
+            (root / "third_party/v/UPSTREAM.md").write_text("Pinned: " + "a" * 40 + "\n")
             # Step W still enforces its own product cap independently of MOST.
             (root / "workshop/c.blood").write_text("x\n" * 16)
             with mock.patch.multiple(facts, ROOT=root, files=lambda: files, MOST=10), contextlib.redirect_stdout(io.StringIO()):

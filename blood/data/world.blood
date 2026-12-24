@@ -107,12 +107,36 @@ pub enum WorkshopHealth {
     Restarting { restarts: u32, reason: str }
 }
 
+/// Live World Graph status reported by `clawban-workshop` (the sole `.bdb` writer; memory-only in `WorkshopPage`).
+@derive(std.Json, Eq)
+pub struct GraphStatus {
+    pub ready: bool = false
+    pub verified: bool = false
+    pub recovery: str = ""
+    pub branch: str = "main"
+    pub head_commit: u64 = 0
+    pub latest_rev: u64 = 0
+    pub facts: u64 = 0
+    pub edges: u64 = 0
+    pub rev_edges: u64 = 0
+    pub vectors: u64 = 0
+    pub snapshots: Vec<str> = []
+    pub latest_snapshot: str = ""
+    pub originals_bytes: u64 = 0
+    pub bdb_bytes: u64 = 0
+    pub last_3hop_ms: f64 = 0.0
+    pub last_rebuild_ms: f64 = 0.0
+    pub last_query_digest: str = ""
+    pub error: str = ""
+}
+
 /// The `Read.Workshop` page served by `clawban-engine` (memory-only; never written into `workspace.json`).
 @derive(std.Json, Eq)
 pub struct WorkshopPage {
     pub health: WorkshopHealth = .Starting
     pub worlds: Vec<WorldSummary> = []
     pub approved_repos: Vec<str> = []
+    pub graph: GraphStatus = GraphStatus {}
 }
 
 /// Lifecycle orders queued by `Program.App` in `clawban-engine` and polled by `Program.Workshop`.
@@ -123,13 +147,15 @@ pub enum WorkshopOrder {
     SetSchedule { id: WorldId, schedule_json: str }
     Cancel { id: WorldId }
     Stop { id: WorldId }
+    RecordGraphSample { id: str, target_id: str = "", route: str = "", method: str = "GET", status: u16 = 200, timing_ms: f64 = 1.0, sql: str = "", raw_body: str = "", snapshot: str = "" }
+    RebuildGraph
 }
 
 /// Wire calls scoped to Workshop supervision and world lifecycle.
 @derive(std.Json, Eq)
 pub enum WorkshopCall {
-    /// Sent ONLY by `Program.Workshop` to report its PID and reconciled world states.
-    Heartbeat { pid: u32, worlds: Vec<WorldSummary> }
+    /// Sent ONLY by `Program.Workshop` to report its PID, reconciled world states, and World Graph health.
+    Heartbeat { pid: u32, worlds: Vec<WorldSummary>, graph: GraphStatus = GraphStatus {} }
     /// Sent ONLY by `Program.Workshop` to claim queued lifecycle orders.
     PollOrders
     /// Sent ONLY by `Program.App` to request booting a repository world.
@@ -142,6 +168,10 @@ pub enum WorkshopCall {
     CancelWorld { id: WorldId }
     /// Sent ONLY by `Program.App` to stop a live world cleanly.
     StopWorld { id: WorldId }
+    /// Sent ONLY by `Program.App` to record a synthetic/raw event through `blood/redact` into `clawban-workshop`'s World Graph.
+    RecordGraphSample { id: str, target_id: str = "", route: str = "", method: str = "GET", status: u16 = 200, timing_ms: f64 = 1.0, sql: str = "", raw_body: str = "", snapshot: str = "" }
+    /// Sent ONLY by `Program.App` to rebuild `.bdb` strictly from sorted plain JSON originals (`world-graph.jsonl`).
+    RebuildGraph
     /// Sent by `Program.App` or `Program.Workshop` to read current Workshop status.
     Status
 }
@@ -167,7 +197,7 @@ pub fn Call.may_come_from_workshop(call: Call) -> bool {
 pub fn WorkshopCall.may_come_from(call: WorkshopCall, program: Program) -> bool {
     match program {
         .Workshop => call is .Heartbeat { .. } | .PollOrders | .Status
-        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .Status
+        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .Status
         .Server => false
     }
 }

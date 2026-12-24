@@ -134,6 +134,57 @@ pub fn draw_boot_progress(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     kit.rule(mut v, "boot_rule", t, .Hairline)
 }
 
+priv fn format_ms_tenths(ms: f64) -> str {
+    let tenths = (ms * 10.0).to_u64()
+    let whole = tenths / 10
+    let frac = tenths % 10
+    "${whole}.${frac} ms"
+}
+
+/// Renders the World Graph status panel (BloodDB v0.4.1 health, pre-write Clean 0-PII redaction badge,
+/// startup `ERR_TORN_TAIL` / sorted JSON rebuild state, fact/edge/`rev:*` counts, snapshot readout, and Rebuild button).
+pub fn draw_graph_status(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let g = s.graph
+    if !g.ready && g.recovery.is_empty() && g.error.is_empty() { return }
+    let ok = g.ready && g.verified && g.error.is_empty()
+    let rec_tint = if g.recovery.contains("TORN") || g.recovery.contains("Rebuilt") { t.shade(.Cyan) } else if ok { t.shade(.Green) } else { t.shade(.Amber) }
+    let style = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
+    v.col("graph_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style }) { mut v =>
+        v.row("graph_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            kit.badge(mut v, "graph_title", "World Graph · BloodDB v0.4.1", kit.BadgeLook { as_: .Pill, tint: .Some(if ok { t.shade(.Green) } else { t.shade(.Amber) }), icon: "point.3.connected.trianglepath.dotted" }, t)
+            kit.badge(mut v, "graph_clean", "Pre-Write Clean · 0 PII", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)), icon: "lock.shield.fill" }, t)
+            if !g.recovery.is_empty() {
+                kit.badge(mut v, "graph_recovery", g.recovery, kit.BadgeLook { as_: .Pill, tint: .Some(rec_tint) }, t)
+            }
+            if g.verified {
+                kit.badge(mut v, "graph_verified", "Verified", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)), icon: "checkmark.circle.fill" }, t)
+            }
+            v.space()
+            kit.button(mut v, "rebuild_graph", "Rebuild from JSON", kit.ButtonLook { kind: .Plain, icon: "arrow.triangle.2.circlepath", tip: "Delete .bdb and rebuild from sorted plain JSON originals" }, t, .RebuildGraph)
+        }
+        v.row("graph_stats", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD }) { mut v =>
+            v.text("graph_counts", "${g.facts} facts · ${g.edges} edges · ${g.rev_edges} rev:* · commit #${g.head_commit}", t.strong(mut v, .Mono, .Text))
+            kit.badge(mut v, "graph_branch", "branch: ${g.branch}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)) }, t)
+            if !g.latest_snapshot.is_empty() {
+                kit.badge(mut v, "graph_snap", "snap: ${g.latest_snapshot} (${g.snapshots.len()})", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Blue)) }, t)
+            }
+            kit.badge(mut v, "graph_3hop", "3-hop ${format_ms_tenths(g.last_3hop_ms)}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)) }, t)
+            if g.last_rebuild_ms > 0.0 {
+                kit.badge(mut v, "graph_rebuild_ms", "rebuild ${format_ms_tenths(g.last_rebuild_ms)}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Cyan)) }, t)
+            }
+            if !g.last_query_digest.is_empty() {
+                kit.badge(mut v, "graph_parity", "parity:${g.last_query_digest}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)) }, t)
+            }
+            v.space()
+            v.text("graph_sizes", "JSON ${g.originals_bytes} B · .bdb ${g.bdb_bytes} B", t.words(mut v, .Micro, .TextDim))
+        }
+        if !g.error.is_empty() {
+            v.text("graph_err", g.error, t.words(mut v, .Meta, .RedText))
+        }
+    }
+    kit.rule(mut v, "graph_rule", t, .Hairline)
+}
+
 /// Renders the unapproved-repo boot-command approval sheet over the Workshop screen showing exact commands and cwd.
 pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     let .Some(approval) = s.pending_approval else { return }

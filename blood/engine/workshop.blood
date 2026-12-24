@@ -7,6 +7,7 @@ pub struct WorkshopState {
     pub health: data.WorkshopHealth = .Starting
     pub worlds: Vec<data.WorldSummary> = []
     pub approved_repos: Vec<str> = []
+    pub graph: data.GraphStatus = data.GraphStatus {}
     priv approved_prints: Map<str, str> = Map.new()
     priv approved_commands: Map<str, Vec<data.BootStep>> = Map.new()
     priv pending_orders: Vec<data.WorkshopOrder> = []
@@ -19,6 +20,7 @@ pub fn WorkshopState.page(w: WorkshopState) -> data.WorkshopPage {
         health: w.health.clone()
         worlds: w.worlds.clone()
         approved_repos: w.approved_repos.clone()
+        graph: w.graph.clone()
     }
 }
 
@@ -37,7 +39,7 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             let orders = std.mem.replace(mut w.pending_orders, [])
             (.Orders(orders), false)
         }
-        .Heartbeat { pid, worlds } => {
+        .Heartbeat { pid, worlds, graph } => {
             let before = w.page()
             let is_new_worker = pid != 0 && pid != w.worker_pid
             if is_new_worker {
@@ -51,6 +53,9 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
                 }
             }
             w.health = .Running { pid, restarts: w.restarts }
+            if graph.ready || !graph.recovery.is_empty() || !graph.error.is_empty() {
+                w.graph = graph.clone()
+            }
             // Keep crash-invalidated worlds visible across idle heartbeats until replaced by a fresh boot.
             if !worlds.is_empty() {
                 let merged = worlds.clone()
@@ -116,6 +121,17 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             w.pending_orders.push(.Stop { id: id.clone() })
             (.Ok, true)
         }
+        .RecordGraphSample { id, target_id, route, method, status, timing_ms, sql, raw_body, snapshot } => {
+            w.pending_orders.push(.RecordGraphSample {
+                id: id.clone(), target_id: target_id.clone(), route: route.clone(), method: method.clone()
+                status, timing_ms, sql: sql.clone(), raw_body: raw_body.clone(), snapshot: snapshot.clone()
+            })
+            (.Ok, true)
+        }
+        .RebuildGraph => {
+            w.pending_orders.push(.RebuildGraph)
+            (.Ok, true)
+        }
     }
 }
 
@@ -138,6 +154,7 @@ pub fn WorkshopState.on_worker_died(mut w: WorkshopState, reason: str) -> bool {
             world.error = "clawban-workshop stopped ($why); re-boot world to reconnect."
         }
     }
+    w.graph.ready = false
     w.pending_orders.clear()
     true
 }
