@@ -3,7 +3,7 @@
 > **Approved** by the user on 22 December 2026. The board captain changed the checkpoint rule after that; those points are marked in
 > [their own section](#changed-after-the-approval-by-the-captain).
 
-Rewrite Clawban in [Blood](https://github.com/anomalyco/blood) 0.0.19, as released, with small Apple-native code beside it, until it
+Rewrite Clawban in [Blood](https://github.com/anomalyco/blood) 0.0.20, as released, with small Apple-native code beside it, until it
 can replace the Rust app. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
 What is still to be built, by whom, is in [docs/features.md](docs/features.md).
 What the seven trials found is in [docs/go-no-go.md](docs/go-no-go.md); fixes to the Rust app that must be carried over are in
@@ -417,7 +417,7 @@ on; the captain checks and merges into `feat/blood-port`.
 ## Limits
 
 - Only `blood/` changes, apart from the PRs that bring `main` in.
-- Blood stays 0.0.19, unpatched. `PublicWaits.c` is tied to that version, and the build fails if Blood's wait operations change.
+- Blood stays 0.0.20, unpatched. `PublicWaits.c` is tied to that version, and the build fails if Blood's wait operations change.
 - No Blood crypto or TLS protects the user.
 - One plain PR a card into `feat/blood-port`: no stacks, no labels.
 - No builds while a Rust check or a measurement runs, and at least 10 GB of disk stay free.

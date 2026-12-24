@@ -220,6 +220,25 @@ test "an answer becomes the next decision in the user's words" {
     assert w.does(.User, answer).starts_with("That question isn't waiting any more.")
 }
 
+test "nobody but the user and this mission's own coordinators answers or continues, and while its plan waits only the user answers" {
+    let w: World = World.new()?
+    let question: base.Id<base.of.Question> = base.Id<base.of.Question> { uuid: std.Uuid { hi: 1, lo: 1 } }
+    let (other_board, other_mission): (base.Id<base.of.Board>, base.Id<base.of.Mission>) = (base.Id<base.of.Board> { uuid: std.Uuid { hi: 7, lo: 7 } }, base.Id<base.of.Mission> { uuid: std.Uuid { hi: 7, lo: 7 } })
+    let others: Vec<data.Caller> = [.Agent, .Minion { board: board_id() }, .Captain { board: other_board }, .MissionMate { board: board_id(), mission: other_mission }, .CardAgent { board: board_id(), card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 7, lo: 7 } } }, .Clawban]
+    let own: Vec<data.Caller> = [mate(), .Captain { board: board_id() }]
+    let answer: data.MissionCommand = .Answer { mission: mission_id(), question, answer: "Ask" }
+    for phase in [data.Phase.Planning, .Approve, .Build] {
+        let m: data.Mission = w.m()
+        m.phase = phase
+        m.questions = [json.keep(data.Question { id: question, question: "Which edit wins?" })]
+        w.set(m)
+        for by in others { for what in [answer.clone(), data.MissionCommand.Continue { mission: mission_id(), stage: .None }] {
+            assert w.does(by, what).starts_with("Only the ") && w.told() == "" && w.m() == m
+        } }
+        if phase == .Approve { for by in own { assert w.does(by, answer).contains("so only they answer now") && w.m() == m } }
+    }
+}
+
 test "a caller hears of its own step in the answer, and another by a message" {
     let w: World = World.new()?
     let m: data.Mission = w.m()

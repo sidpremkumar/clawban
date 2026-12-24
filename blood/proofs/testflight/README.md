@@ -1,6 +1,6 @@
 # A Blood app for TestFlight
 
-A small iPhone app written in [Blood](https://github.com/anomalyco/blood) 0.0.19: one list and one text field. It exists to learn
+A small iPhone app written in [Blood](https://github.com/anomalyco/blood) 0.0.20: one list and one text field. It exists to learn
 early whether Apple accepts an app made with Blood. Only an upload can tell.
 
 **Ready: an unsigned archive that passes the offline checks. Left for you: the yes, an app record, and a signing key.**
@@ -14,7 +14,7 @@ part that signs and uploads is untested.
 ./upload.sh           # prints what an upload would do, and does nothing
 ```
 
-Needs Blood 0.0.19, Xcode 26 or later, `xcodegen` and `jq`.
+Needs Blood 0.0.20, Xcode 26 or later, `xcodegen` and `jq`.
 
 ## What you do, in order
 
@@ -91,7 +91,7 @@ top of Apple's public functions. They are hidden, so neither name is left in the
 
 This only holds for the Blood it was written for, so the build stops when that changes:
 
-- `ios/app/build.sh` names the exact version, commit and standard library of Blood 0.0.19, and `build-lib.sh` wants the same.
+- `ios/app/build.sh` names the exact version, commit and standard library of Blood 0.0.20, and `build-lib.sh` wants the same.
 - `ios/app/waits.py` reads every wait call in the compiled library, 21 today, and works out which operation it asks for. An unknown
   operation, one it can't work out, no calls at all, or a wait function looked up by name each stop the build.
 

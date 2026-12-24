@@ -177,6 +177,15 @@ priv fn tool_of(tool: data.ChatTool) -> chat.Tool {
     match tool { .Edit => .Edit, .Command => .Command, .Search => .Search, .Web => .Web, .Subagent => .Subagent, .Mcp => .Mcp, .Other => .Other }
 }
 
+/// What the box of the chat on show has: its words, and how many files.
+fn Chats.in_box(c: Chats) -> (str, u64) {
+    let draft: view kit.composer.Draft = c.screen.talks[c.screen.now].draft
+    (draft.markdown(), draft.pictures.len() + draft.copying.len())
+}
+
+/// Whether command `n` is an answer in the chat on show.
+fn Chats.answers(c: Chats, n: u64) -> bool { c.asked.any({ a => a.n == n && a.what is .Answered && c.thread == .Some(thread_of(a.key)) }) }
+
 /// How a command of the chat's ended. False when it wasn't one.
 fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
     let .Some(at) = c.asked.view_of().find_index({ a => a.n == n }) else { return false }
