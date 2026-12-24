@@ -59,6 +59,32 @@ fn reads_every_state_and_shares_the_pause() {
 }
 
 #[test]
+fn a_forks_branch_with_the_same_name_is_left_out() {
+    let node = |number: u64, more: &str| {
+        let url = url(number);
+        format!(r#"{{"number":{number},"url":"{url}","state":"MERGED"{more}}}"#)
+    };
+    let nodes = [
+        node(3, r#","isCrossRepository":true"#),
+        node(2, r#","isCrossRepository":false"#),
+        node(1, ""),
+    ];
+    let answer = format!(
+        r#"{{"data":{{"repository":{{"p0":{{"nodes":[{}]}},"p1":{{"nodes":[{}]}}}}}}}}"#,
+        nodes.join(","),
+        nodes[0]
+    );
+    let fake = Fake::new(move |_| Ok(Output::ok(answer.clone())));
+    let names = branches(&["feat/a", "feat/b"]);
+    let found = discover(&fake.client, &repo("demo/trailhead"), &names).unwrap();
+    let numbers: Vec<u64> = found["feat/a"].iter().map(|pr| pr.number).collect();
+    assert_eq!(numbers, [2], "nor one GitHub says nothing about");
+    assert_eq!(found["feat/b"], [], "asked, and it has none of its own");
+    let query = variable(&fake.calls()[0], "query").unwrap();
+    assert_eq!(query.matches("isCrossRepository").count(), 2);
+}
+
+#[test]
 fn many_branches_take_several_calls_and_none_takes_none() {
     let fake = Fake::says(r#"{"data":{"repository":{"p0":{"nodes":[]}}}}"#);
     let names: Vec<String> = (0..45).map(|n| format!("feat/{n}")).collect();

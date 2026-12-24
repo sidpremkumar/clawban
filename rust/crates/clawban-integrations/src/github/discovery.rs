@@ -16,8 +16,8 @@ use clawban_domain::pr::ids::RepoId;
 pub const BATCH_SIZE: usize = 20;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The latest five pull requests of each branch, whatever their state, the last to change first. A branch GitHub
-/// wasn't asked about isn't in the answer: its name isn't valid, or the budget ran low half way. Fails when nothing
+/// The latest five pull requests of each branch, whatever their state, the last to change first. Those from a fork
+/// are left out: anybody can have a branch with the same name there. A branch GitHub wasn't asked about isn't in the answer: its name isn't valid, or the budget ran low half way. Fails when nothing
 /// could be read, and at once while the client is paused.
 pub fn discover(
     client: &Client,
@@ -65,7 +65,8 @@ fn ask(
         .enumerate()
         .filter_map(|(i, branch)| {
             let nodes = fields.remove(&format!("p{i}"))??;
-            let prs = nodes.into_vec().into_iter().map(|node| PullRequestRef {
+            let own = nodes.into_vec().into_iter().filter(Node::is_from_own_repo);
+            let prs = own.map(|node| PullRequestRef {
                 number: node.number,
                 url: node.url,
                 state: node.state,
@@ -86,7 +87,7 @@ pub(super) fn query(branches: usize) -> String {
         let _ = write!(
             fields,
             " p{i}:pullRequests(headRefName:$b{i},first:5,orderBy:{{field:UPDATED_AT,direction:DESC}})\
-             {{nodes{{number url state}}}}"
+             {{nodes{{number url state isCrossRepository}}}}"
         );
     }
     format!(
@@ -103,8 +104,17 @@ struct Data {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Node {
     number: u64,
     url: String,
     state: Option<PrState>,
+    is_cross_repository: Option<bool>,
+}
+
+impl Node {
+    /// `false` when GitHub doesn't say.
+    fn is_from_own_repo(&self) -> bool {
+        self.is_cross_repository == Some(false)
+    }
 }

@@ -714,7 +714,7 @@ fn a_kept_tree_says_every_reason() {
             Tool::Git if has("list") && has("worktree") => list.as_str(),
             Tool::Git if has("status") => "!! .env\0",
             Tool::Git if has("rev-list") => "0",
-            Tool::Git if has("--git-common-dir") => "/",
+            Tool::Git if has("--git-common-dir") || has("--git-dir") => "/",
             _ => "",
         }))
     });

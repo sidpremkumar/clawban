@@ -509,7 +509,6 @@ impl RexRuntime {
         let options = RemoveOptions {
             approve_clove_steps,
             keep_forks: true,
-            force: false,
         };
         // One that can't go safely stays; the user finds it in the board's settings.
         let confirmed = Confirmed::for_failed_start(worktree);

@@ -6,7 +6,7 @@ use super::*;
 
 impl RealRepo {
     /// A repo that ignores what `rules` say, and a worktree of it on a pushed commit.
-    fn ignoring(rules: &str) -> (Self, PathBuf) {
+    pub(super) fn ignoring(rules: &str) -> (Self, PathBuf) {
         let real = Self::new();
         let repo = &real.machine.repo;
         fs::write(repo.join(".gitignore"), rules).unwrap();
@@ -27,13 +27,13 @@ impl RealRepo {
         path
     }
 
-    fn violations(&self, path: &Path) -> Vec<Violation> {
+    pub(super) fn violations(&self, path: &Path) -> Vec<Violation> {
         let target = target(&self.machine, path, Policy::LocalOnly);
         self.worktrees().check(&target).violations
     }
 
     /// The commit `folder` is at.
-    fn head(&self, folder: &Path) -> String {
+    pub(super) fn head(&self, folder: &Path) -> String {
         let run = Invocation::new(
             Tool::Git,
             ["-C", folder.to_str().unwrap(), "rev-parse", "HEAD"],
@@ -65,7 +65,7 @@ fn an_ignored_file_keeps_it_unless_the_project_has_the_same() {
     let (real, path) = RealRepo::ignoring(".env\n");
     let repo = real.machine.repo.clone();
     write(&path, ".env", "KEY=1\n");
-    let error = real.remove(&path, false).unwrap_err();
+    let error = real.remove(&path).unwrap_err();
     let words = "Ignored file not saved anywhere else: .env";
     assert!(error.to_string().ends_with(words), "{error}");
     assert_eq!(unsafe_because(Err(error)), [only_here(&[".env"], 1)]);
@@ -81,13 +81,13 @@ fn an_ignored_file_keeps_it_unless_the_project_has_the_same() {
 
     // Changed files don't hide it.
     write(&path, "notes.txt", "work\n");
-    let error = real.remove(&path, false).unwrap_err().to_string();
+    let error = real.remove(&path).unwrap_err().to_string();
     let words = "1 uncommitted change; Ignored file not saved anywhere else: .env";
     assert!(error.ends_with(words), "{error}");
     fs::remove_file(path.join("notes.txt")).unwrap();
 
     write(&repo, ".env", "KEY=1\n");
-    real.remove(&path, false).unwrap();
+    real.remove(&path).unwrap();
     assert!(!path.exists());
     assert!(repo.join(".env").exists());
 }
@@ -117,7 +117,14 @@ fn ignored_folders_are_looked_into() {
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
     let found = real.violations(&path);
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(found, [only_here(&["data/a b", "data/deep", "x.log"], 4)]);
+    let unknown = "data/deep: Permission denied (os error 13).".to_owned();
+    assert_eq!(
+        found,
+        [
+            only_here(&["data/a b", "data/deep", "x.log"], 4),
+            Violation::ContentUnknown(unknown)
+        ]
+    );
 }
 
 #[test]
@@ -141,7 +148,7 @@ fn what_can_be_made_again_keeps_nothing() {
     }
     write(&path, ".DS_Store", "3");
     assert_eq!(real.violations(&path), []);
-    real.remove(&path, false).unwrap();
+    real.remove(&path).unwrap();
     assert!(!path.exists());
 }
 
@@ -187,7 +194,7 @@ fn a_warning_of_git_keeps_it() {
     let found = real.violations(&path);
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(
-        matches!(&found[..], [Violation::UncommittedUnknown(why)] if why.contains("closed")),
+        matches!(&found[..], [Violation::UncommittedUnknown(why), Violation::ContentUnknown(_)] if why.contains("closed")),
         "{found:?}"
     );
     assert_eq!(real.violations(&path), []);
@@ -209,7 +216,7 @@ fn a_clone_stays_for_a_stash() {
     write(&worktree, "README.md", "changed\n");
     real.git(&worktree, &["stash", "push", "-q"]);
     real.git(&worktree, &["branch", "spike"]);
-    real.remove(&worktree, false).unwrap();
+    real.remove(&worktree).unwrap();
     assert!(!worktree.exists());
 }
 
@@ -251,7 +258,7 @@ fn a_merged_pull_request_covers_its_own_branch_of_a_clone_only() {
     let real = RealRepo::new();
     let path = real.clone();
     real.commit(&path, "a.txt");
-    let known = [pr(1, "feat/x", PrState::Merged, &real.head(&path))];
+    let known = real.merged(&path);
     let violations = || {
         let target = Target {
             known_prs: &known,
@@ -330,7 +337,7 @@ fn a_merged_worktree_with_nothing_else_in_it_goes() {
     real.commit(&path, "a.txt");
     write(&path, ".env", "KEY=1\n");
     write(&path, "build/made", "1");
-    let known = [pr(1, "feat/x", PrState::Merged, &real.head(&path))];
+    let known = real.merged(&path);
     let worktrees = real.worktrees();
     let sweep = || {
         let tracked = [(path.to_string_lossy().into_owned(), None)];

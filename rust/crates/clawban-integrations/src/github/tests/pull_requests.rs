@@ -237,11 +237,26 @@ fn the_open_prs_fixture_has_every_state_the_pane_shows() {
 #[test]
 fn by_branch_passes_the_branch_as_a_variable() {
     let fake = Fake::says(OPEN_PRS);
-    let prs = pr::by_branch(&fake.client, &repo("demo/trailhead"), "feat/\"x").unwrap();
-    assert_eq!(prs.len(), 5);
+    pr::by_branch(&fake.client, &repo("demo/trailhead"), "feat/\"x").unwrap();
     let call = &fake.calls()[0];
     assert_eq!(variable(call, "branch").as_deref(), Some("feat/\"x"));
     assert!(!variable(call, "query").unwrap().contains("feat/"));
+}
+
+#[test]
+fn by_branch_leaves_out_a_forks_branch_with_the_same_name() {
+    let nodes = json!([
+        {"number": 3, "url": url(3), "isCrossRepository": true},
+        {"number": 2, "url": url(2), "isCrossRepository": false},
+        {"number": 1, "url": url(1)},
+    ]);
+    let answer = json!({"data": {"repository": {"pullRequests": {"nodes": nodes}}}}).to_string();
+    let fake = Fake::new(move |_| Ok(Output::ok(answer.clone())));
+    let prs = pr::by_branch(&fake.client, &repo("demo/trailhead"), "feat/x").unwrap();
+    let numbers: Vec<u64> = prs.iter().map(|pr| pr.number).collect();
+    assert_eq!(numbers, [2], "nor one GitHub says nothing about");
+    let query = variable(&fake.calls()[0], "query").unwrap();
+    assert!(query.contains("isCrossRepository"));
 }
 
 // The colour of a card's pull requests
