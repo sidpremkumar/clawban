@@ -15,10 +15,11 @@ pub const OTHER: u32 = 32
 pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made: ios.made_up.MadeUp.new(), surface: ui.ios.Surface.new<ios.In>(4096, .Dark) } }
 
 /// Everything after something happened: the engine's news, the frame, and what the layout says of it.
-priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
     h.last_ns = t_ns
     h.made.pass(base.Moment.at(std.sys.Clock.wall()))
     if h.made.turn(mut h.phone) { h.surface.window.invalidate() }
+    kit.hide_marked(mut h.surface.window)
     h.surface.frame_with(h.phone, handle, ios.draw)
     // The next frame has the sizes this one found.
     if h.phone.measured(h.surface.window) { h.surface.window.invalidate() }

@@ -140,7 +140,7 @@ line here is open**, that is until every line says "merged".
 | The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | in PR #691 | – |
 | The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | in PR #691 | – |
 | The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | in PR #691 | – |
-| In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | not begun | – |
+| In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | in PR #705 | 35 / 105 |
 | The pages of an item in the Inbox, such as its canvas or web page, are shown on the iPhone | 9 | 6b | not begun | – |
 | The times on the iPhone go on while nothing else changes | 9 | 6b | not begun | – |
 | The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | in PR #678 | 40 / 50 |
