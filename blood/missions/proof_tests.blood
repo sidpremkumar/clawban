@@ -27,9 +27,9 @@ test "the proof section is the one under a heading that names proof" {
         ("## Proof\n<!--\nmany\nlines\n-->\nSaw it.\n<!-- ## Notes -->\nAnd more.", "Saw it.\n\nAnd more.")
         ("## Proof\n![Result](https://github.com/demo/x.png)\nVideo: https://example.com/v.mp4", "![Result](https://github.com/demo/x.png)\nVideo: https://example.com/v.mp4")
         ("## Summary\r\nx\r\n## Proof\r\nstep 1\r\nstep 2\r\n## Notes\r\ny", "step 1\nstep 2"), ("## Proof\rold mac\r## Notes\rz", "old mac")
-    ] { assert "$body => ${proof_section(body) ?? ""}" == "$body => $want" }
+    ] { assert "$body => ${github.proof_in(body) ?? ""}" == "$body => $want" }
     let long: str = "ä".repeat(1500)
-    assert proof_section("## Proof\n$long") == .Some(long.clone()) && proof_section("## Proof\n${long}more") == .Some("$long…")
+    assert github.proof_in("## Proof\n$long") == .Some(long.clone()) && github.proof_in("## Proof\n${long}more") == .Some("$long…")
 }
 
 test "a criterion is met only by a line that says so" {
@@ -133,6 +133,19 @@ test "criteria turn passing only on evidence of their own, for their stage and a
     w.read_pr(1, "## Proof\nAgain.\n- [x] AC-3: Exported", .Some(SHA2))
     let _ = w.looks()
     assert w.m().acceptance[2].value.status == .Passing && w.m().acceptance[2].value.proof_head_sha == .Some(SHA2)
+}
+
+test "a tick outside the Proof section meets nothing" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [criterion("AC-1", "S1"), criterion("AC-2", "S1")])?
+    w.pr(0, .Open)
+    for body in ["- [x] AC-1: Saw it", "## Summary\n- [x] AC-1: Saw it", "## Summary\n- [x] AC-1: Saw it\n\n## Proof\n\n## Notes\n- [x] AC-1: Saw it", "<!-- ## Proof\n- [x] AC-1: Saw it -->"] {
+        w.read_pr(0, body, .Some(SHA1))
+        let _ = w.looks()
+        assert w.proof(0) == "" && w.m().acceptance.all({ c => c.value.status == .Failing && c.value.evidence.is_none() })
+    }
+    w.read_pr(0, "- [x] AC-1: Before\n\n## Proof\n- [x] AC-2: Saw it\n\n## Notes\n- [x] AC-1: After", .Some(SHA1))
+    let _ = w.looks()
+    assert w.proof(0) == "- [x] AC-2: Saw it" && w.m().acceptance.map({ c => c.value.status }) == [.Failing, .Passing]
 }
 
 test "recorded proof is of the commit that is given, or else of the pull request's" {

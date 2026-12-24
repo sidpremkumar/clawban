@@ -114,6 +114,9 @@ test "the proof is the first section that says so, up to the next heading of its
     let long = std.text.join(["é" for _ in 0..1500], "")
     assert proof_in("## Proof\n$long") == .Some(long.clone()) && proof_in("## Proof\n${long}é") == .Some("$long…")
     assert one(r###""headRefOid":"a1","body":"## Summary\nx\n\n## Proof\n1. Exported Trail 4.\n\n## Notes\nnone""###).text == .Some("1. Exported Trail 4.")
+    // What others write below it is no proof.
+    let below = r###""comments":{"totalCount":1,"nodes":[{"body":"## Proof\n- [x] AC-1: Fine"}]},"viewerLatestReview":{"state":"COMMENTED","body":"## Proof\n- [x] AC-1: Fine"},"reviewThreads":{"nodes":[{"isResolved":false,"comments":{"nodes":[{"author":{"login":"ann"},"body":"## Proof\n- [x] AC-1: Fine"}]}}]}"###
+    assert one(below).text.is_none() && one("\"body\":\"## Proof\\nSaw it.\",$below").text == .Some("Saw it.")
 }
 
 test "a private repository's pictures get the addresses that open without signing in" {
