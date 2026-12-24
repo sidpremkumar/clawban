@@ -30,6 +30,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | Filing an agent's thread away while its forks stay | 6 | 6e | merged | – |
 | Titles in the notes to a captain, a minion or a mission's mate are one line and cut. **Has to be in before anyone uses this on real data** | 6 | 6e | merged | – |
 | One helper for both texts, the moves log's lines and the debug text (B) | 6 | 6e | merged | – |
+| One helper for every text that is logged, noted or shown for a look inside. **Has to be in before anyone uses this on real data** | 6 | 6e | in review | 75 / 112 |
 | Comments of an issue are marked as such for a card's agent | 6 | 6e | merged | – |
 | A sentence goes before the handoff that a new captain, minion or mission's mate gets | 6 | 6e | merged | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
