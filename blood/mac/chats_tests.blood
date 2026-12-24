@@ -315,6 +315,32 @@ test "a window that closes and opens again has the attached files, also those th
     assert sent.len() == 1 && sent[0].1 is .Agent(.Send { pictures, .. }) && pictures == both
 }
 
+test "files attached in a chat that a card's page covers stay with its words, and are there when the page closes" {
+    let r = on_board()
+    if !r.a.window.panel.left.open { r.hear(.Captain) }
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Typed { slot, heard: .Text { edit: 100_000, text: "Read these", links: [], from: 10, to: 10, height: 20.0 } } })
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Files { paths: ["/home/plan.pdf", "/home/tide.csv"] })
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: 5 }) })
+    let _ = r.files()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    assert r.says("Card panel") && !r.says("plan.pdf")
+    // One is copied under the page. What the app keeps for a crash has both.
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
+    assert r.files().is_empty() && r.a.work().chats.contains(lies(1, "plan.pdf")) && r.a.work().chats.contains(lies(2, "tide.csv"))
+    r.press("Close panel")
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    assert r.draft() == "Read these" && r.says("plan.pdf") && r.says("tide.csv") && r.files().is_empty()
+    let _ = r.commands()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let both: Vec<str> = [lies(1, "plan.pdf"), lies(2, "tide.csv")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { text: "Read these", pictures, .. }) && pictures == both
+}
+
 test "an app that starts again has the attached files that were copied, and says that the others are gone" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new_in("/tmp", "mac")?

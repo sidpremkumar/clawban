@@ -22,6 +22,8 @@ namespace screens.board
 /// Where the user wants to go that isn't on this screen.
 @derive(Eq) pub enum Goes {
     Card(base.Id<base.of.Card>)
+    /// The card that is open beside the board closes.
+    NoCard
     /// Its agent's chat, or the app its agent runs in.
     Chat(base.Id<base.of.Card>), App(base.Id<base.of.Card>)
     /// Here comes one of the app's threads or panes, and there an issue, into this column if there is one.
@@ -226,6 +228,13 @@ pub fn Screen.show_card(mut s: Screen, card: base.Id<base.of.Card>, mut cmds: ui
     let _ = s.finds(id, mut cmds)
 }
 
+/// Gives the keyboard to the card that was opened last.
+pub fn Screen.take_keys(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    let asked = ui.Cmds.new<board.In>()
+    s.board.take_keys(mut asked)
+    s.pass(move asked, mut cmds)
+}
+
 priv fn Screen.finds(mut s: Screen, id: str, mut cmds: ui.Cmds<In>) -> bool {
     let asked = ui.Cmds.new<board.In>()
     let found = s.board.show_card(id, mut asked)
@@ -354,6 +363,7 @@ priv fn Screen.hears_board(mut s: Screen) {
             .ColumnRenamed { column, name } => s.edits_column(on, column, .Name(name.clone()))
             .Coloured { column, to } => s.edits_column(on, column, .Color(.Some(to.hex())))
             .Collapsed { column, is } => s.edits_column(on, column, .Collapsed(is))
+            .Beside => s.outs.push(.Go(.NoCard))
             .Imports { column } => s.outs.push(.Go(.ImportIssue(base.Id.parse<base.of.Column>(column))))
         }
     }
