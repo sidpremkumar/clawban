@@ -31,8 +31,10 @@ fn Starts.open(folder: files.Folder) -> Starts needs { std.sys.Fs, files.Notes }
     Starts { count }
 }
 
-/// When it can't be written, a count could be lost that the next start needs. So that one is quiet too.
-fn Starts.save(mut s: Starts, folder: files.Folder) needs { std.sys.Fs, std.sys.Random } {
+/// When it can't be written, a count could be lost that the next start needs. So that one is quiet too. One that couldn't be read since only iCloud
+/// has it stays there, until the user ends the quiet.
+fn Starts.save(mut s: Starts, folder: files.Folder) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    if s.count.calm == .Some(.Unread) && (folder.is_away(COUNT) ?? false) { return }
     let is_saved = (try folder.save(COUNT, std.json.encode<Count>(s.count))).is_ok()
     if !is_saved && s.count.calm.is_none() { s.count.calm = .Some(.Unsaved) }
 }
@@ -56,7 +58,7 @@ fn Starts.died(mut s: Starts, now_ms: i64) {
 }
 
 /// The user wants an ordinary start. When that can't be written down it stays quiet, and [[Starts.why_quiet]] says so.
-fn Starts.leaves_quiet(mut s: Starts, folder: files.Folder) needs { std.sys.Fs, std.sys.Random } {
+fn Starts.leaves_quiet(mut s: Starts, folder: files.Folder) needs { std.sys.Fs, std.sys.Random, files.Notes } {
     s.count = Count {}
     s.at_ms.clear()
     s.save(folder)

@@ -83,7 +83,7 @@ test "the MCP server reads only what is named for it, and the app all of the res
         Source.Projects, .Repos, .Branches { folder: "/w" }, .Models(.T3), .Model { name: "m", provider: .None }, .Labels { folder: "/w" }, .Reviewers { pull: "p" }, .Panes, .DueIssues { overdue: false }
         .LinearTeams, .LinearProjects { team: .None }, .LinearStates { team: "t" }, .LinearMilestones { project: "p" }, .GrafanaSources
     ] { both.push(.Sources(from.clone())) }
-    let apps: Vec<Read> = [.AllPulls, .Sources(.Worktrees { board: board() }), .Sources(.PullLabels { pull: "p" }), .SearchThreads("w"), .SearchIssues("w"), .IssueAt("w"), .Names { board: board() }, .Mission(mission()), .Theme { picks: false }, .Theme { picks: true }, .Drawn { path: "/p.html" }, .Sessions("w"), .Importable { from: .Panes, board: .Some(board()) }, .Sources(.Threads { project: .None }), .Sources(.Files { folder: "/w" }), .Sources(.Skills { folder: .None, runtime: .T3 })]
+    let apps: Vec<Read> = [.AllPulls, .Sources(.Worktrees { board: board() }), .Sources(.Repo { folder: "/w" }), .Sources(.PullLabels { pull: "p" }), .SearchThreads("w"), .SearchIssues("w"), .IssueAt("w"), .Names { board: board() }, .Mission(mission()), .Theme { picks: false }, .Theme { picks: true }, .Drawn { path: "/p.html" }, .Sessions("w"), .Importable { from: .Panes, board: .Some(board()) }, .Sources(.Threads { project: .None }), .Sources(.Files { folder: "/w" }), .Sources(.Skills { folder: .None, runtime: .T3 })]
     for (reads, server) in [(both, true), (apps, false)] {
         for what in reads {
             std.test.assert_eq(std.json.encode<Read>(what), (Call.Read(what.clone()).may_come_from(.Some(.App)), Call.Read(what.clone()).may_come_from(.Some(.Server))), (true, server))
@@ -204,10 +204,13 @@ test "an agent gets only what a tool does" {
         .App(.SetSecret { name: LINEAR_KEY.clone(), value: .Some("made-up") }),
         .App(.SignIn),
         .App(.EndSignIn),
-        .App(.Recheck),
+        .App(.Recheck {}),
+        .App(.SaveAgain),
         .App(.ConnectT3),
+        .App(.ConfirmGrafana { address: "https://grafana.example" }),
         .App(.AddRepo { folder: "/w/atlas" }),
         .App(.FindSetting { words: "dark" }),
+        .App(.FetchIcon { url: "https://example.com/a.png" }),
         .App(.Look { at: .None }),
         .App(.Reread { board: .None }),
         .App(.Tools { cli: .Claude, on: true }),
@@ -265,11 +268,11 @@ test "what is done outside before the answer takes long, and nothing else" {
     let long: Vec<Command> = [
         .Agent(.Start { card: card(), how: start() }), .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() })
         .Crew(.Start { board: board(), seat: .Captain, how: start() }), .Crew(.Replace { board: board(), seat: .Captain })
-        .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.Recheck), .App(.SetSecret { name: "n", value: .None })
+        .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.SetSecret { name: "n", value: .None })
         .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread() })
         .Agent(.Show { thread: thread() }), .Agent(.LookAgain { thread: thread() }), .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread(), title: .None }), .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Detach { card: card() })
         .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true })
-        .App(.ConnectT3), .App(.AddRepo { folder: "/w" })
+        .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.AddRepo { folder: "/w" })
         .Board(.Sweep { board: board(), picks: [] }), new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
         .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] }), act(.Comment { text: "t" }), act(.Resolve { thread: "t", resolved: true }), act(.Labels { add: ["a"], remove: [] })
         act(.Merge { head: "h", method: .Squash, as_admin: false }), act(.Run { action: "a" })

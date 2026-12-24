@@ -92,7 +92,7 @@ priv fn draw_line(mut v: ui.View<In>, s: Yard, page: data.BoardPage, line: Line,
             draw_chat(mut v, s, .Agent(card.id), Face { title: card.title.clone(), under, dot: tone_of(group), badge, broken }, t)
         }
         .Done { at } => v.stack("line", ui.Box { h: kit.pt(t.scaled(24.0)) }) { mut v =>
-            let mission = s.missions[at].mission.clone()
+            let (mission, clear) = (s.missions[at].mission.clone(), ui.Color.clear())
             v.row("face", ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                 if mission.goal != "" { v.decorative() }
                 kit.symbol(mut v, "icon", "checkmark.circle", t.icon(.Micro), t.color(.TextFaint))
@@ -100,7 +100,6 @@ priv fn draw_line(mut v: ui.View<In>, s: Yard, page: data.BoardPage, line: Line,
             }
             if mission.goal == "" { return }
             // Its chat is gone, so a press does nothing. Only on what can be pressed the pointer rests, and the keyboard.
-            let clear = ui.Color.clear()
             v.button_box("press", mission.title, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), radius: kit.RADIUS_MD }), .Read)
             v.describe(0, mission.goal)
             kit.tip(mut v, mission.goal)

@@ -103,7 +103,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         if w.cards.screen.on_show().is_some() { w.cards.screen.leave() }
         w.cards.given = .None
         w.cards.screen.bar.is_away = false
-        w.cards.screen.bar.title = if w.side.on is .Bridge { "The Bridge" } else if w.side.on is .Pulls { "Pull Requests" } else if row is .Some(b) { b.name.clone() } else { "" }
+        w.cards.screen.bar.title = if w.side.on is .Bridge { "The Bridge" } else if w.side.on is .Pulls { "Pull Requests" } else if w.diagnosing.is_open() { "Diagnostics" } else if row is .Some(b) { b.name.clone() } else { "" }
         return
     }
     let mission: Option<data.MissionRow> = .None
@@ -120,7 +120,10 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.screen.runtime = given.runtime
     }
     w.cards.screen.board.closes = w.card.on.is_some()
+    w.cards.screen.board.names = w.panel.left.open
+    let comes = w.cards.screen.on_show() != .Some(page.board.id)
     w.cards.screen.show(page, revision, mut asked)
+    if comes { w.cards.screen.board.to_side((w.left.value.boards.value.scroll_x.get_cloned(page.board.id.text()) ?? 0.0).to_f32()) } else { w.keep_aside(page.board.id) }
     // What the user just did stays: the page after it brings the rest.
     if is_other && !w.cards.screen.is_ahead() {
         w.cards.given = .Some(given)
@@ -133,6 +136,15 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         let missions = if w.missions.page is .Some(them) { them.missions.clone() } else { [] }
         w.cards.screen.bar.tools = .Some(board.Tools { yard: .Some(screens.yard.steps(page.board.id, missions, w.bridge.rows, w.side.now).len()), yard_open: w.has_yard(), ..tools })
     }
+}
+
+/// How far to the side the board is, for when the user comes back to it.
+priv fn Window.keep_aside(mut w: Window, on: base.Id<base.of.Board>) {
+    let (key, now) = (on.text(), std.f64.round(w.cards.screen.board.aside().to_f64()))
+    // Less than a point is only rounding.
+    if std.f64.abs(now - (w.left.value.boards.value.scroll_x.get_cloned(key) ?? 0.0)) < 1.0 { return }
+    if now > 0.0 { let _ = w.left.value.boards.value.scroll_x.insert(key, now) } else { let _ = w.left.value.boards.value.scroll_x.remove(key) }
+    w.rests += 1
 }
 
 /// Does what the board gave out, but for a menu, which waits for its place. Whatever the app can't do yet is named.
@@ -181,6 +193,10 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         }
         .Card(card) => w.open_card(card)
         .NoCard => w.close_card()
+        .Mention(card) => {
+            w.close_card()
+            w.mention_card(card)
+        }
         .App(card) => w.show_app(card)
         .EndReviews => return "Turning reviews off"
         .Review => return "The list of reviews"
@@ -197,6 +213,7 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
 fn Window.next_due(w: Window) -> Option<u64> {
     // They lie over all others.
     for s in w.prefs.open { return s.next_due() }
+    for one in w.tour.open { return one.next_due() }
     for s in w.board_prefs.open { return s.next_due() }
     sooner(sooner(sooner(sooner(w.canvases.next_due(), w.making.next_due()), w.inbox.screen.next_due()), if w.card.on.is_some() { w.card.screen.next_due() } else { .None }), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) && !w.has_yard() { w.cards.screen.board.next_due() } else if w.side.on is .Pulls { w.pulls.list.next_due() } else { .None }))
 }

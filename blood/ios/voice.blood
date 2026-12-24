@@ -1,0 +1,48 @@
+/// What VoiceOver needs beside what the screens say of themselves.
+namespace ios
+
+/// Which screen this is: another one, and VoiceOver begins at its top.
+pub fn Phone.screen_name(p: Phone) -> str {
+    if p.sheet is .Some(which) { return "$which" }
+    if p.is_over { return "canvas" }
+    if p.card is .Some(id) { return id.text() }
+    "${p.place} ${if p.on is .Some(id) { id.text() } else { "" }}"
+}
+
+/// The card that is drawn with that node, and its row on the board. A finger that drags is of no use to VoiceOver.
+priv fn Phone.card_at(p: Phone, w: ui.Scene<In>, node: ui.Id) -> Option<data.CardRow> {
+    if p.card.is_some() || p.place != .Board || p.sheet.is_some() { return .None }
+    let .Some(board) = p.board else { return .None }
+    if w.rect_of(node) is .None { return .None }
+    for col in 0..p.lanes.len() {
+        for i in p.lanes[col].0 {
+            let row = board.cards[i]
+            if row_id(p.at, col, row.id).child("in").child("tap").child("press") == node { return .Some(row.clone()) }
+        }
+    }
+    .None
+}
+
+/// The other columns, in the board's order.
+pub fn Phone.moves(p: Phone, w: ui.Scene<In>, node: ui.Id) -> Vec<data.Column> {
+    let .Some(row) = p.card_at(w, node) else { return [] }
+    [c.clone() for c in p.columns if c.id != row.column]
+}
+
+pub fn Phone.move_to(mut p: Phone, w: ui.Scene<In>, node: ui.Id, name: str) {
+    let .Some(row) = p.card_at(w, node) else { return }
+    for c in p.moves(w, node) {
+        if c.name != name { continue }
+        p.wants(.Card(.Move { card: row.id, column: c.id, before: .None }))
+        p.says.push("Moved to $name")
+        return
+    }
+}
+
+/// One step back: out of a sheet, the canvas or a card.
+pub fn Phone.back(mut p: Phone, w: ui.Scene<In>, mut cmds: ui.Cmds<In>) {
+    if p.sheet.is_some() { p.on(.Sheet { which: .None }, mut cmds) }
+    else if p.is_covered(w) { p.on(.Missions { what: .Layer { what: .Close } }, mut cmds) }
+    else if p.is_over { p.on(.Over { on: false }, mut cmds) }
+    else if p.card.is_some() { p.on(.Back, mut cmds) }
+}

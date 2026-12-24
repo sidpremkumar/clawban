@@ -128,6 +128,13 @@ pub fn Loop.send<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>
     if l.panes[0].scene.quit { l.quit = true }
 }
 
+/// Hands the app what came from outside its windows, and shows it to `keep` right after, whether a window is seen or not.
+pub fn Loop.tell<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move all: Vec<Msg>, keep: |mut A|) {
+    if all.is_empty() { return }
+    for msg in move all { l.send(move msg) }
+    keep(mut l.seat.app)
+}
+
 priv fn Loop.hear<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, event: Event<Win>) {
     if App.hear(l.seat.app, event) is .Some(msg) { l.send(msg) }
 }
@@ -373,10 +380,12 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
             .OpenFirst { apps, url } => if !opens_first(apps, { app => Native.open_app(std.bytes.of_str(app)) }) { Native.open_web(std.bytes.of_str(url)) }
             .OpenIn { app, page, opened, missing } => l.send(if is_for(app, page) && Native.open_in(if app == .T3 { 1 } else { 2 }, std.bytes.of_str(page)) == 1 { opened } else { missing })
+            .Lacks { url, missing } => if Native.takes(std.bytes.of_str(url)) == 0 { l.send(missing) }
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
             .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
             .PickPicture { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 2) } }
             // Any window will do for these.
+            .Paste { win } => if l.host_of(win) is .Some(host) && ui.engine.host_clipboard_read(host) is .Some(text) { l.hear(.Pasted { win, text }) }
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
             .Tell { win, slot, name, json } => if l.panes.view_of().find_index({ p => p.win == win }) is .Some(i) {
@@ -388,7 +397,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
 
 /// Tells the app of the pictures that are ready, which Blood has by then.
 priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
-    let is: [u64; 5] = [0; 5]
+    let is: [u64; 6] = [0; 6]
     while Native.picture_next(mut is) == 1 {
         if l.win_of(is[0]) is .Some(win) { l.hear(picture_of(win, is)) }
     }
@@ -407,7 +416,7 @@ fn Loop.hear_picked<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storab
 /// Reads what `shell_picture_next` in `native/picture.m` says.
 priv fn picture_of<Win: std.Copy>(win: Win, is: [u64]) -> Event<Win> {
     if is[2] == 0 { return .NoPicture { win, id: is[1] } }
-    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32() }
+    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32(), ms: is[5] }
 }
 
 /// How long to wait for the next event, in milliseconds. `misses` is for a frame that is drawn but not on screen: no
@@ -584,6 +593,11 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         let line = Native.bar_picked()
         if line < 0 { break }
         if sent_by(l.bar, line) is .Some(msg) { l.send(msg) }
+    }
+    loop {
+        let side = Native.side_next()
+        if side == 0 { break }
+        l.hear(.Stepped { back: side == 1 })
     }
     loop {
         let line = Native.tray_picked()

@@ -254,6 +254,7 @@ fn Window.heed_canvases(mut w: Window) {
                     w.canvases.fresh.push(read)
                 }
                 .Again => if w.canvases.spots[at].reads.len() > 0 { w.canvases.fresh.push(w.canvases.spots[at].reads[0].clone()) }
+                .Settings => w.prefs.to = .Some(section_for(.Grafana))
             }
         }
     }
@@ -266,8 +267,7 @@ fn Canvases.sends(mut c: Canvases, n: Option<u64>) {
 
 /// Puts words into the box of the chat that the panel has, which is the captain's when it shows none. Nothing is sent.
 priv fn Window.quote(mut w: Window, text: str) {
-    if w.panel.talk().is_none() { w.panel.open(.Chat) }
-    w.show_panel()
+    w.needs_chat()
     if w.chats.thread.is_none() { return }
     w.missions.screen.shows_chat()
     w.chats.quote(text)

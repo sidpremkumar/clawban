@@ -87,6 +87,8 @@ namespace data
     Threads { project: Option<base.TextId<base.of.Project>> }, Panes, DueIssues { overdue: bool }
     /// Those of the board's repository, as `Own.Worktrees`.
     Worktrees { board: base.Id<base.of.Board> }
+    /// How agents get their worktrees in a folder, as `Own.Repo`.
+    Repo { folder: str }
     /// Where a web address opens by the settings `links`, as `Own.Opens`.
     Opens { url: str }
 }
@@ -115,6 +117,7 @@ namespace data
     MissionOn(base.Id<base.of.Board>)
     Names(NamesPage)
     Opens(Opening)
+    Repo(RepoPage)
     Sessions(SessionsPage)
     Theme(ThemePage)
     Worktrees(Vec<WorktreeRow>)
@@ -126,6 +129,13 @@ namespace data
     /// It was looked for, and there is no sign of T3 Code.
     pub is_missing: bool = false
 }
+
+/// How the `t3.json` of a repository has T3 Code make worktrees: in its own way, with Clove, or with a command of the user's, which
+/// Clawban leaves alone. `Broken`: the file can't be read.
+@derive(std.Json, Copy, Eq) pub enum Layout { Plain, Clove, Other, Broken }
+
+/// Without git agents work in the folder itself, and the rest says nothing. `has_clove`: it is installed on this Mac.
+@derive(std.Json, Copy, Eq) pub struct RepoPage { pub is_git: bool = false, pub layout: Layout = .Plain, pub has_clove: bool = false }
 
 /// `trouble` names the apps that couldn't be read, so that nobody takes `threads` for all there are.
 @derive(std.Json, Eq) pub struct FoundThreads { pub threads: Vec<Thread> = [], pub trouble: Option<str> = .None }
@@ -552,7 +562,8 @@ pub const LINEAR_KEY: str = "linear-api-key"
 pub const LINEAR_SIGN_IN: str = "linear-oauth"
 pub const GRAFANA_TOKEN: str = "grafana-api-key"
 pub const T3_TOKEN: str = "t3-token"
-/// No secret: the address that Grafana's token was entered for, beside it in the file. The token goes to no other server.
+/// No secret: the address that Grafana's token was entered for, beside it in the file. The token goes to no other server, and nowhere
+/// without one.
 pub const GRAFANA_ADDRESS: str = "grafana-address"
 
 /// No secret either, and not in the file: whether T3 Code is on this Mac.
@@ -579,6 +590,8 @@ pub const T3_APP: str = "t3"
     pub board_actions: Vec<json.Kept<ReviewAction>> = []
     /// By service, tool or secret: whether it is there. Never a secret's value.
     pub ready: Map<str, bool> = Map.new(), pub settings: Settings
+    /// There is a token for Grafana that goes nowhere until the user says that it belongs to the saved address.
+    pub confirms_grafana: bool = false
     /// The theme in use, hex colours by the name of the kit's tone.
     pub theme: Map<str, str> = Map.new()
 }
@@ -605,4 +618,6 @@ pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceR
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.
     pub setting: Option<str> = .None, pub since: base.Moment, pub text: str
+    /// It is about Clawban's own files.
+    pub in_files: bool = false
 }

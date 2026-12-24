@@ -39,6 +39,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .Tell { slot, name, json } => "tell $slot $name $json\n"
             .Ask { query, minutes } => "ask ${query.expr ?? "-"} $minutes\n"
             .Again => "again\n"
+            .Settings => "settings\n"
         })
     }
     out
@@ -202,4 +203,18 @@ test "the button has the page ask Grafana again, and says so while it waits" {
     let _ = r.outs()
     r.press("Refresh the Grafana data on this canvas")
     assert r.outs() == "tell 7 __clawbanRefresh null\n" && r.asks(2, "latency") == "ask p95 60\n"
+}
+
+test "while Grafana isn't set up the page says so itself, and beside it a button leads to the settings" {
+    let r = asking()
+    assert r.asks(1, "latency") == "ask p95 60\n" && !r.reads("Grafana Settings…, button")
+    r.a.h.answered(a_query("p95"), 60, .Err(data.Refused { why: "${data.GRAFANA_UNSET} Confirm it." }))
+    r.settle()
+    assert r.outs().contains("${data.GRAFANA_UNSET} Confirm it.") && r.reads("Grafana Settings…, button")
+    r.press("Grafana Settings…")
+    assert r.outs() == "settings\n"
+    let _ = r.asks(2, "latency")
+    r.a.h.answered(a_query("p95"), 60, .Err(data.Refused { why: "Grafana said no." }))
+    r.settle()
+    assert !r.reads("Grafana Settings…, button")
 }

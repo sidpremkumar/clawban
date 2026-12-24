@@ -77,15 +77,55 @@ test "a setting that can't be saved is refused, stays as it was and is told as a
     }
 }
 
+priv fn saving(by: data.Caller) -> data.Ask { data.Ask { change: "again", by, command: .App(.SaveAgain) } }
+
+test "what couldn't be saved is saved once more when the user asks for it, the boards and the settings each for themselves" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let _ = o.act(asking("a", "Prune"), AT)?
+        // With nothing wrong nothing is written and nobody hears of it.
+        std.sys.Fs.remove_tree(FOLDER)?
+        let last: u64 = o.last()
+        assert o.act(saving(.User), AT)? == data.Answer { made: [], notes: [] } && o.last() == last && !std.sys.Fs.exists("$FOLDER/$FILE")?
+        assert why(try o.act(asking("b", "Mow"), AT)).starts_with("Nothing was changed.")
+        std.sys.Fs.make_dir_all("$SAVED/in the way")?
+        assert why(try o.act(setting("rex.enabled", "true"), AT)).starts_with("Nothing was changed.")
+        let later: base.Moment = base.Moment { ms: AT.ms + 1 }
+        for by in agents() { assert why(try o.act(saving(by), later)) == ONLY_THE_USER }
+        // The settings are still in the way. The boards needn't wait for that.
+        let _ = files.Folder.open(FOLDER)?
+        std.sys.Fs.make_dir_all("$SAVED/in the way")?
+        assert why(try o.act(saving(.User), later)).starts_with("Nothing was changed.")
+        let .Health(left) = o.read(.Health)? else { assert false; return }
+        assert left.len() == 1 && left[0].since == AT && left[0].in_files && o.trouble.is_none() && titles(opened("two")?) == titles(o)
+        std.sys.Fs.remove_tree(SAVED)?
+        let _ = o.act(saving(.User), later)?
+        let .Health(none) = o.read(.Health)? else { assert false; return }
+        assert none.is_empty() && o.news("one", o.last() - 1).events == [.Changed(.Health)]
+        assert std.json.decode<json.Kept<data.Settings>>(std.sys.Fs.read_text(SAVED)?)? == o.settings && !o.settings.value.rex.value.enabled
+        // What no save mends stays, and the user reads so, also when something else was saved.
+        o.without_notes = .Some(AT)
+        assert why(try o.act(saving(.User), later)).contains("saving again doesn't change that")
+        o.left_behind = .Some(data.Trouble { since: AT, text: "Left.", in_files: true })
+        o.trouble = .Some(data.Trouble { since: AT, text: "Not saved.", in_files: true })
+        let notes: Vec<str> = o.act(saving(.User), later)?.notes
+        assert notes.len() == 3 && notes[0].contains("saved again") && notes[1].contains("starts next") && o.trouble.is_none()
+        let .Health(stay) = o.read(.Health)? else { assert false; return }
+        assert stay.len() == 2 && stay.all({ one => one.in_files })
+    }
+}
+
 test "only the user has Clawban set up outside, no rule is asked, and what nobody built yet is refused" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
-        let hook: data.Command = .App(.RexHook { cli: .Codex, on: true })
-        let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: hook.clone() }], AT)
-        assert done.answers[0].is_ok() && done.after == [Errand { command: hook.clone(), by_user: true }]
-        for by in agents() {
-            let refused: Done = o.act_all([data.Ask { change: "b", by, command: hook.clone() }], AT)
-            assert why(refused.answers[0]) == "Only the user changes how Clawban is set up." && refused.after.is_empty()
+        let each: Vec<data.Command> = [.App(.RexHook { cli: .Codex, on: true }), .App(.Clove { folder: "/w/garden", on: true }), .App(.Clove { folder: "/w/garden", on: false })]
+        for i in 0..each.len() {
+            let done: Done = o.act_all([data.Ask { change: "a $i", by: .User, command: each[i].clone() }], AT)
+            assert done.answers[0].is_ok() && done.after == [Errand { command: each[i].clone(), by_user: true }]
+            for by in agents() {
+                let refused: Done = o.act_all([data.Ask { change: "b $i", by, command: each[i].clone() }], AT)
+                assert why(refused.answers[0]) == ONLY_THE_USER && refused.after.is_empty()
+            }
         }
         assert why(try o.act(data.Ask { change: "c", by: .User, command: .App(.Open { at: .Board(HOME) }) }, AT)) == NOT_YET
     }
@@ -156,13 +196,24 @@ test "with another address a Grafana token has to be entered again, and the page
         let o: Owner = opened("one")?
         let ready: Map<str, bool> = Map.new()
         ready.insert(data.GRAFANA_TOKEN.clone(), true)
-        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready), grafana_for: .Some("https://grafana.example") }, AT)?
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready.clone()), grafana_for: .Some("https://grafana.example") }, AT)?
         for (address, stands) in [("https://grafana.example/team", true), ("https://grafana.example:8443", false), ("http://grafana.example", false), ("grafana.example", true)] {
             let _ = o.act(data.Ask { change: address.clone(), by: .User, command: .App(.Set { key: "grafana.url", value: std.json.encode<str>(address) }) }, AT)?
             let page: data.SettingsPage = o.settings_page()
             std.test.assert_eq(address, page.ready.lookup(data.GRAFANA_TOKEN) == .Some(true), stands)
-            assert page.services[3].says.contains("Enter it again") == !stands && (page.services[3].state == .NeedsSetup) == !stands
+            assert page.services[3].says.contains("Enter it again") == !stands && (page.services[3].state == .NeedsSetup) == !stands && !page.confirms_grafana
         }
+        // Nobody said yet which server it is for. It isn't used, and once the user said so it is.
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready.clone()), grafana_for: .Some("") }, AT)?
+        let page: data.SettingsPage = o.settings_page()
+        assert page.confirms_grafana && page.ready.lookup(data.GRAFANA_TOKEN) == .Some(false)
+        assert page.services[3].state == .NeedsSetup && page.services[3].says == "The saved token is used once you confirm its address."
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, grafana_for: .Some("grafana.example") }, AT)?
+        assert !o.settings_page().confirms_grafana && o.settings_page().ready.lookup(data.GRAFANA_TOKEN) == .Some(true)
+        // Without an address there is nothing to confirm.
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, grafana_for: .Some("") }, AT)?
+        let _ = o.act(data.Ask { change: "none", by: .User, command: .App(.Set { key: "grafana.url", value: "\"\"" }) }, AT)?
+        assert !o.settings_page().confirms_grafana
     }
 }
 

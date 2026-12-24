@@ -17,7 +17,7 @@ priv fn Rig.wishes(mut r: Rig, mut reads: Map<str, u64>) -> Vec<str> {
     out
 }
 priv fn Rig.shell_says(mut r: Rig, it: shell.Event<Win>) { if move shell.App.hear(r.a, it) is .Some(msg) { r.hear(move msg) } }
-priv fn Rig.read_as(mut r: Rig, id: u64, raw: u32) { r.shell_says(.Picture { win: .Main, id, image: ui.ImageId { raw }, w: 40, h: 20 }) }
+priv fn Rig.read_as(mut r: Rig, id: u64, raw: u32) { r.shell_says(.Picture { win: .Main, id, image: ui.ImageId { raw }, w: 40, h: 20, ms: 0 }) }
 priv fn Rig.icon(r: Rig, at: u64) -> str {
     match r.a.window.side.icon_of(r.a.window.boards.boards[at]) { .Picture { image, w, h } => "${image.raw} $w $h", .Symbol { name } => name.clone(), .Emoji { text } => text.clone() }
 }
@@ -125,6 +125,41 @@ test "a picture is chosen for the sheet that asked, shows in it, and is read whe
         r.shell_says(.PictureFile { win: .Main, path: "/made-up/late.png" })
         assert !r.says("late.png") && r.wishes(mut ids).is_empty()
     }
+}
+
+test "a picture from the web is fetched for the sheet that asked, shows in it, and its path is never said over the window" {
+    let (url, copy) = ("https://example.com/a.png", "/made-up/renders/icon-1.img")
+    for on_form in [false, true] {
+        let (r, ids): (Rig, Map<str, u64>) = (at_icons(), Map.new())
+        r.page(boards(1))
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        r.brings(.Board(number(1)), .Board(board_page(1, false)))
+        r.hear(.Do { it: if on_form { .NewBoard } else { .BoardSettings } })
+        r.press("Image")
+        r.addresses(on_form, url)
+        let _ = (r.commands(), r.wishes(mut ids))
+        r.press("Show Picture")
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 == .App(.FetchIcon { url: url.clone() })
+        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "There is no picture there." }) })
+        assert r.says("There is no picture there.") && r.a.toasts.is_empty() && r.wishes(mut ids).is_empty()
+        r.press("Show Picture")
+        r.came(.Ended { n: r.commands()[0].0, how: .Did(data.Answer { made: [], notes: [copy.clone()] }) })
+        assert r.wishes(mut ids) == ["read $copy"] && !r.says("icon-1.img") && r.a.toasts.is_empty()
+        r.read_as(ids.get_cloned_str(copy) ?? 0, 5)
+        assert r.shows_it(on_form)
+        // The sheet is closed before the next one comes.
+        r.addresses(on_form, "https://example.com/other/")
+        r.press("Show Picture")
+        let late = r.commands()
+        r.press("Cancel")
+        r.came(.Ended { n: late[0].0, how: .Did(data.Answer { made: [], notes: [copy.clone()] }) })
+        assert late.len() == 1 && r.a.toasts.is_empty() && !r.says("icon-1.img")
+    }
+}
+priv fn Rig.addresses(mut r: Rig, on_form: bool, text: str) {
+    let what: screens.board_settings.In = .Address { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }
+    r.hear(if on_form { .Making { what: .Board { what } } } else { .BoardPrefs { what } })
 }
 priv fn Rig.shows_it(r: Rig, on_form: bool) -> bool { (if on_form { r.a.window.making.form[0].face.clone() } else { r.a.window.board_prefs.open[0].face.clone() }).is_some() }
 priv fn Rig.icon_wish(mut r: Rig, on_form: bool) {

@@ -17,7 +17,7 @@ priv fn off(text: str) -> Option<str> { if without_clove(std.bytes.of_str(text))
 test "a t3.json says who lays out the worktrees" {
     assert layout_of(.None) is .Plain
     for (text, layout) in [
-        (T3_FILE, outside.Layout.Plain), ("not json", .Broken), ("[1]", .Broken), ("{\"a\": 1, \"a\": 2}", .Broken), ("{\"a\": ", .Broken)
+        (T3_FILE, data.Layout.Plain), ("not json", .Broken), ("[1]", .Broken), ("{\"a\": 1, \"a\": 2}", .Broken), ("{\"a\": ", .Broken)
         (r#"{"worktreeLayout": {"create": "  clove new x"}}"#, .Clove), (r#"{"worktreeLayout": {"create": "./layout.sh"}}"#, .Other)
         (r#"{"worktreeLayout": {"create": "cloverleaf"}}"#, .Other), (r#"{"worktreeLayout": 5}"#, .Other)
     ] { assert layout_of(.Some(std.bytes.of_str(text))) == layout }
@@ -36,6 +36,21 @@ test "turning Clove on and off again leaves each byte of a t3.json as it was" {
     assert path_in(layout, ["create"]) == .Some(CREATE) && path_in(layout, ["remove"]) == .Some(REMOVE) && off(new).is_none()
     let first = "{\n  \"worktreeLayout\": { \"create\": \"clove new x\" },\n  \"iconPath\": \"a.png\"\n}"
     assert off(first) == .Some("{\n  \"iconPath\": \"a.png\"\n}")
+}
+
+test "Clove goes into a t3.json and out again with every other key, their order and each byte as they were, however it is written" {
+    for text in [
+        T3_FILE, r#"{"zeta": 1, "alpha": {"z": [1, 2.50, 1e3], "a": "\u00e9 é"}, "mid": null}"#, "{\n\t\"b\": 2,\n\t\"a\": 1\n}", "{\r\n  \"b\": 2,\r\n  \"a\": 1\r\n}\r\n"
+        "{ \"b\" :2 ,\n\n   \"a\":[ ],\"$$schema\":\"x\" }\n\n", "  {\n\"scripts\": [\n{\"worktreeLayout\": 5}\n]}"
+    ] {
+        let (_, was) = json.root_of(std.bytes.of_str(text)) ?? fail refused("no file")
+        let with = on(text)
+        let (_, now) = json.root_of(std.bytes.of_str(with)) ?? fail refused(with)
+        let keys: Vec<str> = [m.key.clone() for m in was.members()]
+        keys.push(LAYOUT.clone())
+        assert [m.key.clone() for m in now.members()] == keys
+        std.test.assert_eq("back", off(with) ?? "gone", text)
+    }
 }
 
 test "a layout of the user's own and a broken t3.json are left alone" {
