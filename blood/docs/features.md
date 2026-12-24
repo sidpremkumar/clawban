@@ -113,7 +113,7 @@ line here is open**, that is until every line says "merged".
 | Threads that no card has, found by their titles: the engine's part | 8 | 6h | in PR #692 | – |
 | Search, and what a new session's words are about already | 8 | 6f | merged | 966 / 191, with the next line |
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
-| Import: its window | 8 | 6f | in PR #712 | 532 / 282 |
+| Import: its window | 8 | 6f | in PR #713 | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f, once 6h's `SearchThreads` is merged | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | in PR #685 | – |
