@@ -24,8 +24,23 @@ test "what is read and written again" {
     }
 }
 
+test "a key in a record inside another stays there, also when the outer one knows a key of that name" {
+    let text = r#"{"leaves":[{"leaves":7,"order":1.0,"threadID":"x"},{"\u0061":1,"order":2.0}],"order":5}"#
+    let tree: Kept<Tree> = std.json.decode<Kept<Tree>>(text)?
+    assert [e.key.clone() for e in tree.extras] == ["order"]
+    assert [e.key.clone() for e in tree.value.leaves[0].extras] == ["leaves", "threadID"] && [e.key.clone() for e in tree.value.leaves[1].extras] == ["a"]
+}
+
+test "a record longer than the first room for its keys loses nothing, and keeps what it doesn't know" {
+    let long: str = "x".repeat(2_000)
+    let leaves: str = std.text.join(["{\"order\":${n}.0}" for n in 0..400], ",")
+    for text in ["{\"leaves\":[$leaves],\"threadID\":\"$long\"}", "{\"leaves\":[$leaves],\"threadID\":\"$long\",\"z\":[]}", "{\"a\":0,\"leaves\":[{\"note\":\"$long\",\"order\":1.0,\"y\":\"$long\"}]}"] {
+        assert std.json.encode<Kept<Tree>>(std.json.decode<Kept<Tree>>(text)?) == text
+    }
+}
+
 test "what is refused" {
-    for text in [r#"{"leaves":[],"leaves":[]}"#, r#"{"a":1,"a":1}"#, "[]", "{\"a\":}", "7", ""] {
+    for text in [r#"{"leaves":[{"order":1.0,"order":1.0}]}"#, r#"{"leaves":[],"threadID":"a","thread\u0049D":"b"}"#, r#"{"leaves":[],"leaves":[]}"#, r#"{"a":1,"a":1}"#, "[]", "{\"a\":}", "7", ""] {
         assert (try std.json.decode<Kept<Tree>>(text)).is_err()
     }
 }

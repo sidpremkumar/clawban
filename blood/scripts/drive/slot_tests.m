@@ -3,12 +3,19 @@
 // scripts/drive/box_tests.sh builds and runs it.
 #import "../../shell/native/shell.h"
 
-void shell_start(void), shell_watch(uint64_t);
+void shell_start(void), shell_watch(uint64_t), shell_moving_run(uint64_t, uint64_t);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_name(uint64_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t);
 
 static NSWindow *g_win;
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
+
+static int moving(NSView *view) {
+    int n = 0;
+    for (CALayer *layer in view.layer.sublayers) n += layer.animationKeys.count > 0;
+    for (NSView *in in view.subviews) n += moving(in);
+    return n;
+}
 
 int main(void) {
     int failed = 0;
@@ -35,6 +42,20 @@ int main(void) {
             failed += !ok;
             printf("%s %s%s%s\n", ok ? "ok  " : "FAIL", dialog ? "in a dialog, " : "", names[first], ok ? "" : [NSString stringWithFormat:@": %@, %d points of the hint", box, ink].UTF8String);
         }
+        g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        g_win.releasedWhenClosed = NO;
+        shell_watch(7);
+        // A spinner, which turns with less motion too. The loop says 0 with the first frame of a window that nobody sees yet.
+        SlotAt spins = { .slot = MOVING_SLOTS, .shown = true, .light = 1, .x = 20, .y = 20, .w = 20, .h = 20 };
+        shell_slots_place(7, &spins, 1);
+        int first = moving(g_win.contentView);
+        shell_moving_run(7, 0);
+        int hidden = moving(g_win.contentView);
+        shell_moving_run(7, 1);
+        int seen = moving(g_win.contentView);
+        bool ok = first == 1 && hidden == 0 && seen == 1;
+        failed += !ok;
+        printf("%s what moves rests until the window is seen%s\n", ok ? "ok  " : "FAIL", ok ? "" : [NSString stringWithFormat:@": %d, %d, %d", first, hidden, seen].UTF8String);
     }
     return failed > 0;
 }

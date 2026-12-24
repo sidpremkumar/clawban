@@ -69,7 +69,7 @@ priv fn boards_page(boards: data.Workspace, seen: data.Seen) -> data.BoardsPage 
         let row: data.BoardRow = board_row(boards, board.value, turns)
         if !row.completed { row.closing = closing_of(boards, crew, board.value.id, there) }
         page.boards.push(row)
-        for row in agents_on(boards, board.value, turns, known) { page.agents.push(row.clone()) }
+        for row in agents_on(boards, board.value, turns, known, seen.at) { page.agents.push(row.clone()) }
     }
     page
 }
@@ -90,15 +90,15 @@ priv fn cards_by_board(boards: data.Workspace) -> Map<str, Vec<u64>> {
 priv fn turns_on(boards: data.Workspace, board: data.Board, cards: Vec<u64>) -> Vec<(u64, Turn)> { [(i, turn_of(boards, board, boards.cards[i].value)) for i in cards] }
 
 /// The rows of `BoardsPage.agents` for one board. What a card is a part of isn't in them.
-priv fn agents_on(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Turn)>, known: Map<str, data.Pull>) -> Vec<data.CardRow> {
+priv fn agents_on(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Turn)>, known: Map<str, data.Pull>, at: base.Moment) -> Vec<data.CardRow> {
     let out: Vec<(u64, data.CardRow)> = []
     for (i, turn) in turns {
         let card: view data.Card = boards.cards[i].value
         if card.agent.is_none() { continue }
         let .Some(column) = column_at(board, card.column_id) else { continue }
         let row: data.CardRow = row_of(boards, board, i, turn, nobody(), known)
-        // Whatever the time is: the screen drops those that are over.
-        if row.has_group() { out.push((column, row)) }
+        // Those that will be over soon are in it, as the screen drops them by itself.
+        if row.has_group(at) { out.push((column, row)) }
     }
     out.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.order.value.cmp(b.1.order.value) } }
     [one.1.clone() for one in out]
