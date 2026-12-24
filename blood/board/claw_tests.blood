@@ -112,3 +112,18 @@ test "the edge of a column in hand has no bright rim" {
     }
     assert edge_seen(222, 212.0, 0.5, 0) > 255.0
 }
+
+test "what is no card is carried from its middle to a point, and leans the same both ways" {
+    let from = ui.Rect { x: 500.0, y: 300.0, w: 100.0, h: 40.0 }
+    let (right, left) = (Trip { from, to_x: 950.0, to_y: 100.0, since: 0 }, Trip { from, to_x: 150.0, to_y: 100.0, since: 0 })
+    let (now, most) = (0u64, 0.0f32)
+    while !right.done(now) && now < 9_000_000_000 {
+        let (a, b) = (right.pose(now), left.pose(now))
+        assert (a.lean + b.lean).abs() < 0.001
+        most = std.num.max(most, a.lean)
+        now += 20_000_000
+    }
+    assert most > 0.0 && most <= FLIES_LEANING && right.landed(now) && right.done(now) && left.done(now)
+    let end = right.pose(now).at
+    assert (end.x - 900.0).abs() < 1.0 && (end.y - 80.0).abs() < 1.0
+}

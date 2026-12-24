@@ -5,7 +5,15 @@ namespace mac
 /// Those of its two boxes, for the notes and for an agent's extra instructions.
 const CARD_SLOT: u32 = 700_000
 
-pub enum CardIn { Page { what: screens.card.In }, Sheet { what: screens.card.SheetIn }, Edge { what: kit.EdgeIn } }
+pub enum CardIn { Page { what: screens.card.In }, Sheet { what: screens.card.SheetIn }, Edge { what: kit.EdgeIn }, Delete { yes: bool } }
+
+/// `issue` is the one that goes into Linear's archive with the card, and `works` says that its agent is at work.
+struct Doomed { card: base.Id<base.of.Card>, title: str, issue: Option<str>, works: bool }
+
+fn Doomed.words(d: Doomed) -> str {
+    let linear = if d.issue is .Some(name) { " $name is archived in Linear, where you can restore it." } else { "" }
+    "“${base.cut(d.title, 80)}” goes away for good.$linear${if d.works { " Its agent is working now. That isn't stopped: it goes on without a card." } else { "" }}"
+}
 
 struct CardHere {
     screen: screens.card.Screen, sheets: screens.card.Sheets
@@ -14,11 +22,17 @@ struct CardHere {
     page: Option<(data.CardPage, u64)> = .None
     /// Those that the engine sent for whatever is on show, such as the inbox: it doesn't send one again because the card opens too.
     known: Vec<(data.CardPage, u64)> = []
+    /// A sheet that opens once the page of its card is there, as that needn't be on show.
+    sheet: Option<(screens.card.SheetFor, base.Id<base.of.Card>)> = .None
+    /// The card that goes once the user said yes.
+    deleting: Option<Doomed> = .None
     /// The card that a link leads to, once its board is on show.
     next: Option<base.Id<base.of.Card>> = .None
     /// Which pages the screen has, and how many there were.
     seen: Option<(u64, u64)> = .None
     news: u64 = 0
+    /// How often the look had changed when the page got the columns' colors.
+    themed: u64 = 0
     /// By the number of a command here, the screen's own number for it, and that of a sheet.
     asked: Vec<(u64, u64)> = []
     sheet_asked: Vec<(u64, u64)> = []
@@ -79,6 +93,7 @@ priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let later = ""
     for out in std.mem.replace(mut a.window.card.screen.outs, []) {
         if out is .Wish { card, wish: .Labels } { a.open_sheet(.Labels, card, mut cmds); continue }
+        if out is .Wish { card, wish: .Delete } { a.asks_delete(card, mut cmds); continue }
         if out is .Wish { card, wish: .LinkIssue } { a.open_sheet(.Ticket, card, mut cmds); continue }
         let no = a.window.heed_page(out)
         // The keyboard goes back to the card on the board.
@@ -99,10 +114,26 @@ priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.card.next = .Some(card)
                 a.window.cards.find = .Some(card)
             }
-            .Closed => a.ask_page(mut cmds) { mut s, mut asked => s.to_menu(mut asked) }
+            .Closed => if a.window.card.on.is_some() { a.ask_page(mut cmds) { mut s, mut asked => s.to_menu(mut asked) } }
+                else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
         }
     }
     if later != "" { a.not_yet(later, mut cmds) }
+}
+
+/// The question before a card is deleted, from its page's menu and from the board's.
+fn Mac.asks_delete(mut a: Mac, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<Msg>) {
+    let .Some((page, _)) = a.window.page else { return }
+    let .Some(row) = page.cards.find({ c => c.id == card }) else { return }
+    let archives = page.board.linear.is_some() && row.linear_sync != .OnlyHere
+    a.window.card.deleting = .Some(Doomed { card, title: row.title.clone(), issue: if archives { row.issue.clone() } else { .None }, works: row.agent is .Some(status) && status.is_active() })
+    cmds.focus(kit.panel_id(ui.key("mac").child("card-gone").child("question")).child("foot").child("cancel").child("press"))
+}
+
+priv fn Mac.deletes(mut a: Mac, yes: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(it) = std.mem.replace(mut a.window.card.deleting, .None) else { return }
+    if yes { a.window.act(.Card(.Delete { card: it.card })) }
+    if a.window.card.on.is_some() { a.ask_page(mut cmds) { mut s, mut asked => s.to_menu(mut asked) } } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
 }
 
 /// Once, however often it is asked for before the answer is there.
@@ -120,9 +151,10 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
                 w.ask_folder(.Card(card))
             }
             .Look => if w.card.page is .Some((page, _)) && page.card.id == card && page.card.agent is .Some(agent) { w.act(.Agent(.LookAgain { thread: agent.value.thread_id.clone() })) }
-            .Labels | .LinkIssue => ()
+            .Labels | .LinkIssue | .Delete => ()
         }
-        .Reveal { .. } => return "Showing a folder in the Finder"
+        // A folder is only shown there, never opened.
+        .Reveal { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })
         // Its address, like that of a page an agent named, comes from outside: nothing but a web address opens.
         .OpenIssue { url, .. } | .Page { url } | .Pull { url } => w.open_web(url)
         .Show(card) => {
@@ -139,9 +171,20 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
     ""
 }
 
+priv fn CardHere.page_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(data.CardPage, u64)> {
+    if c.page is .Some(page) && page.0.card.id == card { return .Some(page.clone()) }
+    c.known.find({ it => it.0.card.id == card })
+}
+
+/// Opens a sheet of a card that may not be on show. A page of it that nobody reads any more may be old, so it is read again.
+fn Window.wants_sheet(mut w: Window, which: screens.card.SheetFor, card: base.Id<base.of.Card>) {
+    if !w.reads.contains(.Card(card)) { w.card.known.retain { it => it.0.card.id != card } }
+    w.card.sheet = .Some((which, card))
+}
+
 priv fn Mac.open_sheet(mut a: Mac, which: screens.card.SheetFor, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<Msg>) {
-    let (.Some((page, _)), .Some((board, _))) = (a.window.card.page.clone(), a.window.page.clone()) else { return }
-    if page.card.id != card { return }
+    let (.Some((page, _)), .Some((board, _))) = (a.window.card.page_of(card), a.window.page.clone()) else { return }
+    if page.card.board_id != board.board.id { return }
     a.ask_sheets(mut cmds) { mut s, mut asked => s.open(which, page, board, mut asked) }
 }
 
@@ -152,9 +195,7 @@ priv fn Mac.ask_page(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.card.
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Card { what: .Page { what: move what } } })) })
 }
 priv fn Mac.ask_sheets(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.card.Sheets, mut ui.Cmds<screens.card.SheetIn>|) {
-    let asked = ui.Cmds.new<screens.card.SheetIn>()
-    act(mut a.window.card.sheets, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Card { what: .Sheet { what: move what } } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Card { what: .Sheet { what: move what } } }) { mut asked => act(mut a.window.card.sheets, mut asked) }
 }
 
 fn Mac.on_card(mut a: Mac, what: CardIn, mut cmds: ui.Cmds<Msg>) {
@@ -165,6 +206,7 @@ fn Mac.on_card(mut a: Mac, what: CardIn, mut cmds: ui.Cmds<Msg>) {
             a.ask_page(mut cmds) { mut s, mut asked => s.on(it.clone(), mut asked) }
         }
         .Sheet { what: it } => a.ask_sheets(mut cmds) { mut s, mut asked => s.on(it.clone(), mut asked) }
+        .Delete { yes } => a.deletes(yes, mut cmds)
         .Edge { what: it } => {
             // It starts from what shows, which may be less than the user once wanted.
             let room = a.window.panel.room
@@ -194,7 +236,10 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
             a.window.card.known.push((one.clone(), it.revision))
             if a.window.card.on == .Some(one.card.id) { a.window.card.page = .Some((one.clone(), it.revision)) }
         }
-    } else if a.window.card.on is .Some(card) && read == .Card(card) && why == data.CARD_GONE { a.window.close_card(true) }
+    } else {
+        if a.window.card.sheet is .Some((_, card)) && read == .Card(card) { a.window.card.sheet = .None }
+        if a.window.card.on is .Some(card) && read == .Card(card) && why == data.CARD_GONE { a.window.close_card(true) }
+    }
     if !a.window.card.asks.contains(read) { return }
     a.window.card.asks.retain { one => one != read }
     match read {
@@ -211,6 +256,13 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
 fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     // Somebody opened the panel, or another board is on show.
     if a.window.card.on.is_some() && !a.window.panel.covered { a.window.close_card() }
+    if a.window.card.sheet is .Some((which, card)) {
+        if a.window.cards.screen.on_show().is_none() { a.window.card.sheet = .None }
+        else if a.window.card.page_of(card).is_some() {
+            a.window.card.sheet = .None
+            a.open_sheet(which, card, mut cmds)
+        }
+    }
     a.window.card.screen.now = a.window.side.now
     a.window.card.screen.zone = a.window.cards.zone
     a.window.card.sheets.now = a.window.side.now
@@ -218,10 +270,13 @@ fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         let is_new = a.window.card.seen != .Some((revision, of_board))
         // It moved to another board, and there it can be found.
         if page.card.board_id != board.board.id { if a.window.goal.is_none() { a.window.close_card() } } else if a.open {
+            if is_new || a.window.card.themed != a.window.cards.themed {
+                a.window.card.themed = a.window.cards.themed
+                a.window.card.screen.colors = [(base.Id.parse<base.of.Column>(c.id) ?? page.card.column_id, c.color) for c in a.window.cards.screen.board.cols]
+            }
             if is_new {
                 a.window.card.seen = .Some((revision, of_board))
                 a.window.card.news += 1
-                a.window.card.screen.colors = [(base.Id.parse<base.of.Column>(c.id) ?? page.card.column_id, c.color) for c in a.window.cards.screen.board.cols]
                 a.window.card.sheets.show(page, board)
             }
             let (news, theme) = (a.window.card.news, a.theme.clone())
@@ -241,6 +296,7 @@ fn Window.leaves_card(mut w: Window) {
 fn Window.card_reads(w: Window) -> Vec<data.Read> {
     let out: Vec<data.Read> = [one.clone() for one in w.card.asks]
     if w.card.on is .Some(card) { out.push(.Card(card)) }
+    if w.card.sheet is .Some((_, card)) && w.card.on != .Some(card) { out.push(.Card(card)) }
     out
 }
 
@@ -262,4 +318,14 @@ fn draw_page(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
 fn draw_page_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.card.on.is_some() && w.card.screen.card() == w.card.on { v.scope("card-over", { move what: screens.card.In => Msg.Card { what: .Page { what: move what } } }) { mut v => screens.card.draw_over(mut v, "all", w.card.screen, t) } }
     if w.card.sheets.shown().is_some() { v.scope("card-sheet", { move what: screens.card.SheetIn => Msg.Card { what: .Sheet { what: move what } } }) { mut v => screens.card.draw_sheet(mut v, "all", w.card.sheets, t) } }
+    let .Some(it) = w.card.deleting else { return }
+    let look = kit.SheetLook { title: "Delete this card?", w: t.scaled(440.0), h: t.scaled(if it.works { 220.0 } else { 190.0 }) }
+    let wide = look.wide(v.vp())
+    v.stack("card-gone", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        kit.sheet(mut v, "question", look, t, Msg.Card { what: .Delete { yes: false } }, { mut _v => }, { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v => v.text_box("text", it.words(), .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+        }, { mut v =>
+            kit.foot(mut v, kit.Foot { wide, go: if it.issue.is_some() { "Delete and Archive" } else { "Delete Card" }, danger: true }, t, .Card { what: .Delete { yes: false } }, .Card { what: .Delete { yes: true } })
+        })
+    }
 }

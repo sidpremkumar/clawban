@@ -20,7 +20,7 @@ priv fn tour_at() -> ui.Id { ui.key("mac").child("touring") }
 /// After each message: opens it the first time, once nothing else is open.
 fn Window.greet(mut w: Window) {
     let .Some((page, _)) = w.prefs.page else { return }
-    if !w.tour.greets || !w.is_open || w.prefs.is_open() || w.board_prefs.is_open() || w.finds.is_open() || w.making.is_open() { return }
+    if !w.tour.greets || !w.is_open || w.is_own() || w.is_asked() { return }
     w.tour.greets = false
     if screens.tour.greets(page.settings.app.value.tour_seen, false) { w.tour.to = true }
 }
@@ -29,7 +29,6 @@ fn Mac.open_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if !std.mem.replace(mut a.window.tour.to, false) || a.window.tour.is_open() { return }
     a.window.tour.greets = false
     let one = screens.tour.Tour.new(tour_at().child("tour").child("sheet"), a.new_setup(tour_at().child("setup")))
-    one.bars = a.system.bars
     one.still = a.system.less_motion
     cmds.focus(one.next_id())
     a.window.tour.open.push(move one)
@@ -37,9 +36,7 @@ fn Mac.open_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// Lets it do something, and passes on what it wants of the keyboard and the clock.
 fn Mac.ask_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.tour.Tour, mut ui.Cmds<screens.tour.In>|) {
-    let asked = ui.Cmds.new<screens.tour.In>()
-    for one in mut a.window.tour.open { act(mut one, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Tour { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Tour { what: move what } }) { mut asked => for one in mut a.window.tour.open { act(mut one, mut asked) } }
 }
 
 /// Does what it gave out, once `heed_prefs` has what was set up in it.

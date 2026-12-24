@@ -16,6 +16,8 @@ const AGENT: u64 = 1
     Labels, LinkIssue
     /// The engine looks at its agent now.
     Look
+    /// The user wants it gone. The window asks first.
+    Delete
     /// macOS's dialog for a folder with a repository for its agent. What the user picks goes to `picked`.
     Folder
 }
@@ -87,9 +89,9 @@ struct Known {
 struct Typing { field: ui.TextField, was: str }
 
 /// What a command is about. Of each but `Else` only one is under way at a time.
-@derive(Copy, Eq) enum About { Else, Words, LetsGo, Answers, Starts, Resets, Folder }
+@derive(Copy, Eq) enum About { Else, Words, LetsGo, Answers, Starts, Resets, Folder, Ticket }
 fn about(command: data.Command) -> About {
-    match command { .Agent(.Settle { .. } | .Detach { .. }) => .LetsGo, .Agent(.Answer { .. }) => .Answers, .Agent(.Start { .. }) => .Starts, .Agent(.ResetLoop { .. }) => .Resets, .App(.AddRepo { .. }) => .Folder, _ => .Else }
+    match command { .Agent(.Settle { .. } | .Detach { .. }) => .LetsGo, .Agent(.Answer { .. }) => .Answers, .Agent(.Start { .. }) => .Starts, .Agent(.ResetLoop { .. }) => .Resets, .App(.AddRepo { .. }) => .Folder, .Card(.CreateTicket { .. }) => .Ticket, _ => .Else }
 }
 
 /// A command that no page shows the end of yet, with the words it saves. `removes`: the user asked for the worktree to go.
@@ -117,7 +119,6 @@ pub struct Screen {
     pub zone: base.Span = base.Span { ms: 0 }
     /// The colours of the board's columns, as the board has them.
     pub colors: Vec<(base.Id<base.of.Column>, kit.Srgb)> = []
-    pub bars: kit.Bars = .WhenScrolling
     pub outs: Vec<Out> = []
     known: Option<Known> = .None
     revision: u64 = 0
@@ -347,9 +348,6 @@ priv fn Screen.takes_back(mut s: Screen, one: Asked, trouble: Trouble) {
 fn Trouble.words(t: Trouble) -> str {
     if t.about == .Words { "Not saved: ${t.why}" } else if t.unsure { "${t.why} It may have happened all the same: look before you try again." } else { t.why.clone() }
 }
-
-/// When the window has to draw again although nothing happened: times are said in minutes.
-pub fn Screen.next_look(s: Screen) -> Option<base.Moment> { if s.known.is_some() { .Some(s.now.plus(base.Span.minutes(1))) } else { .None } }
 
 /// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again; `next_due` is for a tooltip.
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {

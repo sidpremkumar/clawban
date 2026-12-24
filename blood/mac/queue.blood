@@ -1,0 +1,89 @@
+/// The queue of a review board in the window: it stands in the board's place, and the page of the pull request that is picked beside it, or
+/// in its place where there is little room. The page, its chat and its unsent words are the same as under Pull Requests.
+namespace mac
+
+/// What the queue needs beside it for the page, and what the page needs for the chat.
+const QUEUE_PAGE_LEAST: f32 = 360.0
+const QUEUE_CHAT_LEAST: f32 = 320.0
+
+struct QueueHere {
+    screen: screens.review.Queue
+    /// The board whose queue was on show last, until another place is.
+    of: Option<base.Id<base.of.Board>> = .None
+}
+
+fn QueueHere.new() -> QueueHere { QueueHere { screen: screens.review.Queue.new(pulls_id().child("list").child("queue").child("all"), ui.key("mac").child("queue-over").child("all")) } }
+
+/// The board on show has its queue there, and not its cards or the Shipping Yard.
+fn Window.on_queue(w: Window) -> bool { w.queue_board().is_some() && !w.has_yard() }
+priv fn Window.queue_board(w: Window) -> Option<data.Board> { if w.page is .Some((page, _)) && w.side.on == .Board(page.board.id) && screens.review.shows_queue(page.board) { .Some(page.board.clone()) } else { .None } }
+/// The page of a pull request can be on show.
+fn Window.shows_pulls(w: Window) -> bool { w.side.on is .Pulls || w.on_queue() }
+
+/// Before the pages are asked for: what the place on show makes of the page and its chat.
+fn Window.set_queue(mut w: Window) {
+    let board: Option<data.Board> = if w.on_queue() { w.queue_board() } else { .None }
+    let on: Option<base.Id<base.of.Board>> = if board is .Some(b) { .Some(b.id) } else { .None }
+    // There is one chat: while the captain's panel is open, it has it.
+    w.pulls.captain = on.is_some() && w.panel.is_on()
+    w.pulls.in_queue = on.is_some()
+    if on != w.queue.of {
+        w.queue.of = on
+        // This board says whether its chats are folded away.
+        if board is .Some(b) && b.review is .Some(review) { w.pulls.talks = review.value.chat_hidden != .Some(true) }
+    }
+    for page in mut w.pulls.page { page.on_board(if on.is_some() { .Some(w.queue.screen.viewed(page.url)) } else { .None }) }
+}
+
+fn Window.queue_reads(w: Window) -> Vec<data.Read> { if w.is_open && w.is_seen && w.on_queue() { w.queue.screen.reads() } else { [] } }
+
+/// The page of the one on show, once there is room for it beside the queue. Unsent words on another one keep that one there. True when
+/// something else is on show now.
+fn Mac.fill_queue(mut a: Mac) -> bool {
+    a.window.set_queue()
+    if !a.window.on_queue() || a.window.pulls.asking.is_some() || a.window.pulls.room <= 0.0 { return false }
+    let url = a.window.queue.screen.on_show()
+    if url == "" || a.window.pulls.is_on(url) || a.window.pulls.has_draft() { return false }
+    // Where only one of the two fits, a press on its row opens it.
+    let had = !a.window.pulls.page.is_empty()
+    if a.window.pulls.has_room() { a.begin_pull(url) } else { a.window.end_pull() }
+    had || !a.window.pulls.page.is_empty()
+}
+
+fn Mac.on_queue(mut a: Mac, move what: screens.review.QueueIn, mut cmds: ui.Cmds<Msg>) { a.ask_queue(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) } }
+
+fn Mac.ask_queue(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.review.Queue, mut ui.Cmds<screens.review.QueueIn>|) {
+    kit.hand_on(mut cmds, { move what => Msg.Queue { what: move what } }) { mut asked => act(mut a.window.queue.screen, mut asked) }
+}
+
+/// The board shows its cards, or its queue.
+fn Window.turn_queue(mut w: Window, on: bool) { if w.on is .Some(board) { w.act(.Board(.Review { board, edit: .ShowsKanban(!on) })) } }
+
+/// Does what the queue gave out.
+fn Mac.heed_queue(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    for out in std.mem.replace(mut a.window.queue.screen.outs, []) {
+        match out {
+            .Pull(url) => a.turn_to(url, mut cmds)
+            // From its row to its page, which isn't there yet where only one of the two fits.
+            .ToPage => {
+                let url = a.window.queue.screen.on_show()
+                if !a.window.pulls.is_on(url) { a.turn_to(url, mut cmds) } else {
+                    for page in a.window.pulls.page { kit.hand_on(mut cmds, { move what => Msg.Pulls { what: .Page { what: move what } } }) { mut asked => page.to_page(mut asked) } }
+                }
+            }
+            .Web(url) => a.window.open_web(url)
+            .Copy(text) => a.window.chats.asks.push(.Copy { text: text.clone() })
+            .Do { command, .. } => a.window.act(command.clone())
+            .Mention(words) => a.names_beside(words, mut cmds)
+            .Anew(read) => a.window.reads_anew(read)
+            .Reviews => a.window.prefs.to = .Some("reviews")
+            _ => ()
+        }
+    }
+}
+
+/// What lies over the window for the queue. Its question before the reviews end is there over the cards, too.
+fn draw_queue_over(w: Window, mut v: ui.View<Msg>, t: kit.Theme) {
+    if w.pulls.asking.is_some() || !(w.on_queue() || (w.queue.screen.has_form() && w.side.on is .Board(id) && w.queue.screen.of_board() == .Some(id))) { return }
+    v.scope("queue-over", { move what: screens.review.QueueIn => Msg.Queue { what: move what } }) { mut v => screens.review.draw_queue_over(mut v, "all", w.queue.screen, t) }
+}

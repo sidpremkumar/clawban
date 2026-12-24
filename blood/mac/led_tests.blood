@@ -1,7 +1,7 @@
 /// An agent has Clawban open a place, while the user does something else, there or in another app.
 namespace mac
 
-priv fn Rig.is_led(mut r: Rig, n: u64) -> bool {
+fn Rig.is_led(mut r: Rig, n: u64) -> bool {
     r.hear(.Leads { at: .Board(number(n)) })
     let comes = false
     for ask in shell.App.asks(mut r.a) { if ask is .Lead { comes = true } }
@@ -67,7 +67,7 @@ priv fn Rig.opens_sheet(mut r: Rig, which: str) {
             r.hear(.Canvases { at: IN_PANEL, what: .Delete(cv("reef")) })
         }
         "pick a captain" => r.presses(.PickThread)
-        "cancel a mission" => r.hear(.Missions { what: .Ask { mission: screens.missions.made_up_missions().missions[1].mission.id, act: .Cancel, from: ui.Id.none() } })
+        "cancel a mission" => r.hear(.Missions { what: .Ask { mission: samples.missions().missions[1].mission.id, act: .Cancel, from: ui.Id.none() } })
         "name a section" => r.hear(.Side { what: .Ask(.Section(.None)) })
         "delete a board" => r.hear(.Side { what: .Ask(.Delete(number(1))) })
         "a card's ticket" => {
@@ -83,7 +83,7 @@ priv fn Rig.opens_sheet(mut r: Rig, which: str) {
 test "every other sheet in the window stays too, and what lies over it without being one is in nobody's way" {
     for which in ["link a canvas", "delete a canvas", "pick a captain", "cancel a mission", "name a section", "delete a board", "a card's ticket", ""] {
         let r = crewed()
-        r.missions(1, screens.missions.made_up_missions())
+        r.missions(1, samples.missions())
         assert r.a.window.sheets == 0
         r.opens_sheet(which)
         assert r.a.window.sheets == (if which == "" { 0 } else { 1 })
@@ -95,8 +95,8 @@ test "every other sheet in the window stays too, and what lies over it without b
     }
     // A menu is none.
     let r = crewed()
-    r.missions(1, screens.missions.made_up_missions())
-    r.hear(.Missions { what: .Menu { mission: screens.missions.made_up_missions().missions[1].mission.id, from: ui.Id.none() } })
+    r.missions(1, samples.missions())
+    r.hear(.Missions { what: .Menu { mission: samples.missions().missions[1].mission.id, from: ui.Id.none() } })
     assert r.a.window.sheets == 0
 }
 
@@ -154,11 +154,14 @@ test "a name that is typed in its place is kept when an agent leads the user els
         r.hear(.Quit)
         assert r.commands().map({ one => one.1.clone() }) == [kept]
     }
-    // The sidebar stays, and so does the field in it.
+    // The sidebar stays, and so does the field in it, until the app quits.
     let r = on_board()
     r.hear(.Side { what: .Rename(number(1)) })
     r.hear(.Side { what: .Name { what: types("Old ") } })
     assert r.is_led(2) && r.commands().is_empty() && r.a.window.side.on == .Board(number(2)) && r.says("Old ")
+    r.hear(.Quit)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Board(.Edit { board, edits }) && board == number(1) && edits.len() == 1 && edits[0] is .Name(name) && name.starts_with("Old ")
     // What is typed on the page of a card has tests of its own: card_tests.blood.
 }
 
@@ -182,15 +185,23 @@ test "who is in Clawban already isn't led away, and gets there with a press" {
     }
 }
 
+priv fn Rig.opens_a_pull(mut r: Rig) {
+    r.a.window.pulls.list.outs.push(.Pull("https://github.com/acme/harbor/pull/7"))
+    r.hear(.Minute)
+}
+
 test "whoever goes elsewhere themselves while a place waits isn't taken away from there, and gets there with a press" {
-    let ways: [(str, Msg, sidebar.On); 9] = [
+    let ways: [(str, Msg, sidebar.On); 12] = [
         ("a notification", .Clicked { at: Opens { at: .Some(.Board(number(3))) } }, .Board(number(3)))
         ("a link", .Link { url: "clawban://board/${number<base.of.Board>(3).text()}" }, .Board(number(3)))
         ("the sidebar", .Side { what: .Go(.Board(number(3))) }, .Board(number(3)))
         ("the menu bar", .Do { it: .PullRequests }, .Pulls)
         ("a card", .Minute, .Board(number(1)))
         ("the Shipping Yard", .Do { it: .ToggleShippingYard }, .Board(number(1)))
+        ("the way out of it", .Yard { what: .Close }, .Board(number(1)))
         ("a pull request", .Minute, .Pulls)
+        ("the way back from one", .Pulls { what: .Close }, .Pulls)
+        ("the board they are at", .Clicked { at: Opens { at: .Some(.Board(number(1))) } }, .Board(number(1)))
         // It is where the agent wanted to lead them, so there is nothing more to say.
         ("the same place", .Clicked { at: Opens { at: .Some(.Board(number(2))) } }, .Board(number(2)))
         ("nothing", .Minute, .Board(number(2)))
@@ -198,12 +209,13 @@ test "whoever goes elsewhere themselves while a place waits isn't taken away fro
     for (way, msg, there) in ways {
         let r = crewed()
         r.page(boards(3))
-        if way == "a pull request" { r.hear(.Do { it: .PullRequests }) }
+        if there == .Pulls && way != "the menu bar" { r.hear(.Do { it: .PullRequests }) }
+        if way == "the way out of it" { r.hear(.Do { it: .ToggleShippingYard }) }
+        if way == "the way back from one" { r.opens_a_pull() }
         r.hear(.Chat { it: .Seen { seen: false } })
         r.hear(.Front { is: false })
         r.hear(.Leads { at: .Board(number(2)) })
-        if way == "a pull request" { r.a.window.pulls.list.outs.push(.Pull("https://github.com/acme/harbor/pull/7")) }
-        if way == "a card" { r.opens_card(9) } else { r.hear(msg.clone()) }
+        if way == "a pull request" { r.opens_a_pull() } else if way == "a card" { r.opens_card(9) } else { r.hear(msg.clone()) }
         r.hear(.Chat { it: .Seen { seen: true } })
         r.hear(.Led)
         let says = way != "the same place" && way != "nothing"

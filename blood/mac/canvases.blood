@@ -60,9 +60,8 @@ fn Canvases.look(mut c: Canvases, now: base.Moment, zone: base.Span) {
         s.screen.page.zone = zone
     }
 }
-fn Canvases.dress(mut c: Canvases, bars: kit.Bars, palette: kit.Palette, t: kit.Theme) {
+fn Canvases.dress(mut c: Canvases, palette: kit.Palette, t: kit.Theme) {
     for s in mut c.spots {
-        s.screen.bars = bars
         s.screen.page.dress(palette, t.scaled(1.0))
     }
 }
@@ -122,11 +121,7 @@ fn Window.canvas_reads(w: Window) -> Vec<data.Read> {
 
 /// After the engine heard what is on screen. An answer comes in any case, also when it is the one from before.
 fn Window.ask_canvases(mut w: Window) {
-    for read in std.mem.replace(mut w.canvases.fresh, []) {
-        w.count += 1
-        w.canvases.asked.push((w.count, read.clone()))
-        w.orders.push(.Fresh { n: w.count, read: read.clone() })
-    }
+    for read in std.mem.replace(mut w.canvases.fresh, []) { w.canvases.asked.push((w.asks_anew(read), read.clone())) }
 }
 
 /// Takes what the engine read. True for one that it refused and that is said in a page here. Somebody else may have asked for it, too.
@@ -143,8 +138,7 @@ fn Window.canvases_take(mut w: Window, what: Came) -> bool {
             return w.canvases.spots.view_of().any({ s => s.reads.contains(it.read) })
         }
         .Fresh { n, it } => {
-            let .Some(i) = w.canvases.asked.view_of().find_index({ one => one.0 == n }) else { return false }
-            let .Some((_, read)) = w.canvases.asked.try_remove(i) else { return false }
+            let .Some(read) = take_own(mut w.canvases.asked, n) else { return false }
             w.canvases.take(read, match it { .Ok(held) => .Ok(held.page.clone()), .Err(why) => .Err(why.clone()) })
             // It is read only when a page asks.
             if read is .Query { .. } { for s in mut w.canvases.spots { s.forget(read) } }
@@ -184,8 +178,9 @@ fn Canvases.web_html(c: Canvases, slot: u32) -> str { std.text.join([s.screen.pa
 
 /// What a page in the window does. One that went out of sight has nothing more to say, and in a window that nobody sees nobody clicks.
 fn Window.page_heard(mut w: Window, slot: u32, it: kit.WebEvent) {
+    if w.drawing_heard(slot, it) { return }
     if !w.is_open || !w.is_seen && it is .Link { .. } | .Picked(_) { return }
-    if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
+    if slot >= DRAWN_SLOT { let _ = w.chats.pages.cards.heard(slot, it) } else if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
 }
 
 fn Canvases.heard(mut c: Canvases, slot: u32, it: kit.WebEvent) {
@@ -210,9 +205,12 @@ fn Mac.link_canvas(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// From the board's toolbar: the captain's canvas in the panel, whichever was picked there before.
 fn Window.show_captains_canvas(mut w: Window) {
+    if w.page is .Some((board, _)) && board.main_canvas is .Some(canvas) { w.show_canvas(canvas) } else { w.panel.open(.Canvas) }
+}
+
+/// That canvas in the panel.
+fn Window.show_canvas(mut w: Window, canvas: base.TextId<base.of.Canvas>) {
     w.panel.open(.Canvas)
-    let .Some((board, _)) = w.page else { return }
-    let .Some(canvas) = board.main_canvas.clone() else { return }
     // The one for the panel's first look at this board, the other for every later one.
     w.panel.left.canvas = .Some(canvas.clone())
     w.canvases.spots[IN_PANEL].screen.pick(canvas)

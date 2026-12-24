@@ -1,0 +1,61 @@
+/// Where a click on a notification leads, and the bar over the board there that says what it was and who asked: whoever comes from another
+/// app may have forgotten. A click only shows: it starts, answers and changes nothing.
+namespace mac
+
+/// What the bar says, until the user closes it or leaves the board.
+@derive(Eq) struct Landed { board: base.Id<base.of.Board>, says: str, who: str = "" }
+
+/// What a click brings back of the notification itself. The engine begins the text with a line that says who asks, once it leads somewhere.
+fn opens_of(title: str, text: str, at: Option<data.Place>, board: Option<base.Id<base.of.Board>>) -> Opens {
+    Opens { at: at.clone(), board, title: title.clone(), who: if board.is_some() { text.split("\n")[0].clone() } else { "" } }
+}
+
+/// The user clicked on it. One about a coordinator's chat, a mission or the inbox opens the panel there.
+fn Window.go(mut w: Window, to: Opens) {
+    let goal: Option<Goal> = match to {
+        Opens { at: .Some(.Board(id) | .Inbox(id)), .. } | Opens { board: .Some(id), at: .Some(.Mission(_) | .Thread(_) | .Canvas(_)) | .None, .. } => .Some(.Board(id))
+        Opens { at: .Some(.Card(id)), .. } => .Some(.Card(id))
+        // One from an older app has no board with it: the engine says which it is.
+        Opens { at: .Some(.Mission(id)), .. } => .Some(.Mission(id))
+        _ => .None
+    }
+    let part: Option<Part> = match to.at { .Some(.Inbox(_)) => .Some(.Tab(.Inbox)), .Some(.Thread(_) | .Mission(_)) => .Some(.Tab(.Chat)), .Some(.Card(_)) => .Some(.Turn), _ => .None }
+    w.heads(goal, part, if to.at is .Some(.Mission(id)) && to.board is .Some(on) { .Some((on, id)) } else { .None })
+    w.landed = if to.board is .Some(board) && goal.is_some() && to.title != "" { .Some(Landed { board, says: to.title.clone(), who: to.who.clone() }) } else { .None }
+}
+
+/// Whether the agent waits for the user's words: with a question, or with what it finished. One that failed has more to say on its card.
+fn wants_words(row: data.CardRow) -> bool { row.can_chat && row.needs is .Some(.Answer | .Look | .Review) }
+
+/// After each message: the bar was about the visit that is over.
+fn Window.leaves_landing(mut w: Window) {
+    if w.landed is .Some(it) && w.goal.is_none() && w.spot().on != .Board(it.board) { w.landed = .None }
+}
+
+fn Window.landing(w: Window) -> Option<Banner> {
+    let it = w.landed.clone()?
+    let row = w.board()?
+    if row.id != it.board { return .None }
+    // The board is the one on show.
+    let own = "${row.name} › "
+    let who = if it.who.starts_with(own) { it.who[own.len()..].clone() } else { it.who.clone() }
+    .Some(Banner { id: "landed", says: if who == "" { it.says.clone() } else { "${it.says} — $who" }, icon: "bell.fill", tone: .Accent, closes: .Some(.CloseLanding) })
+}
+
+/// The notifications that were posted since the app opened, by their id, with the place each leads to.
+struct Posted { all: Vec<(str, data.Place)> = [] }
+
+/// Before macOS gets it. One with the same id takes the place of the last.
+fn Posted.hears(mut p: Posted, wish: data.Wish) {
+    let gone: Vec<str> = match wish { .Notify { id, .. } => [id.clone()], .Clear { ids } => ids.clone(), _ => return }
+    p.all.retain { one => !gone.contains(one.0) }
+    if wish is .Notify { id, at: .Some(at), .. } { p.all.push((id.clone(), at.clone())) }
+}
+
+/// The user is brought to that place, so all that lead there are seen to. Gives the ids to take out of Notification Center.
+fn Posted.seen(mut p: Posted, at: Option<data.Place>) -> Vec<str> {
+    let .Some(place) = at else { return [] }
+    let ids: Vec<str> = [one.0.clone() for one in p.all if one.1 == place]
+    p.all.retain { one => one.1 != place }
+    ids
+}

@@ -153,20 +153,21 @@ test "an engine that dies is started again, and what is on screen is read anew" 
             set(state) { mut f =>
                 f.name = "Grove"
                 f.events.push(.Wished { number: 4, wish: .Badge(2) })
-                f.events.push(.Wished { number: 5, wish: .HasApp("a") })
                 f.events.push(.Wished { number: 6, wish: .Show { what: "", app: .Some(data.REX_BUNDLE) } })
+                f.events.push(.Wished { number: 7, wish: .Draw { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: "", width: 1, scale: 1, theme: .App, part: .None } })
                 f.events.push(.Changed(.Boards))
             }
-            ok.push(next(l) is .Some(.Wished { wish: .Badge(2), .. }) && next(l) is .Some(.Wished { number: 6, wish: .Show { .. } }) && boards_of(next(l)) == "Grove")
-            // Only the window knows whether it opened something, so it answers that itself.
-            ok.push(Shared.with_mutex(state) { mut f => !f.answered.any({ one => one.0 == 6 }) })
+            ok.push(next(l) is .Some(.Wished { wish: .Badge(2), .. }) && next(l) is .Some(.Wished { number: 6, wish: .Show { .. } }) && next(l) is .Some(.Wished { number: 7, wish: .Draw { .. } }) && boards_of(next(l)) == "Grove")
+            // Only the window knows whether it opened or drew something, so it answers that itself.
+            ok.push(Shared.with_mutex(state) { mut f => !f.answered.any({ one => one.0 >= 6 }) })
             l.answer(6, false, "")
+            l.answer(7, true, "")
             for _ in 0..10_000 {
                 let is_answered = Shared.with_mutex(state) { mut f => f.answered.len() > 2 }
                 if is_answered { break }
                 moment()
             }
-            set(state) { mut f => ok.push(f.starts == 1 && f.answered.len() == 3 && f.answered.contains((4, true)) && f.answered.contains((5, false)) && f.answered.contains((6, false))) }
+            set(state) { mut f => ok.push(f.starts == 1 && f.answered.len() == 3 && f.answered.contains((4, true)) && f.answered.contains((6, false)) && f.answered.contains((7, true))) }
             ok
         }
         assert !held.contains(false)

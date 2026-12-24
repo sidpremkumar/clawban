@@ -124,4 +124,32 @@ fn PullScreen.take_leaf(mut s: PullScreen) {
     s.releaf()
 }
 
+/// Which files were marked viewed. Those that are now fold, and the others unfold.
+pub fn PullScreen.on_board(mut s: PullScreen, viewed: Option<Vec<str>>) {
+    if s.viewed == viewed { return }
+    let was = std.mem.replace(mut s.viewed, viewed.clone()) ?? []
+    let now = viewed ?? []
+    s.files.shut.retain { path => !was.contains(path) || now.contains(path) }
+    for path in now { if !was.contains(path) && !s.files.shut.contains(path) { s.files.shut.push(path.clone()) } }
+    s.respot()
+}
+
+/// The files at that place of the tree, and how many of them are viewed.
+fn PullScreen.under(s: PullScreen, path: str) -> (Vec<str>, u64) {
+    let all: Vec<str> = if path.ends_with("/") { [one.clone() for one in s.paths() if one.starts_with(path)] } else { [path.clone()] }
+    let viewed = s.viewed ?? []
+    let n = [one.clone() for one in all if viewed.contains(one)].len()
+    (all, n)
+}
+
+/// Marks what is at that place of the tree, or takes it back once all of it is marked.
+fn PullScreen.views(mut s: PullScreen, path: str) {
+    let .Some(viewed) = s.viewed else { return }
+    let (all, n) = s.under(path)
+    let files = [one.clone() for one in viewed if !all.contains(one)]
+    if n < all.len() { files.append_move(all.clone()) }
+    files.sort()
+    s.outs.push(.Viewed { url: s.url.clone(), files })
+}
+
 fn PullScreen.is_stacked(s: PullScreen) -> bool { s.width < TREE_WIDE + DIFF_LEAST }

@@ -29,10 +29,6 @@ fn Finds.close(mut f: Finds) {
     let asked: Vec<(u64, u64)> = [(one.0, 0) for one in f.asked]
     f = Finds { asked }
 }
-fn Finds.set_bars(mut f: Finds, bars: kit.Bars) {
-    for s in mut f.search { s.find.rows.bars = bars }
-    for s in mut f.import { s.find.rows.bars = bars }
-}
 
 priv fn finds_at() -> ui.Id { ui.key("mac").child("finds") }
 
@@ -58,6 +54,15 @@ fn Window.own_sheets(w: Window) -> u64 {
 /// they are left out as they were in that layout.
 fn Window.is_asked(w: Window) -> bool { w.sheets > w.own }
 
+/// Whether the box that a drop is for is in sight: `NEW_SESSION`'s, or that of the chat with this key. Under anything that lies over it or
+/// stands in its place it isn't. One that a workbench folds away counts, as files open it.
+fn Window.sees_box(w: Window, whose: str) -> bool {
+    if w.is_asked() || w.has_setup() || w.board_prefs.is_open() || w.finds.is_open() { return false }
+    if whose == NEW_SESSION { return !w.making.session.is_empty() && !w.making.shows_form() }
+    let is_on: bool = if w.chats.thread is .Some(thread) { thread.text == whose } else { false }
+    is_on && !w.making.is_open() && !w.diagnosing.is_open()
+}
+
 /// What was pasted where nothing takes it. Only the whole of a pull request's link, or an issue's link or name, is looked for.
 fn Window.pastes(mut w: Window, text: str) {
     let words: str = text.trim().clone()
@@ -71,13 +76,19 @@ priv fn has_link(card: data.CardRow, link: str) -> bool {
     card.issue.is_some() && card.issue == data.issue_named(link)
 }
 
-/// Goes to the one card with an agent that has what was pasted, or opens the search with it. Not under or over a sheet that opened meanwhile.
+/// Goes to the one agent that has what was pasted, in its own app when Settings say so, or opens the search with it. Not under or over a sheet that opened meanwhile.
 priv fn Window.found_pasted(mut w: Window, words: str, cards: [data.CardRow]) {
     if w.finds.pasted != .Some(words.clone()) { return }
     w.finds.pasted = .None
     if w.is_own() || w.is_asked() { return }
     let has: Vec<data.CardRow> = [card.clone() for card in cards if has_link(card, words)]
-    if has.len() == 1 { w.goes_to(if has[0].can_chat { .Chat(has[0].id) } else { .Card(has[0].id) }) } else { w.finds.opens = .Some(words.clone()) }
+    if has.len() != 1 {
+        w.finds.opens = .Some(words.clone())
+        return
+    }
+    let one = has[0]
+    let in_app = w.prefs.page is .Some((page, _)) && page.settings.links.value.sessions is .AgentApp
+    if in_app && sidebar.has_app(one) && one.thread is .Some(thread) { w.brings_app(one.id, thread, one.finished_at.is_some()) } else { w.goes_to(if one.can_chat && !in_app { .Chat(one.id) } else { .Card(one.id) }) }
 }
 
 /// Opens the import for the board on show, in place of the search, or says why it can't. New Session waits under it with every word,
@@ -105,14 +116,10 @@ fn Mac.to_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn Mac.ask_search(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.search.Search, mut ui.Cmds<screens.search.In>|) {
-    let asked = ui.Cmds.new<screens.search.In>()
-    for s in mut a.window.finds.search { act(mut s, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Finds { what: .Search { what: move what } } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Finds { what: .Search { what: move what } } }) { mut asked => for s in mut a.window.finds.search { act(mut s, mut asked) } }
 }
 priv fn Mac.ask_import(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.imports.Import, mut ui.Cmds<screens.imports.In>|) {
-    let asked = ui.Cmds.new<screens.imports.In>()
-    for s in mut a.window.finds.import { act(mut s, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Finds { what: .Import { what: move what } } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Finds { what: .Import { what: move what } } }) { mut asked => for s in mut a.window.finds.import { act(mut s, mut asked) } }
 }
 
 fn Mac.on_finds(mut a: Mac, it: FindsIn, mut cmds: ui.Cmds<Msg>) {
@@ -122,17 +129,14 @@ fn Mac.on_finds(mut a: Mac, it: FindsIn, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-/// Does what the two gave out. Whatever the app can't do yet is named, and the search stays open for it.
+/// Does what the two gave out.
 fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    let (later, ends) = ("", false)
+    let ends = false
     let (found, brought): (Vec<screens.search.Out>, Vec<screens.imports.Out>) = ([], [])
     for s in mut a.window.finds.search { found = std.mem.replace(mut s.outs, []) }
     for s in mut a.window.finds.import { brought = std.mem.replace(mut s.outs, []) }
     for out in found {
         match out {
-            .Show(.App { .. }) => later = "Opening the agent's app"
-            // Its link comes from outside, so it isn't opened as it is.
-            .Show(.Thread { .. }) => later = "Opening a thread in its app"
             .Show(place) => {
                 a.window.goes_to(place)
                 ends = true
@@ -152,7 +156,6 @@ fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Close => ends = true
         }
     }
-    if later != "" { a.not_yet(later, mut cmds) }
     if ends { a.window.ends_finds() }
     if std.mem.replace(mut a.window.finds.opens, .None) is .Some(words) { a.find_agent(mut cmds, words) }
 }
@@ -162,7 +165,10 @@ priv fn Window.goes_to(mut w: Window, place: screens.search.Place) {
         .Board(id) => w.heads(.Some(.Board(id)))
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-        .App { .. } | .Thread { .. } => ()
+        // The search knows the thread of an agent on any board, which the window doesn't.
+        .App { card, thread, is_news, .. } => if thread is .Some(it) { w.brings_app(card, it, is_news) } else { w.show_app(card) }
+        // Its link comes from outside, so it isn't opened: the engine makes the address from the thread's id.
+        .Thread { thread, .. } => w.show_thread(thread)
     }
 }
 

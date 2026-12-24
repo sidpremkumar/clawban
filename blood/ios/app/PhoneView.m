@@ -727,8 +727,8 @@ static BOOL holds(uint8_t role) { return role <= UI_A11Y_ROLE_LIST_ITEM || role 
     if (_elements) return _elements;
     const UiA11yNode *nodes = _nodes.bytes;
     NSUInteger count = _nodes.length / sizeof *nodes;
-    // Parents stand before what is in them. Which have something in them, and something to press or to type in; and the sheet, if there is
-    // one: then nothing under it is for the user.
+    // Parents stand before what is in them. Which have something in them, and something to press, to type in or to read row by row; and the
+    // sheet, if there is one: then nothing under it is for the user.
     NSMutableDictionary<NSNumber *, NSNumber *> *places = [NSMutableDictionary dictionary];
     NSMutableIndexSet *full = [NSMutableIndexSet indexSet], *active = [NSMutableIndexSet indexSet], *inside = [NSMutableIndexSet indexSet], *said = [NSMutableIndexSet indexSet];
     NSUInteger sheet = NSNotFound;
@@ -737,7 +737,7 @@ static BOOL holds(uint8_t role) { return role <= UI_A11Y_ROLE_LIST_ITEM || role 
         NSNumber *in = places[@(nodes[i].parent)];
         if (in) [full addIndex:in.unsignedIntegerValue];
         if (nodes[i].role == UI_A11Y_ROLE_DIALOG) sheet = i;
-        if (!holds(nodes[i].role) && nodes[i].role != UI_A11Y_ROLE_LABEL && nodes[i].role != UI_A11Y_ROLE_HEADING)
+        if (nodes[i].role == UI_A11Y_ROLE_LIST || (!holds(nodes[i].role) && nodes[i].role != UI_A11Y_ROLE_LABEL && nodes[i].role != UI_A11Y_ROLE_HEADING))
             for (; in && ![active containsIndex:in.unsignedIntegerValue]; in = places[@(nodes[in.unsignedIntegerValue].parent)]) [active addIndex:in.unsignedIntegerValue];
     }
     NSMutableArray *all = [NSMutableArray array];

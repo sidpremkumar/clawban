@@ -42,7 +42,7 @@ team=none
 [ -z "$built" ] || [ "$sign" = - -a ${#feeds[@]} = 0 ] || die "--built is for tests, so not with a certificate or feeds"
 # <name in the bundle>:<program>. The Rust app looks for its update's program under this first name in small letters, agents' settings name
 # clawban-mcp and clawban-rex-hook, and the engine finds the other two beside itself.
-programs=(Clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
+programs=(clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
 
 if [ -z "$built" ]; then
     blood="${BLOOD:-$HOME/.blood/bin/blood}" wanted="$(sed -n 's/^WANTED="\(.*\)"$/\1/p' "$root/scripts/check.sh")"
@@ -96,7 +96,7 @@ for one in "${programs[@]:1}"; do
     cp "$built/${one%%:*}" "$app/Contents/MacOS/"
     seal --identifier "$id.${one%%:*}" "$app/Contents/MacOS/${one%%:*}"
 done
-cp "$built/Clawban" "$app/Contents/MacOS/"
+cp "$built/clawban" "$app/Contents/MacOS/"
 # Without a certificate macOS takes Sparkle for a stranger's, and wouldn't load it. With one, the app never gets this.
 rights=()
 if [ "$sign" = - ]; then

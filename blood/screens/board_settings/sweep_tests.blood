@@ -244,3 +244,34 @@ test "a long path of a file that goes stands on as many lines as it needs, and n
     assert boxes[1].h >= boxes[0].h * 3.0 && boxes[1].w <= boxes[0].w + 1.0 && boxes[1].x == boxes[0].x
     assert boxes[1].x + boxes[1].w <= 760.0 && boxes[1].y >= boxes[0].y + boxes[0].h
 }
+
+test "one press ticks every worktree that may go, and removes nothing and says yes to no file" {
+    let r = sweep_rig(trees())
+    r.press("Tick All")
+    // What holds ignored files waits for the user's own yes to them, and what has to stay isn't ticked.
+    assert r.outs().is_empty() && r.goes() == ["pond"] && r.s.finder.ticked.len() == 2
+    assert r.says().contains("1 worktree more only with a yes to the files in it.") && !r.s.can_tick()
+    r.press("pond")
+    assert r.goes().is_empty() && r.s.can_tick()
+    r.press("Tick All")
+    r.press("Remove 1 worktree")
+    let picks: Vec<data.SweepPick> = [data.SweepPick { path: "/work/garden.worktrees/pond", made_again: ["target", "web/node_modules"] }]
+    assert r.outs() == [.Do(.Board(.Sweep { board: id(1), picks }))]
+    // While it sweeps nothing more is ticked.
+    let _ = r.s.finder.ticked.remove("/work/garden.worktrees/hedge")
+    r.press("Tick All")
+    r.s.on(.TickAll, mut ui.Cmds.new<SweepIn>())
+    assert r.s.finder.ticked.len() == 1 && r.outs().is_empty()
+}
+
+test "a row says who made its worktree, and which merged pull request lets it go" {
+    let rows = trees()
+    rows[0].kind = .Clove
+    rows[0].pull = .Some("https://github.com/acme/garden/pull/7")
+    rows[2].pull = .Some("https://github.com/acme/garden/pull/9")
+    std.test.assert_eq("lines", [came_from(row) for row in rows], ["Made by Clove · acme/garden#7 was merged with it", "Made by git · its pull request was merged with it", "Made by git"])
+    let r = sweep_rig(rows)
+    // One that stays says no such thing of its pull request.
+    let says = r.says()
+    assert says.contains("Made by Clove ") && says.contains(" acme/garden#7 was merged with it") && !says.contains("#9")
+}

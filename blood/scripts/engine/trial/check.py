@@ -18,7 +18,7 @@ class Trial:
         self.top = Path(tempfile.mkdtemp(prefix="clawban-trial.", dir="/tmp")).resolve()
         self.home = self.top / "data"
         self.started = []
-        self.is_quiet = False
+        self.is_quiet, self.dies_at = False, None
         for name, built in ("clawban-engine", "engine-trial"), (APP, "engine-rounds"), (SERVER, "engine-rounds"):
             to = self.top / "app" / name
             to.parent.mkdir(exist_ok=True)
@@ -38,7 +38,7 @@ class Trial:
     def env(self, home=True):
         for name in "home", "tmp":
             (self.top / name).mkdir(exist_ok=True)
-        out = {"HOME": str(self.top / "home"), "TMPDIR": str(self.top / "tmp"), **({"CLAWBAN_QUIET": "1"} if self.is_quiet else {})}
+        out = {"HOME": str(self.top / "home"), "TMPDIR": str(self.top / "tmp"), **({"CLAWBAN_QUIET": "1"} if self.is_quiet else {}), **({"DIES_AT": str(self.dies_at)} if self.dies_at else {})}
         return {**out, "CLAWBAN_HOME": str(self.home)} if home is True else {**out, "CLAWBAN_HOME": home} if home else out
 
     def start(self, home=True, **io):

@@ -5,7 +5,7 @@ namespace scenes
 pub fn chat_id() -> ui.Id { ui.key("window").child("talk") }
 
 /// The 2,000 messages, as scripts/measure/rust-two-screens draws them: as wide as the window, with the same line over the box.
-fn measured_chat(move lines: chat.Lines, works: bool) -> chat.Screen {
+fn measured_chat(move lines: Lines, works: bool) -> chat.Screen {
     let c = chat.Talk.new("captain", "Captain", "The captain", lines.items())
     c.note = kit.counted(c.len(), "message")
     c.running = works
@@ -15,12 +15,12 @@ fn measured_chat(move lines: chat.Lines, works: bool) -> chat.Screen {
 }
 
 fn made_up_chat(works: bool) -> chat.Screen {
-    let talks: Vec<chat.Talk> = [chat.harbour(), chat.asking(), chat.store()]
+    let talks: Vec<chat.Talk> = [samples.harbour(), samples.asking(), samples.store()]
     talks[0].note = kit.counted(talks[0].len(), "message")
     talks[0].running = works
     let s = chat.Screen.new(move talks, chat_id())
-    s.take_names(chat.harbour_names(), 0)
-    s.set_index(chat.store_links())
+    s.take_names(samples.harbour_names(), 0)
+    s.set_index(samples.store_links())
     s
 }
 
@@ -40,7 +40,7 @@ priv fn Scenes.begin_answer(mut s: Scenes, key: str) {
     let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { return }
     if s.answer is .Some(_) { return }
     s.turns += 1
-    s.answer = .Some(s.chat[0].answered(at, s.turns))
+    s.answer = .Some(samples.answered(mut s.chat[0], at, s.turns))
     s.starts = true
 }
 
@@ -67,10 +67,12 @@ fn Scenes.heed(mut s: Scenes) -> bool {
             }
             // No made-up message drew anything.
             .Drew { .. } | .Pressed { .. } => ()
+            // Every made-up chat is there.
+            .Again { .. } => ()
             .Older { chat: key } => {
                 let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { continue }
                 s.pages += 1
-                s.chat[0].talks[at].older(chat.earlier(s.pages), s.pages < 3)
+                s.chat[0].talks[at].older(samples.earlier(s.pages), s.pages < 3)
                 again = true
             }
             .Open { url } => s.chat[0].talks[0].note = "Opened $url"

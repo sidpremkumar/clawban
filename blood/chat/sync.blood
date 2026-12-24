@@ -9,6 +9,7 @@ struct Sent { id: str, after: str, was_taken: bool = false, is_unsure: bool = fa
 @derive(std.Json, Eq) pub struct Unsent { pub key: str, pub draft: str = "", pub pictures: Vec<str> = [], pub sent: Vec<Message> = []
     /// The names of attached files that were still being copied. Nobody goes on with them, so whoever brings this back says that they are gone.
     pub copying: Vec<str> = []
+    @std.Json(omit_empty: true) pub place: str = ""
 }
 /// `after` is the entry it was sent below.
 @derive(std.Json, Eq) pub struct Message { pub text: str, pub pictures: Vec<str> = [], pub after: str = "" }
@@ -19,6 +20,7 @@ struct Answered { item: str, text: str, was: Item }
 /// The newest entries, as the engine has them now. `more`: there are older ones. What was loaded above them stays.
 pub fn Talk.show(mut c: Talk, page: [Item], more: bool) {
     c.opening = false
+    c.unread = ""
     let own = [i.clone() for i in c.items if c.sent.any({ s => s.id == i.id })]
     let list = [i.clone() for i in c.items if !own.any({ o => o.id == i.id })]
     let at = if page.len() == 0 { Option<u64>.None } else { list.view_of().find_index({ i => i.id == page[0].id }) }
@@ -97,7 +99,7 @@ pub fn Screen.open(mut s: Screen, key: str, name: str, who: str) {
 pub fn Screen.unsent(s: Screen) -> Vec<Unsent> {
     let out: Vec<Unsent> = []
     for c in s.talks {
-        let one = Unsent { key: c.key.clone(), draft: c.draft.markdown(), pictures: c.draft.pictures.clone(), copying: [f.name.clone() for f in c.draft.copying] }
+        let one = Unsent { key: c.key.clone(), draft: c.draft.markdown(), pictures: c.draft.pictures.clone(), copying: [f.name.clone() for f in c.draft.copying], place: c.place.clone() }
         for m in c.sent {
             if m.was_taken { continue }
             if c.find(m.id) is .Some(at) && c.items[at].body is .Words { text, pictures, .. } { one.sent.push(Message { text: text.clone(), pictures: pictures.clone(), after: m.after.clone() }) }
@@ -113,6 +115,7 @@ pub fn Screen.bring_back(mut s: Screen, all: [Unsent]) {
     for one in all {
         let c = Talk.new(one.key, "", "", [])
         c.opening = true
+        c.place = one.place.clone()
         c.draft.set(one.draft)
         c.draft.pictures = one.pictures.clone()
         // There is no box yet. It gets the words once it is there.

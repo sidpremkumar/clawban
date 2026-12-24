@@ -3,7 +3,7 @@
 Each program has the hardened runtime, no entitlement that lets somebody else in (but see LOADS_ANY), and a signature like the others'."""
 import argparse, os, pathlib, plistlib, re, subprocess, sys
 
-PROGRAMS = {"Clawban", "clawban-engine", "clawban-mcp-server", "clawban-mcp", "clawban-rex-hook"}
+PROGRAMS = {"clawban", "clawban-engine", "clawban-mcp-server", "clawban-mcp", "clawban-rex-hook"}
 SPARKLE = "Contents/Frameworks/Sparkle.framework/Versions/B/"
 THEIRS = {"Autoupdate", "Sparkle", "Updater.app/Contents/MacOS/Updater"}
 UPDATES = ("SUFeedURL", "ClawbanBetaFeedURL", "SUPublicEDKey", "ClawbanUpdateRequirement")
@@ -37,7 +37,7 @@ def look_at_info(app, told):
         info = plistlib.loads(raw)
     except Exception as why:
         return bad.append(f"Info.plist can't be read: {why}")
-    same("the program that starts", info.get("CFBundleExecutable"), "Clawban")
+    same("the program that starts", info.get("CFBundleExecutable"), "clawban")
     same("the lowest macOS", info.get("LSMinimumSystemVersion"), LOWEST)
     for key, wants in (("CFBundleShortVersionString", told.version), ("CFBundleVersion", told.build)):
         if wants:
@@ -59,7 +59,7 @@ def look_at_program(path, app, told):
     about = run("codesign", "--display", "--verbose=4", str(path)).stderr.decode(errors="replace")
     signs = dict(re.findall(r"^(\w+)=(.*)$", about, re.M))
     if path.parent == app / "Contents/MacOS":
-        same(f"the id that {name} is signed with", signs.get("Identifier"), told.id if name == "Clawban" else f"{told.id}.{name}")
+        same(f"the id that {name} is signed with", signs.get("Identifier"), told.id if name == "clawban" else f"{told.id}.{name}")
     if b"executable" in run("file", "-b", str(path)).stdout and not re.search(r"flags=\S*\([^)]*\bruntime\b", about):
         bad.append(f"{name} has no hardened runtime")
     raw = run("codesign", "--display", "--entitlements", "-", "--xml", str(path)).stdout
@@ -70,7 +70,7 @@ def look_at_program(path, app, told):
         rights = set()
     team = "none" if "adhoc" in signs.get("Signature", "") else signs.get("TeamIdentifier", "unknown")
     # The one exception, as in engine/caller.blood: the app, without a certificate and not under the installed app's id, for Sparkle's sake.
-    if team == "none" and path == app / "Contents/MacOS/Clawban" and told.id.startswith("dev.clawban.blood."):
+    if team == "none" and path == app / "Contents/MacOS/clawban" and told.id.startswith("dev.clawban.blood."):
         rights.discard(LOADS_ANY)
     bad.extend(f"{name} has the entitlement {right}" for right in sorted(rights))
     same(f"what {name} runs on", run("lipo", "-archs", str(path)).stdout.decode().split(), ["arm64"])

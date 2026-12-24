@@ -109,8 +109,9 @@ test "an issue and a pull request of the board's cards are links in its chat" {
     r.page(boards(1))
     r.board(1)
     let pull = data.Pull { checks: .Passing, number: 12, review: .None, state: .Open, title: "Roses", url: "https://github.com/acme/web/pull/12" }
-    r.a.window.chats.link_to([data.CardRow { board: number(1), column: number(5), id: number(6), issue: .Some("ENG-7"), issue_url: .Some("https://linear.app/acme/issue/ENG-7"), order: json.Order {}, pulls: [pull], title: "Roses" }])
+    r.a.window.chats.link_to([data.CardRow { board: number(1), column: number(5), id: number(6), issue: .Some("ENG-7"), issue_url: .Some("https://linear.app/acme/issue/ENG-7"), order: json.Order {}, pulls: [pull], title: "Roses" }], base.Moment { ms: 0 })
     let index = r.a.window.chats.screen.index
     std.test.assert_eq("issue", index.issue("ENG-7") ?? "", "https://linear.app/acme/issue/ENG-7")
     std.test.assert_eq("pull", index.pull("12") ?? "", "https://github.com/acme/web/pull/12")
+    std.test.assert_eq("about", r.a.window.chats.screen.about.get_cloned("acme/web#12") ?? "", "acme/web #12\nRoses\nOpen · Checks passing")
 }

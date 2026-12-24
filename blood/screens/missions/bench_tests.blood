@@ -4,15 +4,15 @@ namespace screens.missions
 /// The plan's mission on its workbench. The build's is the second one.
 priv fn at_bench(second: bool, asks: bool) -> Rig { at_bench_with(second, asks) { mut _row => } }
 priv fn at_bench_with(second: bool, asks: bool, set: |mut data.MissionRow| -> ()) -> Rig {
-    let page = made_up_missions()
+    let page = samples.missions()
     let i: u64 = if second { 1 } else { 0 }
     if asks { for (n, question, a, b) in [(71u64, "What are the ropes made of?", "Hemp", "Steel"), (72, "Which lamps?", "Gas", "Oil"), (73, "Who pays?", "The town", "The guild")] {
-        page.missions[i].mission.questions.push(json.keep(data.Question { id: made_up_id(n), question: question.clone(), options: [a.clone(), b.clone()] }))
+        page.missions[i].mission.questions.push(json.keep(data.Question { id: samples.id(n), question: question.clone(), options: [a.clone(), b.clone()] }))
     } }
     set(mut page.missions[i])
     let window = ui.key("window")
     let a = Shown { s: Screen.new(window.child("bench").child("right").child("missions"), window.child("over")), t: kit.Theme.new(.Dark) }
-    let r = Rig { a, w: ui.Scene.open<In>(8192, 1700.0, 2400.0), board: made_up_board(), page }
+    let r = Rig { a, w: ui.Scene.open<In>(8192, 1700.0, 2400.0), board: samples.board(), page }
     r.w.prefer(.Instant)
     r.a.s.show(r.board, r.page, 1)
     r.revision = 1
@@ -32,7 +32,7 @@ test "the workbench has the plan at the left and the one thing it asks at the ri
         (false, false, "Approve the plan?|No visual blueprint canvas yet|LOCKED DECISIONS|The north pier|STAGES|Mission mate chat"), (false, true, "What are the ropes made of?|QUEUED DECISIONS|Press 1|Sound plan|ACCEPTANCE CHAIN")
         (true, false, "Continue to Wave 2|Every rope hangs where its boat lies"), (true, true, "What are the ropes made of?")
     ] {
-        let r = at_bench_with(second, asks) { mut row => row.mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 1 }, thread_id: base.TextId { text: "mate" } })); if !second { row.mission.review = .Some(json.keep(made_up_review(2))); row.verdict = .Some(.NeedsWork) } }
+        let r = at_bench_with(second, asks) { mut row => row.mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 1 }, thread_id: base.TextId { text: "mate" } })); if !second { row.mission.review = .Some(json.keep(samples.review(2))); row.verdict = .Some(.NeedsWork) } }
         for one in wanted.split("|") { if !r.shows(one) { std.test.assert_eq("$second $asks", "nothing", one.clone()) } }
         assert r.shows("Workbench: ") == false && !r.shows("Which lamps?, text")
         // What the card says isn't said beside it again.
@@ -41,7 +41,7 @@ test "the workbench has the plan at the left and the one thing it asks at the ri
 }
 
 test "what is decided and what waits is a strip, and each leads to more of it" {
-    let r = at_bench_with(false, true) { mut row => made_up_change(mut row) }
+    let r = at_bench_with(false, true) { mut row => samples.change(mut row) }
     assert r.strip() == "D1 ✓|D2|D3|D4|amended 77d0e4b2|Awaiting 5-lens review|AC 0/1|1 amendment|3 waves · parallel|1 assumed"
     for (name, says) in [("D1 decided", "LOCKED DECISION"), ("The plan as it was approved", "FROZEN PLAN DIGESTS"), ("Assumed by the mate", "Lamps are white"), ("Mission details", "Draw blueprint canvas")] {
         let was = r.find(name)
@@ -61,7 +61,7 @@ test "what is decided and what waits is a strip, and each leads to more of it" {
 }
 
 test "how far a mission is and what its mate does are in a few words" {
-    let row = made_up_plan()
+    let row = samples.plan()
     assert progress(row) == "1/1 decided" && steps_of(row.mission) == "✓ Plan › ● Approve › Build › Checks"
     row.mission.decisions = []
     assert progress(row) == "Approve"
@@ -71,7 +71,7 @@ test "how far a mission is and what its mate does are in a few words" {
     assert mate_words(row.mission, idle).0 == "Mate · ready"
     row.mission.phase = .Approve
     assert mate_words(row.mission, idle).0 == "Mate · approve"
-    row.mission.questions = [json.keep(data.Question { id: made_up_id(71), question: "Which lamps?" })]
+    row.mission.questions = [json.keep(data.Question { id: samples.id(71), question: "Which lamps?" })]
     assert mate_words(row.mission, idle).0 == "Mate · D1" && mate_words(row.mission, Mate { works: true }).0 == "Mate · updating" && mate_words(row.mission, Mate { works: true, sends: true }).0 == "Mate · sending"
     // Criteria that were met on an older commit are counted apart.
     let one = row.mission.acceptance[0].value.clone()
@@ -85,11 +85,11 @@ test "a number answers the question that goes first, once, and the next one is a
     assert r.play("+2") == "answer 1 Steel"
     // Neither the key that is held nor another one, until the engine has said how it went.
     assert r.play("+2; -2; +1; -1; Hemp") == ""
-    r.a.s.answered(made_up_id(1), "")
+    r.a.s.answered(samples.id(1), "")
     r.page.missions[0].mission.questions.remove(0)?
     r.news()
     assert r.shows("Which lamps?") && r.play("+1; -1") == "answer 1 second Gas"
-    r.a.s.answered(made_up_id(1), "Too late.")
+    r.a.s.answered(samples.id(1), "Too late.")
     r.settle()
     assert r.shows("Too late.")
     // One further back goes first, and another mission starts afresh.
@@ -116,7 +116,7 @@ test "the mate is asked for a canvas only by a press, once, and to draw it again
     assert r.play("+1; -1; +2; -2") == ""
     r.mate(Mate { works: true, latest: "Drawing" })
     assert r.play("Draw blueprint canvas; Draw blueprint canvas") == "tell made-up true"
-    r.a.s.answered(made_up_id(1), "")
+    r.a.s.answered(samples.id(1), "")
     r.page.missions[0].mission.canvas_id = .Some(base.TextId { text: "plan" })
     r.board.board.canvases = [json.keep(data.Canvas { id: base.TextId { text: "plan" }, title: "The pier", updated_at: base.Moment { ms: 1 } })]
     r.news()
@@ -171,7 +171,7 @@ test "half an answer and half a note are there after a fault and after another b
     assert next.a.s.own[0].asked[0].words.value == "Tar" && next.a.s.unsent() == written
     // Another board has none of it, and back on the first one it is there.
     let (home, other) = (next.board.clone(), next.board.clone())
-    other.board.id = made_up_id(99)
+    other.board.id = samples.id(99)
     next.board = other
     next.page = data.MissionsPage {}
     next.news()
@@ -198,7 +198,7 @@ test "half an answer and half a note are there after a fault and after another b
 test "neither side of the workbench sticks out, in a narrow window and in large text" {
     for (wide, zoom) in [(900.0f32, 1.0f32), (900.0, 2.0), (1700.0, 1.0)] {
         for (second, asks) in [(false, true), (false, false), (true, false), (true, true)] {
-            let r = at_bench_with(second, asks) { mut row => made_up_change(mut row); row.mission.title = "Sort the ropes of the north pier before the first storm of the winter" }
+            let r = at_bench_with(second, asks) { mut row => samples.change(mut row); row.mission.title = "Sort the ropes of the north pier before the first storm of the winter" }
             r.w = ui.Scene.open<In>(16384, wide, 6000.0)
             r.w.prefer(.Instant)
             r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(zoom.to_f64()))

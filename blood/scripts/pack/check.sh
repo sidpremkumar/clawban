@@ -9,7 +9,7 @@ ok() { echo "ok    $1"; }
 no() { echo "FAIL  $1"; failed=1; }
 mkdir "$T/programs"
 echo 'int main(void) { return 0; }' >"$T/one.c"
-for name in Clawban clawban-engine clawban-mcp-server clawban-mcp clawban-rex-hook; do clang -arch arm64 -mmacosx-version-min=15.0 "$T/one.c" -o "$T/programs/$name" || exit 1; done
+for name in clawban clawban-engine clawban-mcp-server clawban-mcp clawban-rex-hook; do clang -arch arm64 -mmacosx-version-min=15.0 "$T/one.c" -o "$T/programs/$name" || exit 1; done
 export PACK_VERSION=0.1.7 PACK_BUILD=202612230000
 if pack/pack.sh "$T/good.app" --built "$T/programs" >"$T/said" 2>&1; then ok "an app is packed: $(tail -1 "$T/said" | sed "s#$T/##")"; else no "the app isn't packed: $(cat "$T/said")"; exit 1; fi
 
@@ -24,7 +24,7 @@ finds() {
 seal() { codesign --force --options runtime --identifier "$id" --sign - "$@" .. ; }
 gives() { echo "<plist version=\"1.0\"><dict><key>com.apple.security.$1</key><true/></dict></plist>" >"$T/right"; seal --entitlements "$T/right"; }
 engine_gives() { echo '<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>' >"$T/right"; codesign --force --options runtime --identifier "$id.clawban-engine" --entitlements "$T/right" --sign - MacOS/clawban-engine && seal; }
-for right in get-task-allow cs.allow-dyld-environment-variables; do finds "Clawban has the entitlement com.apple.security.$right" gives "$right"; done
+for right in get-task-allow cs.allow-dyld-environment-variables; do finds "clawban has the entitlement com.apple.security.$right" gives "$right"; done
 finds "clawban-engine has the entitlement com.apple.security.get-task-allow" engine_gives
 loads() { echo '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' >"$T/right"; codesign --force --options runtime --identifier "$id.$1" --entitlements "$T/right" --sign - "MacOS/$1" && seal; }
 for name in clawban-engine clawban-mcp-server; do finds "$name has the entitlement com.apple.security.cs.disable-library-validation" loads "$name"; done
@@ -68,7 +68,7 @@ finds "has the path of a home folder" where
 
 # Only an app for development is let off: the same app under another id isn't.
 if pack/check.py "$T/good.app" --id com.example.app --team none >"$T/found"; then no "another id was let off"
-elif grep -q "WRONG Clawban has the entitlement com.apple.security.cs.disable-library-validation" "$T/found"; then ok "found: that entitlement under another id"; else no "$(cat "$T/found")"; fi
+elif grep -q "WRONG clawban has the entitlement com.apple.security.cs.disable-library-validation" "$T/found"; then ok "found: that entitlement under another id"; else no "$(cat "$T/found")"; fi
 if pack/check.py "$T/good.app" --id "$id" --team ABCDE12345 >"$T/found"; then no "an app without a certificate passed for one of a team"
 elif grep -q "WRONG who signed its programs is \['none'\] instead of \['ABCDE12345'\]" "$T/found"; then ok "found: an app without a certificate where a team is wanted"; else no "$(cat "$T/found")"; fi
 
