@@ -193,6 +193,19 @@ test "an agent whose thread is gone is replaced from its chat, and the new one h
     }
 }
 
+test "what else the panel asked for takes no words away while a new agent isn't there yet" {
+    let r = at_agent({ mut c => c.agent = .Some(.Missing) })
+    r.writes("Use the red paint")
+    r.press("Start a new agent")
+    r.presses(.Run { wish: .Replace, seat: .Minion, turn: 1 })
+    let all = r.commands()
+    std.test.assert_eq("${all.len()} commands", all.len(), 2u64)
+    r.came(.Ended { n: all[1].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.draft() == "Use the red paint"
+    r.came(.Ended { n: all[0].0, how: .Refused(data.Refused { why: "Rex is turned off." }) })
+    assert r.draft() == "Use the red paint"
+}
+
 test "a second press after an agent was started has no words to send again" {
     let r = at_agent({ mut c => c.agent = .Some(.Missing) })
     r.writes("Use the red paint")

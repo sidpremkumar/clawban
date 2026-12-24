@@ -39,8 +39,8 @@ pub struct Chats {
     pages: ChatPages = ChatPages {}
     /// The threads that couldn't take a message as what they work in is gone.
     lost: Vec<base.TextId<base.of.Thread>> = []
-    /// The chat whose words went along to a new agent, and those words.
-    given: Option<(str, str)> = .None
+    /// The command that starts a new agent, the chat whose words went along with it, and those words.
+    given: Option<(u64, str, str)> = .None
 }
 
 /// `room` is what it is drawn in, as "talk" and "foot". Until a chat is opened the screen has one that nobody sees.
@@ -61,23 +61,27 @@ fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str
     if thread.is_none() || place == "" { return }
     for at in 0..c.screen.talks.len() {
         if at == now || c.screen.talks[at].place != place || c.screen.talks[at].draft.markdown().trim_view().is_empty() && c.screen.talks[at].draft.pictures.is_empty() { continue }
-        let sent: str = if c.given is .Some(one) && one.0 == c.screen.talks[at].key { one.1.clone() } else { "" }
+        let sent: str = if c.given is .Some(one) && one.1 == c.screen.talks[at].key { one.2.clone() } else { "" }
         if sent != "" { c.given = .None }
         c.carries(at, now, sent)
     }
 }
 
-/// The words in the box, for whoever is started in the place of the one they were for.
-fn Chats.gives(mut c: Chats) -> Option<str> {
+/// The words in the box, for whoever command `n` starts in the place of the one they were for.
+fn Chats.gives(mut c: Chats, n: u64) -> Option<str> {
     let words = c.words().trim().clone()
     if words == "" || c.thread is .None { return .None }
-    c.given = .Some((c.screen.talks[c.screen.now].key.clone(), words.clone()))
+    c.given = .Some((n, c.screen.talks[c.screen.now].key.clone(), words.clone()))
     .Some(words)
 }
 
-/// They were heard, so they go from the box they were written in. What was written since stays.
-fn Chats.gave(mut c: Chats) {
-    let .Some((key, sent)) = std.mem.replace(mut c.given, .None) else { return }
+/// Command `n` ended. When it brought the words to somebody, they go from the box they were written in, and what was written since stays.
+/// Else they are still to be said.
+fn Chats.gave(mut c: Chats, n: u64, did: bool) {
+    let .Some((of, key, sent)) = c.given.clone() else { return }
+    if of != n { return }
+    c.given = .None
+    if !did { return }
     let .Some(at) = c.screen.talk_of(key) else { return }
     if sent != "" { c.screen.talks[at].draft.set(unsent_of(c.screen.talks[at].draft.markdown(), sent)) }
 }

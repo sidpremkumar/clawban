@@ -78,8 +78,7 @@ fn Window.chat_width(w: Window) -> f32 { if w.pull_talk().is_some() { w.pulls.be
 /// How a command ended. True when it was the panel's and the panel says why.
 fn Window.panel_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some(own) = take_own(mut w.panel_asked, n) else { return false }
-    // Unless somebody came who has heard them, they are still to be said.
-    if how is .Did(_) { w.chats.gave() } else { w.chats.given = .None }
+    w.chats.gave(n, how is .Did(_))
     w.panel.went(own, how.plain())
 }
 
@@ -106,7 +105,7 @@ fn Window.heed_panel(mut w: Window) -> str {
         match out {
             .Do { n, command } => {
                 // Whoever comes in the place of a lost agent hears what was written to that one.
-                w.act(if command is .Agent(.Start { card, how }) { .Agent(.Start { card, how: data.Start { prompt: w.chats.gives(), ..how.clone() } }) } else { command.clone() })
+                w.act(if command is .Agent(.Start { card, how }) { .Agent(.Start { card, how: data.Start { prompt: w.chats.gives(w.count + 1), ..how.clone() } }) } else { command.clone() })
                 w.panel_asked.push((w.count, n))
             }
             .Keep => w.keep_panel()
