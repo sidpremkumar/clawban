@@ -123,6 +123,11 @@ static bool is_shown(CGImageSourceRef source) {
     return kind && [@[@"public.png", @"public.jpeg", @"com.compuserve.gif", @"org.webmproject.webp", @"com.microsoft.bmp", @"com.microsoft.ico", @"com.apple.icns"] containsObject:kind];
 }
 
+// Whether the pictures in it follow each other in time. In an ICO or an ICNS they are one icon in several sizes.
+static bool may_move(CGImageSourceRef source) {
+    return [@[@"com.compuserve.gif", @"org.webmproject.webp", @"public.png"] containsObject:(__bridge NSString *)CGImageSourceGetType(source)];
+}
+
 // What a picture's sides are multiplied with, so that it fits.
 static double fit(double w, double h, double most_w, double most_h) { return fmin(1, fmin(most_w / w, most_h / h)); }
 
@@ -160,16 +165,17 @@ static CGImageRef small(CGImageSourceRef source, size_t i, double side) {
         (id)kCGImageSourceCreateThumbnailWithTransform: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @(side), (id)kCGImageSourceShouldCache: @NO });
 }
 
+static double pixels(NSDictionary *is) { return [is[(id)kCGImagePropertyPixelWidth] doubleValue] * [is[(id)kCGImagePropertyPixelHeight] doubleValue]; }
+
 // How long a picture of an animated one stays, in seconds. Next to no time means a tenth, as in browsers.
-static double stays(CGImageSourceRef source, size_t i) {
-    NSDictionary *is = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, i, NULL));
+static double stays(NSDictionary *is) {
     NSDictionary *gif = is[(id)kCGImagePropertyGIFDictionary], *webp = is[(id)kCGImagePropertyWebPDictionary], *png = is[(id)kCGImagePropertyPNGDictionary];
     NSNumber *time = gif[(id)kCGImagePropertyGIFUnclampedDelayTime] ?: webp[(id)kCGImagePropertyWebPUnclampedDelayTime] ?: png[(id)kCGImagePropertyAPNGUnclampedDelayTime];
     double s = time.doubleValue;
     return s >= 0.02 && s <= 3600 ? s : 0.1;
 }
 
-// Decodes all pictures of an animated one. It has none after this if it is too long, or `of` was dropped meanwhile.
+// Decodes all pictures of an animated one. It has none after this if one is larger than the first, or `of` was dropped meanwhile.
 static void decode_frames(ShellPicture *p, ShellPicture *of) {
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)p.file, NULL);
     p.file = nil;
@@ -177,12 +183,17 @@ static void decode_frames(ShellPicture *p, ShellPicture *of) {
     NSMutableArray<NSData *> *frames = [NSMutableArray new];
     NSMutableArray<NSNumber *> *ends = [NSMutableArray new];
     size_t n = CGImageSourceGetCount(source);
+    double first = 0;
     for (size_t i = 0; i < n && !of.dropped; i++) @autoreleasepool {
+        NSDictionary *is = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, i, NULL));
+        // `decode` counted with the first one's size.
+        if (!i) first = pixels(is);
+        if (pixels(is) > first) break;
         CGImageRef image = small(source, i, fmax(p.w, p.h));
         NSData *one = image ? pixels_of(image, nil, p.w, p.h) : nil;
         CGImageRelease(image);
         if (!one) break;
-        [frames addObject:one], [ends addObject:@(stays(source, i))];
+        [frames addObject:one], [ends addObject:@(stays(is))];
     }
     CFRelease(source);
     if (frames.count == n) p.frames = frames, p.ends = ends;
@@ -195,7 +206,7 @@ static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, doubl
     NSDictionary *is = is_shown(source) ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
     double w = [is[(id)kCGImagePropertyPixelWidth] doubleValue], h = [is[(id)kCGImagePropertyPixelHeight] doubleValue];
     CGImageRef image = NULL;
-    size_t count = p.moves && is ? CGImageSourceGetCount(source) : 1;
+    size_t count = p.moves && is && may_move(source) ? CGImageSourceGetCount(source) : 1;
     if (count > 1 && count <= MOST_FRAMES && w * h * count <= MOST_WORK) p.file = file, most_w = fmin(most_w, MOVING_SIDE), most_h = fmin(most_h, MOVING_SIDE);
     if (w >= 1 && h >= 1 && w * h <= MOST_PIXELS) {
         // From 5 on, the camera lay on its side.

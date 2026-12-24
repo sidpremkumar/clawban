@@ -45,20 +45,33 @@ static void ask(uint64_t number, NSString *path, uint64_t w, uint64_t h) {
     NSData *d = [path dataUsingEncoding:NSUTF8StringEncoding];
     shell_picture_ask(1, number, d.bytes, d.length, w, h, g_moves);
 }
-// `n` pictures after each other, red, green and blue by turns, each for `seconds`.
-static NSData *moving(size_t n, size_t side, double seconds) {
+// Pictures with these sides in one file, red, green and blue by turns, each for `seconds` if they can follow each other.
+static NSData *several(NSString *type, NSArray<NSNumber *> *sides, double seconds) {
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     NSMutableData *out = [NSMutableData new];
-    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, CFSTR("com.compuserve.gif"), n, NULL);
-    for (size_t i = 0; i < n; i++) {
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, (__bridge CFStringRef)type, sides.count, NULL);
+    for (size_t i = 0; i < sides.count; i++) {
+        size_t side = sides[i].unsignedLongValue;
         CGContextRef c = CGBitmapContextCreate(NULL, side, side, 8, 0, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
         CGContextSetRGBFillColor(c, i % 3 == 0, i % 3 == 1, i % 3 == 2, 1), CGContextFillRect(c, CGRectMake(0, 0, side, side));
         CGImageRef image = CGBitmapContextCreateImage(c);
-        CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)@{ (id)kCGImagePropertyGIFDictionary: @{ (id)kCGImagePropertyGIFUnclampedDelayTime: @(seconds) } });
+        CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)@{ (id)kCGImagePropertyGIFDictionary: @{ (id)kCGImagePropertyGIFUnclampedDelayTime: @(seconds) },
+            (id)kCGImagePropertyPNGDictionary: @{ (id)kCGImagePropertyAPNGUnclampedDelayTime: @(seconds) } });
         CGImageRelease(image), CGContextRelease(c);
     }
     CGImageDestinationFinalize(to), CFRelease(to), CGColorSpaceRelease(srgb);
     return out;
+}
+static NSData *moving(size_t n, size_t side, double seconds) {
+    NSMutableArray<NSNumber *> *sides = [NSMutableArray new];
+    while (sides.count < n) [sides addObject:@(side)];
+    return several(@"com.compuserve.gif", sides, seconds);
+}
+static size_t count_in(NSData *file) {
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)file, NULL);
+    size_t n = source ? CGImageSourceGetCount(source) : 0;
+    if (source) CFRelease(source);
+    return n;
 }
 static const char *colour(void) { return g_pixel[0] > 200 ? "red" : g_pixel[1] > 200 ? "green" : g_pixel[2] > 200 ? "blue" : "none"; }
 // What shows at these moments, in milliseconds, with a `+` where it changed, and when the last says it is due next.
@@ -182,6 +195,28 @@ int main(void) {
         check("one that isn't to move is as large as asked", answer(5), @"6 192x192");
         settle(0.3), check("and stands still", steps(@[@1000, @2000]), @"red red 0");
         shell_picture_drop(1, 6);
+        // The same as a PNG moves too. An icon file has one icon in several sizes: it shows what it shows when nothing is to move, and
+        // stays so.
+        for (NSArray *one in @[@[@"public.png", @[@40, @40, @40]], @[@"com.microsoft.ico", @[@16, @32, @48]], @[@"com.apple.icns", @[@16, @32, @128]]]) {
+            NSData *file = several(one[0], one[1], 0.05);
+            [file writeToFile:at(@"several") atomically:NO];
+            g_moves = 0, ask(6, at(@"several"), 192, 192);
+            NSString *was = answer(5);
+            uint64_t sum = g_sum;
+            shell_picture_drop(1, 6);
+            g_moves = 1, ask(6, at(@"several"), 192, 192);
+            NSString *is = answer(5);
+            bool same = [is isEqual:was] && g_sum == sum;
+            settle(0.3);
+            NSString *then = steps(@[@50, @100, @1000]);
+            bool still = ![then containsString:@"+"] && [then hasSuffix:@" 0"], moves = [one[0] isEqual:@"public.png"];
+            check([NSString stringWithFormat:@"%@ with %zu pictures %s", one[0], count_in(file), moves ? "moves" : "stands still"].UTF8String,
+                [NSString stringWithFormat:@"%d %d", same, still], moves ? @"1 0" : @"1 1");
+            check("  and has more than one", count_in(file) > 1 ? @"yes" : @"no", @"yes");
+            shell_picture_drop(1, 6);
+        }
+        g_moves = 0;
+        [NSFileManager.defaultManager removeItemAtPath:at(@"several") error:NULL];
         [NSFileManager.defaultManager removeItemAtPath:at(@"long") error:NULL];
 
         // SVG. Where a picture can't be loaded AppKit draws a mark, the same as for one without an address. One within the file is drawn.
