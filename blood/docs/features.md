@@ -45,6 +45,8 @@ line here is open**, that is until every line says "merged".
 | The MCP server that ships has its 55 tools, each for whoever may use it, and refused ones are in the log | 7 | 6h | in PR #729 | 90 / 390 |
 | A tool says so when nothing really happened because of a dry run: starting, messages, settling, and setting up a board | 7 | 6h | in PR #729 | 20 / 65 |
 | A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | 6h | in PR #729 | 20 / 25 |
+| Whatever sheet the user has open, an agent that opens a place leaves it there: every sheet counts by itself, also one that is built later. **Has to be in before anyone uses this on real data** | 7 | 6h | being built | 15 / 75 |
+| `clawban_notify_user` says in a dry run that nobody was notified. **Has to be in before anyone uses this on real data** | 7 | 6h | being built | 1 / 3 |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |

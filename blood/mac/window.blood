@@ -44,6 +44,11 @@ pub struct Window {
     bench: Bench = Bench {}
     making: Making = Making {}
     led: Led = Led {}
+    /// How many sheets lay over the window in its last layout, whosever they are. While there is one, only the user goes elsewhere, as what is
+    /// typed there would be gone.
+    sheets: u64 = 0
+    /// Whether it was laid out since the last message, so that `sheets` is what there is now. One that nobody sees isn't.
+    is_laid: bool = false
     finds: Finds = Finds {}
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
