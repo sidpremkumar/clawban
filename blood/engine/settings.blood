@@ -34,6 +34,7 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     o.settings = next
     // What a service said was about the settings before.
     if key.starts_with("grafana.") { o.stood.retain({ row => row.service != .Grafana }) }
+    if key == "hex.enabled" { o.stood.retain({ row => row.service != .Hex }) }
     if key == "rex.enabled" {
         o.stood.retain({ row => row.service != .Rex })
         o.needs = []
@@ -151,12 +152,12 @@ priv fn Owner.ready_now(o: Owner) -> Map<str, bool> {
 fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
     let rex: data.ServiceState = if o.settings.value.rex.value.enabled { .Unchecked } else { .Off }
     let grafana: data.ServiceState = if o.settings.value.grafana.value.url.is_empty() { .Off } else { .Unchecked }
-    let states: Vec<(data.Service, data.ServiceState)> = [(.T3, .Unchecked), (.Rex, rex), (.Linear, .Unchecked), (.Grafana, grafana)]
+    let states: Vec<(data.Service, data.ServiceState)> = [(.T3, .Unchecked), (.Rex, rex), (.Linear, .Unchecked), (.Grafana, grafana), (.Hex, if o.settings.value.hex.value.enabled { .Unchecked } else { .Off })]
     [if service == .Grafana && state != .Off && o.is_token_elsewhere() { data.ServiceRow { service, state: .NeedsSetup, says: if o.confirms_grafana() { "The saved token is used once you confirm its address." } else { "The token was entered for another address. Enter it again to use it here." } } } else if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
 }
 
-/// What the foot of the sidebar shows.
-fn Owner.connections(o: Owner) -> data.Connections { data.Connections { rows: o.services(), offers_rex: o.only_rex && !o.settings.value.rex.value.enabled } }
+/// What the foot of the sidebar shows. Of Hex nothing, unless the user turned it on.
+fn Owner.connections(o: Owner) -> data.Connections { data.Connections { rows: [row.clone() for row in o.services() if row.service != .Hex || !(row.state is .Off)], offers_rex: o.only_rex && !o.settings.value.rex.value.enabled } }
 
 /// Takes what `set_up` found out, before the answer goes out. It fails when a new repository can't be saved.
 fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
@@ -169,7 +170,7 @@ fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.Boa
     if came.grafana_for is .Some(address) { o.grafana_for = address.clone() }
     if !came.hooks.is_empty() { o.hooks = came.hooks.clone() }
     if came.tools.len() == 1 && !o.tools.is_empty() {
-        for i in 0..o.tools.len() { if o.tools[i].cli == came.tools[0].cli { o.tools[i] = came.tools[0].clone() } }
+        for i in 0..o.tools.len() { if o.tools[i].cli == came.tools[0].cli && o.tools[i].of == came.tools[0].of { o.tools[i] = came.tools[0].clone() } }
     } else if !came.tools.is_empty() { o.tools = came.tools.clone() }
     let looked: bool = !came.needs.is_empty() && came.needs != o.needs
     if looked { o.needs = came.needs.clone() }

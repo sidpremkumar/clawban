@@ -31,6 +31,7 @@ layer OwnAccounts(home: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, sig
             .Rex => rex_by(rex.needs(secrets))
             .Linear => if without([data.LINEAR_SIGN_IN, data.LINEAR_KEY]) is .Some(off) { off } else { by_whom(try outside.Linear.who()) }
             .Grafana => if without([data.GRAFANA_TOKEN]) is .Some(off) { off } else { by_whom(try grafana()) }
+            .Hex => work.hex_stands()
         }
         data.ServiceRow { service, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }
     }

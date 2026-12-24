@@ -141,7 +141,7 @@ test "what a service said stands until another setting of it, and is told once" 
         let before: u64 = o.last()
         for _ in 0..2 { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, services: rows.clone(), ready: .Some(ready.clone()) }, AT)? }
         let .Settings(page) = o.read(.Settings)? else { assert false; return }
-        assert page.services == rows && page.ready == ready && o.last() == before + 1
+        assert page.services[..4] == rows[..] && page.ready == ready && o.last() == before + 1
         o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, only_rex: .Some(true) }, AT)?
         assert !o.connections().offers_rex && o.last() == before + 1
         // One command line alone changes its own row.
@@ -153,7 +153,7 @@ test "what a service said stands until another setting of it, and is told once" 
         for needs in found { for _ in 0..2 { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, needs: needs.clone() }, AT)? } }
         assert o.settings_page().needs.len() == 1 && o.last() == before + 4
         let _ = o.act_all([setting("rex.enabled", "false"), setting("grafana.url", "\"https://other.example\"")], AT)
-        assert o.services().map({ row => row.state }) == [.Works, .Off, .Works, .Unchecked]
+        assert o.services().map({ row => row.state }) == [.Works, .Off, .Works, .Unchecked, .Off]
         // What was found before Rex was off says nothing once it is on again.
         let _ = o.act_all([setting("rex.enabled", "true")], AT)
         assert o.settings_page().needs.is_empty()
@@ -170,7 +170,15 @@ test "the services are told from the settings alone until somebody asks them" {
         assert page.rows.map({ row => row.state }) == [.Unchecked, .Off, .Unchecked, .Off]
         let _ = o.act_all([setting("rex.enabled", "true"), setting("grafana.url", "\"https://grafana.example\"")], AT)
         let .Settings(page) = o.read(.Settings)? else { assert false; return }
-        assert page.services.len() == 4 && page.services.all({ row => row.state == .Unchecked && row.says.is_empty() })
+        assert page.services.map({ row => row.state }) == [.Unchecked, .Unchecked, .Unchecked, .Unchecked, .Off] && page.services.all({ row => row.says.is_empty() })
+        // Of Hex the sidebar has nothing while it is off.
+        assert o.connections().rows.len() == 4
+        let _ = o.act_all([setting("hex.enabled", "true")], AT)
+        assert o.connections().rows.map({ row => row.service }) == [.T3, .Rex, .Linear, .Grafana, .Hex] && o.connections().rows[4].state == .Unchecked
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, services: [data.ServiceRow { service: .Hex, state: .Works, says: "Hex 3.9.1" }] }, AT)?
+        assert o.connections().rows[4].says == "Hex 3.9.1"
+        for on in ["false", "true"] { let _ = o.act_all([setting("hex.enabled", on)], AT) }
+        assert o.connections().rows[4].state == .Unchecked
     }
 }
 

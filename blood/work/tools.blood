@@ -6,6 +6,9 @@ const USER_INSTALLED: str = "~/.local/bin:/opt/homebrew/bin:/usr/local/bin:~/.ca
 /// Rex's own copy, for when it isn't linked into a folder above.
 const REX_IN_APP: str = "~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
 
+/// The same for Hex, whose program is in its app.
+const HEX_IN_APP: str = "/Applications/Hex.app/Contents/MacOS:~/Applications/Hex.app/Contents/MacOS"
+
 /// The folders a tool may be in, in the order they are tried. `.None` for one that Clawban doesn't start.
 fn folders(tool: str) -> Option<str> {
     match tool {
@@ -22,6 +25,7 @@ fn folders(tool: str) -> Option<str> {
         "zsh" => .Some("/bin"),
         "t3" => .Some("~/.t3/bin"),
         "rex" => .Some("$USER_INSTALLED:$REX_IN_APP"),
+        "hex" => .Some("$USER_INSTALLED:$HEX_IN_APP"),
         "clove" | "claude" | "codex" | "agy" => .Some(USER_INSTALLED),
         _ => .None,
     }

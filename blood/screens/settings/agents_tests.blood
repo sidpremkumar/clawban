@@ -20,7 +20,7 @@ test "each state of T3 Code, of a tool and of a hook says what it is and offers 
     // The page, what it says, the button and what that sends.
     let cases: Vec<(str, data.SettingsPage, str, str, str)> = []
     for (has, state, says, button, sends) in t3 { cases.push(("t3", data.SettingsPage { services: [data.ServiceRow { service: .T3, state }], ready: (if has { kept([data.T3_TOKEN]) } else { kept([]) }).ready, ..page.clone() }, says.clone(), button.clone(), sends.clone())) }
-    for (state, says, button, to) in tools { cases.push(("mcp", data.SettingsPage { tools: [data.ToolsRow { cli: .Codex, state, trouble: if state is .None { .Some("Made-up trouble") } else { .None } }], ..page.clone() }, says.clone(), button.clone(), "{\"Tools\":{\"cli\":\"codex\",\"on\":$to}} ")) }
+    for (state, says, button, to) in tools { cases.push(("mcp", data.SettingsPage { tools: [data.ToolsRow { cli: .Codex, state, trouble: if state is .None { .Some("Made-up trouble") } else { .None } }], ..page.clone() }, says.clone(), button.clone(), "{\"Tools\":{\"cli\":\"codex\",\"on\":$to,\"of\":\"clawban\"}} ")) }
     for (state, says, button, to) in hooks { cases.push(("rex", data.SettingsPage { hooks: [data.HookRow { cli: .Codex, state, trouble: if state is .None { .Some("Made-up trouble") } else { .None } }], ..page.clone() }, says.clone(), button.clone(), "{\"RexHook\":{\"cli\":\"codex\",\"on\":$to}} ")) }
     for (at, given, says, button, sends) in cases {
         let r = rig(1600.0)
@@ -34,7 +34,7 @@ test "each state of T3 Code, of a tool and of a hook says what it is and offers 
         r.tell(.Press(if at == "t3" { .ConnectT3 } else { .Tools { cli: .Claude, on: true } }))
         if says.contains("file of keys") { continue }
         assert r.outs() == ""
-        let job: Job = if at == "t3" { .T3 } else if at == "mcp" { .Tools(.Codex) } else { .Hook(.Codex) }
+        let job: Job = if at == "t3" { .T3 } else if at == "mcp" { .Tools(.Codex, .Clawban) } else { .Hook(.Codex) }
         r.told(job, "It said no.", true)
         assert r.says().contains("It said no.")
     }
@@ -47,6 +47,31 @@ test "each state of T3 Code, of a tool and of a hook says what it is and offers 
     let copied = r.outs()
     let read = std.json.decode<std.json.Value>(copied["copied:".len()..].clone())?
     assert std.json.encode(read) == "{\"mcpServers\":{\"clawban\":{\"command\":${std.json.encode<str>("/Apps/My \"Claw\"/bridge")}}}}"
+}
+
+test "Hex is one switch until it is on, and then says how it stands and which files a press changes" {
+    let r = rig(1600.0)
+    let hex = data.ToolsRow { cli: .Codex, of: .Hex, state: .Some(.Missing), files: ["~/.codex/config.toml"] }
+    let page = data.SettingsPage { settings: data.Settings {}, tools: [data.ToolsRow { cli: .Claude, state: .Some(.Missing) }, hex], services: [data.ServiceRow { service: .Hex, state: .Works, says: "Hex 3.9.1" }] }
+    r.page(page.clone())
+    r.go("integrations")
+    assert r.says().contains("Enable Hex") && !r.says().contains("Hex 3.9.1") && !r.says().contains("Add to") && r.outs() == ""
+    r.press("Get Hex")
+    assert r.outs() == "Wish.HexSite "
+    r.press("Enable Hex")
+    assert r.outs() == "hex.enabled=true "
+    r.a.s.answered("hex.enabled", "")
+    assert r.outs() == "{\"Recheck\":{}} "
+    r.told(.Look, "", false)
+    page.settings.hex.value.enabled = true
+    r.page(page)
+    assert r.says().contains("Hex 3.9.1") && r.says().contains("In ~/.codex/config.toml") && r.says().contains("Turning Hex off here leaves it in those files") && !r.says().contains("Add to Claude Code")
+    r.press("Add to Codex")
+    assert r.outs() == "{\"Tools\":{\"cli\":\"codex\",\"on\":true,\"of\":\"hex\"}} "
+    r.told(.Tools(.Codex, .Hex), "It said no.", true)
+    assert r.says().contains("It said no.")
+    r.go("mcp")
+    assert !r.says().contains("It said no.") && !r.says().contains("Add to Codex") && r.says().contains("Add to Claude Code")
 }
 
 test "the page MCP says that it is being looked at until the engine has answered" {

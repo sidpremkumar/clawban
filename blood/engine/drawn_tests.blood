@@ -8,7 +8,7 @@ layer Collects(state: Shared<std.sync.Mutex<Vec<Errand>>>): Outside {
     fn after(errands: Vec<Errand>) { Shared.with_mutex(state) { mut all => for e in errands { all.push(e.clone()) } } }
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {}
     fn read(what: data.Read, wants: Needed) {}
 }
 priv fn collected(state: Shared<std.sync.Mutex<Vec<Errand>>>) -> Vec<Errand> { Shared.with_mutex(state) { mut all => all.clone() } }

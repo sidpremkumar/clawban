@@ -9,6 +9,7 @@ const PREFS_SLOTS: u32 = 100
 /// Which of its boxes that slot is, if it is one of them.
 fn prefs_box(slot: u32) -> Option<u64> { if slot >= PREFS_SLOT && slot < PREFS_SLOT + PREFS_SLOTS { .Some((slot - PREFS_SLOT).to_u64()) } else { .None } }
 priv const LINEAR_KEYS: str = "https://linear.app/settings/account/security"
+priv const HEX_SITE: str = "https://anoma.ly/hex/"
 priv const PREFS_WIDE: f32 = 760.0
 priv const PREFS_HIGH: f32 = 620.0
 
@@ -33,7 +34,7 @@ struct Prefs {
 
 fn Prefs.is_open(p: Prefs) -> bool { !p.open.is_empty() }
 
-fn section_for(service: data.Service) -> str { match service { .T3 => "t3", .Rex => "rex", .Linear => "linear", .Grafana => "grafana" } }
+fn section_for(service: data.Service) -> str { match service { .T3 => "t3", .Rex => "rex", .Linear => "linear", .Grafana => "grafana", .Hex => "hex" } }
 
 /// Where its view is, for what goes by ids.
 priv fn prefs_at() -> ui.Id { ui.key("mac").child("settings").child("sheet").child("place").child("raised").child("panel").child("all") }
@@ -156,6 +157,7 @@ fn Window.heed_prefs(mut w: Window) -> str {
             }
             .Wish(.PickRepo) => w.ask_folder(.Settings)
             .Wish(.LinearKeys) => w.open_web(LINEAR_KEYS)
+            .Wish(.HexSite) => w.open_web(HEX_SITE)
             .Wish(.AskAlerts) => w.prefs.does.push(.Ask)
             .Wish(.OpenAlerts) => w.prefs.does.push(.Open)
             .Wish(.TestAlert) => w.prefs.does.push(.Test)

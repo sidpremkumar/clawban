@@ -1,0 +1,35 @@
+/// Hex, the user's own app that writes down what is said, by its command line. Clawban never opens the app, and what it prints is only text here.
+namespace work
+
+const HEX_MS: u64 = 5_000
+/// The most of what it says about itself that anybody sees.
+const HEX_SAYS: u64 = 160
+
+@derive(std.Json) struct HexReply {
+    status: str = "", code: Option<str> = .None, message: Option<str> = .None, app_version: Option<str> = .None
+    listener: HexPart = HexPart {}, permissions: HexPart = HexPart {}, model: HexPart = HexPart {}
+}
+@derive(std.Json) struct HexPart { running: bool = false, ready: bool = false, installed: bool = false, name: Option<str> = .None, id: Option<str> = .None }
+
+/// One command of Hex's, which answers with `wants`. It isn't marked as `reads`, as with Clove: in a dry run no app of the user's is started.
+fn hex(args: Vec<str>, wants: str, timeout_ms: u64 = HEX_MS) -> HexReply needs { outside.Programs } fails { outside.Failed } {
+    let ran: outside.Ran = outside.Programs.run(outside.Run { tool: "hex", args: args.clone(), timeout_ms })?
+    let reply: HexReply = std.json.decode<HexReply>(ran.output.trim()) ?? HexReply {}
+    if ran.status == 0 && reply.status == wants { return reply }
+    let code: str = reply.code.clone() ?? ""
+    if code == "not-running" || code == "" && ran.status == 3 { fail outside.Failed { fault: .NotReady, why: "Hex isn't running. Open Hex.app first." } }
+    fail outside.Failed { fault: .Refused, why: "Hex didn't do what Clawban asked it for.", quoted: hex_line(reply.message.clone() ?? ran.errors) }
+}
+
+priv fn hex_line(text: str) -> str { base.cut(base.in_a_line(text), HEX_SAYS, true) }
+
+/// How it is doing, for a user who turned it on.
+pub fn hex_stands() -> (data.ServiceState, str) needs { outside.Programs } {
+    if outside.Programs.find("hex").is_none() { return (.NeedsSetup, "Hex wasn't found. Install Hex.app from anoma.ly/hex.") }
+    match (try hex(["status", "--json"], "status")) {
+        .Err(no) => (match no.fault { .NotReady => .NeedsSetup, .DryRun => .Unchecked, _ => .Refused }, if no.quoted == "" { no.why } else { "${no.why} ${no.quoted}" })
+        .Ok(is) => if !is.permissions.ready { (.NeedsSetup, "Finish setting up Hex's permissions in Hex.app.") } else if !is.model.installed { (.NeedsSetup, "Download a speech model in Hex.app.") }
+            else if !is.listener.running { (.NeedsSetup, "Hex is running, but it isn't listening.") }
+            else { (.Works, hex_line("Hex ${is.app_version ?? ""} · ${is.model.name ?? is.model.id ?? "no name for its model"}")) }
+    }
+}

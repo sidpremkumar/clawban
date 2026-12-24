@@ -652,6 +652,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
   lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
+  Hex's MCP server goes into the command lines' files by `save_unlinked`, so through no link, and only at the user's own press.
   `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
   the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
   refuses one in our own folder, behind a link, or where a file is already: a picture is always a new file. An agent's goes into its
@@ -870,6 +871,8 @@ is in (none when it is set elsewhere) and what its menu offers. The sections sta
   `dismissed.rexBanner`, `.suggestedCaptains`, `panels.captain`, `.card`, `.reviewChat`, `.sidebar` and `zoom`. Their record
   belongs to `mac`, with `json.Kept` and `store` like the others;
 - 3 (`mcpSession…`) the Rust app dropped already.
+
+`hex.enabled` isn't in that list yet: it came with the commit 04779963f on `main`.
 
 A setting changes with `AppCommand.Set { key, value }`,
 and the engine refuses a key without a row or a value that doesn't decode. Only the user changes one (`engine/settings.blood`). It is

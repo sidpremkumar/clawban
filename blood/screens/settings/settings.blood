@@ -20,6 +20,8 @@ const COLOUR_OF: str = "color of "
     Tour, CheckFiles
     /// The page where Linear makes keys.
     LinearKeys
+    /// Where Hex is to be had.
+    HexSite
     /// Lets the user pick a folder; what they picked goes to `Screen.picked`.
     PickRepo
 }
@@ -244,6 +246,8 @@ pub fn Screen.answered(mut s: Screen, key: str, why: str) {
     if left == 1 && why == "" { s.saved.insert(key.clone(), s.value(key)) }
     if key == "grafana.url" { s.address_answered(why) }
     s.model_answered(key, why)
+    // What it says of itself is there without another press.
+    if key == HEX && why == "" && s.is_on(HEX) { s.press(.Look) }
     if why == "" { return }
     s.refused.insert(key.clone(), why.clone())
     if left <= 1 { s.now.insert(key.clone(), s.saved.get_cloned_str(key) ?? "null") }

@@ -598,8 +598,11 @@ pub const T3_APP: str = "t3"
 
 /// `NoProgram`: this Mac doesn't have the command line. `Elsewhere`: what it has for Clawban isn't this app's.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ToolsState { NoProgram, Missing, Elsewhere, Installed }
-/// Clawban's tools in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
-@derive(std.Json, Eq) pub struct ToolsRow { pub cli: RexCli, pub state: Option<ToolsState> = .None, pub trouble: Option<str> = .None }
+/// Whose MCP server it is.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum McpServer { Clawban, Hex }
+/// An MCP server in the settings of one command line. Without a `state` they can't be read, and `trouble` says why. `files` are those that
+/// adding or removing it changes.
+@derive(std.Json, Eq) pub struct ToolsRow { pub cli: RexCli, pub of: McpServer = .Clawban, pub state: Option<ToolsState> = .None, pub trouble: Option<str> = .None, pub files: Vec<str> = [] }
 
 /// `Optional`: it isn't there, and doesn't have to be.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum NeedState { Works, Warning, Missing, Optional }
@@ -623,7 +626,7 @@ pub const T3_APP: str = "t3"
     pub theme: Map<str, str> = Map.new()
 }
 
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Service { T3, Rex, Linear, Grafana }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Service { T3, Rex, Linear, Grafana, Hex }
 
 /// `Off`: nobody needs it, and it isn't set up. `Unchecked`: nobody asked it yet, or it is at it right now, such as a sync. `Refused`: it
 /// doesn't answer, or says no. `Unreadable`: Clawban's own file of keys can't be read.

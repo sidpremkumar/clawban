@@ -85,10 +85,11 @@ pub layer FakeRexHooks(state: Shared<std.sync.Mutex<Known>>): RexHooks {
 }
 
 pub layer FakeAgentTools(state: Shared<std.sync.Mutex<Known>>): AgentTools {
-    fn tools(cli: data.RexCli) -> data.ToolsState fails { Failed } {
+    fn tools(cli: data.RexCli, of: data.McpServer) -> data.ToolsState fails { Failed } {
         told(state, "tools.tools ${std.json.encode(cli)}")?.tools.lookup(std.json.encode(cli)) ?? data.ToolsState.Missing
     }
-    fn set_tools(cli: data.RexCli, on: bool) fails { Failed } { let _ = told(state, "tools.set ${std.json.encode(cli)} $on")? }
+    fn set_tools(cli: data.RexCli, of: data.McpServer, on: bool) fails { Failed } { let _ = told(state, "tools.set ${std.json.encode(cli)} $on")? }
+    fn tool_files(cli: data.RexCli) -> Vec<str> { [] }
 }
 
 /// `issues` gives all it has, whatever the query.

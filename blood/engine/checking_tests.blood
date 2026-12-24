@@ -21,7 +21,7 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } {
         let commands: Vec<data.AppCommand> = Shared.with_mutex(ring) { mut d => std.mem.replace(mut d.meanwhile, []) }
-        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], true, signing_in)? } }
+        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], Uses { rex: true, hex: false }, signing_in)? } }
         told_ring(ring, "sign in")?
         outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
     }
@@ -32,8 +32,9 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     }
     fn hook(cli: data.RexCli) -> data.HookState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Unreadable, why: "Not JSON." } } else { .Missing } }
     fn set_hook(cli: data.RexCli, on: bool) fails { outside.Failed } { told_ring(ring, "hook")? }
-    fn tools(cli: data.RexCli) -> data.ToolsState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Refused, why: "Only the installed Clawban." } } else { .Installed } }
-    fn set_tools(cli: data.RexCli, on: bool) fails { outside.Failed } { told_ring(ring, "tools ${std.json.encode(cli)} $on")? }
+    fn tools(cli: data.RexCli, of: data.McpServer) -> data.ToolsState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Refused, why: "Only the installed Clawban." } } else { .Installed } }
+    fn set_tools(cli: data.RexCli, of: data.McpServer, on: bool) fails { outside.Failed } { told_ring(ring, "tools ${if of == .Hex { "hex " } else { "" }}${std.json.encode(cli)} $on")? }
+    fn tool_files(cli: data.RexCli) -> Vec<str> { [] }
     fn repo(folder: str) -> outside.Repo fails { outside.Failed } {
         told_ring(ring, "repo $folder")?
         outside.Repo { path: "/w/atlas", project: "/w/atlas", default_branch: .None, layout: .Plain, in_clove: true }
@@ -77,13 +78,13 @@ priv fn holding(name: str, key: str) -> Map<str, str> {
 }
 
 /// Does them one after the other with a ring, and gives what each came to and the ring after them.
-priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA, uses_rex: bool = true) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
+priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA, uses_rex: bool = true, uses_hex: bool = false) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
     let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(move ring)
     defer Shared.release_mutex<KeyRing>(move state)
     let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
     defer Shared.release_mutex<SignIns>(move signing_in)
     let came: Vec<Result<SetUp, outside.Failed>> = []
-    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], uses_rex, signing_in)) } }
+    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], Uses { rex: uses_rex, hex: uses_hex }, signing_in)) } }
     (came, Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) })
 }
 
@@ -200,6 +201,15 @@ test "how the command lines stand is looked at again, and after a change that on
     assert one.tools == [data.ToolsRow { cli: .Codex, state: .Some(.Installed) }] && ring.asked[5] == "tools \"codex\" true"
     let (failed, ring) = at_ring([.Tools { cli: .Claude, on: false }], KeyRing { fails: unwell(.TimedOut) })
     assert fault_of(failed[0]) == .Some(.TimedOut) && ring.asked.len() == 1
+}
+
+test "Hex is looked for only while the user has it on, and its server is added only then" {
+    for uses_hex in [false, true] {
+        let (came, ring) = at_ring([.Recheck {}, .Recheck { by_itself: .Some(true) }, .Tools { cli: .Codex, on: true, of: .Hex }], KeyRing {}, GRAFANA, true, uses_hex)
+        assert ring.asked.filter({ line => line.contains("hex") }) == (if uses_hex { ["look \"hex\"", "look \"hex\"", "tools hex \"codex\" true"] } else { [] })
+        let .Ok(all) = came[0] else { assert false; return }
+        assert all.tools.filter({ row => row.of == .Hex }).len() == (if uses_hex { 3u64 } else { 0 }) && all.services.any({ row => row.service == .Hex }) == uses_hex && came[2].is_ok() == uses_hex
+    }
 }
 
 test "a Grafana token is only ever beside the address it was entered for, wherever the engine dies" {
