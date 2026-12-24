@@ -1,18 +1,18 @@
 /// One pull request's page worked with a pointer or read by a screen reader, without a window.
 namespace screens.review
 
-priv struct Paper { s: PullScreen, t: kit.Theme }
-priv struct Desk { a: Paper, w: ui.Scene<PageIn> }
+struct Paper { s: PullScreen, t: kit.Theme }
+struct Desk { a: Paper, w: ui.Scene<PageIn> }
 
-priv fn draw_paper(a: Paper, mut v: ui.View<PageIn>) { v.row("window", ui.Box.fill()) { mut v => draw_pull(mut v, "pull", a.s, a.t) } }
+fn draw_paper(a: Paper, mut v: ui.View<PageIn>) { v.row("window", ui.Box.fill()) { mut v => draw_pull(mut v, "pull", a.s, a.t) } }
 
-priv fn desk() -> Desk {
-    let d = Desk { a: Paper { s: PullScreen { now: base.Moment { ms: NOW }, ..PullScreen.new(ui.key("window").child("pull"), address(37)) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<PageIn>(16384, 900.0, 900.0) }
+fn desk() -> Desk {
+    let d = Desk { a: Paper { s: PullScreen { now: base.Moment { ms: NOW }, ..PullScreen.new(ui.key("window").child("pull"), 7, address(37)) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<PageIn>(16384, 900.0, 900.0) }
     d.w.prefer(.Instant)
     d.settle()
     d
 }
-priv fn Desk.settle(mut d: Desk) {
+fn Desk.settle(mut d: Desk) {
     lay(mut d.a)
     hands.settle(mut d.a, mut d.w, draw_paper, { mut a, w => lay(mut a); a.s.measured(w) })
 }
@@ -21,16 +21,16 @@ priv fn hear_page(mut a: Paper, move m: PageIn, move cmds: ui.Cmds<PageIn>) -> u
     a.s.on(move m, mut cmds)
     ui.Cmds.new<PageIn>()
 }
-priv fn Desk.input(mut d: Desk, ev: ui.Input) { d.w.input_with(mut d.a, ev, draw_paper, hear_page); d.settle() }
-priv fn Desk.press(mut d: Desk, name: str) needs { std.test.Asserts } { for ev in hands.press(d.w, name) { d.input(ev) } }
+fn Desk.input(mut d: Desk, ev: ui.Input) { d.w.input_with(mut d.a, ev, draw_paper, hear_page); d.settle() }
+fn Desk.press(mut d: Desk, name: str) needs { std.test.Asserts } { for ev in hands.press(d.w, name) { d.input(ev) } }
 priv fn Desk.row(d: Desk, key: str) -> ui.Id { d.a.s.at.child("body").child("list").child("rows").child("strip").child(key) }
-priv fn Desk.says(d: Desk, words: str) -> bool { hands.says(d.w).contains(hands.spoken(words)) }
+fn Desk.says(d: Desk, words: str) -> bool { hands.says(d.w).contains(hands.spoken(words)) }
 
 priv fn check(name: str, end: data.CheckEnd, url: str) -> data.PullCheck { data.PullCheck { name: name.clone(), end, url: .Some(url.clone()), required: end is .Failed, took_ms: .Some(75_000) } }
-priv fn comment(by: str, text: str, verdict: Option<data.Reviewed> = .None, thread: str = "", resolved: bool = false) -> data.PullComment {
+fn comment(by: str, text: str, verdict: Option<data.Reviewed> = .None, thread: str = "", resolved: bool = false) -> data.PullComment {
     data.PullComment { by: by.clone(), text: text.clone(), verdict, resolved, at: .Some(base.Moment { ms: NOW - 2 * HOUR }), thread: if thread == "" { .None } else { .Some(thread.clone()) }, url: .Some("${address(37)}#c") }
 }
-priv fn a_page() -> data.PullPage {
+fn a_page() -> data.PullPage {
     data.PullPage {
         base: "main", changed: 2, text: "Trips can come back. See [the guide](https://example.com/guide), [a file](file:///etc/hosts) and #12."
         pull: data.Pull { by: .Some("ada"), added: .Some(12), removed: .Some(3), updated_at: .Some(base.Moment { ms: NOW - HOUR }), labels: [data.Label { name: "bug" }], ..a_pull(37, "Undo deleting a trip") }
@@ -39,7 +39,7 @@ priv fn a_page() -> data.PullPage {
         comments: [comment("grace", "Works for me.", .Some(.Approved)), comment("", "", .Some(.Commented)), comment("linus", "On a line", .None, "t1"), comment("ada", "Done", .None, "t1"), comment("linus", "Another", .None, "t2", true), comment("", "Late words")]
     }
 }
-priv fn read() -> Desk { let d = desk(); d.a.s.take(.Pull(a_page())); d.settle(); d }
+fn read() -> Desk { let d = desk(); d.a.s.take(.Pull(a_page())); d.settle(); d }
 
 test "a page says what the pull request is, and shows what was said about it in its order" {
     let d = read()
@@ -90,7 +90,8 @@ test "the checks fold out with those that failed first, and open their page if i
     assert hands.find(d.w, "docs, running").is_none()
     std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web https://ci.example.com/1")
     d.press("Checks: ")
-    assert d.a.s.rows.len() == 3
+    // The description, two comments and the box for another.
+    assert d.a.s.rows.len() == 4
 }
 
 test "it says why it can't be read, and keeps what it knew" {

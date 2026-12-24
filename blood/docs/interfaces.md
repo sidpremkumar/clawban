@@ -104,17 +104,19 @@ where its packages' rows add up to more.
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
 | `screens.board` | The board's page as columns, counts and tools of `board`, and what is done there as commands; the new card that the menu bar shares | `data`, `kit`, `shell`, `board` | 8 | 1,200 | 700 |
-| `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `screens.pick`, `shell`, `tables` | 8 | 4,500 | 1,330 |
+| `screens.captain` | The captain's panel, chat, composer. Its missions are `screens.missions` | `data`, `kit`, `screens.pick`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
 | `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
 | `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
 | `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |
+| `screens.page` | One web page an agent made, wherever one is shown, also cut to a height inside something longer | `data`, `kit` | 8 | in `screens.canvases` | |
 | `screens.bridge` | The Bridge | the same | 8 | 900 | 281 |
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
-| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 167 |
+| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
+| `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
 | `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
@@ -125,9 +127,14 @@ where its packages' rows add up to more.
   in `next`, alone in its `Edit`. The engine keeps that one to itself: it reads the file, puts it into `icons` under a new name, and has
   the rules set `Icon` instead, in the same save. If the picture can't be read, is over 5 MB or is no PNG, JPEG, GIF or WebP, the whole
   command is refused and nothing is written. The path is a whole one: whoever takes a `~/` from the user writes it out.
-- **Pictures pasted into a chat** go to its agent with `AgentCommand.Send`, as `pictures`, their paths. Only the app may send any: an
-  agent could have any file read that way, so `has_tool` refuses its `Send` with one. The engine takes only files that lie in
-  Clawban's own folder for pasted pictures, never through a link, and refuses the whole message over any other.
+- **Pictures pasted into a chat** go to its agent with `AgentCommand.Send`, ten at most. The app puts each, a PNG up to 5 MB, into a
+  folder of its own as `attachments/<name>/image.png`, 0700 and 0600, and `pictures` has the names: 32 of `0-9a-f`, never a path. Only
+  the user's message may have any. The engine refuses the whole message over a link, another file or one that is missing, and else
+  puts a line with each path under the words. **What was sent stays**, as the agent opens it later. The app removes one that the user
+  takes off a message, or gives up with it before anything was sent. An empty file `unsent` lies beside each until the engine has taken
+  its message. A picture that still has it after a week, and that neither the boards nor the app's unsent text name, is cleared once the engine
+  has started, and no other ever is: `engine/clearing.blood`.
+  Take back puts the paths of a waiting message's pictures into the box, and sent again the app copies them anew, under new names.
 - **What the boards need from outside first**, a project for `CreateForProject` or an icon from an `https` address
   (`BoardCommand.asks_first`): the rules check the whole command, change nothing and give it back. `engine.first` makes or fetches it
   on the errands' thread and asks for the same with what it has, `by: .Clawban`, in one save; whoever asked is answered then. A picture
@@ -304,6 +311,7 @@ where its packages' rows add up to more.
 | `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
 | `canvases/<id>.html` | the page | the engine | the engine |
 | `renders/<name>.png` | a canvas's picture nobody named a file for | the app, where `engine.draw` says | who asked for it |
+| `attachments/<name>/image.png` | a picture pasted into a message | the app | the agent that gets its path |
 | `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
 | `mcp.json`, 0600 | port and token, while the server runs | the MCP server | the bridge |
 
@@ -443,7 +451,8 @@ answered only once something outside is done, and the next engine wouldn't know 
 (`engine/reads.blood`), at most four at once: whoever asked waits, for up to five and a half minutes, and nobody else does. Of each only one is
 under way, and who asks meanwhile gets the next one, so that nobody hears of a time before they asked. `AllPulls` is kept for two minutes and a
 review board's for 45 seconds, both in memory: a screen may ask as often as it likes. What GitHub can't say now stays as it was, and `trouble`
-says why.
+says why. A page that an agent drew in its chat (`Drawn`) is read the same way: only an `<id>.html` right in T3 Code's folder of attachments,
+through no link, up to 2 MB, and only for the app.
 
 `Importable` is read that way too: what one board can take in from T3's threads, Rex's panes, or the issues of its day. The first two need no board. Only the app gets it. One
 app is asked, and what it fails with is the answer, never an empty list. Then `rules/importable.blood` says what is on a card already and what the
@@ -538,6 +547,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
+| What happens in Rex's panes, so that `monitor` looks at once | `outside.RexStirs`, for one listener | `rex`, over `Programs` | `FakeRexStirs` |
 | Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
@@ -622,7 +632,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Bridge | `Bridge` | `Boards`, any `Card`, `Inbox` or `Missions` |
 | Pull requests, review board | `AllPulls`, `Pulls(board)`, `Pull(url)` | `AllPulls`, `Pulls(board)`, `Pull(url)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
-| Search, quick task, import | `Search`, `Sources` | each time it opens |
+| Search, a new session | `Search`, `Sessions` | `Boards`, any `Board` or `Card`, once a second at most |
+| Quick task, import | `Sources` | each time it opens |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
@@ -631,7 +642,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   as long as its topic is on screen, and reads again at most once a frame.
 - **A keystroke or a redraw goes through no boards at all.** The app holds its pages in `data.Pages`: each is one value that
   nobody changes, with a `revision`. `heard(news)` notes what is old, `refresh(shown)` reads only that before a frame, and a
-  page that reads the same keeps its revision. One that the engine refuses goes to `unread` with the reason, and the others are read. What a screen makes of one (a sorted list) is a `data.Made`, good until the
+  page that reads the same keeps its revision. One that the engine refuses goes to `unread` with the reason, and the others are read. What goes through all cards, `Search` and `Sessions`, is read again a second after the last time at the earliest (`data.REST`), however much changes meanwhile; `due` says when. What a screen makes of one (a sorted list) is a `data.Made`, good until the
   revision changes, or the minute where the clock matters. A test shows that 100 redraws ask for nothing. Text being typed
   stays in the screen until it is sent.
 - A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count, a name or an agent in the sidebar changed.
@@ -648,6 +659,12 @@ shows both keeps them apart, and `mcp` marks the second as data.
   temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
   `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
   has to be sent again still needs them.
+- **What a call drew stands under its row in the chat.** `chat` makes the room and says with `Out.Drew` which are in view, with none once the
+  chat leaves the screen; it can't know that a panel around it closed, so whoever closes one empties the cards. The owner of the chat keeps the
+  `screens.page.Cards`, gives `Screen.draw` a closure that draws one, and tells the height back with `size_drawn`; 0 leaves the plain row. A
+  row out of view has no page, and one `Cards` has at most six at once (`MOST`), as each costs a web process.
+  An entry's `ChatDrawn` is a page of the agent's own (`Read.Drawn`) or a canvas of ours, by the id in the answer of our own server's two tools
+  that draw one (`data.canvas_drawn`). An id that the store doesn't have leaves the plain row, too.
 - **What the user sends stays on screen until a page has it**, and `chat` finds it there by its words. The app says how the command
   ended: `taken`, `not_sent`, which puts it back into the box, or `unsure`, when the engine was gone and may have acted. Then
   the message says so, and only the user sends it again. An answer goes the same way with `answer_went`; one to a secret is

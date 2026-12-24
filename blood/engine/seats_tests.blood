@@ -47,6 +47,10 @@ test "a start that wasn't saved with its change isn't under way" {
         let cancel: data.Ask = data.Ask { change: "a", by: .User, command: .Mission(.Cancel { mission: MISSION, delete_unstarted: false }) }
         let lost: Done = o.act_all([cancel], AT)
         assert lost.answers[0].is_err() && lost.after.is_empty()
+        // Nor one that a rule alone wants: that it is under way couldn't be noted, and that is said.
+        o.trouble = .None
+        let unsaid: Done = o.act_all([data.Ask { change: "", by: .Clawban, ..open_tab("") }], AT)
+        assert unsaid.answers[0].is_err() && unsaid.after.is_empty() && o.trouble.is_some()
         std.sys.Fs.make_dir_all(FOLDER)?
         assert o.act_all([open_tab("b")], later(1)).after.len() == 1
     }

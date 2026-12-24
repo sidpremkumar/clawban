@@ -1,0 +1,66 @@
+/// A repository's labels, picked with a pointer and from the keyboard, and typed where there is no list.
+namespace screens.pick
+
+struct Picking { l: Labels, did: Vec<LabelDid> = [], t: kit.Theme }
+struct LabelRig { a: Picking, w: ui.Scene<LabelIn> }
+
+fn draw_picking(a: Picking, mut v: ui.View<LabelIn>) { v.col("all", ui.Box.fill()) { mut v => draw_labels(mut v, a.l, a.t) } }
+fn hear_picking(mut a: Picking, move m: LabelIn, move cmds: ui.Cmds<LabelIn>) -> ui.Cmds<LabelIn> {
+    a.did.push(a.l.on(move m, mut cmds, { move what => what }))
+    move cmds
+}
+fn picking(repo: str, picked: Vec<str>) -> LabelRig {
+    let r = LabelRig { a: Picking { l: Labels.new(ui.key("all"), repo, picked), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<LabelIn>(8192, 480.0, 400.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r
+}
+fn LabelRig.settle(mut r: LabelRig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_picking(a, mut v) }, { mut a, w => a.l.measured(w) }) }
+fn LabelRig.input(mut r: LabelRig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_picking, hear_picking); r.settle() }
+fn LabelRig.press(mut r: LabelRig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+fn LabelRig.came(mut r: LabelRig, all: Result<Vec<data.Named>, str>) { r.a.l.came(all); r.settle(); r.input(.Focus { id: r.a.l.field_id() }) }
+fn of_repo() -> Vec<data.Named> { [data.Named { id: "Bug", name: "Bug", color: .Some("#d73a4a"), more: "Something is broken" }, data.Named { id: "maps", name: "maps" }] }
+
+test "labels are ticked and found from the keyboard, and one that isn't in the repository can only be let go of" {
+    let r = picking("trips", ["bug", "old one", "BUG"])
+    assert hands.says(r.w).contains("Loading labels")
+    r.came(.Ok(of_repo()))
+    let said = hands.says(r.w)
+    for words in ["Not in trips: create it on GitHub, or untick it.", "Something is broken"] { std.test.assert_eq("$words in $said", said.contains(words), true) }
+    r.press("old one")
+    assert r.a.l.picked() == ["bug"] && !hands.says(r.w).contains("old one")
+    r.press("maps")
+    r.press("Bug")
+    assert r.a.l.picked() == ["maps"]
+    // Return turns the first that the words find, also words of what it is for, and nothing without words.
+    r.input(.Focus { id: r.a.l.field_id() })
+    r.input(.Key { key: .Enter })
+    assert r.a.l.picked() == ["maps"]
+    r.input(.Commit { text: "broken" })
+    r.input(.Key { key: .Enter })
+    assert r.a.l.picked() == ["maps", "Bug"]
+    r.input(.Commit { text: "?" })
+    r.input(.Key { key: .Enter })
+    assert hands.says(r.w).contains("No labels match.") && r.a.l.picked() == ["maps", "Bug"]
+}
+
+test "names are typed where there is no list, and it is asked for again" {
+    for (repo, all) in [("", Option<Result<Vec<data.Named>, str>>.None), ("trips", .Some(.Err("gh isn't signed in.")))] {
+        let r = picking(repo, ["bug"])
+        if all is .Some(why) { r.came(why) } else { r.input(.Focus { id: r.a.l.field_id() }) }
+        r.input(.Key { key: .End })
+        r.input(.Commit { text: ", needs maps, Bug" })
+        r.input(.Key { key: .Enter })
+        assert r.a.l.picked() == ["bug", "needs maps"] && r.a.did[r.a.did.len() - 1] == .Submit
+        assert hands.says(r.w).contains("Couldn't load labels: gh isn't signed in.") == (repo != "")
+        if repo == "" { continue }
+        r.press("Try Again")
+        assert r.a.did[r.a.did.len() - 1] == .Again && hands.says(r.w).contains("Loading labels")
+        r.came(.Ok([]))
+        assert r.a.l.picked() == ["bug", "needs maps"] && hands.says(r.w).contains("needs maps")
+    }
+}
+
+test "the same labels are the same in any order and case" {
+    assert same_labels(["Bug", "maps"], ["MAPS", "bug", " bug "]) && !same_labels(["bug"], ["bug", "maps"]) && !same_labels(["bug", "maps"], ["bug", "map"]) && same_labels([], [""])
+}

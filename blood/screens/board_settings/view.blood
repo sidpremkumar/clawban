@@ -14,9 +14,10 @@ priv const NO_MORE_REVIEW: str = "Saving this takes away the board's queues, its
 /// `key` is the last part of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     let look = kit.SheetLook { title: "Board Settings", icon: "slider.horizontal.3", subtitle: "Change how “${s.draft.was.name}” looks and how agents work on its cards.", w: t.scaled(WIDE), h: t.scaled(HIGH) }
+    let wide = look.wide(v.vp())
     kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v => draw_page(mut v, "Board settings", s, t) }, { mut v =>
         let wrong = s.wrong()
-        kit.foot(mut v, kit.Foot { words: if wrong != "" { wrong.clone() } else { s.refused.clone() }, wrong: true, go: "Save", key: "save", can_go: wrong == "", busy: s.saving }, t, .Close, .Save)
+        kit.foot(mut v, kit.Foot { wide, words: if wrong != "" { wrong.clone() } else { s.refused.clone() }, wrong: true, go: "Save", key: "save", can_go: wrong == "", busy: s.saving }, t, .Close, .Save)
     })
 }
 
@@ -50,6 +51,7 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         for one in all { items.push(kit.MenuItem { label: one.name.clone(), on: .Some(if now is .Some(chosen) { chosen.id == one.id } else { false }) }) }
         kit.menu(mut v, key, if is_team { "Team" } else { "Project" }, s.layers.open[0], items, t.scaled(CHOICE), t, { what => In.Choose { what } })
     }
+    if s.layers.open.len() > 0 && s.menu is .Some(menu) && menu is .Place | .Branch | .Model { .. } | .Cli { .. } { draw_rows(mut v, key, s, menu, t) }
     kit.tooltip(mut v, s.layers, t)
 }
 
@@ -71,6 +73,7 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
                 if link.value.last_sync_error is .Some(why) { draw_note(mut v, "failed", why, t, .RedText) }
             }
         }
+        .Agents => draw_agents(mut v, s, t)
         .Review => kit.group(mut v, "review", kit.GroupLook { title: "Pull request review", icon: "eye" }, t) { mut v =>
             kit.toggle(mut v, "on", "Review pull requests on this board", kit.ToggleLook { on: s.draft.is_review }, t, .Review)
             draw_note(mut v, "note", if s.draft.is_review { REVIEWED } else { NOT_REVIEWED }, t)
@@ -84,6 +87,9 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
             kit.labelled(mut v, "stages", "Mission stages at the same time", t) { mut v => v.text("is", "${data.stages_at_once(s.settings.missions.value.max_parallel_stages)}", t.words(mut v, .Body, .Text)) }
             kit.labelled(mut v, "actions", "Review actions", t) { mut v => v.text("is", if actions == 0 { "None" } else { kit.counted(actions, "action") }, t.words(mut v, .Body, .Text)) }
             v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "open", "Open Settings…", kit.ButtonLook {}, t, .Settings) }
+        }
+        .Worktrees => kit.group(mut v, "worktrees", kit.GroupLook { title: "Worktrees", icon: "arrow.triangle.branch", note: "What agents left in this board's repository. Nothing goes that you didn't tick." }, t) { mut v =>
+            v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "open", "Clean Up Worktrees…", kit.ButtonLook {}, t, .Worktrees) }
         }
         .Delete => v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "delete", "Delete Board…", kit.ButtonLook { kind: .Danger, icon: "trash" }, t, .Delete) }
     }
@@ -144,6 +150,10 @@ priv fn draw_captain(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             v.text("words-are", "Instructions for this board's captain", t.words(mut v, .Body, .TextDim))
             s.text.draw_plain("words", s.slot, 4, t, mut v, .Focus)
             draw_note(mut v, "reads", if f.kind is .Day { "Without any, those for a day's board in Settings count." } else { "Added to the global instructions in Settings." }, t)
+            if !(f.kind is .Day) {
+                kit.rule(mut v, "line", t)
+                draw_starts(mut v, s.draft.agents, t)
+            }
         }
         return
     }

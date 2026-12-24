@@ -23,11 +23,11 @@ test "what a board can take in is read from one app alone, and a failure is said
         let (came, asked) = taken_in(o, .Threads { project: .None }, known)
         let .Ok(.Own(.Importable(rows))) = came else { assert false; return }
         assert rows.len() == 2 && rows[0].on is .Some(on) && on.card == FIRST && on.board == HOME && on.name == "Garden" && rows[1].on.is_none() && rows[1].project == "Garden beds"
-        assert asked.len() == 2 && asked[1] == "agents.threads"
+        assert asked.len() == 2 && asked[1] == "agents.threads \"t3\""
         let (came, asked) = taken_in(o, .Panes, known)
-        assert came is .Ok(.Own(.Importable(rows))) && rows.len() == 1 && rows[0].project == "" && asked == ["agents.threads"]
-        for from in [data.Source.Threads { project: .None }, .Panes] {
-            assert taken_in(o, from, outside.Known { fails: [("agents.threads", failed(.NotReady, "It isn't running."))], ..known.clone() }).0 is .Err(why) && why.why == "It isn't running."
+        assert came is .Ok(.Own(.Importable(rows))) && rows.len() == 1 && rows[0].project == "" && asked == ["agents.threads \"rex\""]
+        for (from, app) in [(data.Source.Threads { project: .None }, "t3"), (.Panes, "rex")] {
+            assert taken_in(o, from, outside.Known { fails: [("agents.threads \"$app\"", failed(.NotReady, "It isn't running."))], ..known.clone() }).0 is .Err(why) && why.why == "It isn't running."
         }
     }
 }

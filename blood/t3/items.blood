@@ -9,7 +9,7 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
     let item = data.ChatItem { by: .Agent, id: row.text(0) ?? "", at: either(time_in(payload, "startedAt"), row.time(3)), text: "" }
     item.state = if flag_in(payload, "streaming") { .Running } else { state_of(row.text(2) ?? "") }
     let title = json.filled(payload, "title")
-    let said = mask(json.text_in(payload, "text") ?? "")
+    let said = json.text_in(payload, "text") ?? ""
     if request_kind(kind) is .Some(asks) {
         // T3 leaves the item of an answered secret waiting for a while.
         if !still_waits(payload) && item.state == .Waiting { item.state = .Done }
@@ -22,15 +22,16 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
             // T3 marks as its user's only what was typed in T3.
             let by_agent = json.text_in(payload, "createdBy") is .Some(by) && by != "user"
             let (text, pictures) = pictures_of(mut shelf, if by_agent { message_today(said) } else { said.clone() }, payload)
-            let (by, words) = spoken(text, by_agent)
+            // Only now: it could change a path, and a secret is whole only without what stood in it.
+            let (by, words) = spoken(mask(text), by_agent)
             item.by = by
             item.text = words
             item.pictures = [data.ChatPicture { name: mask(p.name), path: p.path.clone() } for p in pictures]
         }
-        "assistant_message" => item.text = said,
+        "assistant_message" => item.text = mask(said),
         "reasoning" => {
             item.body = .Thought
-            item.text = said
+            item.text = mask(said)
         }
         "error" => {
             item.body = .Notice { error: true }
@@ -49,7 +50,7 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
         _ => {
             let call = call_of(shelf.folder, kind, payload, title, mask)
             item.text = call.line
-            item.body = .Call { tool: call.tool, input: capped(call.input), output: capped(call.output), drawn: call.drawn }
+            item.body = .Call { tool: call.tool, input: capped(call.input), output: capped(call.output), drawn: if item.state != .Done && call.drawn is .Some(.Canvas { .. }) { .None } else { call.drawn } }
         }
     }
     .Some(item)
@@ -95,9 +96,10 @@ priv fn call_of(folder: str, kind: str, payload: std.json.Value, title: Option<s
             let name = either(json.text_in(payload, "toolName"), title) ?? "tool"
             for part in name.split("__") { if part != "" { name = part.clone() } }
             let output = payload.get("output") ?? std.json.Value.Null
+            let drawn: Option<data.ChatDrawn> = if name == "html_render" { drawn_in(folder, output, mask) } else if data.canvas_drawn(whole_name(payload), mask(output_words(output))) is .Some(canvas) { .Some(.Canvas { canvas }) } else { .None }
             Call {
                 tool: .Mcp, line: "Called ${mask(name)}", input: if payload.get_view("input") is .Some(input) { mask(as_words(input)) } else { "" }
-                output: mask(output_words(output)), drawn: if name == "html_render" { drawn_in(folder, output, mask) } else { .None }
+                output: mask(output_words(output)), drawn
             }
         }
     }
@@ -115,6 +117,16 @@ priv fn output_words(output: std.json.Value) -> str {
     if texts.is_empty() { as_words(output) } else { std.text.join(texts, "\n") }
 }
 
+/// A tool with its server, as in `mcp__clawban__clawban_sketch`. T3 has the server in the name, in `toolSource`, or in both. Empty when
+/// it isn't known, or when the two differ.
+priv fn whole_name(payload: std.json.Value) -> str {
+    let name = json.text_in(payload, "toolName") ?? ""
+    let source: str = if payload.get_view("toolSource") is .Some(from) { json.text_in(from, "key") ?? "" } else { "" }
+    let before = if source.starts_with("mcp:") { "mcp__${source[4..]}__" } else { "" }
+    if name.starts_with("mcp__") { if source.is_empty() || !before.is_empty() && name.starts_with(before) { name } else { "" } }
+    else if before.is_empty() { "" } else { "$before$name" }
+}
+
 /// The page a call drew. Its result is an object or JSON text, at one of a few depths.
 fn drawn_in(folder: str, output: std.json.Value, mask: |str| -> str) -> Option<data.ChatDrawn> {
     let places: Vec<std.json.Value> = [output.clone()]
@@ -128,7 +140,7 @@ fn drawn_in(folder: str, output: std.json.Value, mask: |str| -> str) -> Option<d
         // An id can't be a way out of the folder.
         if !is_plain(id) { return .None }
         let height = std.num.min(json.number_in(page, "height") ?? 400, 100_000)
-        return .Some(data.ChatDrawn { height: height.to_u32(), path: "$folder/$ATTACHMENTS/$id.html", title: mask(json.text_in(page, "title") ?? "") })
+        return .Some(.Page { height: height.to_u32(), path: "$folder/$ATTACHMENTS/$id.html", title: mask(json.text_in(page, "title") ?? "") })
     }
     .None
 }

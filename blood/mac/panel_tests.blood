@@ -14,12 +14,12 @@ fn board_page(n: u64, crewed: bool) -> data.BoardPage {
     p
 }
 /// The page comes, and the panel stays as it is.
-priv fn Rig.shows(mut r: Rig, move p: data.BoardPage) {
+fn Rig.shows(mut r: Rig, move p: data.BoardPage) {
     r.revision += 1
     r.came(.Page { it: data.Held { read: .Board(p.board.id), revision: r.revision, page: .Board(p) } })
 }
-priv fn Rig.presses(mut r: Rig, move what: screens.captain.In) { r.hear(.Panel { what: move what }) }
-priv fn crewed() -> Rig {
+fn Rig.presses(mut r: Rig, move what: screens.captain.In) { r.hear(.Panel { what: move what }) }
+fn crewed() -> Rig {
     let r = rig()
     r.page(boards(2))
     r.shows(board_page(1, true))

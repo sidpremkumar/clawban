@@ -1,132 +1,56 @@
 /// The page of the canvas on show, as the app and the window see it. What a page does in WebKit is in shell/page_tests.blood.
 namespace screens.canvases
 
-priv fn a_page(id: str, version: u32) -> Got {
-    .Page(data.CanvasPage { canvas: data.Canvas { id: cv(id), title: "Status", updated_at: NOW, version }, html: "<p>$id $version</p>" })
-}
-
-/// A rig whose first canvas has its page, and that page is there.
-priv fn loaded() -> Rig {
-    let r = rig()
-    r.a.s.came(cv("status"), a_page("status", 2))
-    assert r.a.s.heard(7, .Loaded { height: 10.0 })
-    r.settle()
-    r.a.s.outs.clear()
-    r
+priv fn a_page(id: str, version: u32) -> screens.page.Got {
+    .Page(screens.page.Source.of(data.CanvasPage { canvas: data.Canvas { id: cv(id), title: "Status", updated_at: NOW, version }, html: "<p>$id $version</p>" }))
 }
 
 test "the canvas on show has its page, which loads again for another version or other colours alone" {
     let r = rig()
-    assert r.a.s.wants() == .Some(cv("status")) && r.a.s.web() == [] && r.says().contains("Loading canvas…")
+    assert r.a.s.wants() == .Some(cv("status")) && r.a.s.page.web() == [] && r.reads("Loading canvas…")
     // Late, and not on show any more.
     r.a.s.came(cv("plan"), a_page("plan", 1))
-    assert r.a.s.web() == []
+    assert r.a.s.page.web() == []
     r.a.s.came(cv("status"), a_page("status", 2))
     r.settle()
-    let first = r.a.s.web()
-    assert first.len() == 1 && first[0].slot == 7 && r.says().contains("group, Canvas: Status\n") && !r.says().contains("Loading canvas")
-    assert r.a.s.web_html(7).contains("<p>status 2</p>") && r.a.s.web_html(8) == ""
+    let first = r.a.s.page.web()
+    assert first.len() == 1 && first[0].slot == 7 && r.reads("group, Canvas: Status\n") && !r.reads("Loading canvas")
+    assert r.a.s.page.web_html(7).contains("<p>status 2</p>") && r.a.s.page.web_html(8) == ""
+    assert r.a.s.page.heard(7, .Loaded { height: 10.0 }) && r.outs() == "tell 7 __clawbanBoard\n"
     r.a.s.came(cv("status"), a_page("status", 2))
     r.news()
-    r.a.s.dress(kit.Palette.plain(.Dark), 1.5)
-    assert r.a.s.web()[0].version == first[0].version && r.a.s.web()[0].zoom == 1.5
+    r.a.s.page.dress(kit.Palette.plain(.Dark), 1.5)
+    assert r.a.s.page.web()[0].version == first[0].version && r.a.s.page.web()[0].zoom == 1.5
     r.a.s.came(cv("status"), a_page("status", 3))
-    let next = r.a.s.web()[0].version
-    assert next != first[0].version && r.a.s.web_html(7).contains("status 3")
-    r.a.s.dress(kit.Palette.plain(.Light), 1.5)
-    assert r.a.s.web()[0].version != next && r.a.s.web_html(7).contains("color-scheme:light")
+    let next = r.a.s.page.web()[0].version
+    assert next != first[0].version && r.a.s.page.web_html(7).contains("status 3")
+    r.a.s.page.dress(kit.Palette.plain(.Light), 1.5)
+    assert r.a.s.page.web()[0].version != next && r.a.s.page.web_html(7).contains("color-scheme:light")
     // Another canvas on show, and none at all.
     r.press("Trail plan")
-    assert r.a.s.web() == [] && r.a.s.wants() == .Some(cv("plan"))
+    assert r.a.s.page.web() == [] && r.a.s.wants() == .Some(cv("plan"))
     r.a.s.came(cv("plan"), a_page("plan", 3))
-    assert r.a.s.web_html(7).contains("plan 3")
+    assert r.a.s.page.web_html(7).contains("plan 3")
     r.page.canvases.clear()
     r.news()
-    assert r.a.s.web() == [] && r.a.s.wants() is .None
-}
-
-test "a page hears of its board once it is there, and again only when that changed" {
-    let r = rig()
-    r.a.s.now = NOW
-    r.a.s.came(cv("status"), a_page("status", 2))
-    assert r.outs() == ""
-    assert r.a.s.heard(7, .Loaded { height: 10.0 }) && !r.a.s.heard(8, .Loaded { height: 10.0 })
-    let told = r.outs()
-    assert told.starts_with("tell 7 __clawbanBoard {") && told.contains("\"name\":\"Garden\"") && told.contains("\"updatedAt\":${NOW.ms}")
-    r.a.s.now = NOW.plus(base.Span.minutes(5))
-    r.news()
-    assert r.outs() == ""
-    r.board.board.name = "Orchard"
-    r.news()
-    assert r.outs().contains("\"name\":\"Orchard\"")
-    // The window closed it while it was out of sight, and shows it again.
-    assert r.a.s.heard(7, .Loaded { height: 10.0 }) && r.outs().contains("Orchard")
-    // A page that loads anew knows nothing yet.
-    r.a.s.came(cv("status"), a_page("status", 3))
-    assert r.outs() == "" && r.a.s.heard(7, .Loaded { height: 10.0 }) && r.outs().contains("Orchard")
-}
-
-test "an issue's address that is none reaches the page as text and opens nothing" {
-    let r = loaded()
-    r.board.board.columns = [a_column(1, "To Do", false)]
-    r.board.cards = [data.CardRow { board: r.board.board.id, column: r.board.board.columns[0].value.id, id: base.Id { uuid: std.Uuid { hi: 2, lo: 1 } }, issue_url: .Some("javascript:alert('x')"), order: json.Order { value: 1.0 }, title: "Fix" }]
-    r.news()
-    let told = r.outs()
-    assert told.starts_with("tell 7 __clawbanBoard {") && told.contains("\"url\":\"javascript:alert('x')\"") && told.lines().len() == 1
-}
-
-test "a page's link and the part the user picked go to the app, and nothing else it says or tries" {
-    let r = loaded()
-    for it in [kit.WebEvent.Refused { what: "https://example.com/a" }, .Said { text: "{\"type\":\"open\",\"link\":\"https://example.com/a\"}" }, .Said { text: "x" }] { assert r.a.s.heard(7, it) }
-    assert r.outs() == ""
-    assert r.a.s.heard(7, .Link { url: "clawban://card/7" }) && r.outs() == "follow clawban://card/7\n"
-    assert r.a.s.heard(7, .Picked(kit.WebPart { tag: "p", at: "p.cap", words: "WAL cap" })) && r.outs() == "quote > On the canvas \"Status\" (v2): \"WAL cap\" (`p.cap`)\n"
+    assert r.a.s.page.web() == [] && r.a.s.wants() is .None
 }
 
 test "a page that can't be shown says why, and Tab reaches Try Again" {
     let r = rig()
     r.a.s.came(cv("status"), .Failed { why: "The file is gone" })
     r.settle()
-    assert r.says().contains("Couldn't load this canvas") && r.says().contains("The file is gone")
+    assert r.reads("Couldn't load this canvas") && r.reads("The file is gone")
     for _ in 0..60 { if !r.w.a11y.speak(r.w.focused()).starts_with("Try Again") { r.input(.Key { key: .Tab }) } }
     assert r.w.a11y.speak(r.w.focused()).starts_with("Try Again")
     r.input(.Key { key: .Enter })
-    assert r.outs() == "again status\n" && r.says().contains("Loading canvas…")
+    assert r.outs() == "again status\n" && r.reads("Loading canvas…")
     // The engine has it, but WebKit stopped.
     r.a.s.came(cv("status"), a_page("status", 2))
-    let first = r.a.s.web()[0].version
-    assert r.a.s.heard(7, .Failed { why: "It stopped" }) && r.a.s.web() == []
+    let first = r.a.s.page.web()[0].version
+    assert r.a.s.page.heard(7, .Failed { why: "It stopped" }) && r.a.s.page.web() == []
     r.settle()
-    assert r.says().contains("It stopped")
+    assert r.reads("It stopped")
     r.press("Try Again")
-    assert r.outs() == "" && r.a.s.web()[0].version != first
-}
-
-priv fn a_column(n: u64, name: str, hidden: bool) -> json.Kept<data.Column> { json.keep(data.Column { hidden, id: base.Id { uuid: std.Uuid { hi: 1, lo: n } }, name: name.clone(), role: .Todo }) }
-
-test "a page gets the columns that show, and what the agents on their cards do" {
-    let page = a_board(9)
-    page.board.columns = [a_column(1, "To Do", false), a_column(2, "Someday", true)]
-    let url = "https://github.com/example/trails/pull/7"
-    let pull = data.Pull { checks: .None, number: 7, review: .None, state: .Open, title: "", url: url.clone() }
-    let card = data.CardRow { board: page.board.id, column: page.board.columns[0].value.id, id: base.Id { uuid: std.Uuid { hi: 2, lo: 1 } }, order: json.Order { value: 1.0 }, title: "Fix \"export\"" }
-    let theirs = data.CardRow { agent: .Some(.Running), says: .Some("Running"), due: .Some(base.Moment { ms: 82_800_000 }), priority: 2, pulls: [pull.clone()], branch: .Some("fix-export")
-        failure: .Some("It broke once"), issue: .Some("ENG-1"), issue_url: .Some("https://linear.app/x/issue/ENG-1"), thread: .Some(base.TextId<base.of.Thread> { text: "t-secret" }), ..card.clone() }
-    let mine = data.CardRow { hands_off: true, title: "Mine", ..theirs.clone() }
-    page.cards = [theirs, mine]
-    let id = page.board.id.text()
-    let whole = "\"id\":\"${card.id.text()}\""
-    let link = "\"link\":\"clawban://card/${card.id.text()}\",\"priority\":\"high\",\"identifier\":\"ENG-1\",\"url\":\"https://linear.app/x/issue/ENG-1\",\"due\":\"1970-01-02\""
-    let prs = "{\"number\":7,\"url\":\"$url\",\"state\":\"open\"}"
-    // The user's day is another one than in UTC.
-    assert told_board(page, NOW, base.Span.hours(2)) == "{\"id\":\"$id\",\"name\":\"Garden\",\"link\":\"clawban://board/$id\",\"columns\":[{\"name\":\"To Do\",\"role\":\"todo\",\"count\":2,\"cards\":[{$whole,\"title\":\"Fix \\\"export\\\"\",$link,\"agent\":{\"status\":\"running\",\"state\":\"Running\",\"needsInput\":false,\"working\":true,\"branch\":\"fix-export\",\"failure\":\"It broke once\",\"prs\":[$prs]}},{$whole,\"title\":\"Mine\",$link,\"handsOff\":true}]}],\"counts\":{\"cards\":2,\"agentsWorking\":1,\"waitingOnUser\":0},\"updatedAt\":${NOW.ms}}"
-    // The user's own card, alone on the board: nothing at all of its agent.
-    let own = data.BoardPage { cards: [page.cards[1].clone()], ..page.clone() }
-    let bare = told_board(own, NOW, base.Span.hours(2))
-    for word in ["Running", "running", "fix-export", "It broke", "t-secret", "/pull/7", "\"agent\":"] { assert !bare.contains(word) }
-    assert bare.contains("\"agentsWorking\":0,\"waitingOnUser\":0")
-    page.cards[0].pulls[0].title = "Export trails"
-    page.cards[0].needs = .Some(.Answer)
-    let next = told_board(page, NOW, base.Span.hours(2))
-    assert next.contains("\"state\":\"open\",\"title\":\"Export trails\",\"checks\":\"none\",\"review\":\"none\",\"draft\":false}") && next.contains("\"needsInput\":true") && next.contains("\"waitingOnUser\":1")
+    assert r.outs() == "" && r.a.s.page.web()[0].version != first
 }

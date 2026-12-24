@@ -11,6 +11,7 @@ layer Hangs(gate: Shared<std.sync.Latch>): outside.Agents {
     fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
     fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { outside.Failed } { [] }
+    fn at_work() -> Vec<outside.AtWork> fails { outside.Failed } { [] }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
     fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } { [] }
     fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } { [] }
@@ -50,7 +51,7 @@ test "all sources are watched, each on its own, until the engine is gone" {
     defer Shared.release_mutex<Night>(move night)
     let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents, pulls: [a_pull(7, .Open, .Passing)] })
     defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known) } {
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known), outside.FakeRexStirs(known) } {
         watch()
         let asked: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.clone() }
         for line in ["agents.look [\"t-1\"]", "agents.look [\"r-1\"]", "github.look u/7"] { assert asked.contains(line) }
@@ -65,7 +66,7 @@ test "with nothing to watch every source sleeps until the engine is gone" {
         defer Shared.release_mutex<Night>(move night)
         let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { fails: [("linear.", NO_LINEAR)] })
         defer Shared.release_mutex<outside.Known>(move known)
-        provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known) } {
+        provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known), outside.FakeRexStirs(known) } {
             watch()
             // Only whether somebody is signed in to Linear is asked, once.
             assert Shared.with_mutex(known) { mut k => k.asked.len() } == 1 && Shared.with_mutex(night) { mut n => n.wakes == 0 && n.asks.is_empty() }

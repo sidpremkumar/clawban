@@ -40,7 +40,7 @@ pub fn Panel.found(mut s: Panel, board: base.Id<base.of.Board>, came: Result<Vec
                 p.threads = [one.clone() for one in threads if !one.settled && !(one.status is .Missing) && !k.has_seat(one.id)]
                 std.slice.sort_by(mut p.threads, { a, b => std.Ord.cmp(moment_of(b), moment_of(a)) })
                 p.rows.lay([.Some(one.id.text.clone()) for one in p.threads], TALL)
-                if p.rows.line(p.rows.on) is .Some(at) { p.rows.list.reveal(at) } else { let _ = p.rows.step(.First) }
+                if p.rows.line(p.rows.on) is .Some(at) { p.rows.list.go_to(at) } else { let _ = p.rows.step(.First) }
                 p.found = if p.threads.len() > 0 { .Here } else { .Nothing { icon: "bubble.left", title: "No other threads in this project", why: "Start one in T3 Code first." } }
             }
         }
@@ -90,8 +90,9 @@ fn Panel.sheet_id(s: Panel) -> ui.Id { s.over.child("pick").child("place").child
 
 fn draw_picker(mut v: ui.View<In>, p: Picker, now: base.Moment, t: kit.Theme) {
     let look = kit.SheetLook { title: "Choose a Captain Thread", icon: "sailboat", subtitle: "One of your T3 Code threads in ${p.place} becomes this board's captain. Newest first.", w: t.scaled(460.0), h: t.scaled(420.0) }
+    let wide = look.wide(v.vp())
     kit.sheet(mut v, "pick", look, t, In.Pick { what: .Close }, { _ => }, { mut v => draw_found(mut v, p, now, t) }) { mut v =>
-        kit.foot(mut v, kit.Foot { go: "Use Thread", key: "use", can_go: p.found is .Here }, t, .Pick { what: .Close }, .Pick { what: .Use })
+        kit.foot(mut v, kit.Foot { wide, go: "Use Thread", key: "use", can_go: p.found is .Here }, t, .Pick { what: .Close }, .Pick { what: .Use })
     }
 }
 

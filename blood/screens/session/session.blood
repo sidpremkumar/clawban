@@ -1,0 +1,502 @@
+/// The state of the sheet, and the one place that changes it. It never draws or calls the system: what the user did waits in `outs`.
+///
+/// Its card has an id before it is made, and every try is for that card. So a start whose answer got lost never makes a second one, and
+/// the sheet closes once the board has the card, as the agent may take minutes to start.
+namespace screens.session
+
+priv const START: str = "start"
+priv const FOLDER: str = "folder"
+
+@derive(Eq) pub enum Out {
+    /// For the engine. How it ended goes to `went`, or to the user when the sheet is gone by then.
+    Do { n: u64, command: data.Command }
+    /// Also for the engine. Its answer goes to `heard`.
+    Ask(data.Source)
+    /// One folder on this Mac, for `picked`.
+    ChooseFolder
+    Box { slot: u32, order: kit.composer.Order }
+    /// Something the user should still hear while the sheet goes.
+    Say { text: str }
+    Close
+}
+
+@derive(Copy, Eq) pub enum Menu { Place, Model, Thinking }
+
+pub enum In {
+    /// What was done in the native box of the prompt, and that Tab came to it.
+    Typed { heard: kit.composer.Heard }
+    Focus
+    Runtime { pick: kit.Pick }
+    Menu { menu: Menu, what: kit.LayerIn }
+    Choose { what: kit.MenuIn }
+    Folder
+    Cli { pick: kit.Pick }
+    Slug { what: kit.FieldIn }
+    Worktree
+    HandsOff
+    Link
+    Ticket
+    Labels
+    Label { ix: u64 }
+    NewLabel { what: kit.FieldIn }
+    Scroll { what: kit.ScrollIn }
+    Shut
+    Start
+    Close
+}
+
+/// What the page is made of, from the top.
+@derive(Copy, Eq) enum Part { Runtime, Prompt, Place, Labels }
+
+pub struct Session {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    /// Of the native box with the prompt.
+    pub slot: u32
+    pub bars: kit.Bars = .WhenScrolling
+    pub outs: Vec<Out> = []
+    card: base.Id<base.of.Card>
+    /// The one whose plus opened the sheet.
+    column: Option<base.Id<base.of.Column>>
+    board: data.BoardPage
+    page: data.SettingsPage
+    /// The issues that cards of other boards have.
+    taken: Vec<str> = []
+    draft: kit.composer.Draft = kit.composer.Draft.new("")
+    choices: screens.pick.Choices = screens.pick.Choices {}
+    /// What was asked of the engine. Each is asked once.
+    asked: Vec<data.Source> = []
+    projects: Option<Result<Vec<data.Named>, str>> = .None
+    models: Vec<data.Named> = []
+    /// What T3 gives an agent in a project when nobody chose, and the branch that new work in a folder starts from.
+    first: Map<str, data.Named> = Map.new()
+    branches: Map<str, str> = Map.new()
+    project: Option<screens.pick.Place> = .None
+    repo: Option<screens.pick.Place> = .None
+    /// A folder that the settings take as a repository first, and those they had before.
+    folder: Option<str> = .None
+    had: Vec<str> = []
+    is_kept: bool = false
+    cli: Option<data.RexCli> = .None
+    slug: ui.TextField = ui.TextField {}
+    hands_off: bool = true
+    links: bool = true
+    /// What was picked here. `.None` is as the board says.
+    ticket: Option<bool> = .None
+    labels: Option<Vec<str>> = .None
+    label: ui.TextField = ui.TextField {}
+    shows_labels: bool = false
+    sent: screens.sent.Sent = screens.sent.Sent.new()
+    is_over: bool = false
+    list: kit.Scroll
+    layers: kit.Layers = kit.Layers.new()
+    menu: Option<Menu> = .None
+}
+
+/// `card` is a new id, for this sheet alone. `column` is where its card goes, or `.None` for where the board has work in progress.
+pub fn Session.new(at: ui.Id, slot: u32, card: base.Id<base.of.Card>, board: data.BoardPage, column: Option<base.Id<base.of.Column>>, page: data.SettingsPage, t: kit.Theme) -> Session {
+    let s = Session { at, slot, card, column, board: board.clone(), page: page.clone(), list: kit.Scroll.new([]) }
+    s.draft.name = "What the agent should do"
+    if s.rex_choice() is .Some(choice) { s.slug.set(choice.model.clone() ?? "") }
+    s.lay()
+    s.dress(t)
+    s.draft.focus()
+    s.goes_on()
+    s
+}
+
+/// The box again in the theme's colours and size.
+pub fn Session.dress(mut s: Session, t: kit.Theme) {
+    s.draft.dress("What should the agent do?", t)
+    s.order()
+}
+
+/// Whether there is anything to lose when the sheet closes.
+pub fn Session.has_draft(s: Session) -> bool { !s.is_over && !s.draft.is_empty() }
+
+/// Whether a menu is open, which Escape closes before anything else: `In.Shut`.
+pub fn Session.has_menu(s: Session) -> bool { s.menu is .Some(_) }
+
+priv fn Session.lay(mut s: Session) {
+    let sizes: Vec<f32> = [120.0 for _ in s.parts()]
+    if s.list.len() != sizes.len() { s.list = kit.Scroll.new(sizes) }
+}
+fn Session.parts(s: Session) -> Vec<Part> { if s.runtime().1 { [.Runtime, .Prompt, .Place, .Labels] } else { [.Prompt, .Place, .Labels] } }
+
+priv fn Session.order(mut s: Session) { for order in s.draft.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) } }
+
+/// What follows from whatever came or was done.
+priv fn Session.goes_on(mut s: Session) {
+    for what in s.wants() {
+        if s.asked.contains(what) { continue }
+        s.asked.push(what.clone())
+        s.outs.push(.Ask(what.clone()))
+    }
+    s.lay()
+    s.order()
+}
+
+// What the engine says.
+
+/// The board as it is now.
+pub fn Session.show(mut s: Session, page: data.BoardPage) {
+    if s.is_over || page.board.id != s.board.board.id { return }
+    s.board = page.clone()
+    if page.cards.any({ card => card.id == s.card }) { return s.made() }
+    s.goes_on()
+}
+
+/// The settings as they are now.
+pub fn Session.knows(mut s: Session, page: data.SettingsPage) {
+    s.page = page.clone()
+    s.finds_repo()
+    s.goes_on()
+}
+
+/// All boards, for which issues have a card already.
+pub fn Session.others(mut s: Session, cards: Vec<data.CardRow>) { s.taken = [(card.issue.clone() ?? "").clone() for card in cards if card.issue.is_some()] }
+
+/// What came of an `Out.Ask`, or why nothing did, in words for the user.
+pub fn Session.heard(mut s: Session, what: data.Source, came: Result<Vec<data.Named>, str>) {
+    let all: Vec<data.Named> = if came is .Ok(found) { found.clone() } else { [] }
+    match what {
+        .Projects => s.projects = .Some(came.clone())
+        .Models(_) => s.models = all
+        // A project that T3 can't be asked about starts with T3's own choice.
+        .StartsWith { project } => if all.len() > 0 { s.first.insert(project.clone(), all[0].clone()) }
+        // The first one is what new work starts from, if the repository says so.
+        .Branches { folder } => s.branches.insert(folder.clone(), if all.len() > 0 && all[0].more.contains("default") { all[0].name.clone() } else { "main" })
+        _ => return
+    }
+    s.goes_on()
+}
+
+/// The folder the user chose after `Out.ChooseFolder`. The engine finds out which repository it is in.
+pub fn Session.picked(mut s: Session, folder: str) {
+    let .Some(n) = s.sent.asks(FOLDER) else { return }
+    s.folder = .Some(folder.clone())
+    s.had = [repo.path.clone() for repo in s.repos()]
+    s.is_kept = false
+    s.outs.push(.Do { n, command: .App(.AddRepo { folder: folder.clone() }) })
+}
+
+/// How a command ended. False when it isn't one that this sheet waits for: then the window says what there is to say.
+pub fn Session.went(mut s: Session, n: u64, how: data.How) -> bool {
+    let (starts, adds) = (s.sent.is_busy(START), s.sent.is_busy(FOLDER))
+    let trouble = s.sent.went(n, how)
+    s.sent.news()
+    let (started, added) = (starts && !s.sent.is_busy(START), adds && !s.sent.is_busy(FOLDER))
+    if !started && !added || s.is_over { return false }
+    if started { if trouble.is_none() { s.made() } }
+    if added {
+        if trouble.is_none() { s.is_kept = true } else { s.folder = .None }
+        s.finds_repo()
+    }
+    s.goes_on()
+    true
+}
+
+/// Its page may come before the answer or after it.
+priv fn Session.finds_repo(mut s: Session) {
+    let .Some(folder) = s.folder.clone() else { return }
+    if !s.is_kept { return }
+    let .Some(repo) = screens.pick.repo_of(s.repos(), folder, s.had) else { return }
+    s.folder = .None
+    s.repo = .Some(.Repo { path: repo.path.clone() })
+    s.choices.worktree = .None
+}
+
+/// The board has the card. Its issue comes after it, as it is fetched first, and what the user changed about tickets is for next time.
+priv fn Session.made(mut s: Session) {
+    if s.is_over { return }
+    let link = s.link()
+    if link is .Some(issue) { s.tells(.Card(.LinkIssue { card: s.card, issue: issue.clone(), take_title: s.syncs(), board: .None })) }
+    if link.is_none() && s.syncs() && s.ticket is .Some(on) { if on != s.usual_ticket() { s.tells(.Board(.Edit { board: s.board.board.id, edits: [.CreateTicketForSessions(on)] })) } }
+    if s.trouble() != "" { s.outs.push(.Say { text: s.trouble() }) }
+    s.close()
+}
+
+/// Nobody waits here for how that ends.
+priv fn Session.tells(mut s: Session, move command: data.Command) { s.outs.push(.Do { n: 0, command }) }
+
+pub fn Session.close(mut s: Session) {
+    if s.is_over { return }
+    s.is_over = true
+    s.draft.close()
+    s.order()
+    s.outs.push(.Close)
+}
+
+fn Session.trouble(s: Session) -> str {
+    for key in [START, FOLDER] { if s.sent.trouble_of(key) is .Some(it) { return it.line() } }
+    ""
+}
+fn Session.is_starting(s: Session) -> bool { s.sent.is_busy(START) }
+fn Session.adds_folder(s: Session) -> bool { s.sent.is_busy(FOLDER) || s.folder.is_some() }
+
+// Where it is to work.
+
+priv fn Session.has_t3(s: Session) -> bool { s.page.ready.get_cloned_str(data.T3_APP) ?? true }
+fn Session.misses_t3(s: Session) -> bool { !s.has_t3() }
+fn Session.repos(s: Session) -> Vec<data.LocalRepo> { [one.value.clone() for one in s.page.settings.rex.value.local_repos] }
+
+/// The app it runs in, and whether the user is asked: when the board has no place and both are here.
+fn Session.runtime(s: Session) -> (data.Runtime, bool) {
+    if s.board.board.rex.is_some() { return (.Rex, false) }
+    if s.board.board.t3.is_some() { return (.T3, false) }
+    let has_rex = s.page.settings.rex.value.enabled
+    let asks = has_rex && s.has_t3()
+    (if asks { s.choices.runtime ?? .Rex } else if has_rex { .Rex } else { .T3 }, asks)
+}
+fn Session.in_rex(s: Session) -> bool { s.runtime().0 == .Rex }
+
+/// All there is to pick from.
+fn Session.places(s: Session) -> Vec<screens.pick.Place> {
+    if s.in_rex() { return [screens.pick.Place.Repo { path: repo.path.clone() } for repo in s.repos()] }
+    if s.projects is .Some(.Ok(all)) { screens.pick.projects(all) } else { [] }
+}
+
+/// What was picked, else where this board's last session worked, else the board's own place, else the first there is. A repository of
+/// the board's goes before its last one.
+fn Session.place(s: Session) -> Option<screens.pick.Place> {
+    let all = s.places()
+    let last: str = if s.board.board.last_task_project_id is .Some(id) { id.text.clone() } else { "" }
+    if s.in_rex() {
+        if s.repo.is_some() { return s.repo.clone() }
+        if s.board.board.rex is .Some(own) { return .Some(.Repo { path: own.value.repo_path.clone() }) }
+        if all.find({ one => one.folder() == last }) is .Some(it) { return .Some(it.clone()) }
+        return first_of(all)
+    }
+    if s.project.is_some() { return s.project.clone() }
+    let own: Option<screens.pick.Place> = if s.board.board.t3 is .Some(it) { .Some(.Project { id: it.value.project_id.clone(), title: it.value.project_title.clone(), folder: it.value.workspace_root.clone() }) } else { .None }
+    match s.projects {
+        // The list may still have the last one.
+        .None => .None
+        .Some(.Err(_)) => own
+        .Some(.Ok(_)) => {
+            let wanted: str = if s.board.board.t3 is .Some(it) { it.value.project_id.text.clone() } else { "" }
+            for id in [last, wanted] { if all.find({ one => one.is_project(id) }) is .Some(it) { return .Some(it.clone()) } }
+            first_of(all)
+        }
+    }
+}
+priv fn first_of(all: Vec<screens.pick.Place>) -> Option<screens.pick.Place> { if all.is_empty() { .None } else { .Some(all[0].clone()) } }
+
+/// As the board works there, or as everybody does. `.None` too while the branch isn't known.
+priv fn Session.t3_place(s: Session) -> Option<data.T3Workspace> {
+    let place = s.place()?
+    if s.board.board.t3 is .Some(own) { if place.is_project(own.value.project_id.text) { return .Some(own.value.clone()) } }
+    place.in_t3(s.branches.lookup(place.folder())?)
+}
+
+priv fn Session.rex_place(s: Session) -> Option<data.RexWorkspace> {
+    let folder: str = s.place()?.folder()
+    let at: Option<data.RexWorkspace> = .None
+    if s.board.board.rex is .Some(own) { if own.value.repo_path == folder { at = .Some(own.value.clone()) } }
+    if at.is_none() { if s.repos().find({ one => one.path == folder }) is .Some(repo) {
+        at = screens.pick.Place.Repo { path: folder.clone() }.in_rex(repo.default_branch, repo.uses_clove).map({ move it => data.RexWorkspace { repo_title: repo.title.clone(), ..it } })
+    } }
+    let own = at?
+    let by: data.ByRole<data.RexChoice> = if own.models is .Some(all) { all.value.clone() } else { data.ByRole<data.RexChoice> {} }
+    let model: str = s.slug.value.trim().clone()
+    by.agent = .Some(json.keep(data.RexChoice { cli: s.which_cli(), model: if model == "" { .None } else { .Some(model) } }))
+    own.models = .Some(json.keep(by))
+    .Some(own)
+}
+
+/// What the board has for its agents in Rex.
+priv fn Session.rex_choice(s: Session) -> Option<data.RexChoice> {
+    let .Some(at) = s.board.board.rex.clone() else { return .None }
+    let .Some(by) = at.value.models.clone() else { return .None }
+    let .Some(own) = by.value.agent.clone() else { return .None }
+    .Some(own.value.clone())
+}
+fn Session.which_cli(s: Session) -> data.RexCli { s.cli ?? (if s.rex_choice() is .Some(own) { own.cli } else { s.page.settings.rex.value.default_cli.value.card }) }
+fn Session.has_good_slug(s: Session) -> bool { s.slug.value.trim() == "" || base.is_model(s.slug.value.trim()) }
+
+/// The branch that a worktree starts from, and whether agents work in the folder itself when nobody says anything.
+priv fn Session.grounds(s: Session) -> (str, bool) {
+    if s.in_rex() { return if s.rex_place() is .Some(at) { (at.base_branch.clone(), at.project_folder ?? false) } else { ("main", false) } }
+    if s.t3_place() is .Some(at) { (at.base_branch.clone(), at.project_folder ?? false) } else { ("main", false) }
+}
+fn Session.branch(s: Session) -> str { s.grounds().0 }
+fn Session.in_worktree(s: Session) -> bool { s.choices.worktree ?? !s.grounds().1 }
+
+fn Session.offer(s: Session) -> screens.pick.Offer {
+    let id: str = if s.place() is .Some(.Project { id, .. }) { id.text.clone() } else { "" }
+    screens.pick.Offer { models: s.models.clone(), set: s.page.settings.card_model(s.board.board), own: s.first.lookup(id) }
+}
+
+/// What has to be asked for the sheet as it is.
+priv fn Session.wants(s: Session) -> Vec<data.Source> {
+    if s.is_over || s.in_rex() || !s.has_t3() { return [] }
+    let all: Vec<data.Source> = [.Projects, .Models(.T3)]
+    if s.place() is .Some(.Project { id, folder, .. }) {
+        all.push(.StartsWith { project: id.text.clone() })
+        if s.t3_place().is_none() { all.push(.Branches { folder: folder.clone() }) }
+    }
+    all
+}
+
+// Tickets and labels.
+
+fn Session.syncs(s: Session) -> bool { s.board.board.linear.is_some() }
+priv fn Session.usual_ticket(s: Session) -> bool { s.board.board.create_ticket_for_sessions ?? true }
+fn Session.makes_ticket(s: Session) -> bool { s.ticket ?? s.usual_ticket() }
+
+/// The first issue that the prompt names and no card has. Only with Linear connected, as it is read there.
+fn Session.issue(s: Session) -> Option<str> {
+    if ![data.LINEAR_KEY, data.LINEAR_SIGN_IN][..].any({ key => s.page.ready.get_cloned_str(key) == .Some(true) }) { return .None }
+    let taken = s.taken.clone()
+    for card in s.board.cards { if card.issue is .Some(id) { taken.push(id.clone()) } }
+    data.issues_in(s.draft.markdown()).find({ id => !taken.contains(id) })
+}
+/// The one the card gets.
+fn Session.link(s: Session) -> Option<str> { if s.links { s.issue() } else { .None } }
+
+fn Session.board_labels(s: Session) -> Vec<str> { data.tidy_labels(s.board.board.pr_labels) }
+fn Session.chosen_labels(s: Session) -> Vec<str> { s.labels.clone() ?? s.board_labels() }
+/// The board's and those that were added here, to switch on and off.
+fn Session.all_labels(s: Session) -> Vec<str> {
+    let all = s.board_labels()
+    all.append_move(s.chosen_labels())
+    data.tidy_labels(all)
+}
+fn is_among(all: Vec<str>, name: str) -> bool { all.any({ one => std.text.lower(one) == std.text.lower(name) }) }
+
+/// The same ones as the board's are the board's, also when it gets others later.
+priv fn Session.sets_labels(mut s: Session, all: Vec<str>) {
+    let (new, old) = (data.tidy_labels(all), s.board_labels())
+    s.labels = if new.len() == old.len() && !new.any({ one => !is_among(old, one) }) { .None } else { .Some(new) }
+}
+
+// Starting it.
+
+/// What it still needs, for the button's tooltip, or nothing.
+fn Session.lacks(s: Session) -> str {
+    if s.draft.text.trim() == "" { return "Say what the agent should do first." }
+    if s.in_rex() { if s.rex_place().is_none() { "Choose a repo first." } else if !s.has_good_slug() { BAD_SLUG.clone() } else { "" } }
+    else if s.t3_place().is_none() { "Choose a project first." } else { "" }
+}
+fn Session.can_start(s: Session) -> bool { !s.is_over && !s.is_starting() && s.lacks() == "" }
+
+priv fn Session.start(mut s: Session) {
+    if !s.can_start() { return }
+    let runtime = s.runtime().0
+    let how = s.choices.start(runtime, false, s.draft.markdown())
+    how.runtime = .Some(runtime)
+    let place: data.CardEdit = if runtime == .Rex { .Rex(s.rex_place()) } else { .T3(s.t3_place()) }
+    let edits: Vec<data.CardEdit> = [place]
+    if s.labels is .Some(own) { edits.push(.PrLabels(.Some(own.clone()))) }
+    // A ticket of its own would be beside the one it is linked to.
+    let ticket: Option<bool> = if s.link().is_some() { .Some(false) } else { s.ticket }
+    let .Some(n) = s.sent.asks(START) else { return }
+    s.outs.push(.Do { n, command: .Agent(.QuickTask { board: s.board.board.id, column: s.column, ticket, hands_off: s.hands_off, how, edits, card: .Some(s.card) }) })
+}
+
+// What the user does.
+
+/// The entries of the menu that is open, each with its row's id.
+fn Session.entries(s: Session) -> Vec<(kit.MenuItem, Option<str>)> {
+    match s.menu {
+        .None => []
+        .Some(.Place) => screens.pick.entries(screens.pick.places(s.places(), s.place(), "", false))
+        .Some(.Model) => screens.pick.entries(s.choices.models(s.offer()))
+        .Some(.Thinking) => screens.pick.entries(s.choices.thinking(s.offer()), true)
+    }
+}
+
+priv fn Session.choose(mut s: Session, id: str) {
+    let o = s.offer()
+    match s.menu {
+        .None => {}
+        .Some(.Model) => s.choices.pick_model(o, id)
+        .Some(.Thinking) => s.choices.think(o, id)
+        .Some(.Place) => if screens.pick.spot_of(s.places(), s.place(), id) is .Some(.At(place)) {
+            if place is .Project { .. } { s.project = .Some(place.clone()) } else { s.repo = .Some(place.clone()) }
+            // How it works there is up to that place again.
+            s.choices.worktree = .None
+        }
+    }
+}
+
+priv fn Session.shut(mut s: Session, mut cmds: ui.Cmds<In>) {
+    s.menu = .None
+    s.layers.on(.Close, mut cmds)
+}
+
+/// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
+pub fn Session.measured<Msg>(mut s: Session, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let again = s.list.measured(w, s.at.child("place").child("raised").child("panel").child("body").child("page"))
+    s.layers.measured(w, now_ns) || again
+}
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Session.next_due(s: Session) -> Option<u64> { s.layers.next_due() }
+
+pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
+    if s.is_over { return }
+    match move input {
+        .Typed { heard } => {
+            let can = s.can_start()
+            match s.draft.hear(move heard, can) {
+                .Some(.Send | .Steer) => s.start()
+                .Some(.List { key: .Escape }) => return s.close()
+                // Nothing here says yet how a picture goes to an agent that hasn't started.
+                .Some(.Picture | .NoPicture) => {
+                    while s.draft.pictures.len() > 0 { s.draft.drop_picture(0) }
+                    s.outs.push(.Say { text: NO_PICTURES.clone() })
+                }
+                _ => {}
+            }
+        }
+        .Focus => s.draft.focus()
+        .Runtime { pick } => {
+            s.choices.runtime = .Some(if pick.ix == 0 { .T3 } else { .Rex })
+            s.choices.worktree = .None
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Menu { menu, what } => {
+            s.menu = .Some(menu)
+            s.layers.on(what, mut cmds)
+        }
+        .Choose { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
+        .Choose { what: .Pick { ix } } => {
+            let all = s.entries()
+            if ix < all.len() && all[ix].1 is .Some(id) { s.choose(id) }
+            s.shut(mut cmds)
+        }
+        .Shut => s.shut(mut cmds)
+        .Folder => if !s.adds_folder() { s.outs.push(.ChooseFolder) }
+        .Cli { pick } => {
+            s.cli = .Some(data.CLIS[pick.ix])
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Slug { what: .Change { change } } => { let _ = s.slug.apply_change(change) }
+        .Slug { what: .Submit } | .Start => s.start()
+        .Worktree => s.choices.worktree = .Some(!s.in_worktree())
+        .HandsOff => s.hands_off = !s.hands_off
+        .Link => s.links = !s.links
+        .Ticket => s.ticket = .Some(!s.makes_ticket())
+        .Labels => s.shows_labels = !s.shows_labels
+        .Label { ix } => {
+            let (all, now) = (s.all_labels(), s.chosen_labels())
+            if ix < all.len() {
+                let name = all[ix].clone()
+                if is_among(now, name) { now.retain({ one => std.text.lower(one) != std.text.lower(name) }) } else { now.push(name) }
+                s.sets_labels(now)
+            }
+        }
+        .NewLabel { what: .Change { change } } => { let _ = s.label.apply_change(change) }
+        .NewLabel { what: .Submit } => {
+            let now = s.chosen_labels()
+            now.push(s.label.value.clone())
+            s.label = ui.TextField {}
+            s.sets_labels(now)
+        }
+        .Slug { .. } | .NewLabel { .. } => ()
+        .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+        .Close => return s.close()
+    }
+    s.goes_on()
+}

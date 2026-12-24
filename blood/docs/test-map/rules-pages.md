@@ -11,9 +11,9 @@
 | `clawban-domain/src/bridge/tests.rs` `stepping_through_the_list_stops_at_the_ends` | `screens/bridge/bridge_tests.blood` "the arrows stop at the ends, Return goes to what answers, and Escape back to the list" |
 | `clawban-domain/src/bridge/tests.rs` `selection_initializes_to_first_and_auto_advances_on_resolution` | `screens/bridge/bridge_tests.blood` "when the picked item is gone the next is picked, or the one before the last" |
 | `clawban-domain/src/bridge/tests.rs` `a_paused_mission_offers_its_continue` | `missions/page_tests.blood` "no Continue is offered while a decision waits" |
-| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 8: the list in the yard |
-| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 8: the list in the yard |
-| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 8: the list in the yard |
+| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | `screens/yard/yard_tests.blood` "on the user's turn, the cards of missions come first, then the longest wait" |
+| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | `screens/yard/yard_tests.blood` "on the user's turn, the cards of missions come first, then the longest wait" |
+| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | `screens/yard/yard_tests.blood` "missions that wait on the user come first, in the board's order" |
 | `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs", `rules/noticed_tests.blood` "what the user was told of is noted once, and a reminder is counted from when the wait began" |
 | `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs" for one being talked through and an old one, `rules/nudge_tests.blood` "a reminder is for work that waits and that nobody brought to the user" for a running and a hands-off one |
 | `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs" |
@@ -33,9 +33,9 @@
 | `clawban-domain/src/search/tests.rs` `linear_number_ranks_with_pr_hits_above_fuzzy` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
 | `clawban-domain/src/search/tests.rs` `pr_url_matches_owner_and_repo` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
 | `clawban-domain/src/search/tests.rs` `empty_query_lists_in_flight_first_then_recent` | `rules/search_tests.blood` "without a query the agents that want the user come first, then those at work, then the latest" |
-| `clawban-domain/src/search/tests.rs` `unattached_linear_references` | `rules/sessions_tests.blood` "the issues a prompt names find their sessions, and the first that no card has is said" |
+| `clawban-domain/src/search/tests.rs` `unattached_linear_references` | `rules/sessions_tests.blood` "the issues a prompt names find their sessions, and the first that no card has is said"; `data/card_tests.blood` "the issues a text names are found anywhere in it, each once and in order, and a link counts for its own alone"; `screens/session/session_tests.blood` "an issue that the prompt names and no card has is linked once the card is there, and then none is made" |
 | `clawban-domain/src/search/tests.rs` `suggestions_are_the_named_tickets_then_similar_titles` | `rules/sessions_tests.blood` "titles are close only with all their words, the three closest are said, and none twice" |
-| `clawban-domain/src/search/tests.rs` `mentions_find_the_token_and_replace_it` | later: step 8: `screens.captain`: the composer's mentions |
+| `clawban-domain/src/search/tests.rs` `mentions_find_the_token_and_replace_it` | `kit/composer/offers_tests.blood` "what is typed after an @ finds cards by title or number" and "a pick takes the place of what was typed, with one space after it" |
 | `clawban-domain/src/search/tests.rs` `mentions_list_home_cards_first` | later: step 8: `screens.captain`: the composer's mentions |
 | `clawban-domain/src/search/tests.rs` `mentions_are_the_cards_and_boards_that_were_given_and_no_copies` | later: step 8: `screens.captain`: the composer's mentions |
 | `clawban-domain/src/search/tests.rs` `mentions_find_other_boards_and_canvases` | later: step 8: `screens.captain`: the composer's mentions |
@@ -44,13 +44,13 @@
 | `clawban-domain/src/search/tests.rs` `a_search_wants_every_word_and_puts_titles_first` | `screens/settings/settings_tests.blood` "a search wants every word and puts titles first" |
 | `clawban-domain/src/search/tests.rs` `claudes_answer_is_read_even_wrapped_in_prose` | later: step 8: `screens.settings`: finding a setting |
 | `clawban-domain/src/search/tests.rs` `claude_is_told_every_section_and_the_question` | later: step 8: `screens.settings`: finding a setting |
-| `clawban-domain/src/yard/tests.rs` `questions_then_approvals_then_cards` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `nothing_waiting_is_empty` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `inbox_decisions_wait_on_you_but_fyis_do_not` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `missions_waiting_on_you_come_first_in_board_order` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `one_question_reads_singular` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `only_in_motion_and_finished_sections_start_folded` | later: step 8: `screens.captain`: which groups start folded |
-| `clawban-domain/src/yard/tests.rs` `section_openness` | later: step 8: `screens.captain`: which groups start folded |
+| `clawban-domain/src/yard/tests.rs` `questions_then_approvals_then_cards` | `screens/yard/yard_tests.blood` "questions come first, then plans, what is paused, the cards, and the Inbox" |
+| `clawban-domain/src/yard/tests.rs` `nothing_waiting_is_empty` | `screens/yard/yard_tests.blood` "questions come first, then plans, what is paused, the cards, and the Inbox" |
+| `clawban-domain/src/yard/tests.rs` `inbox_decisions_wait_on_you_but_fyis_do_not` | `screens/yard/yard_tests.blood` "questions come first, then plans, what is paused, the cards, and the Inbox" |
+| `clawban-domain/src/yard/tests.rs` `missions_waiting_on_you_come_first_in_board_order` | `screens/yard/yard_tests.blood` "missions that wait on the user come first, in the board's order" |
+| `clawban-domain/src/yard/tests.rs` `one_question_reads_singular` | `screens/yard/yard_tests.blood` "questions come first, then plans, what is paused, the cards, and the Inbox" |
+| `clawban-domain/src/yard/tests.rs` `only_in_motion_and_finished_sections_start_folded` | `screens/yard/yard_tests.blood` "what waits is open, what is in motion or finished is folded, and a press turns it" |
+| `clawban-domain/src/yard/tests.rs` `section_openness` | `screens/yard/yard_tests.blood` "what waits is open, what is in motion or finished is folded, and a press turns it" |
 | `clawban-domain/src/yard/tests.rs` `unread_finished_card_is_grouped_until_read` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-domain/src/yard/tests.rs` `a_visit_in_the_runtime_clears_it` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-domain/src/yard/tests.rs` `other_groups_win` | `rules/pages_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks", `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
@@ -76,8 +76,8 @@
 | `clawban-engine/src/query/tests.rs` `agents_are_searched_in_flight_first` | `rules/search_tests.blood` "without a query the agents that want the user come first, then those at work, then the latest" |
 | `clawban-domain/src/no_io_tests.rs` `the_crate_does_no_io` | not covered: `rules` may use only the packages that its row in AGENTS.md names, none of which reads a file, a clock or the network, and `scripts/facts.py deps` checks that |
 | `clawban-domain/src/no_io_tests.rs` `grouped_imports_are_fine_unless_they_do_io` | not covered: `rules` may use only the packages that its row in AGENTS.md names, none of which reads a file, a clock or the network, and `scripts/facts.py deps` checks that |
-| `clawban-domain/src/agent_runtime.rs` `rex_is_reachable_only_once_turned_on` | `engine/agents_tests.blood` "while Rex is turned off no agent starts there, and the one that is there stays"; where a new session starts by itself later: step 8: the New Session window |
-| `clawban-domain/src/agent_runtime.rs` `a_new_session_runs_where_its_board_works_and_else_where_the_setting_says` | later: step 8: the New Session window; that nothing starts in Rex while it is turned off is in `engine/agents_tests.blood` "while Rex is turned off no agent starts there, and the one that is there stays" |
+| `clawban-domain/src/agent_runtime.rs` `rex_is_reachable_only_once_turned_on` | `engine/agents_tests.blood` "while Rex is turned off no agent starts there, and the one that is there stays", `screens/session/session_tests.blood` "a new session runs where its board works, and else where the setting says" |
+| `clawban-domain/src/agent_runtime.rs` `a_new_session_runs_where_its_board_works_and_else_where_the_setting_says` | `screens/session/session_tests.blood` "a new session runs where its board works, and else where the setting says"; that nothing starts in Rex while it is turned off is in `engine/agents_tests.blood` "while Rex is turned off no agent starts there, and the one that is there stays" |
 | `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 8: the board names a card after the link that was pasted |
 | `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | not covered: nothing in the app calls the function |
@@ -121,7 +121,7 @@
 | `clawban-domain/src/pr/tests/labels.rs` `other_repos_and_text_color` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `parse_trims_dedupes_and_drops_empty` | later: step 8: the pickers of labels, where nothing but commas is typed. The rest is in `rules/cards_tests.blood` "a card's own pull request labels replace the board's, and an edit keeps keys it doesn't know" |
 | `clawban-domain/src/pr/tests/labels.rs` `labels_section_shows_when_agents_can_open_prs` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't", `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over" |
+| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't", `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over", `monitor/carried_tests.blood` "a card's own labels, once they change, go to its open pull requests that never got any" |
 | `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over" with drafts |
 | `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | later: step 8: the pickers of labels |

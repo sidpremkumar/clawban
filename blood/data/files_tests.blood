@@ -130,6 +130,94 @@ test "who waits for an answer, and whose words a letter has, are only in a file 
     assert line.by_user is .None && std.json.encode<LetterLine>(line) == "{\"text\":\"t\"}"
 }
 
+test "everybody the boards know is each agent, seat, buddy, reviewer and past thread there ever was, and one whose app isn't known says so" {
+    let at = base.Moment { ms: 0 }
+    let (home, gone): (str, str) = ("00000000-0000-4000-8000-0000000000B1", "00000000-0000-4000-8000-0000000000B9")
+    let bare: Workspace = std.json.decode<Workspace>(FILE)?
+    bare.boards[0].value.captain = .None
+    bare.boards[0].value.review = .None
+    bare.boards[0].value.watched_prs = []
+    bare.cards.truncate(1)
+    bare.cards[0].value.agent = .None
+    bare.cards[0].value.past_thread_ids = []
+    bare.missions = Map.new()
+    bare.asked = []
+    assert bare.everybody().is_empty()
+    let id: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t" }
+    // An id has the shape of a T3 thread's, of a Rex pane's, or of neither, and then nobody can tell.
+    let uuid: str = "00000000-0000-4000-8000-0000000000D1"
+    let shapes: Vec<(str, Option<Runtime>)> = [
+        (uuid.clone(), .Some(.T3)), ("mcp:$uuid", .Some(.T3)), (uuid.lower(), .Some(.T3)), (" mcp:$uuid ", .Some(.T3)), ("rex:block:1", .Some(.Rex)), ("rex:$uuid", .Some(.Rex))
+        // Only the whole id counts: not with another prefix, and not a character more or less.
+        ("session:$uuid", .None), ("block:$uuid", .None), ("thread:$uuid", .None), ("mcp:mcp:$uuid", .None), ("cb_0123456789abcdef0123456789abcdef", .None)
+        ("${uuid}0", .None), (uuid[..35].clone(), .None), ("mcp:${uuid}0", .None), (uuid.replace("-", ""), .None), ("the captain", .None), ("mcp:", .None), ("", .None)
+    ]
+    for (text, app) in shapes { std.test.assert_eq(text, app_of(base.TextId<base.of.Thread> { text: text.clone() }) == app, true) }
+    for (text, of_name) in shapes {
+        let app: Runtime = of_name ?? .T3
+        let who: json.Kept<Coordinator> = json.keep(Coordinator { runtime: .Some(app), settled: .Some(true), started_at: at, thread_id: id.clone() })
+        let name: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: text.clone() }
+        let digest: Option<json.Kept<HandoffDigest>> = .Some(json.keep(HandoffDigest { path_or_canvas: "/tmp/h.md", session_id: name.clone(), written_at: at }))
+        for kind in ["agent", "past thread", "captain", "minion", "captain's handoff", "minion's handoff", "watch", "buddy", "review thread", "mate", "mate of a finished mission", "mate of a cancelled one", "mate without a board", "mate's handoff", "asked"] {
+            let w: Workspace = bare.clone()
+            // Who watches or waits has a seat's id, which can be words that somebody gave: only a `rex:` is believed.
+            let is_given: bool = kind == "watch" || kind == "asked"
+            let wants: Option<Runtime> = if is_given { if of_name == .Some(.Rex) { of_name } else { .None } } else if kind.ends_with("handoff") || kind == "past thread" { of_name } else { .Some(app) }
+            let mission: Mission = Mission { goal: "Grow", id: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 1, lo: 4 } }, title: "Grow" }
+            match kind {
+                "agent" => w.cards[0].value.agent = .Some(json.keep(Agent { runtime: .Some(app), started_at: at, status: .Completed, thread_id: id.clone() }))
+                "past thread" => w.cards[0].value.past_thread_ids = [name.clone()]
+                "captain" => w.boards[0].value.captain = .Some(who.clone())
+                "minion" => w.boards[0].value.minion = .Some(who.clone())
+                "captain's handoff" => w.boards[0].value.handoff_digest = digest.clone()
+                "minion's handoff" => w.boards[0].value.minion_handoff_digest = digest.clone()
+                "watch" => w.boards[0].value.watched_prs = [json.keep(PrWatch { number: 7, since: at, thread_id: name.clone(), url: "https://example.com/7" })]
+                "buddy" => w.boards[0].value.review = .Some(json.keep(ReviewConfig { buddies: [json.keep(ReviewBuddy { created_at: at, emoji: "", id: base.Id<base.of.Buddy> { uuid: std.Uuid { hi: 1, lo: 5 } }, name: "Bee", retired_at: .Some(at), thread: who.clone() })] }))
+                "review thread" => {
+                    let review: ReviewConfig = ReviewConfig {}
+                    review.threads.insert("acme/garden#7", who.clone())
+                    w.boards[0].value.review = .Some(json.keep(review))
+                }
+                "asked" => w.asked = [json.keep(Asked { at, board: w.boards[0].value.id, card: w.cards[0].value.id, seat: .Captain, thread: name.clone() })]
+                "mate's handoff" => {
+                    mission.handoff_digest = digest.clone()
+                    w.missions.insert(home.clone(), [json.keep(mission)])
+                }
+                _ => {
+                    mission.mate = .Some(who.clone())
+                    mission.phase = if kind.contains("finished") { .Done } else if kind.contains("cancelled") { .Cancelled } else { .Build }
+                    w.missions.insert(if kind == "mate without a board" { gone.clone() } else { home.clone() }, [json.keep(mission)])
+                }
+            }
+            let found: Vec<Option<Runtime>> = [one.1 for one in w.everybody()]
+            std.test.assert_eq(kind, found == [wants], true)
+        }
+    }
+}
+
+test "whoever has an app written down goes by that, whatever the id looks like, and only without one the id decides" {
+    let at = base.Moment { ms: 0 }
+    let uuid: str = "00000000-0000-4000-8000-0000000000D1"
+    let pane: json.Kept<RexPane> = json.keep(RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "cb_1" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .None
+    })
+    let cases: Vec<(str, Option<Runtime>, bool, Option<Runtime>)> = [
+        (uuid.clone(), .Some(.Rex), false, .Some(.Rex)), ("rex:block:1", .Some(.T3), false, .Some(.T3)), ("block:1", .Some(.T3), false, .Some(.T3)), (uuid.clone(), .None, true, .Some(.Rex))
+        (uuid, .None, false, .Some(.T3)), ("rex:block:1", .None, false, .Some(.Rex)), ("block:1", .None, false, .None)
+    ]
+    for (text, runtime, has_pane, wants) in cases {
+        let w: Workspace = std.json.decode<Workspace>(FILE)?
+        let (id, rex): (base.TextId<base.of.Thread>, Option<json.Kept<RexPane>>) = (base.TextId<base.of.Thread> { text: text.clone() }, if has_pane { .Some(pane.clone()) } else { .None })
+        w.cards[0].value.agent = .Some(json.keep(Agent { rex: rex.clone(), runtime, started_at: at, status: .Completed, thread_id: id.clone() }))
+        w.boards[0].value.captain = .Some(json.keep(Coordinator { rex, runtime, started_at: at, thread_id: id.clone() }))
+        w.cards.truncate(1)
+        w.cards[0].value.past_thread_ids = []
+        let found: Vec<Option<Runtime>> = [one.1 for one in w.everybody().filter({ one => one.0 == id })]
+        std.test.assert_eq(text, found == [wants, wants], true)
+    }
+}
+
 test "rows from before review boards, sync troubles and addresses still read" {
     let row = std.json.decode<BoardRow>("{\"id\":\"00000000-0000-4000-8000-0000000000B1\",\"name\":\"Garden\",\"symbol\":\"leaf\"}")?
     assert row.name == "Garden" && row.review is .None && row.trouble is .None

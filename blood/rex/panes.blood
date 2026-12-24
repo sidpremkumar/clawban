@@ -8,11 +8,12 @@ struct Block { id: str, label: str, creator: str }
 fn Window.has(w: Window, block: str) -> bool { w.blocks.any({ b => b.id == block }) }
 
 /// The sessions in what `rex ls` prints: the id and the label of each.
-priv fn sessions(answer: str) -> Vec<(str, str)> fails { outside.Failed } {
+priv fn sessions(answer: str, whole: bool) -> Vec<(str, str)> fails { outside.Failed } {
     let all = json.object_of(answer) ?? fail unreadable("its sessions")
+    if whole && !is_whole(all, "sessions") { fail unreadable("its sessions") }
     let out: Vec<(str, str)> = []
     for session in json.objects_in(all, "sessions") ?? fail unreadable("its sessions") {
-        if id_in(session, "session_id", { id => is_session(id) }) is .Some(id) { out.push((id.clone(), json.text_in(session, "label") ?? id)) }
+        if id_in(session, "session_id", { id => is_session(id) }) is .Some(id) { out.push((id.clone(), json.text_in(session, "label") ?? id)) } else if whole { fail unreadable("a session") }
     }
     out
 }
@@ -91,7 +92,7 @@ fn Program.is(p: Program, cli: data.RexCli) -> bool {
     if p.exit.is_some() { return false }
     for said in [p.name.clone(), last_part(p.argv0), last_part(p.path)] {
         let lower = std.text.lower(said)
-        for name in [tool_of(cli), if cli == .Agy { "antigravity" } else { tool_of(cli) }] { if lower == name || lower.starts_with("$name-") { return true } }
+        for name in [cli.word(), if cli == .Agy { "antigravity" } else { cli.word() }] { if lower == name || lower.starts_with("$name-") { return true } }
     }
     // Claude's own installer names the program after its version: `…/claude/versions/2.1.0`.
     cli == .Claude && [p.path.clone(), p.argv0.clone(), p.child.clone()].any({ path => std.text.lower(path).contains("/claude/versions/") })

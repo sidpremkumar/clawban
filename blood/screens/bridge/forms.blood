@@ -2,75 +2,46 @@
 /// the id of what was on screen, and never for anything else.
 namespace screens.bridge
 
-/// What an item asks now. `url` is one that may be opened, and there is none when the agent gave another.
-struct Asked { id: str, choices: Vec<kit.Choice>, kind: data.RequestKind = .Question, many: bool = false, text: str, url: Option<str> = .None }
-
 /// None too for an agent whose question isn't known here. Then it is answered in its app.
-fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<Asked> {
+fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<screens.sent.Ask> {
     match row.what {
-        .Question { question, .. } => .Some(Asked { id: question.id.text(), choices: question.options.map({ raw => kit.choice_of(raw) }), text: question.question.clone() })
-        .Card { row: card, requests } => {
-            if card.needs != .Some(.Answer) { return .None }
-            let all: Vec<data.Request> = requests.clone()
-            if all.is_empty() && s.page_of(card.id) is .Some(page) { all = page.requests.clone() }
-            if all.is_empty() { return .None }
-            let one: data.Request = all[0].clone()
-            let choices: Vec<kit.Choice> = one.choices.map({ c => kit.Choice { text: c.label.clone(), title: c.label.clone(), detail: c.detail.clone() ?? "" } })
-            .Some(Asked { id: one.id.clone(), choices, kind: one.kind, many: one.many && one.kind == .Question, text: one.text.clone(), url: one.url.clone().filter({ url => base.is_web(url) }) })
-        }
+        .Question { question, .. } => .Some(screens.sent.Ask { id: question.id.text(), choices: question.options.map({ raw => kit.choice_of(raw) }), text: question.question.clone() })
+        .Card { row: card, requests } => if card.needs != .Some(.Answer) { .None } else if requests.is_empty() && s.page_of(card.id) is .Some(page) { screens.sent.ask_of(page.requests) } else { screens.sent.ask_of(requests) }
         _ => .None
-    }
-}
-
-fn Bridge.look_of(s: Bridge, key: str, ask: Asked) -> kit.FormLook {
-    kit.FormLook {
-        choices: ask.choices.clone(), own: ask.kind is .Question | .Secret, secret: ask.kind == .Secret, many: ask.many, busy: s.sent.is_busy(key)
-        hint: if ask.kind == .Secret { "Only the agent that asked gets it" } else if ask.choices.is_empty() { "Your answer…" } else { "Or reply in your own words…" }
-        picked: if s.sent.draft(key, ask.id) is .Some(t) { t.marks } else { [] }
-        trouble: if s.sent.trouble_of(key) is .Some(it) { it.line() } else { "" }
     }
 }
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another item is picked.
 fn Bridge.forget(mut s: Bridge) {
-    let waits: Vec<(str, str)> = []
-    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id)) } }
-    s.sent.keep(s.picked, { key, ask => waits.view_of().any({ w => w.0 == key && w.1 == ask }) })
+    if !s.has_rows { return s.sent.keep(s.picked, { _, _ => true }) }
+    let (waits, unread): (Vec<(str, str)>, Vec<str>) = ([], [])
+    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id)) } else if s.is_unread(row) { unread.push(key_of(row)) } }
+    s.sent.keep(s.picked, { key, ask => unread.contains(key) || waits.view_of().any({ w => w.0 == key && w.1 == ask }) })
 }
+
+/// Its agent waits, but what it asks isn't here yet.
+priv fn Bridge.is_unread(s: Bridge, row: data.BridgeRow) -> bool { row.what is .Card { row: card, requests } && card.needs == .Some(.Answer) && requests.is_empty() && s.page_of(card.id).is_none() }
 
 /// Something happened in the form that asked `ask`.
 fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cmds: ui.Cmds<In>) {
     let .Some(row) = s.item(key) else { return }
-    let now: Option<Asked> = s.asked(row)
-    if now is .Some(it) && it.id == ask {
-        if key != s.picked { s.pick(key) }
-        let i = s.sent.typing(key, ask, it.kind == .Secret)
-        match move what {
-            .Words { what: .Change { change } } => { let _ = s.sent.typed[i].words.apply_change(change) }
-            .Words { what: .Escape } => s.to_list(mut cmds)
-            .Words { .. } => {}
-            other => s.answers(row, it, i, other)
-        }
+    if s.asked(row) is .Some(it) && it.id == ask {
+        let _ = s.list.pick(key)
+        s.follow()
+        if what is .Words { what: .Escape } { return s.to_list(mut cmds) }
+        if s.sent.hears(key, it, move what) is .Some(said) { s.answers(row, it, said) }
         return
     }
     if what is .Words { .. } { return }
-    s.sent.fails(key, GONE)
-    s.outs.push(.Say { text: GONE })
+    s.sent.fails(key, screens.sent.GONE)
+    s.outs.push(.Say { text: screens.sent.GONE })
 }
 
-priv const GONE: str = "That isn't asked any more, so nothing was sent."
-
-/// A press on an option, or Send.
-priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: Asked, i: u64, what: kit.FormIn) {
+priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: screens.sent.Ask, said: screens.sent.Said) {
     let key = key_of(row)
-    if ask.kind == .Link || s.sent.is_busy(key) { return }
-    let draft = kit.FormDraft { words: s.sent.typed[i].words.clone(), marks: s.sent.typed[i].marks.clone() }
-    let out = draft.sends(s.look_of(key, ask), what)
-    s.sent.typed[i].marks = draft.marks.clone()
-    let .Some((picked, text)) = out else { return }
     match row.what {
-        .Question { mission, question, .. } => s.asks(key, .Mission(.Answer { mission, question: question.id, answer: if picked.is_empty() { text ?? "" } else { picked[0].clone() } }), ask.id)
-        .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked, text }), ask.id, ask.kind == .Secret) }
+        .Question { mission, question, .. } => s.asks(key, .Mission(.Answer { mission, question: question.id, answer: if said.picked.is_empty() { said.text.clone() ?? "" } else { said.picked[0].clone() } }), ask.id)
+        .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked: said.picked.clone(), text: said.text.clone() }), ask.id, ask.kind == .Secret) }
         _ => {}
     }
 }
@@ -101,7 +72,7 @@ fn Bridge.go_on(mut s: Bridge, key: str) {
 /// To the field, or to the button that only opens something: Return twice answers nothing.
 fn Bridge.to_form(mut s: Bridge, mut cmds: ui.Cmds<In>) {
     let key = s.picked.clone()
-    if s.item(key) is .Some(row) && s.asked(row) is .Some(ask) && s.look_of(key, ask).own { return cmds.focus(kit.form_field(s.form_id(key, ask.id))) }
+    if s.item(key) is .Some(row) && s.asked(row) is .Some(ask) && s.sent.look(key, ask).own { return cmds.focus(kit.form_field(s.form_id(key, ask.id))) }
     cmds.focus(s.main_id(key))
 }
 
@@ -111,7 +82,8 @@ fn Bridge.form_id(s: Bridge, key: str, ask: str) -> ui.Id { s.whole_id(key).chil
 fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
     let (key, place, ask) = (key_of(row), place_of(row), s.asked(row))
     let (open, app) = match place { .Mission { .. } => ("Open Mission", ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => if is_rex { ("Open in Rex", "Rex") } else { ("Open in T3 Code", "T3 Code") }, _ => ("Open Card", "") }
-    let look = if ask is .Some(it) { s.look_of(key, it) } else { kit.FormLook { trouble: if s.sent.trouble_of(key) is .Some(it) { it.why.clone() } else { "" } } }
+    let look = if ask is .Some(it) { s.sent.look(key, it) } else { kit.FormLook { trouble: if s.sent.trouble_of(key) is .Some(it) { it.why.clone() } else { "" } } }
+    look.room = s.inside()
     draw_form(mut v, t) { mut v =>
         v.text("title", title_of(row), t.words(mut v, .Title, .Text))
         v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { .AmberText } else { .TextDim }))
@@ -119,6 +91,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
             if question.blocks is .Some(blocks) { v.text("blocks", "Blocks $blocks", t.words(mut v, .Meta, .TextDim)) }
             if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.sent.draft(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
         }
+        if row.what is .Inbox(_) { v.scope("drawn", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
         if row.what is .Continue { mission, stages, .. } { for words in s.stages_of(mission, stages) { v.text("stage-$words", words, t.words(mut v, .Body, .TextDim)) } }
         if ask is .Some(it) {
             if row.what is .Card { .. } { v.text("asks", it.text, t.words(mut v, .Body, .Text)) }
@@ -129,10 +102,14 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
         }
         if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", "Answer it in $app", t.words(mut v, .Body, .Text)) }
         if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
-        v.row("buttons", ui.Box { gap: SIDE }) { mut v =>
-            if row.what is .Continue { wave, stages, .. } { kit.button(mut v, "go", "Continue to ${wave_name(wave, stages)}", kit.ButtonLook { kind: .Primary, busy: s.sent.is_busy(key) }, t, .Go { key: key.clone() }) }
-            if ask is .Some(it) && it.url is .Some(url) { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: url.clone() }, t, .Show(.Page { url: url.clone() })) }
-            kit.button(mut v, "main", open, kit.ButtonLook { kind: if ask.is_none() && !(row.what is .Continue { .. }) { .Primary } else { .Plain } }, t, .Show(place))
-        }
+        let (room, go): (f32, str) = (s.inside(), if row.what is .Continue { wave, stages, .. } { "Continue to ${wave_name(wave, stages)}" } else { "" })
+        let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
+        let names: Vec<str> = [name.clone() for name in [go.clone(), if page == "" { "" } else { "Open Page" }, open.clone()] if name != ""]
+        let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
+        kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
+            if i + 1 == names.len() { kit.button(mut v, "main", open, kit.ButtonLook { kind: if ask.is_none() && go == "" { .Primary } else { .Plain }, room }, t, .Show(place.clone())) }
+            else if i == 0 && go != "" { kit.button(mut v, "go", go, kit.ButtonLook { kind: .Primary, busy: s.sent.is_busy(key), room }, t, .Go { key: key.clone() }) }
+            else { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: page.clone(), room }, t, .Show(.Page { url: page.clone() })) }
+        }, .Whole)
     }
 }

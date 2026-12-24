@@ -1,0 +1,32 @@
+/// How the main thread is doing, as another thread sees it. `mac/logs.blood` writes down when it hangs.
+namespace shell
+
+/// A stack deeper than this is cut off at its outer end.
+priv const DEEPEST: u64 = 64
+
+/// Whether the main thread gets on, for the one thread that watches it.
+pub shareable extern service Watch {
+    /// On the main thread, once, before its loop.
+    fn begin() = "shell_watch_begin";
+    /// How long the main thread has been busy with one thing, in milliseconds without the Mac's sleep. 0 while it waits, and before its loop's first pass.
+    fn silent_ms() -> u64 = "shell_watch_silent_ms";
+    /// 1 while someone can see a window.
+    fn seen() -> u64 = "shell_watch_seen";
+    /// Where the main thread is, innermost first. It stands still meanwhile, for some microseconds.
+    fn stack(mut out: [u64]) -> u64 = "shell_watch_stack";
+    /// The place in the code behind one of them: a binary, how far into it, a function. No argument, no text, no folder.
+    fn place(at: u64, mut out: [u8]) -> u64 = "shell_watch_place";
+}
+
+/// Where the main thread is right now, innermost first, a line each.
+pub fn main_stack() -> Vec<str> needs { Watch } {
+    let places: [u64; 64] = [0; 64]
+    let n = Watch.stack(mut places)
+    let out: Vec<str> = []
+    for i in 0..std.num.min(n, DEEPEST) {
+        let text: [u8; 240] = [0; 240]
+        let len = Watch.place(places[i], mut text)
+        out.push(std.text.from_utf8_lossy(text[0..len]))
+    }
+    out
+}

@@ -57,8 +57,12 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         is_apart = is_apart || no_t3
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
-            // That it is a dry run is in the answer already.
-            let reply: data.Reply = if came is .Err(why) && why.fault != .DryRun { .Refused(refusal(why)) } else { .Did(more) }
+            // That it is a dry run is in the answer already. What would be on GitHub is all there is to an act there, so that one hears no.
+            let reply: data.Reply = match came {
+                .Err(why) if why.fault == .DryRun && errands[i].command is .Pull(_) => .Refused(data.Refused { why: "This is a dry run, so nothing was sent to GitHub." })
+                .Err(why) if why.fault != .DryRun => .Refused(refusal(why))
+                _ => .Did(more)
+            }
             Lates.over(errands[i].change, reply)
         }
         if came is .Err(why) { if !(no_t3 && is_said) { failed.push((i, why.clone())) } }
@@ -104,7 +108,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Agent(.Start { card, how }) => start_card(card, how, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
         .Agent(.Send { thread, text, deliver, reset_loop, .. }) => send_on(errand, thread, text, deliver, reset_loop, mut more)?
-        .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(failed(.Refused, ASKS)) } else { try simply(errand) }
+        .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(failed(.Refused, ASKS)) } else { match (try got_in(errand, mut more)) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.clone()) } }
         .Crew(.Settle { board, seat, settled }) => {
             // With nobody there by now there is nothing to do. The board shows nothing of it.
             let .Some(boards) = boards_now()? else { return .Ok(()) }
@@ -124,6 +128,10 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         }
         .Card(.Delete { .. }) => { if errand.ends is .Some(agent) { Passes.revoke(agent) }; .Ok(()) }
         .Board(.Delete { board }) => { Passes.end_on(board); .Ok(()) }
+        .Board(.Sweep { board, picks }) => match sweep(board, picks, errand.by_user)? {
+            .Ok(went) => { more.swept = .Some(went.clone()); .Ok(()) }
+            .Err(why) => .Err(why.clone())
+        }
         .Board(what) => match first(what)? {
             .Ok(answer) => { more = answer.clone(); .Ok(()) }
             .Err(why) => .Err(why.clone())
@@ -158,20 +166,30 @@ priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, 
 /// something. When nobody can say how the agent is, T3 decides, as it does for what a rule sends: that has no `change`. Rex says less,
 /// and refuses by itself.
 priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: data.Deliver, mut more: data.Answer) needs { Reach } fails { outside.Failed } {
-    if errand.change.is_empty() || thread.text.starts_with("rex:") { return simply(errand)? }
+    if errand.change.is_empty() || thread.text.starts_with("rex:") { let _ = got_in(errand, mut more)?; return }
     let now: Option<data.Agent> = agent_now(thread)
     if !errand.by_user && asks_user(now) { fail failed(.Refused, ASKS) }
     let runs: bool = if now is .Some(agent) { agent.status.is_active() } else { false }
-    if (try simply(errand)) is .Err(why) {
+    let came: Result<bool, outside.Failed> = try got_in(errand, mut more)
+    if came is .Err(why) {
         // Only when it surely isn't there: nobody is told the same twice.
         if deliver != .Steer || may_have_happened(why) || why.fault == .DryRun { fail why.clone() }
-        let .Agent(.Send { text, .. }) = errand.command else { return }
-        outside.Agents.act(thread, .Send { text: text.clone(), deliver: .AfterTurn }, errand.by_user)?
+        let .Agent(.Send { text, pictures, .. }) = errand.command else { return }
+        outside.Agents.act(thread, .Send { text: with_lines(text, pictures), deliver: .AfterTurn }, errand.by_user)?
         more.notes.push("Couldn't send it right away, so it is queued behind the agent's current turn.")
         return
     }
     if runs && deliver == .Steer { more.notes.push("It steers the agent's current turn right away.") }
-    if runs && deliver == .Interrupt { more.notes.push("It stopped the agent's current turn and runs as its next one.") }
+    if runs && deliver == .Interrupt && came == .Ok(true) { more.notes.push("It stopped the agent's current turn and runs as its next one.") }
+}
+
+/// Whether all went as asked. A message that is there while the old turn goes on, or that hasn't started yet, counts as sent, and whoever asked hears how it stands.
+priv fn got_in(errand: Errand, mut more: data.Answer) -> bool needs { Reach } fails { outside.Failed } {
+    let came: Result<(), outside.Failed> = try simply(errand)
+    let .Err(why) = came else { return true }
+    if why.fault != .TurnGoesOn { fail why.clone() }
+    more.notes.push(Passes.clean(if errand.by_user { "${why.why} It counts as sent. To try again, press Send now on it." } else { "${why.why} It counts as sent, so don't send it again." }))
+    false
 }
 
 const ASKS: str = "The agent is waiting for the user's answer to its question, so it can't take messages now."
@@ -187,11 +205,12 @@ priv fn agent_now(thread: base.TextId<base.of.Thread>) -> Option<data.Agent> nee
 priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
     let by: bool = errand.by_user
     match errand.command {
-        .Agent(.Send { thread, text, deliver, .. }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
+        .Agent(.Send { thread, text, deliver, pictures, .. }) => outside.Agents.act(thread, .Send { text: with_lines(text, pictures), deliver }, by)?
         .Agent(.Unsend { thread, message }) => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
         .Agent(.Push { thread, message, deliver }) => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
         .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
         .Agent(.Stop { thread }) => outside.Agents.act(thread, .Stop, by)?
+        .Agent(.Show { thread }) => outside.Agents.act(thread, .Show, by)?
         .Agent(.SetModel { thread, model, options }) => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
         .Agent(.Rename { thread, title }) => outside.Agents.act(thread, .Rename(title.clone()), by)?
         .Pull(.Act { pull, act }) => outside.GitHub.act(pull, act)?
@@ -227,7 +246,7 @@ priv fn why_it_goes(agent: data.Agent, worktree: str, by_user: bool) -> outside.
 
 /// A worktree goes only once its agent is out of it, and nothing is closed when it can't go. While Rex doesn't run, nobody knows
 /// whether the agent is out: then the worktree stays, and settling again takes it. Without one to remove the card is settled all
-/// the same. The repository's own commands run only at the user's hand, and when they have approved them.
+/// the same. Anybody else at work in it keeps it, and so does not knowing. The repository's own commands run only at the user's hand, and when they have approved them.
 priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let (agent, place): (data.Agent, Option<data.RexWorkspace>) = match agent_of(card)? { .Ok(found) => found.clone(), .Err(why) => return .Err(why.clone()) }
     let worktree: Option<str> = if settled && remove_worktree { agent.own_worktree() } else { .None }
@@ -245,7 +264,10 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
     agent.settled = .Some(settled)
     tell(.Agent { card, agent: .Some(agent.clone()), happened: [] })?
     let steps: bool = by_user && place is .Some(rex) && rex.approve_clove_steps == .Some(true)
-    if worktree is .Some(path) { try outside.Repos.remove(path, going, steps) } else { .Ok(()) }
+    let .Some(path) = worktree else { return .Ok(()) }
+    // Asked only now, as its own agent was in it until here.
+    let stays: str = match kept_by_agent(path, .Some(card))? { .Ok(.None) => return try outside.Repos.remove(path, going, steps), .Ok(.Some(who)) => who.clone(), .Err(why) => why.why.clone() }
+    .Err(failed(.Refused, "The worktree stays. $stays"))
 }
 
 /// A pane is let go of, and a thread in T3 Code goes on as it is. Neither is ended, but the pane's token is. The agent leaves the card
@@ -273,7 +295,7 @@ priv fn pushed(push: data.IssuePush) -> data.Went needs { outside.Linear } {
         outside.Failed { fault, why, quoted } => match fault {
             .Refused | .NotFound => .Refused(if quoted.is_empty() { why.clone() } else { quoted.clone() })
             // It answered, or may have done it before the answer was lost.
-            .TimedOut | .Unreadable => .Unknown
+            .TimedOut | .Unreadable | .TurnGoesOn => .Unknown
             .NotReady | .DryRun | .Busy { .. } | .Unreachable => .NotSent
         }
     }

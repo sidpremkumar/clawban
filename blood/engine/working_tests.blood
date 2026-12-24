@@ -154,6 +154,68 @@ fn heard_line(app: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoErr
     std.text.from_utf8_lossy(input)
 }
 
+const PULL: str = "https://github.com/acme/garden/pull/7"
+
+/// Asks, and is gone before the answer.
+priv fn asks_and_goes(path: str, ask: data.Ask) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let app: std.os.Fd = std.sys.Unix.connect(path)?
+    defer std.sys.Net.close_quiet(move app)
+    for call in [data.Call.Hello { build: "7" }, .Act(ask.clone())] {
+        let _ = heard_line(app)?
+        send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
+    }
+}
+
+test "what the user does on GitHub is answered only when GitHub has it, and is asked of GitHub once whatever becomes of it" {
+    let known: outside.Known = outside.Known {}
+    let acts: Vec<data.PullAct> = [
+        .Comment { text: "Nice" }, .Review { head: "abc", verdict: .Approve, text: "", comments: [] }, .Reply { thread: "t", text: "Yes" }, .Resolve { thread: "t", resolved: true }, .Reviewers { add: ["ada"], remove: [] }
+        .Labels { add: ["late"], remove: [] }, .RerunFailed { check: "c" }, .Merge { head: "abc", method: .Squash, as_admin: false }, .Run { action: "deploy" }
+    ]
+    for (pull, fault) in [("/no", outside.Fault.Refused), ("/late", .TimedOut), ("/dry", .DryRun)] { known.fails.push(("github.act $PULL$pull ", outside.Failed { fault, why: "It didn't work." })) }
+    // One after the other. The one that is cut was asked before, by a caller whose connection broke.
+    let asks: Vec<data.Ask> = [data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: .Comment { text: "Nice" } }) } for name in ["no", "late", "dry", "yes", "yes", "cut"]]
+    // Whatever it is that the user does there: once with a time limit, and once twice over.
+    for i in 0..acts.len() {
+        known.fails.push(("github.act $PULL/lost$i ", outside.Failed { fault: .TimedOut, why: "It didn't work." }))
+        for name in ["lost$i", "did$i", "did$i"] { asks.push(data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: acts[i].clone() }) }) }
+    }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let works: Works = Works.open()
+    defer works.release()
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, Ahead, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state), Shows(state), Offline, NoFiles, NoPocket } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
+            scope {
+                let path: str = b.path.clone()
+                let workers = fork { work_off(Homes { home: "/h" }) }
+                let app = fork {
+                    let _ = try asks_and_goes(path, asks[5])
+                    (try waits_for(path, asks)).ok() ?? []
+                }
+                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                works.close()
+                std.tasks.Task.join_ok(move workers)
+                std.tasks.Task.join_ok(move app)
+            }
+        }
+        let said: Vec<str> = [match r { .Refused(why) => "${if why.may_have_happened { "may be" } else { "no" }}: ${why.why}", .Did(_) => "done", _ => "?" } for r in replies]
+        let want: Vec<str> = ["no: It didn't work.", "may be: It didn't work.", "no: This is a dry run, so nothing was sent to GitHub.", "done", "done", "done"]
+        for _ in acts { for one in ["may be: It didn't work.", "done", "done"] { want.push(one.clone()) } }
+        assert said == want
+        let sent: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.filter({ a => a.starts_with("github.act ") }) }
+        for ask in asks { assert sent.filter({ a => a.starts_with("github.act $PULL/${ask.change} ") }).len() == 1 }
+    }
+}
+
 test "when the time for it runs out, whoever waits hears so, and nothing else is held up by it" {
     let known: outside.Known = failing("agents.act late", .TimedOut)
     for line in ["linear.issues", "agents.start"] { known.fails.push((line.clone(), outside.Failed { fault: .TimedOut, why: "It didn't work." })) }

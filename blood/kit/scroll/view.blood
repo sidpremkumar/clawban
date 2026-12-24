@@ -43,6 +43,14 @@ pub fn scroll<Msg: std.Clone>(
     v.end(move all)
 }
 
+/// The box of row `i`, for a list whose `kept` row has the keyboard itself. Out of sight that row is still drawn, with a point of room right
+/// above what shows: without any room Blood gives it no keys, and a screen reader loses it, as it loses what is drawn without any colour.
+/// There neither the eye nor the pointer finds it.
+pub fn held<Msg>(mut v: ui.View<Msg>, key: str, s: Scroll, i: u64, pad: ui.Insets, body: |mut ui.View<Msg>| -> ()) {
+    let away = s.stray() == .Some(i)
+    v.stack(key, ui.Box { h: if away { pt(1.0) } else { .Hug }, style: v.style(ui.Style { clip_children: away }), pad: if away { ui.Insets.zero() } else { pad } }) { mut v => body(mut v) }
+}
+
 /// Blood's list only goes down. Across, the rows on screen stand in a strip as wide as they are, held by its right end
 /// because a left inset can't be below zero.
 fn open_scroll<Msg>(mut v: ui.View<Msg>, s: Scroll) -> (ui.Group, ui.Group) {
@@ -54,8 +62,10 @@ fn open_scroll<Msg>(mut v: ui.View<Msg>, s: Scroll) -> (ui.Group, ui.Group) {
     let down = s.way is .Down
     let rows = v.open_row("rows", if down { ui.Box.fill() } else { across })
     // Blood's lists have a last row out of the order of the rest, meant for a pinned header.
-    let last: Option<ui.Sticky> = if s.stray() is .Some(row) { .Some(ui.Sticky { row, y: 0.0 }) } else { .None }
-    let strip = if down { v.open_list("strip", ui.Box.fill(), ui.ListAt { top: at.top - pull, sticky: last, ..at }) } else { v.open_row("strip", ui.Box { w: pt(wide), h: .Fill }) }
+    // It stands a point above what shows, which is all the room it may take: there the pointer doesn't find it.
+    let last: Option<ui.Sticky> = if s.stray() is .Some(row) { .Some(ui.Sticky { row, y: -1.0 }) } else { .None }
+    let (anchor, top) = if s.going is .Some(row) { (row, s.top(row) - s.offset()) } else { (at.anchor, at.top) }
+    let strip = if down { v.open_list("strip", ui.Box.fill(), ui.ListAt { anchor, top: top - pull, sticky: last, ..at }) } else { v.open_row("strip", ui.Box { w: pt(wide), h: .Fill }) }
     (move rows, move strip)
 }
 
@@ -164,14 +174,19 @@ pub fn Scroll.measured<Msg>(mut s: Scroll, w: ui.Scene<Msg>, id: ui.Id) -> bool 
     let view = if s.way is .Down { box_.h } else { box_.w }
     s.list.view = ui.engine.height_units(view)
     let changed = s.view() != was
-    if changed && !s.holds_end { s.to(if was_end { s.most() } else { s.offset() }) }
+    if changed && !s.holds_end { s.move_to(if was_end { s.most() } else { s.offset() }) }
     match s.way {
         .Down => if s.list.measured(w.slab.v.decl, laid, rows) { changed = true }
         .Across => if s.measured_across(w.slab.v.decl, laid, rows.to_u64()) { changed = true }
     }
     if s.holds_end && s.offset() != s.most() {
-        s.to_end()
+        s.move_to(s.most())
+        s.holds_end = true
         changed = true
+    }
+    if s.going is .Some(row) && changed {
+        s.go_to(row)
+        return true
     }
     if s.follow_focus(w, node.to_u64()) { changed = true }
     changed
@@ -203,8 +218,11 @@ priv fn Scroll.follow_focus<Msg>(mut s: Scroll, w: ui.Scene<Msg>, node: u64) -> 
     if at.to_u64() <= node + 1 || at.to_u64() >= w.slab.v.decl.end[node].to_u64() { return false }
     let (r, view) = (w.slab.laid.target[at.to_u64()], w.slab.laid.target[node])
     let was = s.offset()
-    let peek = s.view() * PEEK
+    // No more than leaves all of the control in view.
+    let peek = std.num.clamp((s.view() - (if s.way is .Down { r.h } else { r.w })) / 2.0, 0.0, s.view() * s.peek)
     if s.way is .Down { s.reveal_part(was + r.y - view.y - peek, was + r.y + r.h - view.y + peek) }
     else { s.reveal_part(was + r.x - view.x - peek, was + r.x + r.w - view.x + peek) }
+    // Something further down in a row that is higher than the view.
+    if s.going is .Some(row) && s.top(row) < s.offset() { s.going = .None }
     s.offset() != was
 }

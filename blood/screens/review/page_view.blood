@@ -11,12 +11,14 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
         v.describe(0, "Pull request #${page.pull.number}, ${page.pull.title}")
         draw_head(mut v, s, page, t)
         kit.rule(mut v, "under", t)
+        if s.tab is .Files { return draw_files(mut v, s, page, t) }
         v.col("body", ui.Box.fill()) { mut v =>
             kit.scroll(mut v, "list", "The pull request", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => PageIn.Scroll { what } }) { mut v, i =>
                 match s.rows[i] {
                     .Reviewers => draw_reviewers(mut v, page, t)
                     .Check(at) => draw_check(mut v, at, page.checks[at], t)
                     .Said(at) => draw_said(mut v, s, i, at, page, t)
+                    .Write => draw_write(mut v, s, .Comment, t)
                 }
             }
         }
@@ -52,6 +54,8 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             v.describe(if s.open { ui.EXPANDED } else { 0u8 }, "")
             if !s.open { screens.pulls.draw_labels(mut v, p.labels, 3, t) }
         }
+        let tabs = ["Conversation", "Files ${page.files.len()}"]
+        kit.segmented(mut v, "tabs", "What to show", tabs, if s.tab is .Talk { 0 } else { 1 }, t, { pick => PageIn.Tab { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 2.0 * AROUND, 200.0))
         if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
     }
 }
@@ -122,33 +126,63 @@ priv fn draw_check(mut v: ui.View<PageIn>, i: u64, c: data.PullCheck, t: kit.The
 fn took(ms: u64) -> str { let s = ms / 1000; if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m ${s % 60}s" } else { "${s / 3600}h ${s / 60 % 60}m" } }
 
 priv fn draw_said(mut v: ui.View<PageIn>, s: PullScreen, row: u64, at: u64, page: data.PullPage, t: kit.Theme) {
-    let one: view Said = s.said[at]
-    let (wide, _) = s.laid_for ?? (0.0f32, 0.0f32)
     v.col("said-$at", ui.Box { max_w: t.scaled(WIDEST), gap: 10.0, pad: ui.Insets { left: AROUND, right: AROUND, top: 12.0 } }) { mut v =>
-        v.col("card", ui.Box { gap: 8.0, pad: ui.Insets.all(INSIDE), style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }) }) { mut v =>
-            v.row("who", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                kit.symbol(mut v, "icon", one.icon, t.icon(.Meta), t.color(one.tone))
-                v.text("by", if one.by == "" { "Somebody" } else { one.by }, t.strong(mut v, .Meta, .Text))
-                v.text("does", one.does, t.words(mut v, .Meta, .TextDim))
-                if one.at is .Some(when) { v.text("when", long_ago(when, s.now), t.words(mut v, .Meta, .TextFaint)) }
-                v.space()
-                if web(one.url) is .Some(wish) { kit.icon_button(mut v, "open", "Open this comment on GitHub", "arrow.up.right.square", kit.ButtonLook {}, t, .Do(wish)) }
-            }
-            if one.text == "" { if at == 0 { v.text("none", "No description provided.", t.words(mut v, .Body, .TextFaint)) }; return }
-            // Only what is near the view is drawn of a long one.
-            let top = s.list.offset() - s.list.top(row) - 400.0
-            one.laid.draw(kit.text.Paint { bands: [], top, bottom: top + s.list.view() + 800.0 }, t, wide, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, e) })
-        }
+        // Only what is near the view is drawn of a long one.
+        let top = s.list.offset() - s.list.top(row) - 400.0
+        draw_card(mut v, "card", s, at, top, top + s.list.view() + 800.0, t)
         let (all, open) = s.threads()
         if at == 0 && all > 0 { v.text("threads", "${kit.counted(all, "review thread")}, $open unresolved", t.words(mut v, .Meta, .TextDim)) }
     }
 }
 
+/// One thing that somebody said, of which what is from `top` to `bottom` is drawn.
+fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32, bottom: f32, t: kit.Theme) {
+    let one: view Said = s.said[at]
+    let (talk, beside, _) = s.laid_for ?? (0.0f32, 0.0f32, 1.0f32)
+    v.col(key, ui.Box { gap: 8.0, pad: ui.Insets.all(INSIDE), style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }) }) { mut v =>
+        v.row("who", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", one.icon, t.icon(.Meta), t.color(one.tone))
+            v.text("by", if one.by == "" { "Somebody" } else { one.by }, t.strong(mut v, .Meta, .Text))
+            v.text("does", one.does, t.words(mut v, .Meta, .TextDim))
+            if one.at is .Some(when) { v.text("when", long_ago(when, s.now), t.words(mut v, .Meta, .TextFaint)) }
+            v.space()
+            if web(one.url) is .Some(wish) { kit.icon_button(mut v, "open", "Open this comment on GitHub", "arrow.up.right.square", kit.ButtonLook {}, t, .Do(wish)) }
+        }
+        if one.text == "" { if at == 0 { v.text("none", "No description provided.", t.words(mut v, .Body, .TextFaint)) }; return }
+        one.laid.draw(kit.text.Paint { bands: [], top, bottom }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, s.tab is .Files, e) })
+    }
+}
+
 /// A press on a link opens it. A wheel that moves code sideways moves it, and else the page.
-fn hears(l: kit.text.Laid, at: u64, e: ui.InputEvent) -> ui.Reply<PageIn> {
+fn hears(l: kit.text.Laid, at: u64, in_files: bool, e: ui.InputEvent) -> ui.Reply<PageIn> {
     match e.kind {
         .Down { button: .Left, .. } => { let link = l.link_under(e.x, e.y); if link > 0 { .Send(.Link { at, link }) } else { .Pass } }
-        .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Slide { at, x: e.x, y: e.y, by: dx }) } else { .Send(.Scroll { what: .Wheel { by: dy, t_ns: e.time_ns, precise } }) }
+        .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Slide { at, x: e.x, y: e.y, by: dx }) } else {
+            let what: kit.ScrollIn = .Wheel { by: dy, t_ns: e.time_ns, precise }
+            .Send(if in_files { PageIn.Diffs { what } } else { .Scroll { what } })
+        }
         _ => .Pass
     }
+}
+
+/// The box for a comment or a reply, with its buttons and what came of the last one. ⌘Return sends from its buttons too.
+fn draw_write(mut v: ui.View<PageIn>, s: PullScreen, field: Field, t: kit.Theme) {
+    let key = s.acts.key(field)
+    let (is_busy, is_comment) = (s.acts.sent.is_busy(key), field == .Comment)
+    let around = if is_comment { ui.Insets.xy(AROUND, 14.0) } else { ui.Insets.all(0.0) }
+    v.col("write", ui.Box { max_w: t.scaled(WIDEST), gap: 8.0, pad: around }) { mut v =>
+        if s.acts.has_keys { v.key(.Enter, ui.Mods { cmd: true }, .Send { field }) }
+        if is_comment { v.text("name", "Leave a comment", t.strong(mut v, .Meta, .TextDim)) }
+        (if is_comment { s.acts.comment } else { s.acts.reply }).draw_plain("box", if is_comment { s.slot } else { s.slot + 1 }, if is_comment { 4 } else { 3 }, t, mut v, .Focus { field })
+        v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            draw_came(mut v, s.acts.note(key), t)
+            if !is_comment { kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Reply { thread: "" }) }
+            kit.button(mut v, "send", if is_comment { "Post Comment" } else { "Post Reply" }, kit.ButtonLook { busy: is_busy, disabled: s.acts.words(key).trim_view().is_empty(), shortcut: "⌘⏎" }, t, .Send { field })
+        }
+    }
+}
+
+fn draw_came(mut v: ui.View<PageIn>, came: (str, bool), t: kit.Theme) {
+    let (words, is_trouble) = came
+    if words == "" { v.space() } else { v.text_box("note", words, .Fill, .Hug, t.words(mut v, .Meta, if is_trouble { .RedText } else { .Green })) }
 }

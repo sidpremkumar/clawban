@@ -13,8 +13,16 @@ pub struct Pages {
     /// One that was held before stays in `held` too, as it last was.
     pub unread: Vec<Unread> = []
     priv stale: Vec<Read> = []
+    /// When those that rest were read last.
+    priv rested: Vec<(Read, u64)> = []
     priv revision: u64 = 0
 }
+
+/// How long a page that goes through all cards stays as it is before news has it read again, in nanoseconds. Agents at work change
+/// something all the time.
+pub const REST: u64 = 1_000_000_000
+
+priv fn Read.rests(what: Read) -> bool { what is .Search(_) | .Sessions(_) }
 
 /// None yet. A struct with private fields can't be written out elsewhere.
 pub fn Pages.new() -> Pages { Pages {} }
@@ -43,21 +51,45 @@ pub fn Pages.heard(mut pages: Pages, news: News) {
     }
 }
 
+/// How long until an old page has rested, so that `refresh` reads it then.
+pub fn Pages.due(pages: Pages, now: u64) -> Option<u64> {
+    let next: Option<u64> = .None
+    for what in pages.stale { if pages.rest_of(what, now) is .Some(left) { next = .Some(std.num.min(next ?? left, left)) } }
+    next
+}
+
+priv fn Pages.rest_of(pages: Pages, what: Read, now: u64) -> Option<u64> {
+    for one in pages.rested { if one.0 == what && now < one.1 + REST { return .Some(one.1 + REST - now) } }
+    .None
+}
+
+/// Has a page read again though nothing was heard of it, also one that rests.
+pub fn Pages.again(mut pages: Pages, what: Read) {
+    pages.rested.retain { r => r.0 != what }
+    if !pages.stale.contains(what) { pages.stale.push(what.clone()) }
+}
+
 /// Before a frame: reads what is `shown` and new or old, and lets go of the rest. With no news it asks for nothing. A page that is
 /// refused goes to `unread` and holds up no other; it is asked for again at news of it, or once it was off screen.
-pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>) needs { Engine } fails { Gone } {
+/// With the time in `now`, on the clock of `std.sys.Clock.now`, a search is read again only every `REST`, and `due` says when.
+pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>, now: Option<u64> = .None) needs { Engine } fails { Gone } {
     pages.held.retain { h => shown.contains(h.read) }
     pages.unread.retain { u => shown.contains(u.read) }
     pages.stale.retain { r => shown.contains(r) }
+    pages.rested.retain { r => shown.contains(r.0) }
     for what in shown {
         let at: Option<u64> = pages.find(what)
         let is_known: bool = at.is_some() || pages.unread.any({ u => u.read == what })
-        if is_known && !pages.stale.contains(what) { continue }
+        if is_known && (!pages.stale.contains(what) || now is .Some(time) && pages.rest_of(what, time).is_some()) { continue }
         let came: Result<Page, Refused> = try { .Ok(Engine.read(what)?) } catch {
             Refused { why, quoted } => .Err(Refused { why, quoted })
             Gone { may_have_acted } => fail Gone { may_have_acted }
         }
         pages.stale.retain { r => r != what }
+        if now is .Some(time) && what.rests() {
+            pages.rested.retain { r => r.0 != what }
+            pages.rested.push((what.clone(), time))
+        }
         pages.unread.retain { u => u.read != what }
         let page: Page = match came {
             .Ok(page) => page
@@ -77,7 +109,7 @@ pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>) needs { Engine } fails 
     }
 }
 
-/// Whether a page has to be read again when `topic` changed. Lists to choose from and searches are read when they open.
+/// Whether a page has to be read again when `topic` changed. Lists to choose from, and what is looked for outside, are read when they open.
 pub fn Read.shows(what: Read, topic: Topic) -> bool {
     match what {
         .Boards => topic == .Boards
@@ -87,6 +119,7 @@ pub fn Read.shows(what: Read, topic: Topic) -> bool {
         .Inbox(.None) => topic is .Inbox(_)
         .Missions(board) => topic == .Missions(board)
         .Bridge => (topic is .Boards || topic is .Card(_) || topic is .Inbox(_) || topic is .Missions(_))
+        .Search(_) | .Sessions(_) => topic is .Boards || topic is .Board(_) || topic is .Card(_)
         .Pulls(board) => topic == .Pulls(board)
         .Pull(url) => topic == .Pull(url.clone())
         // Another card has one now, too.
