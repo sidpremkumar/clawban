@@ -108,7 +108,7 @@ fn Window.ask_pulls(mut w: Window) {
     for read in std.mem.replace(mut w.pulls.fresh, []) {
         w.count += 1
         w.pulls.freshly.push((w.count, read.clone()))
-        w.orders.push(.Fresh { n: w.count, read })
+        w.orders.push(.Fresh { n: w.count, read: read.clone() })
     }
 }
 
@@ -249,7 +249,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 // Nobody on the page waits for one without a number.
                 if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
             }
-            .Again(read) => a.window.pulls.fresh.push(read)
+            .Again(read) => a.window.pulls.fresh.push(read.clone())
             .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         }
     }

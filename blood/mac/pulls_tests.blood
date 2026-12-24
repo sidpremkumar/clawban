@@ -1,0 +1,196 @@
+/// The pull requests in the app's window: the list, a page beside it, and what the user wrote there and didn't send. No test asks GitHub.
+namespace mac
+
+priv fn url(n: u64) -> str { "https://github.com/acme/garden/pull/$n" }
+priv fn a_pull(n: u64) -> data.Pull { data.Pull { url: url(n), number: n, repo: "acme/garden", title: "Mend gate $n", state: .Open, checks: .None, review: .Approved, head: .Some("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"), by: .Some("ada") } }
+priv fn a_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .Clean, text: "Gate $n squeaks.", pull: a_pull(n), files: [data.PullFile { path: "gate.txt", patch: .Some("@@ -1 +1 @@\n-old\n+new"), added: 1, removed: 1 }], changed: 1 } }
+/// The window on the pull requests, with 7 and 8 in the list.
+priv fn on_list() -> Rig needs { std.test.Asserts } {
+    let r = rig()
+    r.page(boards(2))
+    r.hear(.Do { it: .PullRequests })
+    r.reads_as(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [data.PullRow { pull: a_pull(7) }, data.PullRow { pull: a_pull(8), card: .Some(number(4)) }] }] }))
+    r
+}
+priv fn Rig.reads_as(mut r: Rig, read: data.Read, move page: data.Page) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: read.clone(), revision: r.revision, page: move page } })
+}
+priv fn Rig.on_page(mut r: Rig, move what: screens.review.PageIn) { r.hear(.Pulls { what: .Page { what: move what } }) }
+/// Pull request 7 with its page read.
+priv fn on_seven() -> Rig needs { std.test.Asserts } {
+    let r = on_list()
+    r.opens(7)
+    r.reads_as(.Pull(url(7)), .Pull(a_page(7)))
+    r
+}
+priv fn Rig.opens(mut r: Rig, n: u64) { r.hear(.Pulls { what: .List { what: .Open { url: url(n) } } }) }
+/// Typed into the native box for a comment.
+priv fn Rig.comments(mut r: Rig, text: str) {
+    if shell.App.typed(r.a, Win.Main, PULL_SLOT, .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+}
+priv fn Rig.shows_page(r: Rig, n: u64) -> bool { r.a.window.pulls.page.any({ page => page.url == url(n) }) }
+priv fn Rig.asks_about(r: Rig) -> Option<Leaving> { r.a.window.pulls.asking.clone() }
+priv fn Rig.quits(mut r: Rig) -> bool {
+    let cmds = ui.Cmds.new<Msg>()
+    shell.App.update(mut r.a, .Quit, mut cmds)
+    let is_over = r.a.window.is_due
+    r.hear(.Minute)
+    is_over
+}
+
+test "the menu bar shows the list, a press on one its page beside it, and GitHub is asked only while somebody can see them" {
+    let r = rig()
+    r.page(boards(2))
+    assert !r.a.window.reads.contains(.AllPulls)
+    r.hear(.Do { it: .PullRequests })
+    assert r.says("Reading the pull requests") && r.a.window.reads.contains(.AllPulls)
+    r = on_seven()
+    assert r.says("Mend gate 8") && r.says("Gate 7 squeaks.") && r.says("Close the pull request")
+    assert r.a.window.reads.contains(.Pull(url(7))) && r.a.window.reads.contains(.AllPulls)
+    // Another press on the same one changes nothing, however its address is written.
+    r.comments("Half a thought")
+    r.hear(.Pulls { what: .List { what: .Open { url: "${url(7)}/files" } } })
+    assert r.shows_page(7) && r.asks_about() is .None && r.a.window.pulls.has_draft()
+    // On a board and in a closed window nobody sees it.
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert !r.a.window.reads.contains(.Pull(url(7))) && !r.a.window.reads.contains(.AllPulls) && !r.says("Gate 7 squeaks.")
+    r.hear(.Side { what: .Back })
+    assert r.says("Gate 7 squeaks.") && r.a.window.pulls.has_draft()
+    r.hear(.Closed)
+    assert !r.a.window.reads.contains(.Pull(url(7)))
+    r.hear(.Reopened)
+    assert r.a.window.reads.contains(.Pull(url(7))) && r.a.window.pulls.has_draft()
+}
+
+test "a page with unsent words asks before it closes" {
+    let r = on_seven()
+    r.press("Close the pull request")
+    assert !r.shows_page(7) && r.asks_about() is .None
+    r = on_seven()
+    r.comments("Half a thought")
+    r.press("Close the pull request")
+    assert r.asks_about() == .Some(.Close) && r.shows_page(7) && r.says("What you wrote about pull request #7 isn't on GitHub yet. It goes away for good.")
+    // The keyboard is on the button that keeps them, and Escape is the same.
+    assert r.w.focused() == kit.panel_id(ui.key("mac").child("pulls-over").child("question")).child("foot").child("cancel").child("press")
+    r.presses_key(.Enter)
+    assert r.asks_about() is .None && r.shows_page(7) && r.a.window.pulls.has_draft()
+    r.press("Close the pull request")
+    r.presses_key(.Escape)
+    assert r.asks_about() is .None && r.a.window.pulls.has_draft()
+    r.press("Close the pull request")
+    r.press("Discard")
+    assert !r.shows_page(7) && r.a.work().pulls == "" && r.commands().is_empty()
+    r.opens(7)
+    assert !r.a.window.pulls.has_draft()
+}
+
+test "a page with unsent words asks before another pull request takes its place" {
+    let r = on_seven()
+    r.opens(8)
+    assert r.shows_page(8) && r.asks_about() is .None
+    r = on_seven()
+    r.comments("Half a thought")
+    r.opens(8)
+    assert r.asks_about() == .Some(.To(url(8))) && r.shows_page(7) && r.says("It goes away for good.")
+    r.press("Keep Writing")
+    assert r.shows_page(7) && r.a.window.pulls.has_draft() && r.asks_about() is .None
+    r.opens(8)
+    r.press("Discard")
+    assert r.shows_page(8) && !r.a.window.pulls.has_draft() && r.commands().is_empty()
+}
+
+test "a page with unsent words asks before the app quits, and they are there at the next start" {
+    let r = on_seven()
+    assert r.quits()
+    r = on_seven()
+    r.comments("Half a thought")
+    // From wherever the user is, also with the window closed.
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.hear(.Closed)
+    assert !r.quits() && r.asks_about() == .Some(.Quit) && r.says("Clawban keeps it for the next time you open it.") && r.a.open
+    r.press("Keep Writing")
+    assert !r.a.window.is_due && r.asks_about() is .None
+    assert !r.quits()
+    r.press("Quit")
+    assert r.a.window.is_due && r.a.window.pulls.has_draft()
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    assert next.a.notice == "What you wrote about pull request #7 isn't on GitHub yet. It is under Board, Pull Requests."
+    // Nothing is shown, read or sent before the user goes there.
+    next.page(boards(2))
+    assert !next.a.window.reads.contains(.Pull(url(7))) && next.commands().is_empty()
+    next.hear(.Do { it: .PullRequests })
+    next.reads_as(.Pull(url(7)), .Pull(a_page(7)))
+    assert next.a.window.pulls.has_draft() && next.a.work().pulls == r.a.work().pulls && next.commands().is_empty()
+    next.press("Post Comment")
+    let sent = next.commands()
+    assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url(7), act: .Comment { text: "Half a thought" } })
+}
+
+test "an act of the page goes to the engine once, its end is told on the page, and the page is read again then" {
+    let r = on_seven()
+    r.comments("Nice")
+    for _ in 0..2 { r.press("Post Comment") }
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url(7), act: .Comment { text: "Nice" } })
+    // It counts as unsent for as long as GitHub hasn't said that it has it.
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "GitHub said no." }) })
+    assert r.says("GitHub said no.") && r.a.window.pulls.has_draft() && r.a.toasts.is_empty()
+    r.press("Post Comment")
+    let again = r.commands()
+    assert again.len() == 1
+    r.a.window.orders.clear()
+    r.came(.Ended { n: again[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.says("Comment posted.") && !r.a.window.pulls.has_draft()
+    let reads = [n for one in r.a.window.orders if one is .Fresh { n, read } && read == .Pull(url(7))]
+    assert reads.len() == 1
+    r.came(.Fresh { n: reads[0], it: .Ok(data.Held { read: .Pull(url(7)), revision: 90, page: .Pull(a_page(7)) }) })
+    assert !r.a.window.pulls.page[0].acts.sent.is_busy("comment")
+    // Once the page is closed nobody takes the end of its act for one of the next page's.
+    r.comments("Late")
+    r.press("Post Comment")
+    let late = r.commands()
+    r.press("Close the pull request")
+    r.press("Discard")
+    r.opens(8)
+    r.came(.Ended { n: late[0].0, how: .Refused(data.Refused { why: "Too late." }) })
+    assert !r.a.toasts.is_empty() && r.a.window.pulls.page[0].acts.sent.troubles.is_empty()
+}
+
+test "why the list or a page can't be read stands in its place, and Try Again reads it anew" {
+    let r = on_list()
+    r.opens(7)
+    r.came(.Unread { it: data.Unread { read: .Pull(url(7)), why: data.Refused { why: "GitHub is silent." } } })
+    assert r.says("The pull request can't be read") && r.says("GitHub is silent.") && r.a.toasts.is_empty()
+    r.a.window.orders.clear()
+    for _ in 0..2 { r.on_page(.Again) }
+    let reads = [n for one in r.a.window.orders if one is .Fresh { n, read } && read == .Pull(url(7))]
+    assert reads.len() == 1
+    r.came(.Fresh { n: reads[0], it: .Err(data.Refused { why: "Still silent." }) })
+    assert r.says("Still silent.")
+    r.on_page(.Again)
+    let last = [n for one in r.a.window.orders if one is .Fresh { n, read } && read == .Pull(url(7))]
+    r.came(.Fresh { n: last[last.len() - 1], it: .Ok(data.Held { read: .Pull(url(7)), revision: 91, page: .Pull(a_page(7)) }) })
+    assert r.says("Gate 7 squeaks.")
+}
+
+test "a link goes to the browser, a card to its board, and Open All opens browser pages" {
+    let r = on_list()
+    r.hear(.Pulls { what: .List { what: .Do(.Card(number(4))) } })
+    assert r.a.window.goal == .Some(.Card(number(4)))
+    r = on_seven()
+    r.on_page(.Do(.Web("https://example.com/guide")))
+    r.on_page(.Do(.Linear(url(7))))
+    let opened = [link.clone() for one in shell.App.asks(mut r.a) if one is .OpenWeb { url: link }]
+    assert opened == ["https://example.com/guide", "https://linear.review/acme/garden/pull/7"]
+}
+
+test "in a narrow window the page has all of it, and the list is there again once the page is closed" {
+    let r = on_seven()
+    r.a.window.panel.room = 700.0
+    r.a.window.pulls.room = 700.0
+    assert !r.a.window.pulls.has_list()
+    r.a.window.pulls.page = []
+    assert r.a.window.pulls.has_list()
+}
