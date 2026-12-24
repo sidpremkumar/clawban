@@ -13,16 +13,21 @@ fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<screens.sent.Ask> {
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another item is picked.
 fn Bridge.forget(mut s: Bridge) {
-    let waits: Vec<(str, str)> = []
-    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id)) } }
-    s.sent.keep(s.picked, { key, ask => waits.view_of().any({ w => w.0 == key && w.1 == ask }) })
+    if !s.has_rows { return s.sent.keep(s.picked, { _, _ => true }) }
+    let (waits, unread): (Vec<(str, str)>, Vec<str>) = ([], [])
+    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id)) } else if s.is_unread(row) { unread.push(key_of(row)) } }
+    s.sent.keep(s.picked, { key, ask => unread.contains(key) || waits.view_of().any({ w => w.0 == key && w.1 == ask }) })
 }
+
+/// Its agent waits, but what it asks isn't here yet.
+priv fn Bridge.is_unread(s: Bridge, row: data.BridgeRow) -> bool { row.what is .Card { row: card, requests } && card.needs == .Some(.Answer) && requests.is_empty() && s.page_of(card.id).is_none() }
 
 /// Something happened in the form that asked `ask`.
 fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cmds: ui.Cmds<In>) {
     let .Some(row) = s.item(key) else { return }
     if s.asked(row) is .Some(it) && it.id == ask {
-        if key != s.picked { s.pick(key) }
+        let _ = s.list.pick(key)
+        s.follow()
         if what is .Words { what: .Escape } { return s.to_list(mut cmds) }
         if s.sent.hears(key, it, move what) is .Some(said) { s.answers(row, it, said) }
         return

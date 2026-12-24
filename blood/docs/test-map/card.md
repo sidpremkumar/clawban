@@ -63,15 +63,15 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | `mac/src/screens/card/labels/tests.rs` `every_state_works_from_the_keyboard` | `screens/card/sheets_tests.blood` "everything in the sheets is reached with Tab and has a name", `screens/pick/labels_tests.blood` "labels are ticked and found from the keyboard, and one that isn't in the repository can only be let go of" |
 | `mac/src/screens/card/labels/tests.rs` `every_state_looks_as_it_did` | later: step 8: a picture of the page, with those of all screens |
 | `mac/src/screens/card/labels/tests.rs` `a_project_in_the_users_own_folder_has_its_labels_read` | `engine/reads_tests.blood` "each list to choose from comes from the service that has it" |
-| `mac/src/screens/card/ticket/tests.rs` `a_ticket_is_looked_up_and_linked_with_return` | later: step 8: the card's sheets |
-| `mac/src/screens/card/ticket/tests.rs` `a_ticket_found_by_its_title_can_leave_the_cards_title_alone` | later: step 8: the card's sheets |
-| `mac/src/screens/card/ticket/tests.rs` `a_found_ticket_is_picked_and_linked_from_the_keyboard` | later: step 8: the card's sheets |
-| `mac/src/screens/card/ticket/tests.rs` `the_card_can_move_to_the_board_that_syncs_the_ticket` | later: step 8: the card's sheets |
-| `mac/src/screens/card/ticket/tests.rs` `a_ticket_that_syncs_on_another_card_is_only_a_reference` | later: step 8: the card's sheets |
-| `mac/src/screens/card/ticket/tests.rs` `a_ticket_linear_does_not_have_says_so_and_another_can_be_tried` | later: step 8: the card's sheets |
-| `mac/src/screens/card/ticket/tests.rs` `every_state_works_from_the_keyboard` | later: step 8: the card's sheets |
-| `mac/src/screens/card/ticket/tests.rs` `every_state_looks_as_it_did` | later: step 8: the card's sheets |
-| `mac/src/screens/card/ticket/tests.rs` `keys_that_cannot_be_read_say_so_rather_than_that_linear_is_not_connected` | later: step 8: the card's sheets |
+| `mac/src/screens/card/ticket/tests.rs` `a_ticket_is_looked_up_and_linked_with_return` | `screens/card/ticket_tests.blood` "a ticket is looked up and linked with Return, and is confirmed first" |
+| `mac/src/screens/card/ticket/tests.rs` `a_ticket_found_by_its_title_can_leave_the_cards_title_alone` | `screens/card/ticket_tests.blood` "a ticket is found by words of its title once the typing rests, and the card can keep its own title" |
+| `mac/src/screens/card/ticket/tests.rs` `a_found_ticket_is_picked_and_linked_from_the_keyboard` | `screens/card/ticket_tests.blood` "a ticket is found by words of its title once the typing rests, and the card can keep its own title", "a ticket is looked up and linked with Return, and is confirmed first" |
+| `mac/src/screens/card/ticket/tests.rs` `the_card_can_move_to_the_board_that_syncs_the_ticket` | `screens/card/ticket_tests.blood` "the card can move to the board that syncs the ticket, and need not" |
+| `mac/src/screens/card/ticket/tests.rs` `a_ticket_that_syncs_on_another_card_is_only_a_reference` | `screens/card/ticket_tests.blood` "a ticket that syncs on another card is only a reference" |
+| `mac/src/screens/card/ticket/tests.rs` `a_ticket_linear_does_not_have_says_so_and_another_can_be_tried` | `screens/card/ticket_tests.blood` "a ticket that can't be had says why, and another can be tried" |
+| `mac/src/screens/card/ticket/tests.rs` `every_state_works_from_the_keyboard` | `screens/card/ticket_tests.blood` "everything in the ticket's sheet is reached with Tab and has a name" |
+| `mac/src/screens/card/ticket/tests.rs` `every_state_looks_as_it_did` | later: step 8: a picture of the page, with those of all screens |
+| `mac/src/screens/card/ticket/tests.rs` `keys_that_cannot_be_read_say_so_rather_than_that_linear_is_not_connected` | `screens/card/ticket_tests.blood` "a ticket that can't be had says why, and another can be tried". The sheet shows the engine's own sentence |
 | `mac/src/screens/card/thread/tests.rs` `a_card_follows_the_thread_that_is_picked_from_the_keyboard` | `screens/card/sheets_tests.blood` "a card follows the thread that is picked from the keyboard" |
 | `mac/src/screens/card/thread/tests.rs` `a_dry_run_says_which_thread_it_would_have_switched_to` | later: step 8: the app's window says what a dry run would have done |
 | `mac/src/screens/card/thread/tests.rs` `a_click_lights_a_thread_and_a_double_click_switches` | `screens/card/sheets_tests.blood` "a click picks a thread and a double click switches, and words find one" |

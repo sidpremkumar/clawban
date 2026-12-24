@@ -403,6 +403,36 @@ pub fn issue_named(text: str) -> Option<str> {
     if is_issue_name(name) { .Some(std.text.upper(name)) } else { .None }
 }
 
+/// The Linear issues that a text names, in capitals, each once and in that order: `PLA-12` anywhere in it, and an issue's address, which
+/// counts for that issue and not for the words of the title behind it. Not every such name is an issue, as in `SHA-256`.
+pub fn issues_in(text: str) -> Vec<str> {
+    let flat: str = text.clone()
+    for edge in ["\n", "\r", "\t", "<", ">", "(", ")", "[", "]", "\"", "'"] { flat = flat.replace(edge, " ") }
+    let out: Vec<str> = []
+    for word in flat.split(" ") {
+        let linked: Option<str> = if std.text.lower(word).contains("linear.app/") { issue_named(word) } else { .None }
+        let names: Vec<str> = if linked is .Some(name) { [name.clone()] } else { bare_issues(word) }
+        for name in names { if !out.contains(name) { out.push(name.clone()) } }
+    }
+    out
+}
+
+/// Two to ten letters, a dash and one to nine digits anywhere in a word, and no other digit or letter right beside them.
+priv fn bare_issues(word: str) -> Vec<str> {
+    let bytes: [u8] = word[..]
+    let out: Vec<str> = []
+    for dash in 0..bytes.len() {
+        if bytes[dash] != 45 { continue }
+        let (from, to): (u64, u64) = (dash, dash + 1)
+        while from > 0 && std.text.is_ascii_alpha(bytes[from - 1]) { from -= 1 }
+        while to < bytes.len() && std.text.is_ascii_digit(bytes[to]) { to += 1 }
+        let (letters, digits): (u64, u64) = (dash - from, to - dash - 1)
+        let is_apart: bool = !(from > 0 && std.text.is_ascii_digit(bytes[from - 1])) && !(to < bytes.len() && std.text.is_ascii_alpha(bytes[to]))
+        if is_apart && letters >= 2 && letters <= 10 && digits >= 1 && digits <= 9 { out.push(std.text.upper(word[from..to])) }
+    }
+    out
+}
+
 /// An owner or a repository: letters, digits, "-", "_" and ".", and not only dots.
 pub fn is_repo_part(text: str) -> bool {
     let only_dots: bool = true

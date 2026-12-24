@@ -113,6 +113,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     }
     if what is .Ended { n, how } {
         let _ = w.chats.ended(n, how)
+        w.chats.model_ended(n, how is .Did(_))
         // The screen says it where the user pressed.
         if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) { return .None }
     }
@@ -121,14 +122,23 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.inbox_takes(it)
         w.making.takes(it)
     }
-    if what is .Unread { it } { if w.making.misses(it) { return .None } }
+    if what is .Unread { it } {
+        if w.making.misses(it) {
+            // A chat may wait for the same list.
+            if it.read == MODELS { w.chats.lists(.Err(it.why.why.clone())) }
+            return .None
+        }
+    }
     match what {
         .Wished { .. } | .Fresh { .. } => ()
         .Joined => {
             w.stand = .There
             w.looked = .None
         }
-        .Apart { why, gave_up } => w.stand = .Apart { why: why.clone(), gave_up }
+        .Apart { why, gave_up } => {
+            w.stand = .Apart { why: why.clone(), gave_up }
+            w.drop_secrets()
+        }
         .Page { it } => match it.page {
             .Card(page) => if w.goal == .Some(.Card(page.card.id)) {
                 w.goal = .Some(.Board(page.card.board_id))
@@ -151,10 +161,13 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             }
             .Board(page) => if w.side.on == .Board(page.board.id) {
                 w.page = .Some((page.clone(), it.revision))
+                w.chats.link_to(page.cards)
                 w.missions.news += 1
             }
             .Missions(page) => if w.on is .Some(board) && it.read == .Missions(board) { w.missions.takes(page) }
             .Inbox(rows) => if w.on is .Some(board) && it.read == .Inbox(.Some(board)) { w.panel.inbox = [row.needs_user for row in rows if row.needs_user].len() }
+            .Named(all) => if it.read == MODELS { w.chats.lists(.Ok(all.clone())) } else { w.chats.skills_came(it.read, .Some(all.clone())) }
+            .Own(.Names(page)) => w.chats.names_came(it.read, .Some(page.clone()))
             .Threads(threads) => w.found(it.read, .Ok(threads.clone()))
             .Chat(page) => {
                 w.chats.page(it.read, page)
@@ -172,6 +185,19 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.found(it.read, .Err(it.why.why.clone()))
                 return .None
             }
+            if it.read is .Names { .. } {
+                w.chats.names_came(it.read, .None)
+                return .None
+            }
+            // The button says why. What the chat itself says is still right.
+            if it.read == MODELS {
+                w.chats.lists(.Err(it.why.why.clone()))
+                return .None
+            }
+            if it.read is .Sources(.Skills { .. }) {
+                w.chats.skills_came(it.read, .None)
+                return .None
+            }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
             return .Some(refusal(it.why))
         }
@@ -185,6 +211,14 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         .Ended { how: .Gone(gone), .. } => return .Some(no_answer(gone))
     }
     .None
+}
+
+/// Without an engine nobody can take a secret, and it may be long until one is there. So one that is half typed doesn't wait for it. Nor
+/// does it wait for the next window. What else takes its field away, each screen sees after the next layout.
+fn Window.drop_secrets(mut w: Window) {
+    w.chats.screen.drop_secrets()
+    w.inbox.screen.drop_secrets()
+    w.bridge.leave()
 }
 
 /// After each message and each frame: the engine's pages for what is on screen now.

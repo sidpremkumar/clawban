@@ -11,6 +11,7 @@ pub struct Talk {
     /// Something else for the line over the box, such as "Interrupted".
     pub note: str = ""
     pub running: bool = false
+    pub settings: Vec<Setting> = []
     /// Its first page is still to come, so nobody knows yet whether there is anything in it.
     pub opening: bool = false
     /// There is more above that isn't loaded; `Out.Older` asks for it.
@@ -34,6 +35,8 @@ pub struct Talk {
     sel: Selection = Selection {}
     /// How large the pictures seen so far are, so that they keep their room while they are away.
     pictures: Map<str, (f32, f32)> = Map.new()
+    /// How high what an entry drew is, by its id, as `size_drawn` said.
+    drawn: Map<str, f32> = Map.new()
     /// The message being written, with the pictures that were pasted. The box stays with its conversation, also while another shows.
     draft: kit.composer.Draft
     dressed: Option<u64> = .None
@@ -117,7 +120,7 @@ fn Talk.guess(c: Talk, r: Row) -> f32 {
         .Question { text, .. } | .Notice { text, .. } => text.len()
         _ => 0
     }
-    (bytes.to_f32() * 6.8 / w).ceil() * 20.0 + BETWEEN + (if c.item(r.seq).body is .Words { who: .You, .. } | .Question { .. } { 18.0 } else { 0.0 })
+    (bytes.to_f32() * 6.8 / w).ceil() * 20.0 + BETWEEN + (if c.item(r.seq).body is .Words { who: .You, .. } | .Question { .. } { 18.0 } else { 0.0 }) + (c.room_for(r.seq) ?? 0.0)
 }
 
 /// Whether an item goes into the run of work the last row is.
@@ -165,6 +168,9 @@ priv fn Talk.push_row(mut c: Talk, r: Row) {
 /// Adds an item at the end, or takes it in place of the one with its id. The view stays at the end if it was there.
 pub fn Talk.put(mut c: Talk, move item: Item) {
     let asks = item.body is .Question { .. }
+    // The call that drew the same canvas before shows it no more.
+    let drew = item.drew()
+    if drew is .Some(.Canvas { .. }) { for i in 0..c.items.len() { if c.items[i].drew() == drew { c.touch(i) } } }
     if c.find(item.id) is .Some(at) {
         if c.items[at] == item { return }
         let old = std.mem.replace(mut c.items[at], move item)
@@ -211,7 +217,7 @@ priv fn Talk.changed(mut c: Talk, at: u64, old: Item) {
 priv fn Item.kind(i: Item) -> u8 { if i.is_work() { 1 } else if i.body is .Words { who: .Agent, .. } { 2 } else { 0 } }
 
 /// Something about an item changed that its first or its last row shows.
-priv fn Talk.touch(mut c: Talk, at: u64) {
+fn Talk.touch(mut c: Talk, at: u64) {
     let (first, last) = (c.row_of(c.first + at), c.last_row(at))
     c.rows[first].rev += 1
     if last != first { c.rows[last].rev += 1 }
@@ -356,20 +362,24 @@ fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() }
 /// The question that waits for the user: the newest, whatever came after it.
 fn Talk.waiting(c: Talk) -> Option<u64> { if c.asked is .Some(seq) { .Some(seq - c.first) } else { .None } }
 
-/// Looks for the question that waits. What was picked or typed for another one goes.
+/// What is typed for a question that isn't about a secret stays.
+fn Talk.drop_secret(mut c: Talk) { if c.waiting() is .Some(at) && c.items[at].body is .Question { secret: true, .. } { c.own = ui.TextField {} } }
+
+/// Looks for the question that waits. What was picked or typed for another one goes. The same one may stand further down than before, as
+/// what an agent says comes above it. One that is a secret no longer is another one, or what was typed for it would show and be kept.
 fn Talk.seek_question(mut c: Talk) {
     let (seq, all): (Option<u64>, str) = (.None, "")
     for i in 0..c.items.len() {
         let at = c.items.len() - 1 - i
-        if c.items[at].state is .Waiting && c.items[at].body is .Question { text, choices, url, .. } {
+        if c.items[at].state is .Waiting && c.items[at].body is .Question { text, choices, url, secret, .. } {
             seq = .Some(c.first + at)
-            all = "$text\n$url"
+            all = "${c.items[at].id}\n$secret\n$text\n$url"
             for choice in choices { all.push("\n${choice.label}\n${choice.says}") }
             break
         }
     }
-    if c.asked == seq && c.asked_for == all { return }
     c.asked = seq
+    if c.asked_for == all { return }
     c.asked_for = move all
     c.picked = []
     c.own = ui.TextField {}

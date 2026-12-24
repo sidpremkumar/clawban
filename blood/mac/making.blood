@@ -116,6 +116,14 @@ fn Making.takes(mut m: Making, it: data.Held) {
     }
 }
 
+/// What a chat reads already doesn't come a second time, so the sheet gets the chat's list.
+priv fn Window.asks_for(mut w: Window, what: data.Source) {
+    w.making.lists.push(what.clone())
+    if data.Read.Sources(what.clone()) != MODELS || !w.reads.contains(MODELS) { return }
+    let (all, trouble) = (w.chats.models.all.clone(), w.chats.models.trouble.clone())
+    if !all.is_empty() { w.making.hears(what, .Ok(all)) } else if trouble != "" { w.making.hears(what, .Err(trouble)) }
+}
+
 priv fn Making.hears(mut m: Making, what: data.Source, came: Result<Vec<data.Named>, str>) {
     if !m.lists.contains(what) { return }
     m.lists.retain({ one => one != what })
@@ -210,7 +218,7 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 // Nobody in the sheet waits for one without a number.
                 if n != 0 { a.window.making.asked.push((a.window.count, n)) }
             }
-            .Ask(what) => a.window.making.lists.push(what.clone())
+            .Ask(what) => a.window.asks_for(what)
             .ChooseFolder => a.asks.push(.PickFolder { win: .Main })
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .Say { text } => a.show(kit.Toast { mood: .Info, title: text.clone(), key: "session" }, mut cmds)
@@ -227,7 +235,7 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.act(command.clone())
                 a.window.making.makes = .Some(a.window.count)
             }
-            .Ask(what) => a.window.making.lists.push(what.clone())
+            .Ask(what) => a.window.asks_for(what)
             .ChooseFolder => a.asks.push(.PickFolder { win: .Main })
             .AddRepo { folder } => {
                 a.window.act(.App(.AddRepo { folder: folder.clone() }))
@@ -236,8 +244,8 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .ChooseImage => later = "Choosing a picture"
             .Settings => later = "Clawban's settings"
-            // Only a board that is there can be deleted.
-            .Delete { .. } => ()
+            // Only a board that is there can be deleted, or has worktrees.
+            .Delete { .. } | .Worktrees { .. } => ()
             .Close => {
                 a.window.making.form = []
                 ends = ends || on_form

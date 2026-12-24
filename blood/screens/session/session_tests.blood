@@ -281,14 +281,6 @@ test "a folder that isn't a known repository becomes one first, whichever of the
     assert r.has("That is no git repository.") && !r.a.s.adds_folder()
 }
 
-test "the issues a prompt names are found anywhere in it, each once" {
-    let cases: Vec<(str, Vec<str>)> = [
-        ("Fix PLA-1806 please", ["PLA-1806"]), ("see https://linear.app/acme/issue/ENG-42/some-title", ["ENG-42"]), ("pla-1806 is broken", ["PLA-1806"]), ("PLA-7 then PLA-8, PLA-7", ["PLA-7", "PLA-8"])
-        ("no ticket here", []), ("", []), ("(PLA-12). fix/pla-13-paint", ["PLA-12", "PLA-13"]), ("A-1 ABCDEFGHIJK-1 PLA-1234567890 9PLA-1 PLA-1b PLA-", []), ("a\nHRB-1\n", ["HRB-1"])
-    ]
-    for (text, wanted) in cases { assert named(text) == wanted }
-}
-
 test "an issue that the prompt names and no card has is linked once the card is there, and then none is made" {
     let r = in_t3(synced())
     assert r.has("Create Linear ticket")

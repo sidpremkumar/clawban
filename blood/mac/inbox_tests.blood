@@ -112,6 +112,70 @@ test "a secret goes to the engine hidden, and nowhere else: not to a file, a not
     for ask in shell.App.asks(mut r.a) { if ask is .Say { text, .. } { assert !text.contains("made-up-key") } }
 }
 
+test "a secret half typed in the inbox is gone when the window closes or the engine goes, and other words stay" {
+    for how in [Loses.Closed, .NoEngine] {
+        let r = crewed_inbox()
+        r.tab(.Inbox)
+        r.asks_secret()
+        r.fills(item_key("ib-1"), "ib-1", "Teal")
+        r.fills(agent_key(), "k", "made-up-key")
+        assert !r.leaks("made-up-key")
+        r.loses(how)
+        assert !r.leaks("made-up-key") && r.a.work().inbox.contains("Teal")
+        let _ = r.commands()
+        r.hears(.Form { key: agent_key(), ask: "k", what: .Send })
+        assert r.commands().is_empty()
+    }
+}
+
+/// What ends a secret in the inbox's tab or in the tray over the captain's chat: the user goes on in another item's form, or this one is
+/// out of sight. `Chat` has the tray folded in.
+@derive(Copy, Eq) priv enum Hides { Nothing, Item, Page, Chat, OtherTab, Fold, Agent, Panel, Board, Bridge, Settled, Window, Engine }
+priv fn Rig.hides(mut r: Rig, how: Hides) needs { std.test.Asserts } {
+    match how {
+        .Nothing => r.hear(.Front { is: false })
+        .Item => r.fills(item_key("ib-1"), "ib-1", "Teal")
+        .Page => r.hears(.Page { pick: kit.Pick { ix: 1, focus: .None } })
+        .Chat => r.tab(.Chat)
+        .OtherTab => r.tab(.Minion)
+        .Fold => r.press("Inbox: 1 agent waiting")
+        .Agent => { r.a.window.panel.left.agent_card = .Some(number(9)); r.hear(.Front { is: true }) }
+        .Panel => r.hear(.Captain)
+        .Board => r.hear(.Side { what: .Go(.Board(number(2))) })
+        .Bridge => r.hear(.Side { what: .Go(.Bridge) })
+        .Settled => { let p = board_page(1, true); p.cards = []; r.brings(.Board(number(1)), .Board(p)) }
+        .Window => r.hear(.Closed)
+        .Engine => r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    }
+}
+
+test "a secret half typed in the inbox is gone with its form, whatever takes that away, in the tab and in the tray" {
+    for (in_tray, ways) in [(false, [Hides.Nothing, .Item, .Page, .Chat, .OtherTab, .Panel, .Board, .Bridge, .Settled, .Window, .Engine]), (true, [.Nothing, .Item, .Fold, .OtherTab, .Agent, .Panel, .Board, .Bridge, .Settled, .Window, .Engine])] {
+        for how in ways {
+            let r = crewed_inbox()
+            r.asks_secret()
+            if in_tray { r.press("Inbox: 1 agent waiting") } else { r.tab(.Inbox) }
+            assert r.says("The secret")
+            r.fills(agent_key(), "k", "made-up-key")
+            r.hides(how)
+            // Back to where the form is on show.
+            if how is .Window { r.hear(.Reopened) }
+            if how is .Engine { r.came(.Joined) }
+            if how is .Agent { r.a.window.panel.left.agent_card = .None }
+            r.hear(.Side { what: .Go(.Board(number(1))) })
+            r.has_cards(1)
+            if !r.a.window.panel.left.open { r.hear(.Captain) }
+            r.tab(.Inbox)
+            if how is .Page { r.hears(.Page { pick: kit.Pick { ix: 0, focus: .None } }) }
+            r.asks_secret()
+            assert r.says("The secret")
+            let _ = r.commands()
+            r.hears(.Form { key: agent_key(), ask: "k", what: .Send })
+            assert r.commands().is_empty() == !(how is .Nothing)
+        }
+    }
+}
+
 test "the message board has a box of its own, which hears what is typed there and is whole again in the next window" {
     let r = crewed_inbox()
     r.hear(.System { is: shell.System {} })
