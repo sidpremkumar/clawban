@@ -237,8 +237,8 @@ priv fn MadeUp.answer(mut m: MadeUp, to: base.TextId<base.of.Thread>, request: s
     let .Some(at) = m.talk(to) else { fail data.Refused { why: "That chat is gone." } }
     let .Some(asked) = m.talks[at].requests.find({ r => r.id == request }) else { fail data.Refused { why: "That question has its answer." } }
     // A secret goes to the agent and stands nowhere.
-    let words: str = if asked.kind is .Secret { "what you gave me" } else { words.clone() }
-    m.send(to, words)?
+    let said: str = if asked.kind is .Secret { "what you gave me" } else { words.clone() }
+    m.send(to, said)?
     m.talks[at].requests = []
     for b in 0..m.boards.len() {
         for i in 0..m.boards[b].cards.len() {
@@ -246,7 +246,7 @@ priv fn MadeUp.answer(mut m: MadeUp, to: base.TextId<base.of.Thread>, request: s
             m.boards[b].cards[i].column = column_id(WORKING)
             m.boards[b].cards[i].needs = .None
             m.boards[b].cards[i].agent = .Some(.Running)
-            m.boards[b].cards[i].says = .Some("Working on: $words")
+            m.boards[b].cards[i].says = .Some("Working on: $said")
             m.touched(b, m.boards[b].cards[i].id)
         }
     }
