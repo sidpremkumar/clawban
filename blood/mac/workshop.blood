@@ -1,43 +1,64 @@
-/// Workshop in the Mac window: binds `screens.workshop.Screen` and `workshop.LiveSurface` to `shell.Stages` (`stage.m`).
+/// Workshop in the Mac window: binds `screens.workshop.Screen` and `workshop.LiveSurface` to `shell.Stages` (`stage.m`)
+/// across Persona A (`WORKSHOP_SLOT`) and Split Persona B (`WORKSHOP_SLOT_B`) with independent `WKWebsiteDataStore` instances.
 namespace mac
 
-/// Dedicated native slot for Workshop's live `ShellStage` (disjoint from chat, inbox, and Bridge slots).
+/// Dedicated native slots for Workshop's live `ShellStage`s (disjoint from chat, inbox, and Bridge slots).
 const WORKSHOP_SLOT: u32 = 2_000_000
+const WORKSHOP_SLOT_B: u32 = 2_000_001
 
 struct WorkshopHere {
     screen: screens.workshop.Screen
-    /// Host window handle that currently owns a mounted `ShellStage`, if any.
+    /// Host window handle that currently owns mounted `ShellStage`(s), if any.
     open_host: Option<u64> = .None
     /// Remembered route to return to when toggling Workshop off via ⌥⌘W.
     before: sidebar.On = .Nothing
 }
 
 fn WorkshopHere.new(at: ui.Id) -> WorkshopHere {
-    WorkshopHere { screen: screens.workshop.Screen.new(at.child("rest").child("middle").child("workshop").child("all"), WORKSHOP_SLOT) }
+    WorkshopHere { screen: screens.workshop.Screen.new(at.child("rest").child("middle").child("workshop").child("all"), WORKSHOP_SLOT, WORKSHOP_SLOT_B) }
 }
 
 /// Live `WKWebView` driver implementing `workshop.LiveSurface` over `shell.Stages`.
 layer WkStage(host: u64, slot: u32): workshop.LiveSurface needs { shell.Stages } {
     fn open(url: str) -> bool { shell.Stages.open(host, slot, std.bytes.of_str(url)) != 0 }
     fn inspect_at(x: f64, y: f64) { shell.Stages.inspect_at(host, slot, x, y) }
-    fn send_input(input: workshop.SurfaceInput) { shell.Stages.send_input(host, slot, std.bytes.of_str(input.to_json())) }
-    fn read_events() -> Vec<workshop.SurfaceEvent> { drain_stage_events(host, slot) }
+    fn send_input(input: workshop.SurfaceInput) {
+        match input {
+            .SetSchedule { json } => shell.Stages.set_schedule(host, slot, std.bytes.of_str(json))
+            .SetChaos { json } => shell.Stages.set_chaos(host, slot, std.bytes.of_str(json))
+            other => shell.Stages.send_input(host, slot, std.bytes.of_str(other.to_json()))
+        }
+    }
+    fn read_events() -> Vec<workshop.SurfaceEvent> { [] }
     fn close() { shell.Stages.close(host, slot) }
 }
 
-priv fn drain_stage_events(host: u64, slot: u32) -> Vec<workshop.SurfaceEvent> needs { shell.Stages } {
-    let out: Vec<workshop.SurfaceEvent> = []
+priv fn parse_stage_event(move ev: shell.StageEvent) -> Option<workshop.SurfaceEvent> {
+    match ev.kind {
+        .Loaded => .Some(.Loaded { url: ev.payload })
+        .Failed => .Some(.Failed { why: ev.payload })
+        .Net => workshop.parse_net_payload(ev.payload)
+        .Xray => workshop.parse_xray_payload(ev.payload)
+        .Closed => .Some(.Closed { why: ev.payload })
+    }
+}
+
+/// Drains `stage.m`'s queue once and routes each event to Persona A (`WORKSHOP_SLOT`) or Persona B (`WORKSHOP_SLOT_B`).
+priv fn drain_both_stages(host: u64, mut screen: screens.workshop.Screen) -> bool needs { shell.Stages } {
+    let any = false
     while shell.next_stage_event() is .Some(ev) {
-        if ev.host != host || ev.slot != slot { continue }
-        match ev.kind {
-            .Loaded => out.push(.Loaded { url: ev.payload })
-            .Failed => out.push(.Failed { why: ev.payload })
-            .Net => if workshop.parse_net_payload(ev.payload) is .Some(parsed) { out.push(parsed) }
-            .Xray => if workshop.parse_xray_payload(ev.payload) is .Some(parsed) { out.push(parsed) }
-            .Closed => out.push(.Closed { why: ev.payload })
+        if ev.host != host { continue }
+        let slot = ev.slot
+        let .Some(parsed) = parse_stage_event(move ev) else { continue }
+        if slot == WORKSHOP_SLOT {
+            screen.web.apply(move parsed)
+            any = true
+        } else if slot == WORKSHOP_SLOT_B {
+            screen.web_b.apply(move parsed)
+            any = true
         }
     }
-    out
+    any
 }
 
 fn Mac.on_workshop(mut a: Mac, move what: screens.workshop.In, mut cmds: ui.Cmds<Msg>) {
@@ -63,27 +84,70 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
     let active = a.open && a.window.side.on is .Workshop
     if active {
         let .Some(h) = host else { return false }
-        provide { WkStage(h, WORKSHOP_SLOT) } {
-            for out in std.mem.replace(mut a.window.workshop.screen.outs, []) {
-                match out {
-                    .Open { url } => {
+        for out in std.mem.replace(mut a.window.workshop.screen.outs, []) {
+            match out {
+                .Open { url } => {
+                    provide { WkStage(h, WORKSHOP_SLOT) } {
                         let _ = a.window.workshop.screen.web.open_live(url)
-                        a.window.workshop.open_host = .Some(h)
-                        changed = true
                     }
-                    .CloseStage => {
-                        a.window.workshop.screen.web.close_live()
-                        a.window.workshop.open_host = .None
-                        changed = true
-                    }
-                    .PickRepo => a.asks.push(.PickFolder { win: .Main })
+                    a.window.workshop.open_host = .Some(h)
+                    changed = true
                 }
+                .OpenB { url } => {
+                    provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                        let _ = a.window.workshop.screen.web_b.open_live(url)
+                    }
+                    a.window.workshop.open_host = .Some(h)
+                    changed = true
+                }
+                .CloseStage => {
+                    provide { WkStage(h, WORKSHOP_SLOT) } {
+                        a.window.workshop.screen.web.close_live()
+                    }
+                    provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                        a.window.workshop.screen.web_b.close_live()
+                    }
+                    a.window.workshop.open_host = .None
+                    changed = true
+                }
+                .CloseStageB => {
+                    provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                        a.window.workshop.screen.web_b.close_live()
+                    }
+                    changed = true
+                }
+                .SyncSchedule => {
+                    provide { WkStage(h, WORKSHOP_SLOT) } {
+                        a.window.workshop.screen.web.sync_schedule_live()
+                    }
+                    if a.window.workshop.screen.stage_b_visible() {
+                        provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                            a.window.workshop.screen.web_b.sync_schedule_live()
+                        }
+                    }
+                    changed = true
+                }
+                .SyncChaos => {
+                    provide { WkStage(h, WORKSHOP_SLOT) } {
+                        a.window.workshop.screen.web.sync_chaos_live()
+                    }
+                    if a.window.workshop.screen.stage_b_visible() {
+                        provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                            a.window.workshop.screen.web_b.sync_chaos_live()
+                        }
+                    }
+                    changed = true
+                }
+                .PickRepo => a.asks.push(.PickFolder { win: .Main })
             }
-            if a.window.workshop.screen.web.poll_live() { changed = true }
         }
+        if drain_both_stages(h, mut a.window.workshop.screen) { changed = true }
     } else if a.window.workshop.open_host is .Some(prev) {
         provide { WkStage(prev, WORKSHOP_SLOT) } {
             a.window.workshop.screen.web.close_live()
+        }
+        provide { WkStage(prev, WORKSHOP_SLOT_B) } {
+            a.window.workshop.screen.web_b.close_live()
         }
         a.window.workshop.open_host = .None
         a.window.workshop.screen.outs.clear()

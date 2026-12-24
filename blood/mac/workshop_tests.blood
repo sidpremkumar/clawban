@@ -45,3 +45,27 @@ test "Workshop renders Foreign banner and Option X-Ray hit inside the Mac window
     assert r.says("Foreign tier") && r.says("Look, delay, and drop only; write duplication and agent clicks disabled")
     assert r.says("span#order-count") && r.says("POST /api/order | 200 | 3.1 ms")
 }
+
+test "Workshop Split mode and Time Strip work inside the Mac window with Uncovered tagging and D5 refusal" {
+    let r = rig()
+    r.hear(.Side { what: .Go(.Workshop) })
+    r.a.window.workshop.screen.url_field.set("http://127.0.0.1:4123/login?user=alice")
+    r.a.window.workshop.screen.web.url = "http://127.0.0.1:4123/login?user=alice"
+    r.a.window.workshop.screen.web.tier = .Foreign
+    r.a.window.workshop.screen.web.status = .Ready
+    r.a.window.workshop.screen.web.apply(.Flow(workshop.FlowUnit { id: 1, transport: "fetch", method: "POST", url: "/api/save", status: 200, coverage: .Covered, state: .Done }))
+    r.a.window.workshop.screen.web.apply(.Flow(workshop.FlowUnit { id: 2, transport: "fetch", method: "GET", url: "/api/list", status: 200, coverage: .Covered, state: .Done }))
+    r.a.window.workshop.screen.web.apply(.Flow(workshop.FlowUnit { id: 3, transport: "img", method: "GET", url: "/api/pixel.gif", status: 200, coverage: .Uncovered, state: .Done, detail: "Uncovered (img)" }))
+
+    r.hear(.Workshop { what: .ToggleSplit })
+    assert r.a.window.workshop.screen.split
+    assert r.a.window.workshop.screen.url_field_b.value == "http://127.0.0.1:4123/login?user=bob"
+    r.a.window.workshop.screen.web_b.url = "http://127.0.0.1:4123/login?user=bob"
+    r.a.window.workshop.screen.web_b.status = .Ready
+    r.hear(.Workshop { what: .HoldPast { match_id: 1, release_id: 2 } })
+    r.hear(.Workshop { what: .DuplicateSelected })
+    assert r.says("Alice") && r.says("Bob")
+    assert r.says("Hold POST /api/save -> GET /api/list")
+    assert r.says("img /api/pixel.gif Uncovered")
+    assert r.says("D5 Refused") && r.says("Blocked on Foreign tier (D5)")
+}

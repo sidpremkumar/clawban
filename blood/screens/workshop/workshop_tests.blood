@@ -1,11 +1,12 @@
-/// UI tests for the Workshop L0 screen: empty state, URL submission, Foreign banner, stage slot, and Option X-Ray HUD.
+/// UI tests for the Workshop L0 screen: empty state, URL submission, Foreign banner, Split personas,
+/// Time Strip drag-to-reorder, Uncovered tagging, D5 Foreign Duplicate refusal, chaos handles, and Option X-Ray HUD.
 namespace screens.workshop
 
 struct State { s: Screen, t: kit.Theme }
 struct Rig { a: State, w: ui.Scene<In> }
 
 fn rig() -> Rig {
-    let r = Rig { a: State { s: Screen.new(ui.key("workshop"), 42), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(2048, 1000.0, 700.0) }
+    let r = Rig { a: State { s: Screen.new(ui.key("workshop"), 42, 43), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(2048, 1200.0, 760.0) }
     r.w.prefer(.Instant)
     r.step()
     r
@@ -31,6 +32,8 @@ test "empty state shows paste URL and select repo actions and rejects invalid UR
     let r = rig()
     assert r.says("Open a live app in Workshop") && r.says("Paste URL") && r.says("Select Repo")
     assert r.w.surfaces().len == 0
+    // Chaos handles are hidden when no live stage is active.
+    assert !r.says("Clock: Live") && !r.says("Time Strip")
 
     r.a.s.url_field.set("javascript:alert(1)")
     r.on(.Open)
@@ -68,4 +71,71 @@ test "opening a local URL renders Foreign tier explanation, live stage slot, and
     r.a.s.outs.clear()
     r.on(.CloseStage)
     assert r.a.s.outs == [.CloseStage]
+}
+
+test "Split mode mounts two side-by-side ShellStage slots with auto-paired Alice/Bob URLs" {
+    let r = rig()
+    r.a.s.web.url = "http://127.0.0.1:4123/login?user=alice"
+    r.a.s.web.status = .Ready
+    r.a.s.url_field.set("http://127.0.0.1:4123/login?user=alice")
+    r.step()
+    assert r.w.surfaces().len == 1
+
+    r.on(.ToggleSplit)
+    assert r.a.s.split
+    assert r.a.s.url_field_b.value == "http://127.0.0.1:4123/login?user=bob"
+    assert r.a.s.outs == [.OpenB { url: "http://127.0.0.1:4123/login?user=bob" }]
+
+    r.a.s.web_b.url = "http://127.0.0.1:4123/login?user=bob"
+    r.a.s.web_b.status = .Ready
+    r.step()
+    assert r.w.surfaces().len == 2
+    assert r.w.surfaces()[0].slot_id == 42 && r.w.surfaces()[1].slot_id == 43
+    assert r.says("Alice") && r.says("Bob") && r.says("Split Personas (Isolated Stores)")
+
+    // Toggling Split off closes Persona B stage cleanly.
+    r.a.s.outs.clear()
+    r.on(.ToggleSplit)
+    assert !r.a.s.split && r.a.s.outs == [.CloseStageB] && r.w.surfaces().len == 1
+}
+
+test "Time Strip drags POST /api/save past GET /api/list, flags /api/pixel.gif Uncovered, refuses Foreign Duplicate, and cycles chaos handles" {
+    let r = rig()
+    r.a.s.web.url = "http://127.0.0.1:4123/login?user=alice"
+    r.a.s.web.tier = .Foreign
+    r.a.s.web.status = .Ready
+    r.a.s.web.apply(.Flow(workshop.FlowUnit { id: 1, transport: "fetch", method: "POST", url: "/api/save", status: 200, coverage: .Covered, state: .Done }))
+    r.a.s.web.apply(.Flow(workshop.FlowUnit { id: 2, transport: "fetch", method: "GET", url: "/api/list", status: 200, coverage: .Covered, state: .Done }))
+    r.a.s.web.apply(.Flow(workshop.FlowUnit { id: 3, transport: "img", method: "GET", url: "http://127.0.0.1:4123/api/pixel.gif", status: 200, coverage: .Uncovered, state: .Done, detail: "Uncovered (img)" }))
+    r.step()
+
+    assert r.says("Time Strip") && r.says("1 Uncovered") && r.says("img /api/pixel.gif Uncovered")
+    assert r.says("Clock: Live") && r.says("TZ: System") && r.says("Net: Normal")
+
+    // Drag POST /api/save (id 1) horizontally past GET /api/list (id 2).
+    r.a.s.outs.clear()
+    r.on(.FlowDragStart { id: 1, x: 100.0 })
+    r.on(.FlowDragMove { x: 260.0 })
+    assert r.says("Drop to hold past GET /api/list")
+    r.on(.FlowDragEnd)
+    assert r.a.s.web.schedule.summary() == "Hold POST /api/save -> GET /api/list"
+    assert r.says("Hold POST /api/save -> GET /api/list")
+    assert r.a.s.outs == [.SyncSchedule]
+
+    // Attempting Duplicate on Foreign POST /api/save shows explicit D5 refusal and does NOT emit SyncSchedule.
+    r.a.s.outs.clear()
+    r.on(.SelectFlow { id: 1 })
+    r.on(.DuplicateSelected)
+    assert r.a.s.outs.is_empty()
+    assert r.says("D5 Refused") && r.says("Blocked on Foreign tier (D5)")
+
+    // Cycling browser chaos handles updates ChaosConfig and emits SyncChaos.
+    r.a.s.outs.clear()
+    r.on(.CycleClock)
+    assert r.a.s.web.chaos.clock_offset_ms == 3_600_000 && r.says("Clock +1h")
+    r.on(.CycleTimezone)
+    assert r.a.s.web.chaos.timezone == "UTC" && r.says("TZ: UTC")
+    r.on(.CycleNetwork)
+    assert r.a.s.web.chaos.network == .Slow3G && r.says("Net: Slow 3G")
+    assert r.a.s.outs.len() == 3
 }

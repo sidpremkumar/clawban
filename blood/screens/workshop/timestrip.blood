@@ -1,0 +1,184 @@
+/// Thin bottom Time Strip for Workshop (S2): event-order flow bars with drag-to-reorder (`HoldUntil`),
+/// explicit `Uncovered` tagging (e.g. `/api/pixel.gif`), D5 `Foreign` write refusal notice, and browser chaos handles.
+namespace screens.workshop
+
+pub const FLOW_BAR_W: f32 = 148.0
+pub const FLOW_STEP_W: f32 = 154.0
+priv const MAX_STRIP_BARS: u64 = 7
+
+/// Selects up to `MAX_STRIP_BARS` flows for the thin bottom Time Strip, always keeping the first `Uncovered` entry visible
+/// alongside the most recent covered flows so subresources like `/api/pixel.gif` stay flagged even across repeated runs.
+pub fn strip_flows(w: workshop.Web) -> Vec<workshop.FlowUnit> {
+    let out: Vec<workshop.FlowUnit> = []
+    let first_uncovered: Option<workshop.FlowUnit> = .None
+    let covered: Vec<workshop.FlowUnit> = []
+    for f in w.flows {
+        if f.coverage is .Uncovered {
+            if first_uncovered is .None { first_uncovered = .Some(f.clone()) }
+        } else {
+            covered.push(f.clone())
+        }
+    }
+    let keep_covered: u64 = if first_uncovered is .Some(_) { MAX_STRIP_BARS - 1 } else { MAX_STRIP_BARS }
+    let start: u64 = if covered.len() > keep_covered { covered.len() - keep_covered } else { 0 }
+    for i in start..covered.len() { out.push(covered[i].clone()) }
+    if first_uncovered is .Some(u) { out.push(move u) }
+    out
+}
+
+priv fn clock_label(offset_ms: i64) -> str {
+    if offset_ms == 3_600_000 { "Clock +1h" }
+    else if offset_ms == 86_400_000 { "Clock +24h" }
+    else if offset_ms != 0 { "Clock ${offset_ms}ms" }
+    else { "Clock: Live" }
+}
+
+priv fn tz_label(tz: str) -> str {
+    if tz.is_empty() { "TZ: System" } else { "TZ: $tz" }
+}
+
+priv fn flow_tint(f: workshop.FlowUnit, t: kit.Theme) -> kit.Srgb {
+    if f.coverage is .Uncovered { return t.shade(.Amber) }
+    match f.state {
+        .Held => t.shade(.Purple)
+        .Delayed => t.shade(.Blue)
+        .Dropped | .Refused => t.shade(.Red)
+        .Pending => t.shade(.Cyan)
+        .Done => if f.status >= 400 { t.shade(.Red) } else { t.shade(.Green) }
+    }
+}
+
+priv fn flow_tag(f: workshop.FlowUnit) -> str {
+    if f.coverage is .Uncovered { return "Uncovered" }
+    match f.state {
+        .Held => "HELD"
+        .Delayed => "DELAYED"
+        .Dropped => "DROPPED"
+        .Refused => "REFUSED"
+        .Pending => "PENDING"
+        .Done => if f.status > 0 { "${f.status}" } else { f.transport.clone() }
+    }
+}
+
+pub fn draw_time_strip(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    kit.rule(mut v, "strip_top_rule", t, .ToolbarBorder)
+    let bg = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
+    v.col("timestrip", ui.Box { w: .Fill, gap: kit.SPACE_SM, style: bg }) { mut v =>
+        v.describe(0, "Time Strip")
+        draw_strip_controls(mut v, s, t)
+        if s.web.last_refusal is .Some(refusal) {
+            draw_refusal_banner(mut v, refusal, t)
+        }
+        draw_flow_lane(mut v, s, t)
+    }
+}
+
+priv fn draw_strip_controls(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.row("controls", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+        kit.badge(mut v, "strip_title", "Time Strip", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)), icon: "waveform.path.ecg" }, t)
+        let sched_tint: Option<kit.Srgb> = if s.web.schedule.is_empty() { .None } else { .Some(t.shade(.Purple)) }
+        kit.badge(mut v, "sched_pill", s.web.schedule.summary(), kit.BadgeLook { as_: .Mono, tint: sched_tint }, t)
+        if !s.web.schedule.is_empty() {
+            kit.button(mut v, "clear_sched", "Clear", kit.ButtonLook { kind: .Bare, icon: "xmark.circle" }, t, .ClearSchedule)
+        }
+        let uncov = s.web.uncovered_count()
+        if uncov > 0 {
+            kit.badge(mut v, "uncov_count", "$uncov Uncovered", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+        }
+        v.space()
+        // Rule actions on selected/latest covered flow.
+        kit.button(mut v, "delay_btn", "Delay", kit.ButtonLook { kind: .Plain, tip: "Delay selected flow by 500ms" }, t, .DelaySelected { ms: 500 })
+        kit.button(mut v, "drop_btn", "Drop", kit.ButtonLook { kind: .Plain, tint: .Some(t.shade(.Red)), tip: "Drop selected flow" }, t, .DropSelected)
+        kit.button(mut v, "dup_btn", "Duplicate", kit.ButtonLook { kind: .Plain, tint: if s.web.tier is .Foreign { .Some(t.shade(.Amber)) } else { .Some(t.shade(.Cyan)) }, tip: "Duplicate write flow (blocked on Foreign tier by D5)" }, t, .DuplicateSelected)
+        // Browser chaos handles — shown only when supported by the active L0 stage.
+        if s.supports_chaos() {
+            let c = s.web.chaos
+            kit.button(mut v, "chaos_clock", clock_label(c.clock_offset_ms), kit.ButtonLook { kind: .Plain, on: .Some(c.clock_offset_ms != 0), tint: if c.clock_offset_ms != 0 { .Some(t.shade(.Cyan)) } else { .None }, icon: "clock" }, t, .CycleClock)
+            kit.button(mut v, "chaos_tz", tz_label(c.timezone), kit.ButtonLook { kind: .Plain, on: .Some(!c.timezone.is_empty()), tint: if !c.timezone.is_empty() { .Some(t.shade(.Cyan)) } else { .None }, icon: "globe" }, t, .CycleTimezone)
+            let net_on = !(c.network is .Normal)
+            kit.button(mut v, "chaos_net", "Net: ${c.network.label()}", kit.ButtonLook { kind: .Plain, on: .Some(net_on), tint: if c.network is .Offline { .Some(t.shade(.Red)) } else if net_on { .Some(t.shade(.Amber)) } else { .None }, icon: "antenna.radiowaves.left.and.right" }, t, .CycleNetwork)
+            let role_on = !c.role.is_empty()
+            kit.button(mut v, "chaos_role", if role_on { "Role: ${c.role}" } else { "Role: Auto" }, kit.ButtonLook { kind: .Plain, on: .Some(role_on), icon: "person.badge.key" }, t, .CycleRole)
+        }
+    }
+}
+
+priv fn draw_refusal_banner(mut v: ui.View<In>, refusal: workshop.TrustRefusal, t: kit.Theme) {
+    let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Red), 0.12)), border_w: 1.0, border: .Some(t.laid(t.shade(.Red), 0.35)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
+    v.row("refusal", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
+        kit.symbol(mut v, "icon", "hand.raised.fill", t.icon(.Meta), t.color(.RedText))
+        kit.badge(mut v, "d5_badge", "D5 Refused", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t)
+        v.text("reason", refusal.reason, t.strong(mut v, .Meta, .RedText))
+        v.space()
+        kit.icon_button(mut v, "dismiss_refusal", "Dismiss refusal", "xmark", kit.ButtonLook {}, t, .DismissRefusal)
+    }
+}
+
+priv fn draw_flow_lane(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let flows = strip_flows(s.web)
+    let lane_style = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_SM, kit.SPACE_XS), clip_children: true })
+    v.row("lane", ui.Box { w: .Fill, min_h: t.scaled(42.0), align: .Center, gap: 6.0, style: lane_style }) { mut v =>
+        if flows.is_empty() {
+            v.text("empty_lane", "Traffic appears here as fetch/XHR/WS/SSE flow bars — drag a bar right past another to hold & reorder", t.words(mut v, .Meta, .TextFaint))
+        } else {
+            for f in flows {
+                draw_flow_bar(mut v, s, f, t)
+            }
+            v.space()
+            if s.drag_flow is .Some(did) {
+                let drag_hint = if s.drag_release_target() is .Some(rel) {
+                    "Drop to hold past ${rel.label()}"
+                } else {
+                    "Drag right past a refetch bar to hold (#$did)"
+                }
+                kit.badge(mut v, "drag_hint", drag_hint, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)) }, t)
+            }
+        }
+    }
+}
+
+priv fn draw_flow_bar(mut v: ui.View<In>, s: Screen, f: workshop.FlowUnit, t: kit.Theme) {
+    let tint = flow_tint(f, t)
+    let selected = s.selected_flow == .Some(f.id)
+    let dragging = s.drag_flow == .Some(f.id)
+    let is_target = s.drag_release_target() is .Some(tf) && tf.id == f.id
+    let bg = if dragging { t.laid(t.shade(.Purple), 0.24) }
+        else if is_target { t.laid(t.shade(.Cyan), 0.20) }
+        else if selected { t.laid(tint, 0.18) }
+        else { t.laid(tint, 0.10) }
+    let border = if dragging || is_target { t.shade(.Purple).color() }
+        else if selected { tint.color() }
+        else { t.laid(tint, 0.42) }
+    let bar_style = v.style(ui.Style { bg: .Some(bg), border_w: if selected || dragging || is_target { 1.5 } else { 1.0 }, border: .Some(border), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_SM, 4.0) })
+    let key = "flow_${f.id}"
+    let label = f.label()
+    let tag = flow_tag(f)
+    v.col(key, ui.Box { w: kit.pt(FLOW_BAR_W), gap: 2.0, style: bar_style }) { mut v =>
+        v.describe(0, "$label $tag")
+        v.row("top", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+            v.text("lbl", label, t.strong(mut v, .Micro, .Text))
+            v.space()
+        }
+        v.row("bot", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+            kit.badge(mut v, "tag", tag, kit.BadgeLook { as_: .Pill, tint: .Some(tint) }, t)
+            if !f.detail.is_empty() && !(f.coverage is .Uncovered) {
+                v.text("det", f.detail, t.words(mut v, .Micro, .TextDim))
+            }
+        }
+    }
+    if f.coverage is .Covered {
+        let fid = f.id
+        let held = s.drag_flow == .Some(fid)
+        v.on_input { move e =>
+            let x = e.rect.x + e.x
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.FlowDragStart { id: fid, x })
+                .Move => if held { .Send(.FlowDragMove { x }) } else { .Pass }
+                .Up { .. } => if held { .Send(.FlowDragEnd) } else { .Send(.SelectFlow { id: fid }) }
+                .Cancel => if held { .Send(.FlowDragCancel) } else { .Pass }
+                .Key { key: .Escape, .. } => if held { .Send(.FlowDragCancel) } else { .Pass }
+                _ => .Pass
+            }
+        }
+    }
+}

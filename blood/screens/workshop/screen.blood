@@ -1,37 +1,82 @@
-/// Workshop L0 screen state and updates. Pure values; `mac/workshop.blood` binds `outs` to `shell.Stages`.
+/// Workshop L0 screen state and updates: Single & Split two-persona stages, thin bottom Time Strip with drag-to-reorder,
+/// browser chaos handles, and D5 Foreign write Duplicate refusal. Pure values; `mac/workshop.blood` binds `outs` to `shell.Stages`.
 namespace screens.workshop
 
 pub enum In {
     UrlField { what: kit.FieldIn }
+    UrlFieldB { what: kit.FieldIn }
     Open
+    OpenB
     Reload
+    ReloadB
     CloseStage
+    ToggleSplit
     FocusUrl
     PickRepo
+    SelectFlow { id: u64 }
+    FlowDragStart { id: u64, x: f32 }
+    FlowDragMove { x: f32 }
+    FlowDragEnd
+    FlowDragCancel
+    HoldPast { match_id: u64, release_id: u64 }
+    DelaySelected { ms: u64 }
+    DropSelected
+    DuplicateSelected
+    ClearSchedule
+    DismissRefusal
+    CycleClock
+    CycleTimezone
+    CycleNetwork
+    CycleRole
 }
 
 @derive(Eq, Show)
 pub enum Out {
     Open { url: str }
+    OpenB { url: str }
     CloseStage
+    CloseStageB
+    SyncSchedule
+    SyncChaos
     PickRepo
 }
 
 pub struct Screen {
     pub at: ui.Id
     pub slot: u32
+    pub slot_b: u32
     pub web: workshop.Web
+    pub web_b: workshop.Web
+    pub split: bool = false
     pub url_field: ui.TextField = ui.TextField {}
+    pub url_field_b: ui.TextField = ui.TextField {}
     pub url_error: str = ""
     pub selected_repo: str = ""
+    pub selected_flow: Option<u64> = .None
+    pub drag_flow: Option<u64> = .None
+    pub drag_origin_x: f32 = 0.0
+    pub drag_x: f32 = 0.0
     pub outs: Vec<Out> = []
 }
 
-pub fn Screen.new(at: ui.Id, slot: u32) -> Screen { Screen { at, slot, web: workshop.Web.new() } }
+pub fn Screen.new(at: ui.Id, slot: u32, slot_b: u32 = 0) -> Screen {
+    let second = if slot_b != 0 { slot_b } else { slot + 1 }
+    Screen {
+        at
+        slot
+        slot_b: second
+        web: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Alice")
+        web_b: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Bob")
+    }
+}
 
 pub fn Screen.url_field_id(s: Screen) -> ui.Id { s.at.child("bar").child("url_box").child("url").child("text") }
 
 pub fn Screen.stage_visible(s: Screen) -> bool { s.web.status is .Loading | .Ready }
+
+pub fn Screen.stage_b_visible(s: Screen) -> bool { s.split && (s.web_b.status is .Loading | .Ready) }
+
+pub fn Screen.supports_chaos(s: Screen) -> bool { s.stage_visible() }
 
 pub fn Screen.draft_url(s: Screen) -> str {
     let typed = s.url_field.value.trim()
@@ -42,7 +87,15 @@ pub fn Screen.restore_draft(mut s: Screen, draft: str) {
     if !draft.trim().is_empty() { s.url_field.set(draft.trim()) }
 }
 
-/// Applies a validated URL submission: emits `Out.Open` or surfaces an inline validation message.
+priv fn paired_persona_b_url(alice_url: str) -> str {
+    if alice_url.contains("user=alice") {
+        if (try alice_url.find("user=alice")).ok() is .Some(i) {
+            return "${alice_url[..i]}user=bob${alice_url[i + 10..]}"
+        }
+    }
+    alice_url.clone()
+}
+
 priv fn Screen.submit_url(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(clean) = workshop.normalize_url(s.url_field.value) else {
         s.url_error = "Enter a full http:// or https:// URL."
@@ -51,7 +104,115 @@ priv fn Screen.submit_url(mut s: Screen, mut cmds: ui.Cmds<In>) {
     }
     s.url_error = ""
     s.url_field.set(clean)
-    s.outs.push(.Open { url: clean })
+    s.outs.push(.Open { url: clean.clone() })
+    if s.split && s.url_field_b.value.trim().is_empty() {
+        let bob = paired_persona_b_url(clean)
+        s.url_field_b.set(bob)
+        s.outs.push(.OpenB { url: bob })
+    }
+}
+
+priv fn Screen.submit_url_b(mut s: Screen) {
+    let .Some(clean) = workshop.normalize_url(s.url_field_b.value) else {
+        s.url_error = "Enter a full http:// or https:// URL for Persona B."
+        return
+    }
+    s.url_error = ""
+    s.url_field_b.set(clean)
+    s.outs.push(.OpenB { url: clean })
+}
+
+priv fn Screen.flow_by_id(s: Screen, id: u64) -> Option<workshop.FlowUnit> {
+    for f in s.web.flows {
+        if f.id == id { return .Some(f.clone()) }
+    }
+    .None
+}
+
+/// Picks the currently selected covered flow, or falls back to the latest write flow, or latest covered flow.
+priv fn Screen.target_flow(s: Screen, prefer_write: bool) -> Option<workshop.FlowUnit> {
+    if s.selected_flow is .Some(id) {
+        if s.flow_by_id(id) is .Some(f) && (f.coverage is .Covered) { return .Some(f) }
+    }
+    let n = s.web.flows.len()
+    if prefer_write {
+        for step in 0..n {
+            let f = s.web.flows[n - 1 - step]
+            if (f.coverage is .Covered) && workshop.is_write_method(f.method) { return .Some(f.clone()) }
+        }
+    }
+    for step in 0..n {
+        let f = s.web.flows[n - 1 - step]
+        if f.coverage is .Covered { return .Some(f.clone()) }
+    }
+    .None
+}
+
+/// Computes the target flow that `drag_flow` would be dropped past given the current horizontal drag delta.
+pub fn Screen.drag_release_target(s: Screen) -> Option<workshop.FlowUnit> {
+    let .Some(drag_id) = s.drag_flow else { return .None }
+    let dx = s.drag_x - s.drag_origin_x
+    if dx < 28.0 { return .None }
+    let visible = strip_flows(s.web)
+    let from_idx: Option<u64> = .None
+    for i in 0..visible.len() {
+        if visible[i].id == drag_id {
+            from_idx = .Some(i)
+            break
+        }
+    }
+    let .Some(idx) = from_idx else { return .None }
+    let steps = std.num.max(1u64, ((dx + 36.0) / FLOW_STEP_W).to_u64())
+    let want = std.num.min(idx + steps, if visible.len() > 0 { visible.len() - 1 } else { 0 })
+    // Prefer the nearest covered flow strictly after `idx` up to `want` (or after `want`).
+    let pick: Option<workshop.FlowUnit> = .None
+    for j in (idx + 1)..visible.len() {
+        if visible[j].coverage is .Covered {
+            pick = .Some(visible[j].clone())
+            if j >= want { break }
+        }
+    }
+    pick
+}
+
+priv fn Screen.install_hold_past(mut s: Screen, match_id: u64, release_id: u64) {
+    let .Some(a) = s.flow_by_id(match_id) else { return }
+    let .Some(b) = s.flow_by_id(release_id) else { return }
+    if !(a.coverage is .Covered) || !(b.coverage is .Covered) || a.id == b.id { return }
+    let _ = s.web.schedule.hold_past(
+        workshop.OpMatcher { method: a.method, path_contains: workshop.flow_short_path(a.url), occurrence: 0 }
+        workshop.OpMatcher { method: b.method, path_contains: workshop.flow_short_path(b.url), occurrence: 1 }
+    )
+    s.web_b.schedule = s.web.schedule.clone()
+    s.web.last_refusal = .None
+    s.outs.push(.SyncSchedule)
+}
+
+priv fn Screen.apply_rule_to_target(mut s: Screen, action: workshop.RuleAction, prefer_write: bool) {
+    let (method, path): (str, str) = match s.target_flow(prefer_write) {
+        .Some(f) => (f.method, workshop.flow_short_path(f.url))
+        .None => ("POST", "/api/save")
+    }
+    let rule = workshop.Rule {
+        id: 0
+        match_op: workshop.OpMatcher { method, path_contains: path, occurrence: 0 }
+        action
+    }
+    match s.web.schedule.add_rule(s.web.tier, move rule) {
+        .Ok(_) => {
+            s.web_b.schedule = s.web.schedule.clone()
+            s.web.last_refusal = .None
+            s.outs.push(.SyncSchedule)
+        }
+        .Err(refusal) => {
+            s.web.last_refusal = .Some(refusal)
+        }
+    }
+}
+
+priv fn Screen.sync_chaos_out(mut s: Screen) {
+    s.web_b.chaos = s.web.chaos.clone()
+    s.outs.push(.SyncChaos)
 }
 
 pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
@@ -62,12 +223,101 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         }
         .UrlField { what: .Submit } | .Open => s.submit_url(mut cmds)
         .UrlField { what: .Escape | .Leave } => ()
+        .UrlFieldB { what: .Change { change } } => {
+            s.url_field_b.apply_change(change)
+            s.url_error = ""
+        }
+        .UrlFieldB { what: .Submit } | .OpenB => s.submit_url_b()
+        .UrlFieldB { what: .Escape | .Leave } => ()
         .Reload => if !s.web.url.is_empty() { s.outs.push(.Open { url: s.web.url.clone() }) }
+        .ReloadB => if !s.web_b.url.is_empty() { s.outs.push(.OpenB { url: s.web_b.url.clone() }) }
         .CloseStage => {
             s.url_error = ""
+            s.split = false
+            s.selected_flow = .None
+            s.drag_flow = .None
             s.outs.push(.CloseStage)
+        }
+        .ToggleSplit => {
+            s.split = !s.split
+            if s.split {
+                let target = if !s.url_field_b.value.trim().is_empty() {
+                    s.url_field_b.value.trim().clone()
+                } else if !s.web.url.is_empty() {
+                    paired_persona_b_url(s.web.url)
+                } else if !s.url_field.value.trim().is_empty() {
+                    paired_persona_b_url(s.url_field.value.trim())
+                } else { "" }
+                if workshop.normalize_url(target) is .Some(clean) {
+                    s.url_field_b.set(clean)
+                    s.outs.push(.OpenB { url: clean.clone() })
+                }
+            } else {
+                s.outs.push(.CloseStageB)
+            }
         }
         .FocusUrl => cmds.focus(s.url_field_id())
         .PickRepo => s.outs.push(.PickRepo)
+        .SelectFlow { id } => s.selected_flow = .Some(id)
+        .FlowDragStart { id, x } => {
+            s.selected_flow = .Some(id)
+            s.drag_flow = .Some(id)
+            s.drag_origin_x = x
+            s.drag_x = x
+        }
+        .FlowDragMove { x } => if s.drag_flow is .Some(_) { s.drag_x = x }
+        .FlowDragEnd => {
+            let drag = s.drag_flow
+            let target = s.drag_release_target()
+            s.drag_flow = .None
+            if drag is .Some(from_id) && target is .Some(to_flow) {
+                s.install_hold_past(from_id, to_flow.id)
+            }
+        }
+        .FlowDragCancel => s.drag_flow = .None
+        .HoldPast { match_id, release_id } => s.install_hold_past(match_id, release_id)
+        .DelaySelected { ms } => s.apply_rule_to_target(.Delay { ms }, false)
+        .DropSelected => s.apply_rule_to_target(.Drop, false)
+        .DuplicateSelected => s.apply_rule_to_target(.Duplicate { count: 1 }, true)
+        .ClearSchedule => {
+            s.web.schedule.clear()
+            s.web_b.schedule.clear()
+            s.web.last_refusal = .None
+            s.outs.push(.SyncSchedule)
+        }
+        .DismissRefusal => s.web.last_refusal = .None
+        .CycleClock => {
+            s.web.chaos.clock_offset_ms = match s.web.chaos.clock_offset_ms {
+                0 => 3_600_000
+                3_600_000 => 86_400_000
+                _ => 0
+            }
+            s.sync_chaos_out()
+        }
+        .CycleTimezone => {
+            s.web.chaos.timezone = match s.web.chaos.timezone {
+                "" => "UTC"
+                "UTC" => "Asia/Tokyo"
+                _ => ""
+            }
+            s.sync_chaos_out()
+        }
+        .CycleNetwork => {
+            s.web.chaos.network = match s.web.chaos.network {
+                .Normal => .Slow3G
+                .Slow3G => .Offline
+                .Offline => .Normal
+            }
+            s.sync_chaos_out()
+        }
+        .CycleRole => {
+            s.web.chaos.role = match s.web.chaos.role {
+                "" => "alice"
+                "alice" => "bob"
+                "bob" => "admin"
+                _ => ""
+            }
+            s.sync_chaos_out()
+        }
     }
 }
