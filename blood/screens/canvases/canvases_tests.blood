@@ -82,6 +82,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .Quote { text } => out.push("quote $text\n")
             .Browse { url } => out.push("browse $url\n")
             .Copy { text } => out.push("copy $text\n")
+            .Ask => out.push("ask\n")
             .Menu { of, x, y } => out.push(match of { .Tab(id) => "menu ${id.text} ${x > 0.0 && y > 0.0}\n", .Options => "options ${x > 0.0 && y > 0.0}\n" })
         }
     }
@@ -132,6 +133,34 @@ test "the yard keeps its pick until another canvas is the main one, and a missio
     own.page.canvases = [a_canvas("status", "Status"), a_canvas("more-1", "More")]
     own.news()
     assert own.a.s.on_show() == .Some(cv("status")) && own.reads("Canvas options")
+}
+
+test "the yard says how old the board's own canvas is, and asks the captain for it once at a time" {
+    let r = rig(.Yard)
+    r.a.s.page.now = NOW.plus(base.Span.hours(3))
+    r.settle()
+    // Also while another one is on show.
+    r.press("Trail plan")
+    assert r.reads("v2 · updated 3h ago")
+    r.press("Ask captain to refresh")
+    r.a.s.is_sending = true
+    r.settle()
+    r.tell(.Ask)
+    assert r.outs() == "ask\n"
+    // Only a mission's is there, then none.
+    r.a.s.is_sending = false
+    r.board.main_canvas = .None
+    for rows in [r.page.canvases.clone(), []] {
+        r.page.canvases = rows.clone()
+        r.news()
+        assert r.reads("No board canvas yet") && !r.reads("Ask captain to refresh")
+        r.press("Make canvas")
+        assert r.outs() == "ask\n"
+    }
+    for place in [Place.Panel, .Mission(cv("plan"))] {
+        let other = rig(place)
+        assert !other.reads("Ask captain to refresh") && !other.reads("updated")
+    }
 }
 
 test "a tab is named in the chat with ⌘ held, and its menu opens by right click and by ⇧F10" {

@@ -141,7 +141,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
 fn Mac.heed_cards(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let later = ""
     for out in std.mem.replace(mut a.window.cards.screen.outs, []) {
-        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else if out is .Go(.LinkCanvas) { a.link_canvas(mut cmds) } else if out is .Go(.NewSession) { a.make(false, "", mut cmds) } else if out is .Go(.EndReviews) { a.ask_queue(mut cmds) { mut s, mut asked => s.asks_stop(mut asked) } } else { let no = a.window.heed_card(out); if no != "" { later = no } }
+        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else if out is .Go(.LinkCanvas) { a.link_canvas(mut cmds) } else if out is .Go(.NewSession) { a.make(false, "", mut cmds) } else if out is .Go(.EndReviews) { a.ask_queue(mut cmds) { mut s, mut asked => s.asks_stop(mut asked) } } else if out is .Go(.FindAgent) { a.find_agent(mut cmds) } else if out is .Go(.Import(runtime)) { a.import_from(if runtime is .Rex { .Rex } else { .T3 }, .None, mut cmds) } else if out is .Go(.ImportIssue(column)) { a.import_from(.Linear, column, mut cmds) } else if out is .Go(.MissingTickets) { a.import_from(.Due, .None, mut cmds) } else { let no = a.window.heed_card(out); if no != "" { later = no } }
     }
     if later != "" { a.not_yet(later, mut cmds) }
 }
@@ -182,16 +182,12 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         .Card(card) => w.open_card(card)
         .NoCard => w.close_card()
         .App(_) => return "Opening the agent's app"
-        .Import(_) => return "Importing a session"
-        .ImportIssue(_) => return "Importing an issue"
-        // `heed_cards` does these.
-        .EndReviews | .Sidebar | .LinkCanvas | .NewSession => ()
         .Review => w.turn_queue(true)
         .CaptainsCanvas => w.show_captains_canvas()
         .Yard => w.turn_yard()
-        .FindAgent => return "Finding an agent"
-        .MissingTickets => return "The list of missing tickets"
         .Settings => return "Board settings"
+        // `heed_cards` does these.
+        .EndReviews | .Sidebar | .LinkCanvas | .NewSession | .FindAgent | .Import(_) | .ImportIssue(_) | .MissingTickets => ()
     }
     ""
 }

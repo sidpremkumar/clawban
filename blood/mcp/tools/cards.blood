@@ -82,6 +82,7 @@ priv fn parent_named(text: str, page: data.BoardPage) -> Option<str> needs { dat
 }
 
 priv fn update_card(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    if call.is_confined && call.by is .CardAgent { .. } && call.flag("auto_move")?.is_some() { fail refused(AUTO_MOVE) }
     let card: data.Card = call.card()?
     call.leave_alone(card)?
     let page: data.BoardPage = board_page(card.board_id)?

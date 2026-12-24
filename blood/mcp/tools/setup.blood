@@ -154,6 +154,8 @@ priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
 
     let command: data.BoardCommand = if project.clone() is .Some(new) { .CreateForProject { project: new, name: name.clone(), columns, edits } } else { .Create { name: name.clone(), columns, edits } }
     let answer: data.Answer = call.act("create", .Board(command))?
+    // Without the project the board would mirror the whole team.
+    if project.clone() is .Some(new) && is_dry(answer) { return Said { words: dry("the Linear project \"${new.name}\" and the board \"$name\" for it would have been made") } }
     let .Some(.Board(id)) = answer.made.get_cloned(0) else {
         return Said { words: "Clawban is still making the board \"$name\", and nobody was made its captain. Look with clawban_list_boards in a moment, and don't create it again." }
     }
@@ -162,7 +164,7 @@ priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
     for note in answer.notes { lines.push(note.clone()) }
     // The board is there by now, so what goes wrong is told along with it.
     if captain is .Some(thread) {
-        let why: str = call.tries("captain", .Crew(.Seat { board: id, seat: .Captain, thread: .Some(base.TextId<base.of.Thread> { text: thread.clone() }) }))?
+        let (why, _) = call.tries("captain", .Crew(.Seat { board: id, seat: .Captain, thread: .Some(base.TextId<base.of.Thread> { text: thread.clone() }) }))?
         lines.push(if why.is_empty() { "Captain thread: $thread." } else { "The captain wasn't set: $why" })
     } else if seats { lines.push(if rex.is_some() { "No captain set: on a Rex board a new session takes the seat. Use clawban_start_mate." } else { "No captain set: the calling thread's id is unknown. Use clawban_set_mate with a thread_id." }) }
     if !has_place { lines.push("No T3 project linked, so agents can't be started on its cards yet.") }
@@ -171,10 +173,10 @@ priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
     said(std.text.join(lines, "\n"), board_info(board_page(id)?))?
 }
 
-/// Why it was refused, "" when it wasn't.
-priv fn Call.tries(call: Call, word: str, command: data.Command) -> str needs { data.Engine } fails { data.Gone } {
-    let _ = call.act(word, command) catch { data.Refused { why, may_have_happened, .. } => return data.Refused { why, may_have_happened }.words(), data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
-    ""
+/// Why it was refused, "" when it wasn't, and whether it was a dry run.
+priv fn Call.tries(call: Call, word: str, command: data.Command) -> (str, bool) needs { data.Engine } fails { data.Gone } {
+    let answer: data.Answer = call.act(word, command) catch { data.Refused { why, may_have_happened, .. } => return (data.Refused { why, may_have_happened }.words(), false), data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    ("", is_dry(answer))
 }
 
 /// Asks for whoever is missing, and says what came of it.
@@ -182,11 +184,12 @@ fn Call.start_crew(call: Call, board: data.Board) -> str needs { data.Engine } f
     let how: data.Start = data.Start {}
     let needs_captain: bool = board.captain.is_none()
     if needs_captain {
-        let captain: str = call.tries("start captain", .Crew(.Start { board: board.id, seat: .Captain, how: how.clone() }))?
+        let (captain, only_dry) = call.tries("start captain", .Crew(.Start { board: board.id, seat: .Captain, how: how.clone() }))?
         if !captain.is_empty() { return "The captain didn't start: $captain" }
-        if board.minion.is_some() { return "A captain is starting." }
+        if board.minion.is_some() { return if only_dry { dry("a captain would have been started") } else { "A captain is starting." } }
     }
-    let minion: str = call.tries("start minion", .Crew(.Start { board: board.id, seat: .Minion, how }))?
+    let (minion, only_dry) = call.tries("start minion", .Crew(.Start { board: board.id, seat: .Minion, how }))?
+    if only_dry { return dry(if needs_captain { "a captain and a minion would have been started" } else { "a minion would have been started" }) }
     let said: str = if needs_captain { "A captain is starting." } else { "" }
     if !minion.is_empty() { return "$said The minion didn't start: $minion".trim() }
     if needs_captain { "A captain and a minion are starting." } else { "A minion is starting." }
@@ -247,6 +250,7 @@ priv fn set_board_icon(call: Call) -> Said needs { data.Engine } fails { data.Re
     if sign is .Some(text) { edit = .Icon(.Some(emoji(text)?)) }
     if address is .Some(url) { edit = web_picture(url)? }
     if path is .Some(file) {
+        if call.by != .Agent { fail refused(IMAGE_PATH) }
         if !call.in_home(file).starts_with("/") { fail refused("image_path must be an absolute path.") }
         edit = .IconFrom { path: call.in_home(file) }
     }

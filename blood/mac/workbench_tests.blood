@@ -45,6 +45,7 @@ test "the canvas goes with the chat it stands beside, and is back with it" {
     let ropes = r.a.window.panel.left.mission
     r.press("Workbench")
     r.has_page("reef")
+    r.hear(.Panel { what: .Canvas })
     let others: Vec<screens.yard.Chat> = [.Board, .Crew, .Agent(number(9))]
     for chat in others {
         r.hear(.Yard { what: .Show { chat, mention: false } })
@@ -68,7 +69,8 @@ test "the canvas goes with the chat it stands beside, and is back with it" {
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(board_page(2, true))
     r.lists(2, ["reef"])
-    assert !r.a.window.canvases.is_beside && r.web() == ""
+    // Nothing of the first board's is there. The second one's own place is empty, as it has no canvas of its own yet.
+    assert r.web() == "" && !r.says("Map reef")
 }
 
 test "a card's page, the yard and the canvas beside it don't lie over each other, and both ways back show the canvas again" {
@@ -89,6 +91,41 @@ test "a card's page, the yard and the canvas beside it don't lie over each other
         r.has_page("reef")
         assert !r.says("Card panel") && r.a.window.card.on.is_none() && r.a.window.has_yard() && r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}" && !r.a.window.reads.contains(canvas_read("quay"))
     }
+}
+
+test "the board's canvas stands beside the board's chat alone, until the user hides it" {
+    let r = at_ropes()
+    let page = board_page(1, true)
+    page.board.canvases = [json.keep(canvas(id, "Map $id")) for id in ["quay", "reef"]]
+    page.main_canvas = .Some(cv("quay"))
+    r.shows(page.clone())
+    r.press("Workbench")
+    r.hear(.Yard { what: .Show { chat: .Board, mention: false } })
+    r.has_page("quay")
+    assert r.says("Board chat") && r.has_list() && r.canvas_at() is .Some(at) && at.w >= r.column() && r.web() == "quay ${CANVAS_SLOT + 1}"
+    r.press("Hide the board canvas")
+    assert r.canvas_at() is .None && r.web() == "" && left_of(r, 1).board_canvas_hidden && !r.a.window.reads.contains(canvas_read("quay"))
+    r.press("Show the board canvas")
+    r.hear(.Yard { what: .Show { chat: .Crew, mention: false } })
+    assert r.canvas_at() is .None && !r.says("Hide the board canvas") && !r.says("Show the board canvas")
+    r.hear(.Yard { what: .Show { chat: .Board, mention: false } })
+    r.has_page("quay")
+    // Pressed twice, it is asked once, and again only after the engine answered.
+    let _ = r.commands()
+    for how in [Ended.Refused(data.Refused { why: "No." }), .Did(data.Answer { made: [], notes: [] })] {
+        r.press("Ask captain to refresh")
+        r.hear(.Canvases { at: BESIDE, what: .Ask })
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 == .Crew(.AskForCanvas { board: number(1) })
+        r.came(.Ended { n: sent[0].0, how: how.clone() })
+    }
+    // The board has none yet, and its place says how to get one.
+    page.main_canvas = .None
+    page.board.canvases = []
+    r.shows(page)
+    r.lists(1, [])
+    r.press("Make canvas")
+    assert r.commands().len() == 1 && r.canvas_at().is_some()
 }
 
 test "the mission's column stays between its widths" {
