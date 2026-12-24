@@ -5,7 +5,7 @@ line here is open**, that is until every line says "merged".
 
 - **State** is one of: not begun, being built, in PR #n, merged. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
-- **A** or **B** beside the state of an open line: somebody using the app daily would miss it or lose work, or the rest. A is built first.
+- **(A)** at the end of a feature means that somebody who uses the app daily would miss it or lose work, **(B)** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
@@ -22,11 +22,12 @@ line here is open**, that is until every line says "merged".
 | A notification is taken back once it no longer holds | 6 | 6c | merged | – |
 | A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | merged | – |
 | Pasted pictures in the chat of an agent in Rex, and not the lines with their paths or Clawban's notes | 6 | 6c | merged | – |
-| Who wrote a message in the chat of an agent in Rex, when it wasn't the user | 6 | 6c | not begun | – |
+| Who wrote a message in the chat of an agent in Rex, when it wasn't the user | 6 | 6e | in review | – |
 | The first board's name, the line, name and size of a pasted picture, and whether a service needs the user: written down once, in `data` | 6 | 6c | merged | – |
-| A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
+| A fresh look at a card's agent when the user asks for one | 6 | 6e | in review | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
-| Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
+| Filing an agent's thread away while its forks stay | 6 | 6e | in review | – |
+| Titles in the notes to a captain, a minion or a mission's mate are one line and cut. **Has to be in before anyone uses this on real data** | 6 | 6e | in review | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
 | The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
@@ -62,11 +63,14 @@ line here is open**, that is until every line says "merged".
 | Skills after a slash in a chat | 8 | 6e | merged | – |
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | merged | – |
 | Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | merged | 300 / 150 |
-| Files that another app only promises when they are dropped, such as a mail or a photo | 8 | 6e | in review | – |
+| Files that another app only promises when they are dropped, such as a mail or a photo | 8 | 6e | merged | – |
+| Such a file dropped while Settings are open goes nowhere, as other files do | 8 | 6e | in review | – |
 | QA with real windows: a mail and a photo dropped on a chat from their own apps, and one that its app only writes after the two minutes | 12 | Open | not begun | – |
-| Notes for a coordinator that go with a message | 8 | 6e | in review | 100 / 60 |
+| QA with a real Clove, on a throwaway repository made for it: "Remove this clone, keep those made from it", and those are still whole afterwards | 12 | Open | not begun | – |
+| Notes for a coordinator that go with a message | 8 | 6e | merged | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
-| The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | in review | – |
+| The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | merged | – |
+| Canvases in the colours of T3 Code's theme | 8 | 6e | in review | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
@@ -76,7 +80,8 @@ line here is open**, that is until every line says "merged".
 | The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
-| The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | in review | – |
+| The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | merged | – |
+| The Shipping Yard: a finished mission's row says its goal while the pointer rests on it (B) | 8 | 6e | not begun | – |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
@@ -164,19 +169,23 @@ line here is open**, that is until every line says "merged".
 | New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
+| Worktrees: one press ticks every worktree that may go (B) | 8 | 6e | not begun | – |
+| Worktrees: each row says whether Clove or git made it, and which merged pull request lets it go (B) | 8 | 6e | not begun | – |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
 | A `clawban://` link to a mission opens it on its board | 8 | 6g | in PR #NUM | – |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
-| The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
-| The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
+| The texts for a bug report and for a chat's debug text | 8 | 6e | in review | 100 / 30 |
+| The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6e | in review | 60 / 20 |
+| The debug text also has how each chat's run stands and how full it is, Rex's panes and hooks, and the mates of missions (B) | 8 | 6e | not begun | – |
+| Copy Debug Info also in the chats of agents and of missions' mates (B) | 8 | 6e | not begun | – |
 | The Getting Started tour, and Diagnostics | 8 | 6e | merged | 748 / 165 |
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | not begun: after the claw | 50 / 30 |
-| The iPhone app | 9 | 6b | being built | 3,990 / 1,820 |
+| The iPhone app | 9 | 6b | being built | 3,990 / 1,830 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
 | The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | merged | – |
@@ -186,17 +195,17 @@ line here is open**, that is until every line says "merged".
 | The iPhone shows the chats with the captain and the missions' mates as the Mac does, with their questions, links and older entries | 9 | 6b | being built | – |
 | The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | merged | – |
 | In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | merged | 35 / 105 |
-| The iPhone shows canvases, over the whole screen or beside the chat, with a box to ask for changes, and hands them on as a PDF; an item's page stands in the Inbox | 9 | 6b | being built | – |
+| The iPhone shows canvases, over the whole screen or beside the chat, with a box to ask for changes, and hands them on as a PDF; an item's page stands in the Inbox and in the tray | 9 | 6b | being built | – |
 | The times on the iPhone go on while nothing else changes | 9 | 6b | being built | – |
 | The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | merged | 40 / 50 |
 | What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | being built | – |
 | What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | being built | – |
 | On the iPhone what a board's Inbox and its agents ask is answered in the tray over the captain's chat | 9 | 6b | being built | – |
-| The iPhone has the message board of a board's Inbox, with a text box of UIKit's | 9 | 6b | not begun, B | – |
+| The iPhone has the message board of a board's Inbox, with a text box of UIKit's (B) | 9 | 6b | not begun | – |
 | The iPhone's boards are found by name and switched in a sheet, and Settings has one | 9 | 6b | being built | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | being built | – |
-| What a captain's message is about stands under it on the iPhone as it is now, a mission, a question or a review, and is answered there | 9 | 6b | not begun, B | – |
-| A sheet on the iPhone goes away when it is pulled down | 9 | 6b | not begun, B | – |
+| What a captain's message is about stands under it on the iPhone as it is now, a mission, a question or a review, and is answered there (B) | 9 | 6b | not begun | – |
+| A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | not begun | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,900 / 440 |

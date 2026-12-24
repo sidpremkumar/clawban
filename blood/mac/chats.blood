@@ -4,6 +4,8 @@ namespace mac
 
 /// How many entries a page has.
 priv const MOST: u32 = 100
+/// How many of the last ones a debug text has.
+priv const LAST: u64 = 12
 
 /// What waits for the engine's answer: what was done with `id` of the chat `key`.
 priv struct Asked { n: u64, key: str, id: str, what: Did, pictures: Vec<str> = [] }
@@ -34,6 +36,8 @@ pub struct Chats {
     /// The chat that files are being picked for, and how large those are that were attached since the app opened.
     picks_for: str = ""
     priv sizes: Map<str, u64> = Map.new()
+    /// For [[Chats.last_said]].
+    priv last: Vec<str> = []
     asks: Vec<shell.Ask<Win, Msg>> = []
     models: Models = Models {}
 }
@@ -52,6 +56,7 @@ fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str
     if c.thread == thread { return }
     c.thread = thread.clone()
     c.before = .None
+    c.last = []
     c.has_skills = false
     let key = if thread is .Some(id) { id.text } else { "" }
     let is_new = c.screen.talk_of(key) is .None
@@ -127,6 +132,20 @@ fn Chats.quote(mut c: Chats, line: str) {
     c.screen.talks[now].draft.focus()
 }
 
+/// The last entries of the open chat as the engine gave them, so without secrets, each cut short: the end of a debug text.
+fn Chats.last_said(c: Chats) -> str { "\n\nlast of the open chat:\n${if c.last.is_empty() { "- nothing" } else { std.text.join(c.last, "\n") }}" }
+
+priv fn in_short(i: data.ChatItem) -> str {
+    let text = base.first_chars(base.one_line(i.text), 220)
+    match i.body {
+        .Words => "- ${match i.by { .User => "user", .Agent => "agent", .Captain => "captain", .MissionMate => "mission mate", .Minion => "minion", .Clawban => "Clawban", .Inbox => "Inbox", .Instructions => "instructions" }}: $text"
+        .Call { output, .. } => "- tool: $text${if output.is_empty() { "" } else { " → ${base.first_chars(base.one_line(output), 100)}" }}"
+        .Thought => "- (thought)"
+        .Question { .. } => "- question: $text"
+        .Notice { error } => "- ${if error { "error" } else { "notice" }}: $text"
+    }
+}
+
 /// The pages it needs.
 fn Chats.reads(c: Chats) -> Vec<data.Read> {
     let .Some(thread) = c.thread else { return [] }
@@ -148,6 +167,7 @@ fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
         }
         return
     }
+    if c.thread == .Some(thread.clone()) { c.last = [in_short(i) for i in page.items.slice(page.items.len().saturating_sub(LAST), page.items.len())] }
     c.models.has(page)
     c.dress(at)
     screens.talk.show(mut c.screen.talks[at], page)
