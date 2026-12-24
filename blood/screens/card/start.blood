@@ -265,6 +265,9 @@ fn draw_start(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
         else if s.lacks_linear(k) { data.NO_LINEAR } else { "Starts a ${if rex { "Rex pane" } else { "thread" }} with the $hears as the prompt." }
     v.row("go", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
         kit.button(mut v, "start", if busy { if rex { "Starting Rex pane…" } else { "Starting thread…" } } else if rex { "Start in Rex" } else { "Start agent" }, kit.ButtonLook { kind: .Primary, icon: "play.fill", busy, disabled: !s.can_start(k), tip }, t, .Start { what: .Go })
+        if k.take_over_target().is_some() {
+            kit.button(mut v, "take_over", "Take Over", kit.ButtonLook { kind: .Plain, icon: "wrench.and.screwdriver", tip: "Boot and open this card's branch World in Workshop as Owned" }, t, .Act { act: .TakeOver })
+        }
         kit.icon_button(mut v, "options", "Start options", "slider.horizontal.3", kit.ButtonLook { on: .Some(s.start.open), disabled: busy }, t, .Start { what: .Options })
     }
     // A tip needs a pointer over it, and this is why nothing can start.

@@ -1,0 +1,10 @@
+namespace screens.card
+
+test "Take Over button emits TakeOver with card branch and worktree" {
+    let r = rig({ mut m =>
+        m.page.card.agent = .Some(json.keep(data.Agent { branch: .Some("feat/s4"), worktree_path: .Some("/tmp/worlds/demo-s4"), ..agent(.Completed) }))
+        m.board.board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/repo/demo", repo_title: "Demo", base_branch: "main" }))
+    })
+    r.press("Take Over")
+    assert r.outs() == "take_over /repo/demo /tmp/worlds/demo-s4 feat/s4"
+}

@@ -1,0 +1,302 @@
+/// Authenticated loopback-only HTTP/1.1 + WebSocket + SSE reverse-proxy front door (`127.0.0.1:<front-door>` -> `127.0.0.1:<app-port>`).
+/// Mints per-World cryptographic tokens via `std.sys.Random`, validates strict `Host` + `Origin` + `HttpOnly; SameSite=Strict`
+/// cookie / bootstrap header auth (returning `403` on failure), enforces S2 event-order schedules (`HoldUntil`, `Delay`, `Drop`, `Duplicate`)
+/// with bounded queues, and tears down cleanly with 0 leaked sockets.
+namespace worlds
+
+pub shareable extern service ProxyNative {
+    fn start(upstream_port: u16, token: [u8], mut front_port: u16) -> u64 = "worlds_proxy_start";
+    fn set_schedule(handle: u64, rules: [u8], cap_bytes: u64, cap_messages: u64, cap_duration_ms: u64) = "worlds_proxy_set_schedule";
+    fn poll(handle: u64, mut buf: [u8], mut len: u64, mut requests: u64, mut rejected: u64) = "worlds_proxy_poll";
+    fn stop(handle: u64) = "worlds_proxy_stop";
+}
+
+/// Front-door listener details returned when a world's reverse proxy starts.
+@derive(Eq, Show)
+pub struct ProxyStarted {
+    pub handle: u64
+    pub front_door_port: u16
+    pub token: str
+}
+
+/// Snapshot of traffic captured by a world's front-door reverse proxy.
+@derive(Eq)
+pub struct ProxySnapshot {
+    pub flows: Vec<data.ProxyFlow> = []
+    pub requests: u64 = 0
+    pub rejected: u64 = 0
+}
+
+/// Error returned when a world's front-door reverse proxy cannot start or mint a cryptographic token.
+@derive(Eq, Show)
+pub struct ProxyError { pub why: str }
+
+/// Effectful boundary for starting, scheduling, polling, and stopping per-world reverse proxies.
+pub shareable service ProxyService {
+    fn start(upstream_port: u16) -> ProxyStarted fails { ProxyError };
+    fn set_schedule(handle: u64, schedule_json: str);
+    fn poll_flows(handle: u64) -> ProxySnapshot;
+    fn stop(handle: u64);
+}
+
+priv const HEX: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+
+/// Mints a 256-bit (64 lowercase hex characters) per-World cryptographic bearer/cookie bootstrap token via `std.sys.Random`.
+pub fn mint_world_token() -> str needs { std.sys.Random } fails { ProxyError } {
+    let raw = std.sys.Random.bytes(32) catch { _ => fail ProxyError { why: "Could not generate cryptographic front-door token." } }
+    let out: Vec<u8> = []
+    for b in raw {
+        out.push(HEX[(b >> 4).to_u64()])
+        out.push(HEX[(b & 15).to_u64()])
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Cookie name scoped to a specific front-door loopback port so tokens never collide across ports.
+pub fn front_door_cookie_name(front_door_port: u16) -> str { "__clawban_ws_$front_door_port" }
+
+/// `Set-Cookie` header value establishing an `HttpOnly; SameSite=Strict` front-door session cookie.
+pub fn front_door_set_cookie(front_door_port: u16, token: str) -> str {
+    "${front_door_cookie_name(front_door_port)}=$token; Path=/; HttpOnly; SameSite=Strict"
+}
+
+/// Request headers checked by `validate_front_door_request` (named fields prevent transposing strings).
+@derive(Eq, Show)
+pub struct FrontDoorCheck {
+    pub front_door_port: u16
+    pub expected_token: str
+    pub host: str
+    pub origin: str = ""
+    pub cookie_header: str = ""
+    pub token_header: str = ""
+    pub auth_header: str = ""
+    pub sec_fetch_site: str = ""
+}
+
+/// Pure Blood validation of front-door `Host`, `Origin`, `Sec-Fetch-Site`, and cookie/header auth (mirrors `native/proxy.c`).
+/// Never accepts URL query tokens. Returns `.Ok(())` or `.Err(reason)` (`403 Forbidden`).
+pub fn validate_front_door_request(req: FrontDoorCheck) -> Result<(), str> {
+    if req.expected_token.len() < 32 { return .Err("Forbidden: missing world token") }
+    let want_host = "127.0.0.1:${req.front_door_port}"
+    if req.host.trim() != want_host { return .Err("Forbidden: invalid Host header") }
+    let clean_origin = req.origin.trim()
+    if !clean_origin.is_empty() && !std.text.eq_ignore_ascii_case(clean_origin, "http://$want_host") {
+        return .Err("Forbidden: cross-origin request rejected")
+    }
+    if std.text.eq_ignore_ascii_case(req.sec_fetch_site.trim(), "cross-site") {
+        return .Err("Forbidden: cross-site request rejected")
+    }
+    let cookie_name = front_door_cookie_name(req.front_door_port)
+    let cookie_ok = cookie_contains_token(req.cookie_header, cookie_name, req.expected_token)
+    let hdr_ok = constant_time_eq(req.token_header.trim(), req.expected_token)
+    let bearer_ok = bearer_token_matches(req.auth_header, req.expected_token)
+    if !cookie_ok && !hdr_ok && !bearer_ok {
+        return .Err("Forbidden: missing or invalid Clawban Workshop token")
+    }
+    .Ok(())
+}
+
+/// Byte-safe, UTF-8-safe case-insensitive `"Bearer <token>"` matcher (never slices `str` mid-codepoint).
+priv fn bearer_token_matches(auth_header: str, expected: str) -> bool {
+    let b = std.bytes.of_str(auth_header.trim()); let exp = std.bytes.of_str(expected)
+    if b.len() <= 7 || exp.is_empty() { return false }
+    let p: [u8; 7] = [98, 101, 97, 114, 101, 114, 32]
+    for i in 0..7u64 { if (if b[i] >= 65 && b[i] <= 90 { b[i] + 32 } else { b[i] }) != p[i] { return false } }
+    let (s, e): (u64, u64) = (7, b.len())
+    while s < e && (b[s] == 32 || b[s] == 9) { s += 1 }
+    while e > s && (b[e - 1] == 32 || b[e - 1] == 9) { e -= 1 }
+    if e - s != exp.len() { return false }
+    let diff: u8 = 0
+    for i in 0..exp.len() { diff = diff | (b[s + i] ^ exp[i]) }
+    diff == 0
+}
+
+priv fn constant_time_eq(a: str, b: str) -> bool {
+    let ab = std.bytes.of_str(a)
+    let bb = std.bytes.of_str(b)
+    if ab.len() != bb.len() || ab.is_empty() { return false }
+    let diff: u8 = 0
+    for i in 0..ab.len() { diff = diff | (ab[i] ^ bb[i]) }
+    diff == 0
+}
+
+priv fn cookie_contains_token(header: str, name: str, token: str) -> bool {
+    for part in header.split(";") {
+        let trimmed = part.trim()
+        let .Some(eq) = (try trimmed.find("=")).ok() else { continue }
+        let k = trimmed[..eq].trim()
+        let v = trimmed[eq + 1..].trim()
+        if k == name && constant_time_eq(v, token) { return true }
+    }
+    false
+}
+
+/// Wire format of S2 `workshop.Schedule.to_json` decoded directly in `worlds` with zero extra package deps.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireOp {
+    transport: str = ""
+    method: str = ""
+    path_contains: str = ""
+    occurrence: u64 = 0
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireRule {
+    id: u64 = 0
+    match_op: WireOp = WireOp {}
+    action: str = "pass"
+    delay_ms: u64 = 0
+    duplicate_count: u32 = 0
+    release_after: Option<WireOp> = .None
+    enabled: bool = true
+}
+
+@derive(Copy, std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireCaps {
+    max_bytes: u64 = 4_194_304
+    max_messages: u64 = 128
+    max_duration_ms: u64 = 15_000
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireSchedule {
+    tier: str = "Owned"
+    caps: WireCaps = WireCaps {}
+    rules: Vec<WireRule> = []
+}
+
+priv fn push_nul(mut out: std.bytes.Bytes, text: str) {
+    let clean = text.replace("\0", "")
+    out.push_str("$clean\0")
+}
+
+pub fn pack_schedule(schedule_json: str) -> (Vec<u8>, u64, u64, u64) {
+    let .Ok(sched) = (try std.json.decode<WireSchedule>(schedule_json)) else {
+        return ([], 4_194_304, 128, 15_000)
+    }
+    let out = std.bytes.Bytes.new()
+    for r in sched.rules {
+        if !r.enabled { continue }
+        let rel = r.release_after ?? WireOp {}
+        push_nul(mut out, "${r.id}")
+        push_nul(mut out, r.action)
+        push_nul(mut out, "${r.delay_ms}")
+        push_nul(mut out, "${r.duplicate_count}")
+        push_nul(mut out, r.match_op.transport)
+        push_nul(mut out, r.match_op.method)
+        push_nul(mut out, r.match_op.path_contains)
+        push_nul(mut out, "${r.match_op.occurrence}")
+        push_nul(mut out, rel.transport)
+        push_nul(mut out, rel.method)
+        push_nul(mut out, rel.path_contains)
+        push_nul(mut out, "${rel.occurrence}")
+    }
+    (std.bytes.Bytes.into_vec(move out), sched.caps.max_bytes, sched.caps.max_messages, sched.caps.max_duration_ms)
+}
+
+priv fn parse_u64(text: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(text.trim()) {
+        if b < 48 || b > 57 { break }
+        let digit = (b - 48).to_u64()
+        let .Some(scaled) = (try n.checked_mul(10)).ok() else { break }
+        let .Some(added) = (try scaled.checked_add(digit)).ok() else { break }
+        n = added
+    }
+    n
+}
+
+priv fn parse_flows(tsv: str) -> Vec<data.ProxyFlow> {
+    let out: Vec<data.ProxyFlow> = []
+    for line in tsv.lines() {
+        if line.is_empty() { continue }
+        let cols = line.split("\t")
+        if cols.len() < 8 { continue }
+        let status = std.num.min(parse_u64(cols[4]), 999).to_u16()
+        let dur_us = parse_u64(cols[5])
+        let traceparent = if cols.len() >= 9 { cols[8].clone() } else { "" }
+        out.push(data.ProxyFlow {
+            seq: parse_u64(cols[0])
+            transport: cols[1].clone()
+            method: cols[2].clone()
+            path: cols[3].clone()
+            status
+            duration_ms: (dur_us.to_f64()) / 1000.0
+            state: cols[6].clone()
+            detail: cols[7].clone()
+            traceparent
+        })
+    }
+    out
+}
+
+/// Real `ProxyService` backed by `native/proxy.c` and `std.sys.Random`.
+pub layer LiveProxy: ProxyService needs { ProxyNative, std.sys.Random } {
+    fn start(upstream_port: u16) -> ProxyStarted fails { ProxyError } {
+        let token = mint_world_token()?
+        let front_port: u16 = 0
+        let handle = ProxyNative.start(upstream_port, std.bytes.of_str(token), mut front_port)
+        if handle == 0 || front_port < 1024 || front_port == outside.RESERVED_MCP_PORT {
+            fail ProxyError { why: "Could not start loopback front-door reverse proxy." }
+        }
+        ProxyStarted { handle, front_door_port: front_port, token }
+    }
+
+    fn set_schedule(handle: u64, schedule_json: str) {
+        let (packed, cap_bytes, cap_messages, cap_duration_ms) = pack_schedule(schedule_json)
+        ProxyNative.set_schedule(handle, packed, cap_bytes, cap_messages, cap_duration_ms)
+    }
+
+    fn poll_flows(handle: u64) -> ProxySnapshot {
+        let buf: [u8; 32768] = [0u8; 32768]
+        let len: u64 = 0
+        let requests: u64 = 0
+        let rejected: u64 = 0
+        ProxyNative.poll(handle, mut buf, mut len, mut requests, mut rejected)
+        let flows = if len > 0 { parse_flows(std.text.from_utf8_lossy(buf[0..len])) } else { [] }
+        ProxySnapshot { flows, requests, rejected }
+    }
+
+    fn stop(handle: u64) {
+        ProxyNative.stop(handle)
+    }
+}
+
+/// Deterministic fake `ProxyService` for pure lifecycle unit tests without binding real sockets.
+pub struct FakeProxyState {
+    pub next_handle: u64 = 1
+    pub next_port: u16 = 42_100
+    pub started: Vec<(u64, u16, u16)> = []
+    pub schedules: Vec<(u64, str)> = []
+    pub stopped: Vec<u64> = []
+    pub flows: Map<u64, ProxySnapshot> = Map.new()
+}
+
+pub layer FakeProxy(state: Shared<Mutex<FakeProxyState>>): ProxyService {
+    fn start(upstream_port: u16) -> ProxyStarted fails { ProxyError } {
+        Shared.with_mutex(state) { mut s =>
+            let handle = s.next_handle
+            s.next_handle += 1
+            let front_port = s.next_port
+            s.next_port += 1
+            s.started.push((handle, upstream_port, front_port))
+            ProxyStarted {
+                handle
+                front_door_port: front_port
+                token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            }
+        }
+    }
+
+    fn set_schedule(handle: u64, schedule_json: str) {
+        Shared.with_mutex(state) { mut s => s.schedules.push((handle, schedule_json.clone())) }
+    }
+
+    fn poll_flows(handle: u64) -> ProxySnapshot {
+        Shared.with_mutex(state) { mut s => s.flows.lookup(handle) ?? ProxySnapshot {} }
+    }
+
+    fn stop(handle: u64) {
+        Shared.with_mutex(state) { mut s => s.stopped.push(handle) }
+    }
+}

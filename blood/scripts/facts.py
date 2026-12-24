@@ -38,7 +38,8 @@ ABOUT = {
     "takeover": ("pack", "scripts/takeover", "takeover"),
 }
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
-PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",)}
+PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",),
+            "workshop": ("engine.rounds", "engine.trial", "workshop.main")}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
 MOST = 102_500
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
@@ -151,8 +152,8 @@ WRITES = re.compile(r"\.append\([^()]*,|\.Logs\b|\bStdio\.(?:eprint|write_err)|\
 # These may have words that somebody else wrote, and have them from `keys.Redactor`: the whole text first, cut after it.
 CLEANED = {"engine/debug.blood", "engine/notices.blood", "engine/traces.blood", "mac/chats.blood", "mac/logs.blood", "rex/audit.blood"}
 # These only hand on what was cleaned, open the folder, or have nothing but Clawban's own words.
-OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/server.blood", "files/folder.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
-             "mac/window.blood", "mcp/bridge/main.blood", "mcp/serve.blood", "mcp/server/main.blood", "shell/native/app.m", "shell/native/composer.m", "store/held.blood"}
+OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/server.blood", "engine/workshop.blood", "files/folder.blood", "graph/originals.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
+             "mac/window.blood", "mcp/bridge/main.blood", "mcp/serve.blood", "mcp/server/main.blood", "shell/native/app.m", "shell/native/composer.m", "store/held.blood", "workshop/main/main.blood"}
 
 
 def unlisted_writers(texts):
@@ -227,6 +228,8 @@ def deps():
             if f.startswith("shell/") and runs_as_press((ROOT / f).read_text(errors="replace"))]
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
+    bad += [f"{f}: std.crypto is forbidden in the workspace" for f in files()
+            if f.endswith(".blood") and "std.crypto" in (ROOT / f).read_text()]
     return bad
 
 
@@ -300,8 +303,9 @@ def owner(file, have):
 
 
 def strangers(files, have):
-    """Code that no package and no script has, so nobody knows what it changes. The trials and proofs have checks of their own."""
-    known = ("scripts", "spikes", "proofs", "workspace.blood", "pack")
+    """Code that no package and no script has, so nobody knows what it changes. The trials, proofs, fixtures and vendored code
+    have checks of their own."""
+    known = ("scripts", "spikes", "proofs", "fixtures", "third_party", "workspace.blood", "pack")
     return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in known)]
 
 
@@ -347,14 +351,14 @@ def chosen(*args):
 
 
 def is_test(f):
-    """Tests, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app will take
-    over, such as a script that uploads it, is product."""
+    """Tests, fixtures, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app
+    will take over, such as a script that uploads it, is product."""
     proof = r"proofs/[^/]+/(.*/)?((scripts|tests)/.*|(proof|drive)\.\w+|check-[^/]*)"
-    return bool(re.fullmatch(rf"scripts/.*|.*_tests\.blood|.*Tests\.swift|{proof}", f))
+    return bool(re.fullmatch(rf"scripts/.*|fixtures/.*|.*_tests\.blood|.*Tests\.swift|{proof}", f))
 
 
 def lines():
-    steps, paths, count, wide, generated, bad, lasting, accepted = [], {}, {}, {}, 0, [], [0, 0, 0], {}
+    steps, paths, count, wide, generated, vendored, bad, lasting, accepted = [], {}, {}, {}, 0, 0, [], [0, 0, 0], {}
     for row in (ROOT / "scripts/budget.txt").read_text().splitlines():
         if row.startswith("accepted "):
             _, step, product, tests, why = row.split(maxsplit=4)
@@ -378,13 +382,15 @@ def lines():
         n = len(text.splitlines())
         if path.suffix == ".lock" or "generated" in path.parts:
             generated += n
+        elif "third_party" in path.parts:
+            vendored += n
         elif path.suffix in CODE:
             fits = [p for p in paths if f == p or f.startswith(p + "/")]
             if fits:
                 step = paths[max(fits, key=len)]
                 count[step][is_test(f)] += n
                 wide[step] += 0 if is_test(f) else len(text)
-                if not f.startswith("proofs/"):
+                if not f.startswith("proofs/") and step != "W":
                     lasting[is_test(f)] += n
                     lasting[2] += 0 if is_test(f) else len(text)
             else:
@@ -409,6 +415,14 @@ def lines():
     elif lasting[0] > MOST:
         bad.append(f"{lasting[0]:,} lines of product without proofs/, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
     print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, {lasting[2]:,} characters, tests {lasting[1]:,}")
+    if vendored:
+        print(f"vendored (third_party/): {vendored:,}")
+    for pkg in sorted({pathlib.PurePath(f).parts[1] for f in files() if f.startswith("third_party/") and len(pathlib.PurePath(f).parts) > 2}):
+        if not (ROOT / "third_party" / pkg / "LICENSE").is_file():
+            bad.append(f"third_party/{pkg}: missing LICENSE")
+        up = ROOT / "third_party" / pkg / "UPSTREAM.md"
+        if not up.is_file() or not re.search(r"\b[0-9a-f]{40}\b", up.read_text()):
+            bad.append(f"third_party/{pkg}: UPSTREAM.md must exist and name a pinned 40-hex commit SHA")
     print(f"generated: {generated:,}")
     return bad
 

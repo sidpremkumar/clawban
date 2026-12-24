@@ -43,6 +43,7 @@
 extern char **environ;
 static NSWindow *g_win;
 static double g_x, g_y;
+static NSEventModifierFlags g_mods;
 static bool g_focus;
 static NSPasteboard *g_clip;
 static bool g_covered;
@@ -195,7 +196,7 @@ static void mouse(NSEventType type, double x, double y, NSInteger clicks) {
     g_right = type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp;
     bool pressed = type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseDragged || type == NSEventTypeRightMouseDown;
     [NSApp postEvent:[NSEvent mouseEventWithType:type location:NSMakePoint(x, NSHeight(g_win.contentView.bounds) - y)
-        modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:g_win.windowNumber context:nil
+        modifierFlags:g_mods timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:g_win.windowNumber context:nil
         eventNumber:0 clickCount:clicks pressure:pressed ? 1 : 0] atStart:NO];
 }
 
@@ -476,6 +477,13 @@ static void run_line(NSString *line) {
     else if (is(@"turns")) turns((int)a, (int)b, (int)c);
     else if (is(@"right")) on_main(^{ mouse(NSEventTypeRightMouseDown, a, b, 1), mouse(NSEventTypeRightMouseUp, a, b, 1); });
     else if (is(@"wheel")) evenly(MAX(1, (int)d), ^(int i) { (void)i; wheel(a, b, c); });
+    else if (is(@"flags")) on_main(^{
+        g_mods = ([words containsString:@"opt"] ? NSEventModifierFlagOption : 0) | ([words containsString:@"cmd"] ? NSEventModifierFlagCommand : 0)
+            | ([words containsString:@"shift"] ? NSEventModifierFlagShift : 0) | ([words containsString:@"ctrl"] ? NSEventModifierFlagControl : 0);
+        [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSMakePoint(g_x, NSHeight(g_win.contentView.bounds) - g_y)
+            modifierFlags:g_mods timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:g_win.windowNumber context:nil
+            characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:58] atStart:NO];
+    });
     else if (is(@"keys")) on_main(^{ believe_in_keys(); });
     else if (is(@"key")) {
         NSArray<NSString *> *parts = [words componentsSeparatedByString:@" then "];

@@ -13,6 +13,8 @@ pub enum Msg {
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
     Bridge { what: screens.bridge.In }
+    Workshop { what: screens.workshop.In }
+    WorkshopTick
     Cards { what: screens.board.In }
     Card { what: CardIn }
     /// The folder that the user picked in macOS's dialog.
@@ -129,9 +131,16 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent() } }
+fn Mac.work(a: Mac) -> recover.Work {
+    recover.Work {
+        screen: if a.window.side.on is .Workshop { "workshop" } else { "" }, draft: a.window.workshop.screen.draft_url()
+        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent()
+    }
+}
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
+    if back.work.screen == "workshop" { a.window.side.on = .Workshop }
+    a.window.workshop.screen.restore_draft(back.work.draft)
     a.window.chats.bring_back(back.work.chats)
     a.window.cards.bring_back(back.work.cards)
     a.window.inbox.screen.bring_back(back.work.inbox)
@@ -232,7 +241,9 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
             return
         }
         .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
-        .Back => return a.on_side(.Back, mut cmds)
+        .ToggleWorkshop => return a.toggle_workshop(mut cmds)
+        .TogglePinMode => return a.on_workshop(.TogglePinMode, mut cmds)
+        .Back => return if a.window.side.on is .Workshop { a.workshop_back(mut cmds) } else { a.on_side(.Back, mut cmds) }
         .Forward => return a.on_side(.Forward, mut cmds)
         .NewCard => return a.new_card(mut cmds)
         .BoardSettings => {
@@ -245,7 +256,9 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .CheckForUpdates | .InstallUpdate | .SwitchUpdateTrack => return a.update_from_menu(it)
         .NewTask => return a.make(false, "", mut cmds)
         .NewBoard => return a.make(true, "", mut cmds)
-        .FindAgent => return a.find_agent(mut cmds)
+        // Over a stage the palette of Workshop does it, which finds agents too. `Jump` is that one from anywhere.
+        .FindAgent => return if a.window.side.on is .Workshop { a.open_jump(mut cmds) } else { a.find_agent(mut cmds) }
+        .Jump => return a.open_jump(mut cmds)
         .GettingStarted => {
             a.window.tour.to = true
             return
@@ -371,6 +384,8 @@ impl shell.App<Win, Msg> for Mac {
             .Folder { path } => a.window.took_folder(path)
             .PictureFile { path } => a.window.took_picture(path)
             .Icon { of, is } => a.window.took_icon(of, is.clone())
+            .Workshop { what } => a.on_workshop(what.clone(), mut cmds)
+            .WorkshopTick => ()
             .Cards { what } => a.on_cards(what.clone(), mut cmds)
             .Page { slot, it } => a.window.page_heard(slot, it)
             .Shot { slot, why } => a.window.shot(slot, why)
@@ -406,6 +421,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.bridge_reads(it, mut cmds)
                 a.cards_came(it, mut cmds)
                 a.card_came(it, mut cmds)
+                a.workshop_came(it, mut cmds)
                 a.theme_came(it)
             }
             .Late { n } => a.window.lead_late(n)
@@ -614,12 +630,12 @@ impl shell.App<Win, Msg> for Mac {
         let had = a.window.orders.len()
         a.window.heed_chat(a.window.chats.screen.take())
         a.window.read()
-        if a.window.orders.len() > had { a.window.asked += 1 }
+        if a.window.orders.len() > had || !a.window.workshop.screen.outs.is_empty() { a.window.asked += 1 }
         moved
     }
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
-    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() { a.window.next_due() } else { .Some(a.window.asked) } }
+    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() && a.window.workshop.screen.outs.is_empty() { a.window.next_due() } else { .Some(a.window.asked) } }
 }
 
 extern service Live {
@@ -635,7 +651,7 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 /// How the saving goes: what was saved last, the data folder, whether that went well, and whether the user knows.
 priv struct Saving { kept: recover.Keep, folder: Option<files.Folder> = .None, seen: u64 = 0, saved: bool = true, told: bool = true, trial: Trial = Trial {} }
 
-bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, files.Notes }
+bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, files.Notes, outside.Hashes, shell.Stages }
 bundle Started = { takeover.Native, recover.Native, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
 
 /// How far a start got. `takeover` wants to know, as this app may stand in an older one's place for the first time.
@@ -675,14 +691,19 @@ fn Mac.passes_on(mut a: Mac, mut s: Saving, link: Link, times: std.sync.Channel<
 
 /// A turn. `hand` saves, and takes out of the app what it gives.
 priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac, mut Saving|) -> bool needs { Screen } {
-    let goes_on = l.turn_keeping({ mut a => hand(mut a, mut s) })
+    let (host, changed) = (l.host(.Main), false)
+    let goes_on = l.turn_keeping({ mut a =>
+        if a.sync_workshop(host) { changed = true }
+        hand(mut a, mut s)
+    })
+    if goes_on && changed { l.send(.WorkshopTick) }
     if goes_on && !s.saved && s.told { l.send(.Unsaved) }
     s.told = s.saved
     goes_on
 }
 
 /// The window in front of an engine, until the app quits.
-fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<ForLogs>, trouble: str) needs { Screen, Started, shell.Links, shell.Notices, shell.Waker, shell.Watch, update.Sparkle, std.sys.Clock, std.sys.Env } {
+fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<ForLogs>, trouble: str) needs { Screen, Started, shell.Links, shell.Notices, shell.Stages, shell.Waker, shell.Watch, update.Sparkle, std.sys.Clock, std.sys.Env } {
     let minute: i64 = 0
     let (alerts, told): (screens.settings.Alerts, Vec<Msg>) = (.Unknown, [])
     let says = trouble.clone()
@@ -752,6 +773,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         // The engine has just answered, and whoever waits for this start is to know now and not after the next event.
         if !s.trial.is_up && !(stand is .Starting) { shell.Waker.wake() }
     }
+    shell.Stages.close_all()
 }
 
 /// Once all is saved: ends the engine and then the program, and waits for no thread. One could still ask for an engine, or stand at a file that
@@ -769,11 +791,11 @@ fn end_all(link: Link, times: std.sync.Channel<ForLogs>) needs { data.EngineHost
 /// The window, and the engine's threads beside it. Quitting ends the engine, and then the program.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>, workshop: std.sync.Channel<data.WorkshopCall>
     logs: Option<files.Folder>, times: std.sync.Channel<ForLogs>
 ) needs { Screen, Started, shell.Links, shell.Notices, shell.Watch, update.Sparkle, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link(build, wants, orders, said, quick, keys, pulls, long, copies, going, came, tries) }
+        let threads = fork { run_link(build, wants, orders, said, quick, keys, pulls, long, copies, going, came, tries, workshop) }
         shell.Watch.begin()
         let watching = fork { keep_logs(logs, build, times, came) }
         run_window(mut l, mut s, link, held, prefs, times, trouble)
@@ -829,7 +851,7 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     l.is_behind = stays_behind(held.folder, data.BUILD)
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, held.folder.clone(), Waits {}), InFolder(try held.inner(.Attachments), shell.pasted_folder()), OnMain } {
-        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.going, link.came, link.tries, logs, times)
+        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.going, link.came, link.tries, link.workshop, logs, times)
     }
 }
 
@@ -844,6 +866,7 @@ priv fn say_why(word: str, why: data.Refused, is_apart: bool = false) needs { Sc
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     // A reason in words is an answer: no other version of the app would mend that.
     while turn(mut l, mut s, { mut a, mut saving => saving.keeps(a) }) { if !is_apart { s.trial.look(.Apart { why: why.clone(), gave_up: false }, ui.WindowHost.now_ns()) } }
+    shell.Stages.close_all()
     s.kept.end()
     if !is_apart && !s.trial.is_up { takeover.quit_early() }
 }
@@ -869,7 +892,7 @@ priv fn heeds(answer: takeover.Answer) -> u8 needs { Screen, Live, Started, std.
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, takeover.Native, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, update.Sparkle, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
+    provide { std.sys.Host, ui.WindowHost, takeover.Native, shell.Native, shell.Links, shell.Notices, shell.Stages, shell.Room, shell.Waker, shell.Watch, shell.Composers, update.Sparkle, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let args: Vec<str> = []

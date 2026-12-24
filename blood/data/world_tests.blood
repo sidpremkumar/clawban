@@ -1,0 +1,76 @@
+/// Tests for typed WorldId/WorldState records and strict `Program.Workshop` socket authorization.
+namespace data
+
+test "WorldId and WorldState round-trip through JSON with all 6 states" {
+    let id = WorldId.new("w-0123456789")
+    assert id.text() == "w-0123456789"
+    assert std.json.decode<WorldId>(std.json.encode<WorldId>(id))? == id
+    let states: Vec<(WorldState, str)> = [
+        (.Cold, "Cold"), (.Prepared, "Prepared"), (.Ready, "Ready")
+        (.Live, "Live"), (.Suspended, "Suspended"), (.Invalid, "Invalid")
+    ]
+    for (s, label) in states {
+        assert s.label() == label
+        assert std.json.decode<WorldState>(std.json.encode<WorldState>(s))? == s
+    }
+}
+
+test "Program.Workshop may only send Workshop status/lifecycle calls and never board mutations or board reads" {
+    let wid = WorldId.new("w-1111111111")
+    let step = BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], ready_path: "/" }
+    let allowed_workshop: Vec<Call> = [
+        .Hello { build: "dev" }
+        .News { engine: "e", after: 0, wait_ms: 0 }
+        .Read(.Workshop)
+        .Workshop(.Heartbeat { pid: 42, worlds: [] })
+        .Workshop(.PollOrders)
+        .Workshop(.Status)
+    ]
+    for call in allowed_workshop {
+        assert call.may_come_from(.Some(.Workshop))
+        assert !call.may_come_from(.None)
+    }
+
+    let forbidden_workshop: Vec<Call> = [
+        .Quit
+        .Granted { number: 1, granted: true, why: "" }
+        .Denied(Denial { by: .Agent, tool: "t", reason: "r" })
+        .Read(.Boards)
+        .Read(.Board(board()))
+        .Read(.Settings)
+        .Read(.Health)
+        .Read(.Who { token: .None, block: .None, thread: .None })
+        .Act(Ask { change: "c1", by: .User, command: .Board(.Create { name: "Evil", columns: [], edits: [] }) })
+        .Act(Ask { change: "c2", by: .Agent, command: .Board(.Delete { board: board() }) })
+        .Act(Ask { change: "c3", by: .Clawban, command: .App(.SetSecret { name: "k", value: .None }) })
+        // Program.Workshop may NEVER self-approve repos or inject App-only boot/cancel/stop orders.
+        .Workshop(.ApproveRepo { repo: "/tmp/repo", commands: [step.clone()] })
+        .Workshop(.BootWorld { id: wid.clone(), repo: "/tmp/repo", worktree: "/tmp/repo", worktree_root: "/tmp", steps: [step.clone()], approved: true })
+        .Workshop(.CancelWorld { id: wid.clone() })
+        .Workshop(.StopWorld { id: wid.clone() })
+    ]
+    for call in forbidden_workshop {
+        assert !call.may_come_from(.Some(.Workshop))
+    }
+
+    // Program.App may send App Workshop calls and Read.Workshop, never Heartbeat/PollOrders.
+    assert Call.Read(.Workshop).may_come_from(.Some(.App))
+    assert Call.Workshop(.ApproveRepo { repo: "/tmp/repo", commands: [step.clone()] }).may_come_from(.Some(.App))
+    assert Call.Workshop(.BootWorld { id: wid.clone(), repo: "/tmp/repo", worktree: "/tmp/repo", worktree_root: "/tmp", steps: [step], approved: false }).may_come_from(.Some(.App))
+    assert Call.Workshop(.CancelWorld { id: wid.clone() }).may_come_from(.Some(.App))
+    assert Call.Workshop(.StopWorld { id: wid }).may_come_from(.Some(.App))
+    assert !Call.Workshop(.Heartbeat { pid: 1, worlds: [] }).may_come_from(.Some(.App))
+    assert !Call.Workshop(.PollOrders).may_come_from(.Some(.App))
+
+    // Program.Server (MCP server) has zero access to Workshop calls or Read.Workshop.
+    assert !Call.Read(.Workshop).may_come_from(.Some(.Server))
+    assert !Call.Workshop(.Status).may_come_from(.Some(.Server))
+    assert !Call.Workshop(.Heartbeat { pid: 1, worlds: [] }).may_come_from(.Some(.Server))
+}
+
+test "Read.Workshop refreshes only on Topic.Workshop" {
+    assert Read.Workshop.shows(.Workshop)
+    assert !Read.Workshop.shows(.Boards)
+    assert !Read.Workshop.shows(.Health)
+    assert !Read.Boards.shows(.Workshop)
+}

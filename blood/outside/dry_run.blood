@@ -10,7 +10,7 @@ priv fn stopped(wall: Wall, what: str) -> Failed {
 
 /// Lies over the real services. It lets through a `GET`, reading a file or a key, and what says that it only `reads`; all
 /// else fails with `Fault.DryRun`. So whoever forgets to say it is held back as well, and nothing slips out.
-pub layer DryRun(wall: Wall): Web, Sockets, Programs, Others, Secrets, Desktop, Accounts needs { Web, Sockets, Programs, Others, Secrets, Desktop, Accounts } {
+pub layer DryRun(wall: Wall): Web, Sockets, Programs, Others, Secrets, Desktop, Accounts, Worlds needs { Web, Sockets, Programs, Others, Secrets, Desktop, Accounts, Worlds } {
     fn ask(request: Request) -> Response fails { Failed } {
         if request.method != "GET" && !request.reads { fail stopped(wall, "send a request") }
         Web.ask(request)?
@@ -49,4 +49,7 @@ pub layer DryRun(wall: Wall): Web, Sockets, Programs, Others, Secrets, Desktop, 
     fn stands(service: data.Service) -> data.ServiceRow { Accounts.stands(service) }
     fn needs() -> Needs { Accounts.needs() }
     fn is_here(app: data.Runtime) -> bool { Accounts.is_here(app) }
+    fn allocate_port() -> u16 fails { Failed } { Worlds.allocate_port()? }
+    fn spawn(spec: WorldSpawn) -> WorldProc fails { Failed } { dry_run_world_spawn(spec)?; Worlds.spawn(spec)? }
+    fn step(op: WorldStep) -> WorldOut fails { Failed } { dry_run_world_step(op)?; Worlds.step(op)? }
 }

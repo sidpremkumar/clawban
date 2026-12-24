@@ -1,0 +1,413 @@
+/// Comprehensive tests for `blood/learn/` (S6 AC-6):
+/// 1. Pass 1 static discovery: 0 subprocesses, manifests/scripts/compose/routes/personas, all `NotTried`, `Clean` writes on `learn/<id>` only.
+/// 2. Unapproved repo refusal: Pass 2/3 fails closed (`ERR_UNAPPROVED`) with 0 HTTP probes.
+/// 3. Live Pass 2/3 probe against real `fixtures/workshop-demo/server.py` behind the S4 front door:
+///    valid routes + personas turn `Proven`, planted `/api/does-not-exist` turns `Failed` (HTTP 404), stop + reboot cleanly.
+/// 4. Guarded merge (`--if-head --if-source`): rejects stale heads, promotes ONLY `Proven` facts to `main`,
+///    never promotes `/api/does-not-exist`, pins ~4.5 KiB commit snapshot, and answers historical time-travel queries after `main` edits.
+/// 5. File-drift staleness: mutating `server.py` flips affected `Proven` facts to `Stale`.
+/// 6. Optional `.clawban/workshop.json` Clean export: 0 PII/secret bytes, 0 `Failed` routes.
+namespace learn
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    let raw: Option<str> = try std.sys.Fs.read_text(path)
+    raw.is_some()
+}
+
+priv fn demo_server_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let cwd = std.sys.Env.var("PWD") ?? "."
+    let direct = std.path.join(cwd, "fixtures/workshop-demo/server.py")
+    if file_exists(direct) { return direct }
+    let nested = std.path.join(cwd, "blood/fixtures/workshop-demo/server.py")
+    if file_exists(nested) { return nested }
+    let parent = std.path.join(cwd, "../fixtures/workshop-demo/server.py")
+    if file_exists(parent) { return parent }
+    direct
+}
+
+priv fn bytes_contain(haystack: [u8], needle: str) -> bool {
+    let n: [u8] = needle
+    if n.len() == 0 || n.len() > haystack.len() { return false }
+    let i: u64 = 0
+    while i + n.len() <= haystack.len() {
+        if std.bytes.starts_with(haystack[i..], n) { return true }
+        i += 1
+    }
+    false
+}
+
+priv fn file_size(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.size(fd)?
+}
+
+/// Counting spy wrapper around `outside.Others` proving Pass 1 reads files strictly via `Others` with 0 subprocesses.
+@derive(Copy)
+priv struct ReadSpy { reads: u32 = 0, lists: u32 = 0, writes: u32 = 0 }
+
+priv layer SpyOthers(spy: Shared<std.sync.Mutex<ReadSpy>>): outside.Others needs { std.sys.Fs } {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } {
+        Shared.with_mutex(spy) { mut s => s.reads += 1 }
+        provide { FsOthers } { outside.Others.load(path)? }
+    }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } {
+        Shared.with_mutex(spy) { mut s => s.reads += 1 }
+        provide { FsOthers } { outside.Others.part(path, under, from, most)? }
+    }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } {
+        Shared.with_mutex(spy) { mut s => s.lists += 1 }
+        provide { FsOthers } { outside.Others.list(folder, under, most, links)? }
+    }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {
+        Shared.with_mutex(spy) { mut s => s.writes += 1 }
+        provide { FsOthers } { outside.Others.save(path, was, now)? }
+    }
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { outside.Failed } {
+        Shared.with_mutex(spy) { mut s => s.writes += 1 }
+        provide { FsOthers } { outside.Others.save_unlinked(path, was, now)? }
+    }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } {
+        Shared.with_mutex(spy) { mut s => s.writes += 1 }
+        provide { FsOthers } { outside.Others.make_folder(folder, under)? }
+    }
+}
+
+priv layer CountingRejectProbe(calls: Shared<std.sync.Mutex<u32>>): ProbeNet {
+    fn request(_port: u16, _token: str, _method: str, _path: str, _cookie: str) -> HttpProbe {
+        Shared.with_mutex(calls) { mut c => c += 1 }
+        HttpProbe { ok: true, status: 200, timing_ms: 1.0 }
+    }
+}
+
+test "Pass 1 static discovery performs 0 subprocesses, 0 writes, emits only NotTried CleanFacts onto learn/<id>, and leaves main untouched" {
+    let spy = Shared.new_mutex<ReadSpy>(ReadSpy {})
+    defer Shared.release_mutex<ReadSpy>(move spy)
+    let gstate = Shared.new_mutex<graph.FakeState>(graph.FakeState.new())
+    defer Shared.release_mutex<graph.FakeState>(move gstate)
+
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes, SpyOthers(spy), graph.FakeGraph(gstate) } {
+        let dir = std.r#test.TempDir.with_prefix("learn-pass1")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.path()
+        let srv_text = std.sys.Fs.read_text(demo_server_path())?
+        std.sys.Fs.write(dir.join("server.py")?, std.bytes.of_str(srv_text))?
+        std.sys.Fs.write(dir.join("package.json")?, std.bytes.of_str("{\"name\":\"demo\",\"scripts\":{\"dev\":\"python3 server.py\",\"test\":\"pytest\"}}"))?
+        std.sys.Fs.write(dir.join("Makefile")?, std.bytes.of_str("dev:\n\tpython3 server.py\ntest:\n\techo ok\n"))?
+        std.sys.Fs.write(dir.join("docker-compose.yml")?, std.bytes.of_str("services:\n  web:\n    build: .\n"))?
+        std.sys.Fs.make_dir_all(dir.join(".git")?)?
+        std.sys.Fs.write(dir.join(".git/HEAD")?, std.bytes.of_str("abcdef0123456789abcdef0123456789abcdef01\n"))?
+
+        let (sha, facts) = discover_repo(repo, ["/api/does-not-exist"])?
+        assert sha == "abcdef012345"
+
+        // Pass 1 is strictly read-only (`discover_repo` has NO Process/Worlds/Programs capability -> 0 spawns).
+        let (reads, lists, writes) = Shared.with_mutex(spy) { s => (s.reads, s.lists, s.writes) }
+        assert reads >= 4 && lists >= 1 && writes == 0
+
+        // Discovered manifests, scripts, compose, seeded personas, valid routes, and planted bogus route.
+        assert facts.any({ f => f.key == "manifest:package.json" })
+        assert facts.any({ f => f.key == "compose:docker-compose.yml" })
+        assert facts.any({ f => f.key == "script:dev" })
+        assert facts.any({ f => f.key == "persona:alice" })
+        assert facts.any({ f => f.key == "persona:bob" })
+        assert facts.any({ f => f.key == "route:GET:/api/health" })
+        assert facts.any({ f => f.key == "route:POST:/api/save" })
+        assert facts.any({ f => f.key == "route:GET:/api/does-not-exist" })
+
+        // Hard safety rule: Pass 1 NEVER marks any fact `Proven`.
+        assert facts.all({ f => f.status is .NotTried && !f.file_hash.is_empty() })
+
+        // Stage candidate facts onto `learn/p1`: `main` MUST stay empty!
+        let scrambler = redact.Scrambler.from_secret(outside.Secret.new("learn-p1-salt"))
+        let redactor = keys.Redactor.new()
+        let (mh, lh) = stage_candidates("learn/p1", repo, facts, scrambler, redactor)?
+        assert mh == 0 && lh > 0
+        let main_b = redact.clean_name(graph.MAIN_BRANCH) ?? fail err("ERR_TEST", "main")
+        let learn_b = redact.clean_name("learn/p1") ?? fail err("ERR_TEST", "learn")
+        let health_id = fact_clean_id(scrambler, repo, "route:GET:/api/health")
+        assert graph.Graph.get_fact(health_id, main_b)?.is_none()
+        let staged = graph.Graph.get_fact(health_id, learn_b)? ?? ""
+        assert staged.contains("\"event\":\"learn.not_tried\"") && staged.contains("\"/api/health\"")
+    }
+}
+
+test "Pass 2 live probe refuses unapproved repos with ERR_UNAPPROVED and executes 0 HTTP probes" {
+    let calls = Shared.new_mutex<u32>(0)
+    defer Shared.release_mutex<u32>(move calls)
+    let gstate = Shared.new_mutex<graph.FakeState>(graph.FakeState.new())
+    defer Shared.release_mutex<graph.FakeState>(move gstate)
+
+    provide { outside.CommonCrypto, outside.AppleHashes, CountingRejectProbe(calls), graph.FakeGraph(gstate) } {
+        let scrambler = redact.Scrambler.from_secret(outside.Secret.new("unapproved-salt"))
+        let redactor = keys.Redactor.new()
+        let facts: Vec<data.LearnFact> = [data.LearnFact { key: "route:GET:/api/health", kind: "route", method: "GET", route: "/api/health" }]
+        let _ = stage_candidates("learn/unapp", "/work/unapproved", facts, scrambler, redactor)?
+        let res = try probe_facts("/work/unapproved", "learn/unapp", false, 41_234, "tok", "now", facts, scrambler, redactor)
+        assert res is .Err(LearnError { code: "ERR_UNAPPROVED", .. })
+        assert Shared.with_mutex(calls) { c => c } == 0
+    }
+}
+
+test "end-to-end live probe on workshop-demo rejects /api/does-not-exist, guarded merge promotes only Proven + snapshot time-travel + file-drift Stale + Clean export" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes, worlds.Native, worlds.ProxyNative, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-learn-e2e")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let work_root = dir.join("worlds")?
+        let repo = std.path.join(work_root, "demo")
+        let graph_dir = dir.join("graph")?
+        std.sys.Fs.make_dir_all(repo)?
+        std.sys.Fs.make_dir_all(graph_dir)?
+
+        let srv_text = std.sys.Fs.read_text(demo_server_path())?
+        std.sys.Fs.write(std.path.join(repo, "server.py"), std.bytes.of_str(srv_text))?
+        let folder = files.Folder.open(graph_dir)?
+        let scrambler = redact.Scrambler.from_secret(outside.Secret.new("learn-e2e-salt"))
+        let redactor = keys.Redactor.new()
+        redactor.register("super-secret-learn-token-999")
+
+        provide { FsOthers, LiveProbeNet, worlds.LiveWorlds(dir.path()), worlds.LiveProxy, graph.LiveGraph(folder, true) } {
+            // 1. Pass 1 static discovery (0 subprocesses) with planted bogus route `/api/does-not-exist`.
+            let (sha, candidates) = discover_repo(repo, ["/api/does-not-exist"])?
+            let (main_head, learn_head) = stage_candidates("learn/s6-e2e", repo, candidates, scrambler, redactor)?
+
+            // 2. Boot approved synthetic fixture app + S4 reverse-proxy front door, probe, stop, and reboot cleanly!
+            let app_port = outside.Worlds.allocate_port()?
+            let proc = outside.Worlds.spawn(outside.WorldSpawn {
+                world_id: data.WorldId.new("w-learn-1"), repo: repo.clone(), cwd: repo.clone(), worktree_root: work_root.clone()
+                clawban_worktree: true, program: "/usr/bin/python3", args: ["server.py", "--port", "$app_port"]
+                host: "127.0.0.1", port: app_port, port_allocated: true, approved: true
+            })?
+            let ready = false
+            for _ in 0..40u64 {
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) {
+                    if r.ready { ready = true; break }
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            assert ready
+            let proxy = worlds.ProxyService.start(app_port)?
+
+            let (probed, probed_head) = probe_facts(repo, "learn/s6-e2e", true, proxy.front_door_port, proxy.token, "2026-12-23T00:00:00Z", candidates, scrambler, redactor)?
+            assert probed_head > learn_head
+
+            // Stop cleanly (0 orphans, 0 leaked sockets) and verify clean reboot readiness!
+            worlds.ProxyService.stop(proxy.handle)
+            let stop1 = outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 300 })?
+            assert stop1 is .Stopped { orphans: 0 }
+
+            let app_port2 = outside.Worlds.allocate_port()?
+            let proc2 = outside.Worlds.spawn(outside.WorldSpawn {
+                world_id: data.WorldId.new("w-learn-reboot"), repo: repo.clone(), cwd: repo.clone(), worktree_root: work_root.clone()
+                clawban_worktree: true, program: "/usr/bin/python3", args: ["server.py", "--port", "$app_port2"]
+                host: "127.0.0.1", port: app_port2, port_allocated: true, approved: true
+            })?
+            let rebooted = false
+            for _ in 0..40u64 {
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port2, port_allocated: true, path: "/api/health", pid: proc2.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) {
+                    if r.ready { rebooted = true; break }
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            assert rebooted
+            let stop2 = outside.Worlds.step(.Stop { handle: proc2.handle, grace_ms: 300 })?
+            assert stop2 is .Stopped { orphans: 0 }
+
+            // Verify valid routes & personas turned Proven, while planted `/api/does-not-exist` turned Failed (HTTP 404)!
+            let bogus = probed.find({ f => f.route == "/api/does-not-exist" }) ?? fail err("ERR_TEST", "missing bogus")
+            assert bogus.status is .Failed { .. } && bogus.http_status == 404
+            let health = probed.find({ f => f.route == "/api/health" }) ?? fail err("ERR_TEST", "missing health")
+            assert health.status is .Proven { .. } && health.http_status == 200
+            let alice = probed.find({ f => f.key == "persona:alice" }) ?? fail err("ERR_TEST", "missing alice")
+            assert alice.status is .Proven { .. }
+
+            // 3. Guarded merge (`--if-head --if-source`): stale heads MUST fail with ERR_HEAD_CHANGED!
+            let bad_head = try merge_proven(repo, "learn/s6-e2e", main_head + 99, probed_head, "commit-bad", probed, scrambler, redactor)
+            assert bad_head is .Err(LearnError { code: "ERR_HEAD_CHANGED", .. })
+            let bad_src = try merge_proven(repo, "learn/s6-e2e", main_head, probed_head + 99, "commit-bad2", probed, scrambler, redactor)
+            assert bad_src is .Err(LearnError { code: "ERR_HEAD_CHANGED", .. })
+
+            // Valid guarded merge promotes ONLY Proven facts to `main` and pins named commit snapshot!
+            let bdb_path = folder.path_of(graph.BDB_FILE)?
+            let snap_name = "commit-$sha"
+            let (new_main, merged, snap_delta) = merge_proven(repo, "learn/s6-e2e", main_head, probed_head, snap_name, probed, scrambler, redactor)?
+            assert new_main > main_head && snap_delta > 0 && snap_delta < 16_384
+            assert !merged.any({ f => f.route == "/api/does-not-exist" })
+
+            // Verify `/api/does-not-exist` NEVER reached `main`, while `/api/health` IS on `main`!
+            let main_b = redact.clean_name(graph.MAIN_BRANCH) ?? fail err("ERR_TEST", "main")
+            assert graph.Graph.get_fact(fact_clean_id(scrambler, repo, "route:GET:/api/does-not-exist"), main_b)?.is_none()
+            let main_health = graph.Graph.get_fact(fact_clean_id(scrambler, repo, "route:GET:/api/health"), main_b)? ?? ""
+            assert main_health.contains("\"event\":\"learn.proven\"")
+
+            // Measure pure snapshot delta (~4.5 KiB class, strictly < 16 KiB).
+            let before_snap = file_size(bdb_path)?
+            let snap2 = redact.clean_name("commit-delta-check") ?? fail err("ERR_TEST", "snap2")
+            let _ = graph.Graph.create_snapshot(snap2, main_b)?
+            let after_snap = file_size(bdb_path)?
+            assert after_snap > before_snap && after_snap - before_snap < 16_384
+
+            // 4. Subsequent `main` mutation + Commit Snapshot Time-Travel lookup!
+            let extra_v2 = data.LearnFact {
+                key: "route:GET:/api/v2/orders", kind: "route", method: "GET", route: "/api/v2/orders"
+                source_file: "server.py", file_hash: "deadbeef", status: .Proven { when: "later", evidence: "later" }, http_status: 200
+            }
+            let _ = graph.Graph.put_fact(to_clean_fact(extra_v2, repo, 5000, scrambler, redactor), main_b)?
+            let list_mutated = data.LearnFact {
+                key: "route:GET:/api/list", kind: "route", method: "GET", route: "/api/list"
+                source_file: "server.py", file_hash: "deadbeef", status: .Failed { why: "removed later" }, http_status: 410
+            }
+            let _ = graph.Graph.put_fact(to_clean_fact(list_mutated, repo, 5001, scrambler, redactor), main_b)?
+
+            // Historical query at `commit-$sha` MUST still return `GET /api/list` and MUST NOT return `/api/v2/orders` or `/api/does-not-exist`!
+            let pool = probed.clone()
+            pool.push(extra_v2)
+            let hist_routes = query_snapshot_routes(repo, snap_name, pool, scrambler)?
+            assert hist_routes.contains("GET /api/list")
+            assert hist_routes.contains("GET /api/health")
+            assert !hist_routes.contains("GET /api/v2/orders")
+            assert !hist_routes.contains("GET /api/does-not-exist")
+
+            // 5. File-drift staleness: mutating `server.py` flips affected Proven facts to `Stale`!
+            std.sys.Fs.write(std.path.join(repo, "server.py"), std.bytes.of_str("$srv_text\n# route drifted\n"))?
+            let (after_drift, flipped) = check_staleness(repo, merged, scrambler, redactor, true)?
+            assert flipped > 0
+            assert after_drift.any({ f => f.route == "/api/health" && (f.status is .Stale { .. }) })
+            let main_health_stale = graph.Graph.get_fact(fact_clean_id(scrambler, repo, "route:GET:/api/health"), main_b)? ?? ""
+            assert main_health_stale.contains("\"event\":\"learn.stale\"")
+
+            // 6. Optional `.clawban/workshop.json` Clean export: 0 PII/secret bytes, 0 Failed routes!
+            let exported_path = export_recipe(repo, "commit-$sha-elena@clinic.example-super-secret-learn-token-999", merged, redactor)?
+            let exported_bytes = std.sys.Fs.read(exported_path)?
+            let exported_text = std.text.from_utf8_lossy(exported_bytes)
+            assert exported_text.contains("\"/api/health\"") && exported_text.contains("\"alice\"")
+            assert !exported_text.contains("/api/does-not-exist")
+            for sentinel in ["elena@clinic.example", "super-secret-learn-token-999", "Elena"] {
+                assert !bytes_contain(exported_bytes[..], sentinel)
+            }
+            let bdb_bytes = std.sys.Fs.read(bdb_path)?
+            let orig_bytes = std.sys.Fs.read(folder.path_of(graph.ORIGINALS_FILE)?)?
+            for sentinel in ["elena@clinic.example", "super-secret-learn-token-999"] {
+                assert !bytes_contain(bdb_bytes[..], sentinel)
+                assert !bytes_contain(orig_bytes[..], sentinel)
+            }
+        }
+    }
+}
+
+priv fn gauntlet_root_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let cwd = std.sys.Env.var("PWD") ?? "."
+    for rel in ["fixtures/workshop-gauntlet", "blood/fixtures/workshop-gauntlet", "../fixtures/workshop-gauntlet"] {
+        let p = std.path.join(cwd, rel)
+        if (try std.sys.Fs.exists(p)) == .Ok(true) { return p }
+    }
+    std.path.join(cwd, "fixtures/workshop-gauntlet")
+}
+
+test "Pass 1 Repo Learn discovers all 4 synthetic gauntlet archetypes with 0 subprocesses and detects worker 0-route gap" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes, FsOthers } {
+        let root = gauntlet_root_path()
+        let (_, spa) = discover_repo(std.path.join(root, "spa-demo"), [])?
+        assert spa.any({ f => f.kind == "manifest" && f.source_file == "package.json" })
+        assert spa.any({ f => f.kind == "route" && f.route == "/" }) && spa.any({ f => f.kind == "route" && f.route == "/api/items" })
+
+        let (_, ssr) = discover_repo(std.path.join(root, "ssr-demo"), [])?
+        assert ssr.any({ f => f.kind == "manifest" && f.source_file == "Makefile" })
+        assert ssr.any({ f => f.kind == "route" && f.route == "/" }) && ssr.any({ f => f.kind == "route" && f.route == "/notes" })
+
+        let (_, api) = discover_repo(std.path.join(root, "api-demo"), [])?
+        assert api.any({ f => f.kind == "manifest" && f.source_file == "go.mod" })
+        assert !api.any({ f => f.kind == "route" && f.route == "/" })
+        assert api.any({ f => f.kind == "route" && f.route == "/webhooks/invoice" && f.method == "POST" })
+
+        let (_, wrk) = discover_repo(std.path.join(root, "worker-demo"), [])?
+        assert wrk.any({ f => f.kind == "manifest" && f.source_file == "pyproject.toml" })
+        assert !wrk.any({ f => f.kind == "route" })
+    }
+}
+
+test "Repo Learn and FsOthers block symlink escape in discovery, .git/HEAD refs, and .clawban export" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes, FsOthers } {
+        let dir = std.r#test.TempDir.with_prefix("learn-symlink-guard")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let outside_dir = dir.join("outside")?
+        let repo = dir.join("repo")?
+        std.sys.Fs.make_dir_all(outside_dir)?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".git/refs/heads"))?
+
+        let secret_key = std.path.join(outside_dir, "id_rsa")
+        let zshrc = std.path.join(outside_dir, "zshrc")
+        std.sys.Fs.write(secret_key, std.bytes.of_str("# @app.get('/leaked-secret')\nPRIVATE-KEY-SENTINEL\n"))?
+        std.sys.Fs.write(zshrc, std.bytes.of_str("ORIGINAL-ZSHRC-SENTINEL\n"))?
+
+        // 1. Symlinked code file and symlinked subdirectory inside untrusted repo must never be read.
+        std.sys.Fs.symlink(secret_key, std.path.join(repo, "server.py"))?
+        std.sys.Fs.symlink(outside_dir, std.path.join(repo, "src"))?
+        assert (try outside.Others.part(std.path.join(repo, "server.py"), repo, 0, 1024)) is .Err(outside.Failed { fault: .Refused, .. })
+
+        // 2. Symlinked .git/HEAD, absolute ref:, traversal ref:, and symlinked ref target must all fail closed to "local".
+        let head_file = std.path.join(repo, ".git/HEAD")
+        std.sys.Fs.symlink(secret_key, head_file)?
+        assert read_repo_commit(repo) == "local"
+        std.sys.Fs.remove(head_file)?
+
+        std.sys.Fs.write(head_file, std.bytes.of_str("ref: $secret_key\n"))?
+        assert read_repo_commit(repo) == "local"
+        std.sys.Fs.write(head_file, std.bytes.of_str("ref: ../../outside/id_rsa\n"))?
+        assert read_repo_commit(repo) == "local"
+        std.sys.Fs.write(head_file, std.bytes.of_str("ref: refs/heads/main\n"))?
+        std.sys.Fs.symlink(secret_key, std.path.join(repo, ".git/refs/heads/main"))?
+        assert read_repo_commit(repo) == "local"
+
+        let (sha, facts) = discover_repo(repo, [])?
+        assert sha == "local"
+        assert !facts.any({ f => f.route == "/leaked-secret" || f.source_file == "server.py" })
+
+        // 3. Symlinked .clawban directory OR symlinked .clawban/workshop.json must fail export with 0 writes to host files.
+        let redactor = keys.Redactor.new()
+        let proven: Vec<data.LearnFact> = [data.LearnFact { key: "route:GET:/ok", kind: "route", method: "GET", route: "/ok", status: .Proven { when: "now", evidence: "ok" }, http_status: 200 }]
+        std.sys.Fs.symlink(outside_dir, std.path.join(repo, ".clawban"))?
+        assert (try export_recipe(repo, "abc12345", proven, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert (try std.sys.Fs.exists(std.path.join(outside_dir, "workshop.json"))) == .Ok(false)
+
+        std.sys.Fs.remove(std.path.join(repo, ".clawban"))?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".clawban"))?
+        std.sys.Fs.symlink(zshrc, std.path.join(repo, ".clawban/workshop.json"))?
+        assert (try export_recipe(repo, "abc12345", proven, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert std.sys.Fs.read_text(zshrc)? == "ORIGINAL-ZSHRC-SENTINEL\n"
+    }
+}
+
+test "export_recipe keeps the boot steps that .clawban/workshop.json already has, and leaves a file it can't read as it is" {
+    provide { std.sys.Host, FsOthers } {
+        let dir = std.r#test.TempDir.with_prefix("learn-kept-steps")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let target = std.path.join(repo, ".clawban/workshop.json")
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".clawban"))?
+        let redactor = keys.Redactor.new()
+        let proven: Vec<data.LearnFact> = [data.LearnFact { key: "route:GET:/ok", kind: "route", method: "GET", route: "/ok", status: .Proven { when: "now", evidence: "ok" }, http_status: 200 }]
+
+        let steps = "[{\"name\":\"serve\",\"command\":\"/usr/bin/python3\",\"args\":[\"app.py\"],\"ready_path\":\"/health\"}]"
+        for key in ["steps", "boot_steps"] {
+            std.sys.Fs.write(target, std.bytes.of_str("{\"commit_sha\":\"old\",\"$key\": $steps,\"routes\":[{\"method\":\"GET\",\"route\":\"/gone\",\"status\":200}]}"))?
+            // Twice, as the second export reads what the first one wrote.
+            for _ in 0..2u64 { let _ = export_recipe(repo, "abc12345", proven, redactor)? }
+            let after = std.sys.Fs.read_text(target)?
+            assert after.contains("\"$key\":$steps") && after.contains("\"/ok\"") && after.contains("abc12345")
+            assert !after.contains("/gone") && !after.contains("old")
+        }
+
+        let broken = "{\"steps\": [ half a file"
+        std.sys.Fs.write(target, std.bytes.of_str(broken))?
+        assert (try export_recipe(repo, "abc12345", proven, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert std.sys.Fs.read_text(target)? == broken
+
+        // Past 64 KiB no Capsule run could read the steps any more.
+        let long = "{\"steps\":$steps}"
+        std.sys.Fs.write(target, std.bytes.of_str(long))?
+        let many: Vec<data.LearnFact> = [data.LearnFact { key: "route:GET:/r$i", kind: "route", method: "GET", route: "/some/longer/route/name/r$i", status: .Proven { when: "now", evidence: "ok" }, http_status: 200 } for i in 0..2_000u64]
+        assert (try export_recipe(repo, "abc12345", many, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert std.sys.Fs.read_text(target)? == long
+    }
+}

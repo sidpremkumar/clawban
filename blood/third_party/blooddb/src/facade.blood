@@ -1,0 +1,364 @@
+namespace blooddb
+
+/// Persistent format-2 database handle holding an open file descriptor and exclusive/shared flock.
+/// Because `fd: std.os.Fd` is linear, callers must close every `Handle` via `close_v2(move h)`.
+pub struct Handle {
+    priv fd: std.os.Fd
+    priv db: Database
+}
+
+pub struct EdgeRow {
+    pub from: str
+    pub relation: str
+    pub to: str
+    pub rev: u64
+    pub properties: std.bytes.Bytes
+}
+
+pub struct VectorHit {
+    pub id: str
+    pub rev: u64
+    pub score: f64
+}
+
+pub struct SearchResult {
+    pub commit: u64
+    pub scanned: u64
+    pub skipped_dimensions: u64
+    pub hits: Vec<VectorHit>
+}
+
+pub enum BatchOp {
+    PutJson { id: str, doc: std.bytes.Bytes }
+    PutEdge { from: str, relation: str, to: str, props: std.bytes.Bytes }
+    PutVector { id: str, f32le: std.bytes.Bytes }
+    Delete { id: str }
+}
+
+pub struct CliReply {
+    pub code: u8
+    pub body: std.bytes.Bytes
+}
+
+@derive(Copy)
+pub struct OpenMode {
+    pub durable: bool = true
+    pub write: bool = false
+}
+
+pub fn init_memory(path: str, durable: bool)
+    needs { std.sys.Fs, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
+    initialize2(path, std.sys.Random.bytes(16)?, durable, true)?
+}
+
+pub fn open_v2(path: str, mode: OpenMode) -> Handle
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, if mode.write { .ReadWriteNoFollow } else { .ReadNonBlockNoFollow })?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let size = lock_file(fd, mode.write)?
+    if size < FILE_HEADER { fail err("ERR_CORRUPT") }
+    let header = std.bytes.Bytes.new()
+    exact(fd, 0, FILE_HEADER, mut header)?
+    if std.bytes.load_u16_le(header, 8) != 2 { fail err("ERR_UNSUPPORTED_VERSION") }
+    let _ = header_tag(header)?
+    let db = open2(fd, size, mode.durable, false)?
+    Handle { fd, db }
+}
+
+pub fn close_v2(move h: Handle) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Handle { fd, db } = move h
+    let _ = move db
+    std.sys.Fs.close(move fd)?
+}
+
+pub fn head_commit(h: Handle) -> u64 { h.db.view.state.gen }
+pub fn latest_rev(h: Handle) -> u64 { h.db.current.latest }
+pub fn active_branch(h: Handle) -> str { h.db.current.active.clone() }
+pub fn file_end(h: Handle) -> u64 { h.db.slot.end }
+
+pub fn branch_head(h: Handle, branch: str) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let target = if branch.is_empty() { h.db.current.active.clone() } else { branch.clone() }
+    let point = lookup_ref(h.fd, h.db, "b/$target")?
+    commit_at(h.fd, point, h.db.slot.end)?.gen
+}
+
+pub fn check_edge_key(from: str, relation: str, to: str) -> str fails { Error } {
+    edge_key(from, relation, to)?
+}
+
+pub fn check_vector_key(id: str) -> str fails { Error } {
+    vector_key(id)?
+}
+
+priv fn view_for_branch(h: Handle, branch: str) -> View
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if branch.is_empty() || branch == h.db.current.active { return h.db.view.clone() }
+    let point = lookup_ref(h.fd, h.db, "b/$branch")?
+    load_view(h.fd, point, h.db.slot.end)?
+}
+
+pub fn get_json(h: Handle, id: str, branch: str = "") -> std.bytes.Bytes
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(id)?
+    let v = view_for_branch(h, branch)?
+    let cache = window()
+    let w = window()
+    let link = find_link(h.fd, v, id, mut cache)?
+    if link.at == 0 { fail err("ERR_NOT_FOUND") }
+    let row = read_link(h.fd, mut w, link, v.point.at, id, v.state.latest, false)?
+    if row.h.deleted { fail err("ERR_NOT_FOUND") }
+    let out_b = std.bytes.Bytes.new()
+    out_b.push_bytes(payload(w, row))
+    out_b
+}
+
+pub fn get_json_snapshot(h: Handle, id: str, snapshot: str) -> std.bytes.Bytes
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(id)?
+    let point = lookup_ref(h.fd, h.db, "s/$snapshot")?
+    let v = load_view(h.fd, point, h.db.slot.end)?
+    let cache = window()
+    let w = window()
+    let link = find_link(h.fd, v, id, mut cache)?
+    if link.at == 0 { fail err("ERR_NOT_FOUND") }
+    let row = read_link(h.fd, mut w, link, v.point.at, id, v.state.latest, false)?
+    if row.h.deleted { fail err("ERR_NOT_FOUND") }
+    let out_b = std.bytes.Bytes.new()
+    out_b.push_bytes(payload(w, row))
+    out_b
+}
+
+pub fn list_keys_prefix(h: Handle, prefix: str, branch: str = "") -> Vec<str>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let v = view_for_branch(h, branch)?
+    let entries = tree_entries(h.fd, v, prefix)?
+    let w = window()
+    let out_keys: Vec<str> = []
+    for e in entries {
+        let row = read_link(h.fd, mut w, e.link, v.point.at, e.key, v.state.latest, true)?
+        if !row.h.deleted { out_keys.push(e.key.clone()) }
+    }
+    out_keys
+}
+
+pub fn put_json(mut h: Handle, id: str, doc: [u8], branch: str = "") -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let switched = false
+    if !branch.is_empty() && branch != h.db.current.active {
+        select_branch(h.fd, mut h.db, "b/$branch")?
+        switched = true
+    }
+    errdefer {
+        if switched {
+            let _ = try { select_branch(h.fd, mut h.db, "")?; true } catch { Error { .. } | std.sys.IoError { .. } => false }
+        }
+    }
+    let tx = edit_tx(h.db)?
+    let rev = stage(h.fd, h.db, mut tx, id, 1, doc)?
+    commit_tx(h.fd, mut h.db, tx)?
+    if switched { select_branch(h.fd, mut h.db, "")? }
+    rev
+}
+
+pub fn commit_batch(mut h: Handle, ops: [BatchOp], branch: str) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let switched = false
+    if !branch.is_empty() && branch != h.db.current.active {
+        select_branch(h.fd, mut h.db, "b/$branch")?
+        switched = true
+    }
+    errdefer {
+        if switched {
+            let _ = try { select_branch(h.fd, mut h.db, "")?; true } catch { Error { .. } | std.sys.IoError { .. } => false }
+        }
+    }
+    let tx = edit_tx(h.db)?
+    for i in 0..ops.len {
+        match ops[i] {
+            .PutJson { id, doc } => {
+                let _ = stage(h.fd, h.db, mut tx, id, 1, doc)?
+            }
+            .PutEdge { from, relation, to, props } => {
+                let key = edge_key(from, relation, to)?
+                let _ = stage(h.fd, h.db, mut tx, key, 1, props)?
+            }
+            .PutVector { id, f32le } => {
+                let key = vector_key(id)?
+                let _ = stage(h.fd, h.db, mut tx, key, 4, f32le)?
+            }
+            .Delete { id } => {
+                let _ = stage(h.fd, h.db, mut tx, id, 2, "")?
+            }
+        }
+    }
+    if tx.count > 0 {
+        commit_tx(h.fd, mut h.db, tx)?
+    }
+    let commit_gen = h.db.view.state.gen
+    if switched {
+        select_branch(h.fd, mut h.db, "")?
+    }
+    commit_gen
+}
+
+pub fn branch_create(mut h: Handle, name: str, from_branch: str) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let source = if from_branch.is_empty() { "" } else { "b/$from_branch" }
+    let tx = begin_tx(h.db, Operation { op: FORK, name: name.clone(), source })?
+    commit_tx(h.fd, mut h.db, tx)?
+    let point = lookup_ref(h.fd, h.db, "b/$name")?
+    commit_at(h.fd, point, h.db.slot.end)?.gen
+}
+
+pub fn branch_create_from_snapshot(mut h: Handle, name: str, from_snapshot: str) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let tx = begin_tx(h.db, Operation { op: FORK, name: name.clone(), source: "s/$from_snapshot" })?
+    commit_tx(h.fd, mut h.db, tx)?
+    let point = lookup_ref(h.fd, h.db, "b/$name")?
+    commit_at(h.fd, point, h.db.slot.end)?.gen
+}
+
+pub fn snapshot_create(mut h: Handle, name: str, branch: str = "") -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let switched = false
+    if !branch.is_empty() && branch != h.db.current.active {
+        select_branch(h.fd, mut h.db, "b/$branch")?
+        switched = true
+    }
+    errdefer {
+        if switched {
+            let _ = try { select_branch(h.fd, mut h.db, "")?; true } catch { Error { .. } | std.sys.IoError { .. } => false }
+        }
+    }
+    let tx = begin_tx(h.db, Operation { op: SNAP, name: name.clone() })?
+    commit_tx(h.fd, mut h.db, tx)?
+    let gen = h.db.view.state.gen
+    if switched { select_branch(h.fd, mut h.db, "")? }
+    gen
+}
+
+pub fn edges_list(h: Handle, id: str, relation: str, incoming: bool, branch: str = "") -> Vec<EdgeRow>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(id)?
+    let v = view_for_branch(h, branch)?
+    let prefix = EDGE_PREFIX
+    if !incoming {
+        prefix.push("${escape_segment(id)}/")
+        if !relation.is_empty() { prefix.push("${escape_segment(relation)}/") }
+    }
+    let entries = tree_entries(h.fd, v, prefix)?
+    let w = window()
+    let rows: Vec<EdgeRow> = []
+    for e in entries {
+        let edge = parse_edge(e.key) catch { Error { .. } => fail err("ERR_CORRUPT") }
+        if incoming && edge.target != id { continue }
+        if !relation.is_empty() && edge.relation != relation { continue }
+        let row = read_link(h.fd, mut w, e.link, v.point.at, e.key, v.state.latest, true)?
+        if row.h.deleted { continue }
+        if row.h.kind != 1 { fail err("ERR_CORRUPT") }
+        let props = std.bytes.Bytes.new()
+        props.push_bytes(payload(w, row))
+        rows.push(EdgeRow {
+            from: move edge.source
+            relation: move edge.relation
+            to: move edge.target
+            rev: row.h.rev
+            properties: move props
+        })
+    }
+    rows
+}
+
+pub fn vector_search(h: Handle, query: [u8], limit: u64, prefix: str, branch: str = "") -> SearchResult
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_vector(query)?
+    if limit == 0 || limit > MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
+    let view = view_for_branch(h, branch)?
+    let entries = tree_entries(h.fd, view, "$VECTOR_PREFIX$prefix")?
+    let order: Vec<Located> = Vec.with_capacity(entries.len())
+    for i in 0..entries.len() { order.push(Located { at: entries[i].link.at, rank: i }) }
+    order.sort_by(|x: Located, y: Located| -> Ordering { std.Ord.cmp(x.at, y.at) })
+    let best: std.BinaryHeap<Hit> = std.BinaryHeap.with_capacity(limit)
+    let w = window()
+    let scanned: u64 = 0
+    let skipped: u64 = 0
+    for where in order {
+        let e = entries[where.rank]
+        let row = read_link(h.fd, mut w, e.link, view.point.at, e.key, view.state.latest, true)?
+        if row.h.deleted { continue }
+        stored_vector(row, w)?
+        let raw = payload(w, row)
+        if raw.len != query.len { skipped += 1; continue }
+        let score = cosine(raw, query)
+        if !score.is_finite() { fail err("ERR_CORRUPT") }
+        scanned += 1
+        let hit = Hit { score, rank: where.rank, rev: row.h.rev }
+        if best.len() == limit {
+            let .Some(worst) = best.peek_cloned() else { fail err("ERR_INTERNAL") }
+            if !(std.Ord.cmp(hit, worst) is .Less) { continue }
+            let _ = best.pop()
+        }
+        best.push(hit)
+    }
+    let sorted = best.into_sorted_vec()
+    let out_hits: Vec<VectorHit> = Vec.with_capacity(sorted.len())
+    for i in 0..sorted.len() {
+        let item = sorted[i]
+        let key = std.text.strip_prefix(entries[item.rank].key, VECTOR_PREFIX) ?? ""
+        out_hits.push(VectorHit { id: move key, rev: item.rev, score: item.score })
+    }
+    SearchResult {
+        commit: view.state.gen
+        scanned
+        skipped_dimensions: skipped
+        hits: move out_hits
+    }
+}
+
+pub fn exec_cli_captured(args: [str], stdin_bytes: [u8], durable: bool) -> CliReply
+    needs { std.sys.Fs, std.sys.Random } {
+    provide { std.sys.Stdio.Capture } {
+        try {
+            std.sys.Stdio.CaptureControl.feed(stdin_bytes)
+            command(args, durable)?
+            let out_b = std.bytes.Bytes.new()
+            out_b.push_bytes(std.sys.Stdio.CaptureControl.stdout_bytes())
+            CliReply { code: 0, body: move out_b }
+        } catch {
+            Error { code, line, imported, details } => {
+                let msg = diagnostic(Error { code: code.clone(), line, imported, details: details.clone() })
+                let out_b = std.bytes.Bytes.new()
+                out_b.push_str(msg)
+                CliReply { code: exit_code(code), body: move out_b }
+            }
+            std.sys.IoError { .. } | std.os.Errno { .. } => {
+                let out_b = std.bytes.Bytes.new()
+                out_b.push_str(diagnostic(err("ERR_IO")))
+                CliReply { code: 1, body: move out_b }
+            }
+        }
+    }
+}
+
+pub fn verify_file(path: str) -> CliReply needs { std.sys.Fs, std.sys.Random } {
+    exec_cli_captured(["verify", path.clone()], "", true)
+}
+
+pub fn repair_file(path: str, backup: str) -> CliReply needs { std.sys.Fs, std.sys.Random } {
+    exec_cli_captured(["repair", path.clone(), "--backup", backup.clone()], "", true)
+}
+
+pub fn merge_guarded(path: str, source_branch: str, target_branch: str, expected_head: u64, expected_source: u64, durable: bool) -> CliReply
+    needs { std.sys.Fs, std.sys.Random } {
+    let args: Vec<str> = [
+        "merge", path.clone(), source_branch.clone(),
+        "--if-head", "$expected_head",
+        "--if-source", "$expected_source"
+    ]
+    if !target_branch.is_empty() {
+        args.push("--branch")
+        args.push(target_branch.clone())
+    }
+    exec_cli_captured(args, "", durable)
+}

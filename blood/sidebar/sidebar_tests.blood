@@ -146,10 +146,10 @@ test "a section goes only before another section" {
 
 test "boards stand in their groups, and one whose section is gone in none" {
     let r = rig(page())
-    assert r.names() == "[bridge] [boards] Trips Chores [linear] Trailhead [reviews] [create-review] [create-mine] [Home] Garden [Work] "
+    assert r.names() == "[bridge] [workshop] [boards] Trips Chores [linear] Trailhead [reviews] [create-review] [create-mine] [Home] Garden [Work] "
     let _ = r.p.sections.remove(0)?
     r.news()
-    assert r.names() == "[bridge] [boards] Trips Chores Garden [linear] Trailhead [reviews] [create-review] [create-mine] [Work] "
+    assert r.names() == "[bridge] [workshop] [boards] Trips Chores Garden [linear] Trailhead [reviews] [create-review] [create-mine] [Work] "
 }
 
 test "review boards stand under PR Review, which offers the one that isn't there" {
@@ -617,8 +617,8 @@ test "everything in the sidebar is reached with Tab, and has a name" {
         count += 1
         assert stops.contains(n.id) && !r.w.a11y.speak(n.id).starts_with("button")
     }
-    // Back, Forward and New, the services and the settings, the Bridge, four boards with their pencils, two sections, two offers of a review board, two folds, an offer and its cross.
-    assert count == 22 && stops.contains(r.a.s.edge_id())
+    // Back, Forward and New, the services and the settings, the Bridge, Workshop, four boards with their pencils, two sections, two offers of a review board, two folds, an offer and its cross.
+    assert count == 23 && stops.contains(r.a.s.edge_id())
 }
 
 // Agents, services and history.

@@ -1,0 +1,17 @@
+/// Workshop world lifecycle state machine, port allocation, dependency-ordered boot,
+/// process-identity + HTTP readiness probe, per-repo boot approval, and FD-isolated 0-orphan teardown.
+Package {
+    name: "worlds", caps: [.Clock, .Fs, .Net, .Random], test_caps: [.Env, .Process, .Stdio]
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
+        Dep { name: "keys", source: .Path { path: "../keys" }, caps: [.Fs, .Random] }
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "redact", source: .Path { path: "../redact" }, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["worlds_*"]
+        macos: Link { c_sources: ["native/worlds.c", "native/proxy.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"] }
+    }
+}

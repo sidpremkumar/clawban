@@ -367,6 +367,8 @@ priv fn Loop.look_again<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>, no
     for p in mut l.panes { p.scene.invalidate() }
 }
 
+pub fn Loop.host<A, Win: std.Eq, Msg>(l: Loop<A, Win, Msg>, win: Win) -> Option<u64> { l.host_of(win) }
+
 priv fn Loop.host_of<A, Win: std.Eq, Msg>(l: Loop<A, Win, Msg>, win: Win) -> Option<u64> {
     let i = l.panes.view_of().find_index({ p => p.win == win && !p.gone })?
     .Some(l.panes[i].shell.host_handle())

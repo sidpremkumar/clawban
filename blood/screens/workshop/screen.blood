@@ -1,0 +1,877 @@
+/// Workshop screen state machine: explicit Surface / Layout / Inspector / Transient presentation layers,
+/// Single, Split two-persona, and Multiverse compare modes, collapsed activity strip, and D5 trust gating.
+namespace screens.workshop
+
+@derive(Copy, Eq, Show) pub enum Surface { Web, Http }
+@derive(Copy, Eq, Show) pub enum Layout { Single, SplitSessions, CompareWorlds }
+@derive(Copy, Eq, Show) pub enum Inspector { None, Trace, Time, Pin, Proof, Learn, Graph, Connections, Diagnostics }
+@derive(Copy, Eq, Show) pub enum Transient { None, Jump, Address, Approval }
+@derive(Copy, Eq, Show) pub enum BarMenu { None, Switcher, Overflow, Permissions, Environment }
+@derive(Copy, Eq, Show) pub enum AssertionOption { HttpStatus, JsonFieldEquals, BodyContains, HeaderEquals, TextEquals, ElementVisible }
+
+pub fn AssertionOption.label(a: AssertionOption) -> str {
+    match a { .HttpStatus => "HTTP status", .JsonFieldEquals => "JSON field", .BodyContains => "Body contains", .HeaderEquals => "Header", .TextEquals => "Text equals", .ElementVisible => "Element visible" }
+}
+pub fn AssertionOption.default_name(a: AssertionOption) -> str {
+    match a { .HttpStatus => "http_status_check", .JsonFieldEquals => "json_field_check", .BodyContains => "body_contains_check", .HeaderEquals => "header_value_check", .TextEquals => "text_equals_check", .ElementVisible => "element_visible_check" }
+}
+pub fn AssertionOption.wire_anchor(a: AssertionOption, raw: str) -> str {
+    let base_a = if raw.trim().is_empty() { "/" } else { raw.trim() }
+    let pfx = match a { .HttpStatus => "status:", .JsonFieldEquals => "json:", .BodyContains => "body:contains:", .HeaderEquals => "header:", .TextEquals => "text:", .ElementVisible => "visible:" }
+    if base_a.starts_with(pfx) || (a is .BodyContains && base_a.starts_with("body:contains")) { base_a.clone() } else { "$pfx$base_a" }
+}
+
+pub fn Inspector.label(tab: Inspector) -> str {
+    match tab {
+        .None => "Closed", .Trace => "Trace", .Time => "Time", .Pin => "Pin", .Proof => "Proof"
+        .Learn => "Learn", .Graph => "Graph", .Connections => "Connections", .Diagnostics => "Diagnostics"
+    }
+}
+
+pub enum In {
+    UrlField { what: kit.FieldIn }, UrlFieldB { what: kit.FieldIn }, JumpField { what: kit.FieldIn }
+    JumpMove { delta: i64 }, JumpPick { index: u64 }, JumpClose, BackToOrigin
+    Open, OpenB, OpenTarget { target: str }, Reload, ReloadB, CloseStage, ToggleSplit, FocusUrl, PickRepo
+    FocusPane { index: u64 }, SwitchWorld { id: data.WorldId }, DismissRecipeNotice
+    SetSurface { surface: Surface }, SetLayout { layout: Layout }
+    SetInspector { tab: Inspector }, ToggleInspector { tab: Inspector }, CloseInspector
+    OpenTransient { what: Transient }, CloseTransient, ToggleBarMenu { menu: BarMenu }, CloseBarMenu
+    ToggleTimeStrip, ToggleVerdictDetails, ToggleEvidenceDetails, ToggleTracePin, InspectRequest { id: u64 }, PinFromTrace, Escape
+    SelectFlow { id: u64 }, FlowDragStart { id: u64, x: f32 }, FlowDragMove { x: f32 }, FlowDragEnd, FlowDragCancel
+    HoldPast { match_id: u64, release_id: u64 }, DelaySelected { ms: u64 }, DropSelected, DuplicateSelected
+    ClearSchedule, DismissRefusal, CycleClock, CycleTimezone, CycleNetwork, CycleRole
+    RequestBoot, ApproveBoot, DismissApproval, CancelBoot { id: data.WorldId }, StopWorld { id: data.WorldId }, RebootWorld, DismissCrashBanner
+    RebuildGraph, StartLearn, ProbeLearn, MergeLearn, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe, ToggleLearnEvidence { key: str }
+    TogglePinMode, OpenCapsuleComposer, CloseCapsuleComposer, SelectAssertion { kind: AssertionOption }, CycleCapsulePersona, CapsuleExpectedField { what: kit.FieldIn }
+    FreezeCapsule, RunCapsule { base_ref: str = "", head_ref: str = "", tamper_check: str = "" }, DispatchPinToCaptain
+    DiscoverMcp { home: str }, OpenMcpApproval { name: str }, DismissMcpApproval
+    OpenMcpToolApproval { server: str, tool: str, op: str = "trace.by_id" }, DismissMcpToolApproval
+    ApproveMcpServer { name: str }, ApproveMcpTool { server: str, tool: str, op: str = "trace.by_id" }, ProbeMcpBinding { op: str }, CheckMcpDrift { server: str }
+    ToggleMultiverse, OpenMultiverse { worlds: Vec<(str, str, str, str)> }, SetMasterDriver { index: u64 }, ToggleMultiverseSync, CycleMultiverseViewport
+    SelectCompareBranch { index: u64 }, RemoveCompareBranch { index: u64 }, InspectCompareDiff, ResumeMultiverse, CloseMultiverse
+    ToggleAgentRead { repo: str }, ToggleHttpMode, HttpSend { duplicate: u32 = 0 }, InspectJsonPath { path: str }, PinJsonField { path: str }, RunGauntlet { root: str }
+}
+
+@derive(Eq)
+pub enum Out {
+    Open { url: str }, OpenOwned { url: str, token: str }, OpenB { url: str }, CloseStage, CloseStageB
+    SyncSchedule, SetWorldRules { id: data.WorldId, schedule_json: str }, SyncChaos, SetPinMode { on: bool }, PickRepo, LoadRepoRecipe { repo: str }
+    TakeOverWorld { id: data.WorldId, repo: str, worktree: str, branch: str }
+    BootWorld { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, approved: bool, branch: str = "" }
+    ApproveAndBoot { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, branch: str = "" }
+    CancelWorld { id: data.WorldId }, StopWorld { id: data.WorldId }, RebuildGraph
+    StartLearn { repo: str, extra_routes: Vec<str> = [] }, ProbeLearn { world_id: data.WorldId }
+    MergeLearn { expected_head: u64, expected_source: u64, snapshot_name: str = "" }, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe
+    FreezeCapsule { id: str, repo: str, commit: str, persona: str = "", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "", expected: str = "" }
+    RunCapsule { repo: str, base_ref: str, head_ref: str, tamper_check: str = "" }, DispatchFencedPin { pin: data.PinnedPinInfo }
+    DiscoverMcp { home: str }, ApproveMcpServer { name: str }
+    ApproveMcpTool { server: str, tool: str, op: str = "trace.by_id", template_json: str = "{\"trace_id\":\"{{trace_id}}\"}" }
+    ProbeMcpBinding { op: str, trace_id: str = "", route: str = "/api/order" }, CheckMcpDrift { server: str }
+    OpenMultiverseSlot { slot: u32, url: str, token: str, zoom: f64 }, SetStageZoom { slot: u32, zoom: f64 }
+    SendStageInput { slot: u32, input: workshop.SurfaceInput }, CloseSlots { slots: Vec<u32> }
+    StartMultiverse { run_id: str, snapshot: str, worlds: Vec<str> }
+    RecordMultiverseObs { run_id: str, world: str, route: str, method: str, status: u16, order_count: u64, timing_ms: f64, missing_anchor: str = "" }
+    StopMultiverse { run_id: str, world_ids: Vec<data.WorldId> }, SetAgentRead { repo: str, enabled: bool }
+    SendHttpSurface { world_id: data.WorldId, method: str, path: str, body: str = "", duplicate: u32 = 0 }, RunGauntlet { root: str }
+}
+
+/// A World someone asked for that no page lists yet, and what to go back to when it's turned down.
+priv struct Asked { id: data.WorldId, repo: str, worktree: str, branch: str, before: Option<data.WorldId>, before_url: str }
+
+pub struct Screen {
+    pub at: ui.Id, pub slot: u32, pub slot_b: u32, pub slot_c: u32
+    pub surface: Surface = .Web, pub layout: Layout = .Single, pub inspector: Inspector = .None, pub last_inspector: Inspector = .Trace
+    pub transient: Transient = .None, pub bar_menu: BarMenu = .None
+    pub strip_expanded: bool = false, pub show_verdict_details: bool = false, pub show_evidence_details: bool = false
+    pub trace_pinned: bool = false, pub trace_auto_opened: bool = false, pub pinned_xray: Option<workshop.XrayMatch> = .None
+    pub capsule_composer_open: bool = false, pub cap_assertion: AssertionOption = .HttpStatus, pub cap_expected: ui.TextField = ui.TextField {}
+    pub cap_persona: str = "", pub cap_anchor: str = "", pub cap_route: str = ""
+    pub web: workshop.Web, pub web_b: workshop.Web
+    pub split: bool = false
+    pub multiverse: workshop.Multiverse = workshop.Multiverse.new("r1", workshop.DEFAULT_LOGICAL_WIDTH)
+    pub multiverse_obs: data.MultiverseState = data.MultiverseState {}
+    pub http_mode: bool = false, pub http: data.HttpSurfaceState = data.HttpSurfaceState {}, pub gauntlet: Vec<data.GauntletEntry> = []
+    pub canvas_w: f64 = 0.0, pub mv_secondary_idx: u64 = 1
+    pub url_field: ui.TextField = ui.TextField {}, pub url_field_b: ui.TextField = ui.TextField {}, pub jump_field: ui.TextField = ui.TextField {}
+    pub url_error: str = "", pub selected_repo: str = "", pub selected_branch: str = "", pub card_title: str = "", pub recent_targets: Vec<str> = []
+    pub missing_recipe_repo: str = "", pub show_xray_hint: bool = false, pub xray_hint_shown: bool = false, pub focused_pane: u64 = 0
+    pub focused_capsule_id: str = "", pub focused_proof_label: str = "", pub compare_created_worlds: Vec<str> = []
+    pub selected_flow: Option<u64> = .None, pub drag_flow: Option<u64> = .None, pub drag_origin_x: f32 = 0.0, pub drag_x: f32 = 0.0
+    pub health: data.WorkshopHealth = .Starting, pub worlds: Vec<data.WorldSummary> = []
+    pub approved_repos: Vec<str> = [], pub agent_read_repos: Vec<str> = [], pub ops: Vec<data.WorkshopOpRecord> = []
+    pub graph: data.GraphStatus = data.GraphStatus {}, pub learn: data.LearnState = data.LearnState {}, pub expanded_learn_key: str = ""
+    pub pin_mode: bool = false, pub pins: Vec<data.PinnedPinInfo> = [], pub capsule: data.CapsuleState = data.CapsuleState {}
+    pub mcp: data.McpState = data.McpState {}, pub pending_mcp_server: Option<str> = .None, pub pending_mcp_tool: Option<(str, str, str)> = .None
+    pub last_captain_dispatch: str = "", pub active_world: Option<data.WorldId> = .None, pub pending_approval: Option<data.WorldApproval> = .None
+    pub pending_worktree_root: str = "", pub last_boot_steps: Vec<data.BootStep> = [], pub dismissed_restart: u32 = 0
+    pub auto_opened_url: str = "", pub now_ms: u64 = 0, priv next_multiverse_run: u64 = 0, priv asked: Option<Asked> = .None
+    /// The (repository, worktree) that each `w-local-N` was given to, N from 1. An id is never given to another place.
+    priv local_ids: Vec<(str, str)> = []
+    /// The Capsule the runtime holds. `capsule` is the one on the card, which a focused proof keeps to itself.
+    priv held_capsule: data.CapsuleState = data.CapsuleState {}, priv capsule_seq: u64 = 0, pub outs: Vec<Out> = []
+}
+
+pub fn Screen.new(at: ui.Id, slot: u32, slot_b: u32 = 0, slot_c: u32 = 0) -> Screen {
+    let second = if slot_b != 0 { slot_b } else { slot + 1 }
+    let third = if slot_c != 0 { slot_c } else { second + 1 }
+    Screen {
+        at, slot, slot_b: second, slot_c: third
+        web: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Alice")
+        web_b: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Bob")
+    }
+}
+
+pub fn Screen.url_field_id(s: Screen) -> ui.Id {
+    if s.transient is .Address { ui.key("mac").child("workshop_over").child("sheet").child("address_sheet").child("url_box").child("url").child("text") }
+    else { s.at.child("stage_row").child("empty").child("url_box").child("url").child("text") }
+}
+pub fn Screen.jump_field_id(_s: Screen) -> ui.Id { ui.key("mac").child("workshop_over").child("sheet").child("jump_sheet").child("jump_box").child("jump").child("text") }
+pub fn Screen.stage_visible(s: Screen) -> bool { s.multiverse.active || (s.web.status is .Loading | .Ready) }
+pub fn Screen.stage_b_visible(s: Screen) -> bool { s.split && (s.web_b.status is .Loading | .Ready) }
+pub fn Screen.has_target(s: Screen) -> bool { (s.surface is .Http) || s.stage_visible() || !s.web.url.is_empty() }
+pub fn Screen.supports_chaos(s: Screen) -> bool { s.stage_visible() && (s.surface is .Web) && !s.http_mode }
+pub fn Screen.effective_canvas_w(s: Screen) -> f64 { if s.canvas_w > 0.0 { s.canvas_w } else { 1200.0 } }
+pub fn Screen.narrow_compare(s: Screen) -> bool { s.multiverse.worlds.len() == 3 && s.canvas_w > 0.0 && s.canvas_w < 1080.0 }
+pub fn Screen.visible_compare_count(s: Screen) -> u64 { if s.narrow_compare() { 2 } else { s.multiverse.worlds.len() } }
+
+/// Updates live measured canvas width (after sidebar & docked Inspector) and rescales Compare `pageZoom` immediately.
+pub fn Screen.set_canvas_width(mut s: Screen, width: f64) -> bool {
+    if width <= 0.0 || std.f64.abs(s.canvas_w - width) < 1.0 { return false }
+    s.canvas_w = width
+    if s.multiverse.active { for (sl, z) in s.multiverse.configure_viewports(s.effective_canvas_w(), s.multiverse.logical_width, s.visible_compare_count()) { s.outs.push(.SetStageZoom { slot: sl, zoom: z }) } }
+    true
+}
+
+/// Extracts unique learned persona names from Repo Learn facts (never inventing hardcoded names).
+pub fn Screen.learned_personas(s: Screen) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in s.learn.discovered { if f.kind == "persona" { let p = (f.key.strip_prefix("persona:") ?? f.route.clone()).trim().clone(); if !p.is_empty() && !out.contains(p) { out.push(p) } } }
+    for f in s.learn.merged_facts { if f.kind == "persona" { let p = (f.key.strip_prefix("persona:") ?? f.route.clone()).trim().clone(); if !p.is_empty() && !out.contains(p) { out.push(p) } } }
+    out
+}
+
+/// Active X-Ray match: prefers Compare hovered world, then primary live X-Ray, then pinned Trace snapshot.
+pub fn Screen.active_xray(s: Screen) -> Option<workshop.XrayMatch> {
+    if s.multiverse.active { for w in s.multiverse.worlds { if w.web.xray is .Some(m) { return .Some(m.clone()) } } }
+    if s.web.xray is .Some(m) { return .Some(m.clone()) }
+    if s.trace_pinned && s.pinned_xray is .Some(m) { return .Some(m.clone()) }
+    .None
+}
+
+/// Applies a live `SurfaceEvent` to `s.web`, auto-revealing docked `Inspector.Trace` while holding `⌥` and dismissing on release unless pinned.
+pub fn Screen.apply_web_event(mut s: Screen, move ev: workshop.SurfaceEvent) {
+    let (is_hover, is_clear) = (ev is .Hovered(_), ev is .XrayCleared { .. })
+    if is_clear && s.trace_pinned && s.web.xray is .Some(m) { s.pinned_xray = .Some(m.clone()) }
+    s.web.apply(move ev)
+    if is_hover {
+        s.show_xray_hint = false
+        if s.inspector is .None { s.inspector = .Trace; s.last_inspector = .Trace; s.trace_auto_opened = true }
+        if s.trace_pinned && s.web.xray is .Some(m) { s.pinned_xray = .Some(m.clone()) }
+    } else if is_clear && s.trace_auto_opened && !s.trace_pinned && (s.inspector is .Trace) { s.inspector = .None; s.trace_auto_opened = false }
+}
+
+/// Populates the Pin -> Capsule composer from the actual active World, learned personas, route, and latest pin/trace.
+pub fn Screen.prepare_capsule_draft(mut s: Screen) {
+    let personas = s.learned_personas()
+    if s.cap_persona.is_empty() { s.cap_persona = if !s.web.chaos.role.is_empty() { s.web.chaos.role.clone() } else if !personas.is_empty() { personas[0].clone() } else { "" } }
+    let xm = s.active_xray()
+    if (s.surface is .Http) && !s.http.path.is_empty() {
+        s.cap_route = s.http.path.clone()
+        s.cap_anchor = if !s.http.selected_path.is_empty() { "json:${s.http.selected_path}" } else { s.http.path.clone() }
+        s.cap_assertion = if !s.http.selected_path.is_empty() { .JsonFieldEquals } else { .HttpStatus }
+        s.cap_expected.set(s.http.fields.find({ f => f.path == s.http.selected_path }).map({ move f => f.value }) ?? (if s.http.status > 0 { "${s.http.status}" } else { "200" }))
+    } else if xm is .Some(m) && m.request is .Some(req) {
+        let rp = workshop.flow_short_path(req.url)
+        s.cap_route = if std.text.eq_ignore_ascii_case(req.method, "GET") { rp.clone() } else { "${req.method} $rp" }
+        s.cap_anchor = if !s.pins.is_empty() { s.pins[s.pins.len() - 1].primary_anchor.clone() } else { m.hit.selector.clone() }
+        s.cap_assertion = .HttpStatus; s.cap_expected.set(if req.status > 0 { "${req.status}" } else { "200" })
+    } else {
+        s.cap_route = if !s.web.url.is_empty() { workshop.flow_short_path(s.web.url) } else { "/" }
+        s.cap_anchor = if !s.pins.is_empty() { s.pins[s.pins.len() - 1].primary_anchor.clone() } else if xm is .Some(m) { m.hit.selector.clone() } else { "" }
+        s.cap_assertion = if !s.cap_anchor.is_empty() { .ElementVisible } else { .HttpStatus }
+        if s.cap_expected.value.trim().is_empty() { s.cap_expected.set(if s.cap_assertion is .HttpStatus { "200" } else { "" }) }
+    }
+}
+
+pub fn Screen.current_world(s: Screen) -> Option<data.WorldSummary> {
+    if s.active_world is .Some(id) { for w in s.worlds { if w.id == id { return .Some(w.clone()) } } }
+    if s.asked.is_none() && !s.worlds.is_empty() { return .Some(s.worlds[s.worlds.len() - 1].clone()) }
+    .None
+}
+
+/// Points the screen at a World that may not exist yet. No page swaps in another one until it shows up or is turned down.
+pub fn Screen.ask_for(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str) {
+    let (before, before_url) = if s.asked is .Some(a) { (a.before.clone(), a.before_url.clone()) } else { (s.active_world.clone(), s.auto_opened_url.clone()) }
+    s.asked = .Some(Asked { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone(), before, before_url })
+    s.active_world = .Some(id.clone()); s.selected_repo = repo.clone(); s.selected_branch = branch.clone()
+}
+
+/// Turns down the World that was asked for and goes back to the one that was open.
+pub fn Screen.give_up_asked(mut s: Screen) {
+    s.pending_approval = .None
+    let .Some(asked) = s.asked.take() else { return }
+    s.active_world = asked.before; s.auto_opened_url = asked.before_url
+    if s.active_world.is_some() && s.current_world() is .Some(w) { s.selected_repo = w.repo.clone(); s.selected_branch = w.branch.clone() }
+}
+
+/// The id to boot `worktree` of `repo` as: that of its own World, or a new one. Never that of another worktree's World, also of
+/// the same repository, because booting it would stop that World.
+pub fn Screen.boot_target(mut s: Screen, repo: str, worktree: str) -> data.WorldId {
+    if s.asked is .Some(a) && a.repo == repo && a.worktree == worktree { return a.id.clone() }
+    if s.current_world() is .Some(w) && w.repo == repo && w.worktree == worktree { return w.id }
+    let own: Vec<data.WorldSummary> = [w.clone() for w in s.worlds if w.repo == repo && w.worktree == worktree]
+    if own.find({ w => w.state is .Live }) is .Some(w) { return w.id }
+    if !own.is_empty() { return own[own.len() - 1].id.clone() }
+    let place = (repo.clone(), worktree.clone())
+    if s.local_ids.find_index({ p => p == place }) is .Some(i) { return data.WorldId.new("w-local-${i + 1}") }
+    // A World from before this window opened may hold the next number.
+    while s.worlds.any({ w => w.id.text() == "w-local-${s.local_ids.len() + 1}" }) { s.local_ids.push(("", "")) }
+    s.local_ids.push(place)
+    data.WorldId.new("w-local-${s.local_ids.len()}")
+}
+
+/// The front-door token of the live World at exactly this loopback port (`127.0.0.1:<port>`), or "" when no World owns `url`.
+pub fn world_token_for_url(url: str, worlds: Vec<data.WorldSummary>) -> str {
+    let door = worlds.find({ w => (w.state is .Live) && w.front_door_port > 0 && workshop.url_matches_loopback_port(url, w.front_door_port) })
+    match door { .Some(w) => w.auth_token, .None => "" }
+}
+
+/// Opens `url` through its World's front door when a live World owns it, and as a plain page otherwise.
+priv fn Screen.push_open(mut s: Screen, url: str) {
+    let token = world_token_for_url(url, s.worlds)
+    s.outs.push(if token.is_empty() { .Open { url: url.clone() } } else { .OpenOwned { url: url.clone(), token } })
+}
+
+priv fn Screen.set_surface(mut s: Screen, surface: Surface) {
+    s.surface = surface; s.http_mode = surface is .Http; s.http.active = s.http_mode
+    if s.http_mode { s.http.webviews_spawned = 0; s.http.tier = s.web.tier.label() }
+}
+priv fn Screen.set_layout(mut s: Screen, layout: Layout) { s.layout = layout; s.split = layout is .SplitSessions }
+priv fn Screen.open_inspector(mut s: Screen, tab: Inspector) {
+    s.inspector = tab
+    if !(tab is .None) { s.last_inspector = tab }
+    s.trace_auto_opened = false
+    if tab is .None { s.trace_pinned = false; s.pinned_xray = .None }
+    s.bar_menu = .None
+}
+
+priv fn Screen.remember_target(mut s: Screen, target: str) {
+    let clean = target.trim(); if clean.is_empty() { return }
+    s.recent_targets.retain({ x => x != clean })
+    let next: Vec<str> = [clean.clone()]
+    for prev in s.recent_targets { if next.len() < 3 { next.push(prev.clone()) } }
+    s.recent_targets = next
+}
+
+/// Applies a fresh `Read.Workshop` page from `clawban-engine` without clobbering `Surface == Web` or auto-opening inspectors.
+pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
+    s.health = page.health.clone(); s.worlds = page.worlds.clone(); s.approved_repos = page.approved_repos.clone()
+    s.agent_read_repos = page.agent_read_repos.clone(); s.ops = page.ops.clone(); s.graph = page.graph.clone()
+    s.learn = page.learn.clone(); s.held_capsule = page.capsule.clone(); s.show_capsule(); s.mcp = page.mcp.clone()
+    s.multiverse_obs = page.multiverse.clone(); s.http = page.http.clone(); s.gauntlet = page.http.gauntlet.clone()
+    if s.pending_mcp_server is .Some(n) && s.mcp.servers.any({ x => x.name == n && !(x.state is .Discovered) }) {
+        s.pending_mcp_server = .None
+        if (s.transient is .Approval) && s.pending_approval.is_none() && s.pending_mcp_tool.is_none() { s.transient = .None }
+    }
+    s.note_capsule_id(page.capsule.id)
+    for op in page.ops { s.note_capsule_id(op.capsule_id) }
+    let found_approval: Option<data.WorldApproval> = .None
+    let found_world: Option<(data.WorldId, str)> = .None
+    for w in s.worlds {
+        if w.pending_approval is .Some(a) && !a.approved && (if s.asked is .Some(q) { q.id == w.id } else { true }) { found_approval = .Some(a.clone()); found_world = .Some((w.id.clone(), w.branch.clone())) }
+        if (w.state is .Live) && !w.url.is_empty() { s.remember_target(w.url) } else if !w.repo.is_empty() { s.remember_target(w.repo) }
+    }
+    if found_approval is .Some(a) && found_world is .Some((id, branch)) {
+        if s.asked.is_none() { s.ask_for(id, a.repo, a.cwd, branch) }
+        s.pending_approval = found_approval; s.transient = .Approval
+    }
+    else if s.pending_approval is .Some(a) && s.approved_repos.contains(a.repo) {
+        s.pending_approval = .None
+        if (s.transient is .Approval) && s.pending_mcp_server.is_none() && s.pending_mcp_tool.is_none() { s.transient = .None }
+    }
+    let live_owned: Vec<str> = []
+    for lw in s.worlds {
+        if lw.state is .Live {
+            let target = if lw.front_door_port > 0 { "127.0.0.1:${lw.front_door_port}" } else { workshop.url_host_port(lw.url) ?? "" }
+            if !target.is_empty() && !live_owned.contains(target) { live_owned.push(target) }
+        }
+    }
+    s.web.policy.owned_hosts = live_owned.clone(); s.web_b.policy.owned_hosts = live_owned
+    // A live World of the same worktree and branch is the one asked for, whatever its id.
+    if s.asked is .Some(q) && s.pending_approval.is_none() && !q.branch.is_empty() && !s.worlds.any({ w => w.id == q.id }) {
+        if s.worlds.find({ w => (w.state is .Live) && w.repo == q.repo && w.worktree == q.worktree && w.branch == q.branch }) is .Some(same) { s.active_world = .Some(same.id) }
+    }
+    if s.current_world() is .Some(w) {
+        // The World asked for showed up. One left over from an older run of the same card has another branch.
+        if s.asked is .Some(q) && s.pending_approval.is_none() && (q.branch.is_empty() || w.branch.is_empty() || w.branch == q.branch) { s.asked = .None }
+        s.active_world = .Some(w.id.clone())
+        if s.asked.is_none() && !w.branch.is_empty() { s.selected_branch = w.branch.clone() }
+        if (w.state is .Live) && !w.url.is_empty() {
+            if s.asked.is_none() && !s.multiverse.active && s.auto_opened_url != w.url {
+                s.auto_opened_url = w.url.clone(); s.url_field.set(w.url); s.missing_recipe_repo = ""
+                if !s.xray_hint_shown && (!s.card_title.is_empty() || !s.selected_branch.is_empty()) { s.show_xray_hint = true; s.xray_hint_shown = true }
+                if s.surface is .Web { s.push_open(w.url) } else { s.web.url = w.url.clone(); s.web.tier = .Owned }
+            }
+            if w.front_door_port > 0 {
+                let origin = "http://127.0.0.1:${w.front_door_port}"
+                s.web.flows.retain({ f => !(f.coverage is .Uncovered) || (!f.url.starts_with(origin) && !f.url.starts_with("/")) })
+                for pf in w.proxy_flows {
+                    let st: workshop.FlowState = match pf.state { "held" => .Held, "delayed" => .Delayed, "dropped" => .Dropped, "refused" => .Refused, _ => .Done }
+                    s.web.apply(.Flow(workshop.FlowUnit { id: 1_000_000 + pf.seq, transport: pf.transport.clone(), method: pf.method.clone(), url: pf.path.clone(), status: pf.status.to_u32(), duration_ms: pf.duration_ms, coverage: .Covered, state: st, detail: pf.detail.clone() }))
+                    if !pf.traceparent.is_empty() { s.web.ring.attach_traceparent(pf.method, pf.path, pf.traceparent) }
+                }
+            }
+            let xspans: Vec<workshop.XraySpan> = [workshop.XraySpan { trace_id: sp.trace_id.clone(), span_id: sp.span_id.clone(), parent_span_id: sp.parent_span_id.clone(), name: sp.name.clone(), duration_ms: sp.duration_ms, normalized_sql: sp.normalized_sql.clone(), table: sp.table.clone(), file_line: sp.file_line.clone(), symbol: sp.symbol.clone() } for sp in w.otel_spans]
+            s.web.set_spans(move xspans)
+            if (s.surface is .Http) && s.http.status > 0 {
+                let want_id = 2_000_000u64 + s.http.exchanges.to_u64()
+                if s.web.ring.latest().map({ move r => r.id }) != .Some(want_id) {
+                    s.web.ring.push(workshop.RequestRecord { id: want_id, transport: "http", method: s.http.method.clone(), url: s.http.path.clone(), status: s.http.status.to_u32(), duration_ms: 1.8, traceparent: s.http.traceparent.clone() })
+                    let sels: Vec<str> = ["json:${f.path}" for f in s.http.fields]
+                    if !sels.is_empty() { s.web.ring.attach_selectors(want_id, sels) }
+                }
+                if !s.http.selected_path.is_empty() && s.web.xray is .None {
+                    let sel = "json:${s.http.selected_path}"
+                    let val = s.http.fields.find({ f => f.path == s.http.selected_path }).map({ move f => f.value }) ?? ""
+                    let req: Option<workshop.RequestRecord> = match s.web.ring.find_for_chain([sel.clone()]) { .Some(r) => .Some(r), .None => s.web.ring.latest() }
+                    s.web.xray = .Some(workshop.XrayMatch { hit: workshop.XrayHit { selector: sel.clone(), chain: [sel], tag: "json", text: val }, request: req, spans: workshop.correlate_spans(req, s.web.spans) })
+                }
+            }
+        } else if w.state is .Suspended | .Invalid {
+            s.auto_opened_url = ""; s.web.set_spans([])
+            if !s.web.url.is_empty() { s.web.tier = workshop.classify_url(s.web.url, s.web.policy) }
+            if !s.web_b.url.is_empty() { s.web_b.tier = workshop.classify_url(s.web_b.url, s.web_b.policy) }
+        }
+    }
+}
+
+pub fn Screen.take_over(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str, title: str = "") {
+    s.url_error = ""; s.missing_recipe_repo = ""; s.ask_for(id, repo, worktree, branch); s.auto_opened_url = ""
+    if !title.is_empty() { s.card_title = title.clone() }
+    s.outs.push(.TakeOverWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone() })
+}
+
+pub fn Screen.reuse_live_world(mut s: Screen, w: data.WorldSummary, title: str = "") {
+    s.url_error = ""; s.missing_recipe_repo = ""; s.asked = .None; s.active_world = .Some(w.id.clone()); s.selected_repo = w.repo.clone()
+    if !w.branch.is_empty() { s.selected_branch = w.branch.clone() }
+    if !title.is_empty() { s.card_title = title.clone() }
+    if !s.xray_hint_shown { s.show_xray_hint = true; s.xray_hint_shown = true }
+    if !w.url.is_empty() {
+        s.auto_opened_url = w.url.clone(); s.url_field.set(w.url)
+        if s.surface is .Web { s.push_open(w.url) }
+    }
+}
+
+pub fn Screen.switch_to_world(mut s: Screen, id: data.WorldId) {
+    s.bar_menu = .None
+    for w in s.worlds {
+        if w.id == id {
+            if w.state is .Live { s.reuse_live_world(w.clone()) }
+            else { s.asked = .None; s.active_world = .Some(w.id.clone()); s.selected_repo = w.repo.clone(); s.selected_branch = w.branch.clone() }
+            return
+        }
+    }
+}
+
+pub fn Screen.focus_proof(mut s: Screen, capsule_id: str, ac_id: str, stage: str, mission_title: str, repo: str, verdict: Option<data.CapsuleVerdict> = .None, digest: str = "") {
+    s.open_inspector(.Proof)
+    s.focused_capsule_id = capsule_id.clone()
+    s.focused_proof_label = if !ac_id.is_empty() { "$mission_title · $stage · $ac_id" } else if !stage.is_empty() { "$mission_title · $stage" } else { mission_title.clone() }
+    if !repo.is_empty() { s.selected_repo = repo.clone() }
+    s.note_capsule_id(capsule_id)
+    if !capsule_id.is_empty() && !(s.held_capsule.id == capsule_id && has_run(s.held_capsule)) {
+        s.capsule = proof_state(capsule_id, repo, if !ac_id.is_empty() { ac_id } else { stage }, digest, verdict)
+    }
+    s.show_capsule()
+}
+
+/// Whether a proof ran. A Capsule that is only frozen has no verdict yet.
+priv fn has_run(c: data.CapsuleState) -> bool { !c.verdict.is_empty() && c.verdict != "Frozen" }
+
+/// What the proof card says about one Capsule. Its refs stay empty until a run names the real commits.
+priv fn proof_state(id: str, repo: str, name: str, digest: str, verdict: Option<data.CapsuleVerdict>) -> data.CapsuleState {
+    let c = data.CapsuleState { id: id.clone(), repo: repo.clone(), assertion_name: name.clone(), check_digest: digest.clone() }
+    let .Some(v) = verdict else { return c }
+    c.commit = v.base_sha.clone(); c.head_ref = v.head_sha.clone(); c.verdict = v.verdict.label(); c.flaky = v.flaky; c.reason = v.detail.clone(); c.runs = v.runs.clone()
+    if c.check_digest.is_empty() { c.check_digest = v.check_digest.clone() }
+    if c.runs.is_empty() {
+        for i in 0..v.base_red { c.runs.push(data.CapsuleRunInfo { phase: "base", index: i + 1, status: "FAIL" }) }
+        for i in 0..v.head_green { c.runs.push(data.CapsuleRunInfo { phase: "head", index: i + 1, status: "PASS" }) }
+    }
+    c
+}
+
+/// Puts the focused Capsule on the card, or the one the runtime holds when none is focused.
+priv fn Screen.show_capsule(mut s: Screen) {
+    let id = s.focused_capsule_id.clone()
+    if id.is_empty() || (s.held_capsule.id == id && has_run(s.held_capsule)) { s.capsule = s.held_capsule.clone(); return }
+    let ran: Option<data.CapsuleState> = .None
+    for op in s.ops { if op.capsule_id == id && op.verdict.is_some() { ran = .Some(proof_state(id, op.repo, if !op.ac_id.is_empty() { op.ac_id } else { op.stage }, op.check_digest, op.verdict)) } }
+    if ran is .Some(c) { s.capsule = c }
+    else if s.held_capsule.id == id && !has_run(s.capsule) { s.capsule = s.held_capsule.clone() }
+}
+
+priv fn Screen.unfocus_proof(mut s: Screen) { s.focused_capsule_id = ""; s.focused_proof_label = ""; s.show_capsule() }
+
+/// Keeps the id counter above every numbered Capsule seen, so a new id never replaces a frozen Capsule.
+priv fn Screen.note_capsule_id(mut s: Screen, id: str) {
+    if !id.starts_with("cap-") { return }
+    let parts = id.split("-")
+    if (try std.text.parse_u64(parts[parts.len() - 1])).ok() is .Some(n) && n < 1_000_000_000 { s.capsule_seq = std.num.max(s.capsule_seq, n) }
+}
+priv fn Screen.new_capsule_id(mut s: Screen, prefix: str) -> str { s.capsule_seq += 1; "$prefix-${s.capsule_seq}" }
+
+pub fn Screen.prompt_approval(mut s: Screen, id: data.WorldId, repo: str, cwd: str, worktree_root: str, steps: Vec<data.BootStep>, branch: str) {
+    s.missing_recipe_repo = ""; s.ask_for(id, repo, cwd, branch); s.pending_worktree_root = worktree_root.clone(); s.last_boot_steps = steps.clone()
+    s.pending_approval = .Some(data.WorldApproval { repo: repo.clone(), cwd: cwd.clone(), commands: steps.clone(), approved: false, reason: "Review and approve these exact boot commands before Workshop runs them." })
+    s.transient = .Approval
+}
+
+pub fn Screen.draft_url(s: Screen) -> str { let typed = s.url_field.value.trim(); if !typed.is_empty() { typed.clone() } else { s.web.url.clone() } }
+pub fn Screen.restore_draft(mut s: Screen, draft: str) { if !draft.trim().is_empty() { s.url_field.set(draft.trim()) } }
+
+priv fn paired_persona_b_url(primary_url: str, personas: [str]) -> str {
+    if personas.len >= 2 {
+        let (p0, p1) = (personas[0].clone(), personas[1].clone())
+        let needle = "user=$p0"
+        if primary_url.contains(needle) {
+            if (try primary_url.find(needle)).ok() is .Some(i) { return "${primary_url[..i]}user=$p1${primary_url[i + needle.len()..]}" }
+        }
+        return primary_url.clone()
+    }
+    if primary_url.contains("user=alice") { if (try primary_url.find("user=alice")).ok() is .Some(i) { return "${primary_url[..i]}user=bob${primary_url[i + 10..]}" } }
+    primary_url.clone()
+}
+
+priv fn Screen.submit_url(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    let raw = s.url_field.value.trim()
+    if raw.starts_with("/") && !raw.contains("..") && !raw.contains("\0") && raw.len() > 1 {
+        s.url_error = ""; s.selected_repo = raw.clone(); s.url_field.set(raw); s.remember_target(raw); s.transient = .None; s.bar_menu = .None
+        s.outs.push(.LoadRepoRecipe { repo: raw.clone() }); return
+    }
+    let .Some(clean) = workshop.normalize_url(s.url_field.value) else {
+        s.url_error = "Enter a full http:// or https:// URL."; cmds.focus(s.url_field_id()); return
+    }
+    s.url_error = ""; s.url_field.set(clean); s.remember_target(clean); s.transient = .None; s.bar_menu = .None
+    if s.surface is .Http { s.set_surface(.Web) }
+    s.web.tier = workshop.classify_url(clean, s.web.policy)
+    s.push_open(clean)
+    if s.split && s.url_field_b.value.trim().is_empty() {
+        let second_u = paired_persona_b_url(clean, s.learned_personas()); s.url_field_b.set(second_u); s.outs.push(.OpenB { url: second_u })
+    }
+}
+
+priv fn Screen.submit_url_b(mut s: Screen) {
+    let .Some(clean) = workshop.normalize_url(s.url_field_b.value) else { s.url_error = "Enter a full http:// or https:// URL for Persona B."; return }
+    s.url_error = ""; s.url_field_b.set(clean); s.web_b.tier = workshop.classify_url(clean, s.web_b.policy); s.outs.push(.OpenB { url: clean })
+}
+
+pub fn Screen.flow_by_id(s: Screen, id: u64) -> Option<workshop.FlowUnit> { for f in s.web.flows { if f.id == id { return .Some(f.clone()) } }; .None }
+
+priv fn Screen.target_flow(s: Screen, prefer_write: bool) -> Option<workshop.FlowUnit> {
+    if s.selected_flow is .Some(id) { if s.flow_by_id(id) is .Some(f) && (f.coverage is .Covered) { return .Some(f) } }
+    let n = s.web.flows.len()
+    if prefer_write { for step in 0..n { let f = s.web.flows[n - 1 - step]; if (f.coverage is .Covered) && workshop.is_write_method(f.method) { return .Some(f.clone()) } } }
+    for step in 0..n { let f = s.web.flows[n - 1 - step]; if f.coverage is .Covered { return .Some(f.clone()) } }
+    .None
+}
+
+pub fn Screen.drag_release_target(s: Screen) -> Option<workshop.FlowUnit> {
+    let .Some(drag_id) = s.drag_flow else { return .None }
+    let dx = s.drag_x - s.drag_origin_x; if dx < 28.0 { return .None }
+    let visible = strip_flows(s.web); let from_idx: Option<u64> = .None
+    for i in 0..visible.len() { if visible[i].id == drag_id { from_idx = .Some(i); break } }
+    let .Some(idx) = from_idx else { return .None }
+    let steps = std.num.max(1u64, ((dx + 36.0) / FLOW_STEP_W).to_u64())
+    let want = std.num.min(idx + steps, if visible.len() > 0 { visible.len() - 1 } else { 0 })
+    let pick: Option<workshop.FlowUnit> = .None
+    for j in (idx + 1)..visible.len() { if visible[j].coverage is .Covered { pick = .Some(visible[j].clone()); if j >= want { break } } }
+    pick
+}
+
+priv fn Screen.install_hold_past(mut s: Screen, match_id: u64, release_id: u64) {
+    let .Some(a) = s.flow_by_id(match_id) else { return }
+    let .Some(b) = s.flow_by_id(release_id) else { return }
+    if !(a.coverage is .Covered) || !(b.coverage is .Covered) || a.id == b.id { return }
+    let _ = s.web.schedule.hold_past(workshop.OpMatcher { method: a.method, path_contains: workshop.flow_short_path(a.url), occurrence: 0 }, workshop.OpMatcher { method: b.method, path_contains: workshop.flow_short_path(b.url), occurrence: 1 })
+    s.web_b.schedule = s.web.schedule.clone(); s.web.last_refusal = .None; s.outs.push(.SyncSchedule)
+}
+
+priv fn Screen.apply_rule_to_target(mut s: Screen, action: workshop.RuleAction, prefer_write: bool) {
+    let (method, path): (str, str) = match s.target_flow(prefer_write) { .Some(f) => (f.method, workshop.flow_short_path(f.url)), .None => ("POST", "/api/save") }
+    match s.web.schedule.add_rule(s.web.tier, workshop.Rule { id: 0, match_op: workshop.OpMatcher { method, path_contains: path, occurrence: 0 }, action }) {
+        .Ok(_) => { s.web_b.schedule = s.web.schedule.clone(); s.web.last_refusal = .None; s.outs.push(.SyncSchedule) }
+        .Err(refusal) => s.web.last_refusal = .Some(refusal)
+    }
+}
+
+priv fn Screen.sync_chaos_out(mut s: Screen) { s.web_b.chaos = s.web.chaos.clone(); s.outs.push(.SyncChaos) }
+
+/// Dismisses ONLY the innermost transient / menu / expanded-strip / inspector layer (never stops a live World).
+priv fn Screen.dismiss_innermost(mut s: Screen) {
+    if s.drag_flow is .Some(_) { s.drag_flow = .None; return }
+    if !(s.bar_menu is .None) { s.bar_menu = .None; return }
+    if s.pending_mcp_tool.is_some() { s.pending_mcp_tool = .None; if s.pending_approval.is_none() && s.pending_mcp_server.is_none() && (s.transient is .Approval) { s.transient = .None }; return }
+    if s.pending_mcp_server.is_some() { s.pending_mcp_server = .None; if s.pending_approval.is_none() && (s.transient is .Approval) { s.transient = .None }; return }
+    if s.pending_approval.is_some() { s.give_up_asked(); if s.transient is .Approval { s.transient = .None }; return }
+    if !(s.transient is .None) { s.transient = .None; return }
+    if s.strip_expanded { s.strip_expanded = false; return }
+    if s.capsule_composer_open { s.capsule_composer_open = false; return }
+    if !(s.inspector is .None) { s.inspector = .None; s.trace_pinned = false; s.trace_auto_opened = false; s.pinned_xray = .None; return }
+    if s.show_xray_hint { s.show_xray_hint = false }
+}
+
+pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .UrlField { what: .Change { change } } => { let _ = s.url_field.apply_change(change); s.url_error = "" }
+        .UrlField { what: .Submit } | .Open => s.submit_url(mut cmds)
+        .UrlField { what: .Escape } => s.dismiss_innermost()
+        .UrlField { what: .Leave } => ()
+        .UrlFieldB { what: .Change { change } } => { let _ = s.url_field_b.apply_change(change); s.url_error = "" }
+        .UrlFieldB { what: .Submit } | .OpenB => s.submit_url_b()
+        .UrlFieldB { what: .Escape | .Leave } => ()
+        .JumpField { what: .Change { change } } => { let _ = s.jump_field.apply_change(change) }
+        .JumpField { what: .Submit } => { let q = s.jump_field.value.trim(); if !q.is_empty() { s.url_field.set(q); s.submit_url(mut cmds) }; s.transient = .None }
+        .JumpField { what: .Escape } => s.dismiss_innermost()
+        .JumpField { what: .Leave } | .JumpMove { .. } | .JumpPick { .. } | .JumpClose | .BackToOrigin => ()
+        .FocusPane { index } => {
+            s.focused_pane = index
+            if s.multiverse.active && index < s.multiverse.worlds.len() { let _ = s.multiverse.set_master(index) }
+            else if s.split && index > 1 { s.focused_pane = 1 }
+        }
+        .SwitchWorld { id } => s.switch_to_world(id)
+        .DismissRecipeNotice => s.missing_recipe_repo = ""
+        .OpenTarget { target } => { s.url_field.set(target); s.submit_url(mut cmds) }
+        .Reload => { s.bar_menu = .None; if !s.web.url.is_empty() { let url = s.web.url.clone(); s.push_open(url) } }
+        .ReloadB => if !s.web_b.url.is_empty() { s.outs.push(.OpenB { url: s.web_b.url.clone() }) }
+        .CloseStage => {
+            s.url_error = ""; s.set_layout(.Single); s.set_surface(.Web); s.bar_menu = .None; s.selected_flow = .None; s.drag_flow = .None; s.auto_opened_url = ""
+            s.web.tier = .Foreign; s.web_b.tier = .Foreign; if s.multiverse.active { s.close_multiverse(false) }; s.outs.push(.CloseStage)
+        }
+        .ToggleSplit => {
+            s.bar_menu = .None
+            if s.layout is .SplitSessions { s.set_layout(.Single); s.outs.push(.CloseStageB) }
+            else {
+                if s.multiverse.active { s.close_multiverse(true) }
+                s.set_layout(.SplitSessions)
+                let target = if !s.url_field_b.value.trim().is_empty() { s.url_field_b.value.trim().clone() } else if !s.web.url.is_empty() { paired_persona_b_url(s.web.url, s.learned_personas()) } else if !s.url_field.value.trim().is_empty() { paired_persona_b_url(s.url_field.value.trim(), s.learned_personas()) } else { "" }
+                if workshop.normalize_url(target) is .Some(clean) { s.url_field_b.set(clean); s.outs.push(.OpenB { url: clean.clone() }) }
+            }
+        }
+        .FocusUrl => { if s.has_target() { s.transient = .Address; s.bar_menu = .None }; cmds.focus(s.url_field_id()) }
+        .PickRepo => { s.bar_menu = .None; s.outs.push(.PickRepo) }
+        .SetSurface { surface } => { s.bar_menu = .None; s.set_surface(surface) }
+        .SetLayout { layout } => {
+            s.bar_menu = .None
+            match layout {
+                .Single => { if s.multiverse.active { s.close_multiverse(true) }; if s.split { s.outs.push(.CloseStageB) }; s.set_layout(.Single) }
+                .SplitSessions => if !(s.layout is .SplitSessions) { s.on(.ToggleSplit, mut cmds) }
+                .CompareWorlds => if !s.multiverse.active { s.on(.ToggleMultiverse, mut cmds) }
+            }
+        }
+        .SetInspector { tab } => s.open_inspector(tab)
+        .ToggleInspector { tab } => if tab is .None || s.inspector == tab { s.open_inspector(.None) } else { s.open_inspector(tab) }
+        .CloseInspector => s.open_inspector(.None)
+        .OpenTransient { what } => { s.bar_menu = .None; s.transient = what; if what is .Address { cmds.focus(s.url_field_id()) } else if what is .Jump { cmds.focus(s.jump_field_id()) } }
+        .CloseTransient => { s.transient = .None; if s.pending_approval.is_some() { s.give_up_asked() }; s.pending_mcp_server = .None; s.pending_mcp_tool = .None }
+        .ToggleBarMenu { menu } => s.bar_menu = if s.bar_menu == menu { .None } else { menu }
+        .CloseBarMenu => s.bar_menu = .None
+        .ToggleTimeStrip => s.strip_expanded = !s.strip_expanded
+        .ToggleVerdictDetails => s.show_verdict_details = !s.show_verdict_details
+        .ToggleEvidenceDetails => s.show_evidence_details = !s.show_evidence_details
+        .ToggleTracePin => {
+            s.trace_pinned = !s.trace_pinned
+            if s.trace_pinned {
+                s.trace_auto_opened = false
+                if s.active_xray() is .Some(m) { s.pinned_xray = .Some(m) }
+            } else { s.pinned_xray = .None }
+        }
+        .InspectRequest { id } => {
+            if s.web.ring.find_id(id) is .Some(req) {
+                let path = workshop.flow_short_path(req.url)
+                let hit = workshop.XrayHit { selector: "${req.method} $path", chain: [path], tag: "request", text: req.summary() }
+                let m = workshop.XrayMatch { hit, request: .Some(req.clone()), spans: workshop.correlate_spans(.Some(req), s.web.spans) }
+                s.web.xray = .Some(m.clone())
+                s.trace_pinned = true; s.pinned_xray = .Some(m)
+                s.open_inspector(.Trace)
+            }
+        }
+        .PinFromTrace => {
+            s.prepare_capsule_draft()
+            s.capsule_composer_open = true
+            s.open_inspector(.Pin)
+        }
+        .Escape => s.dismiss_innermost()
+        .SelectFlow { id } => s.selected_flow = .Some(id)
+        .FlowDragStart { id, x } => { s.selected_flow = .Some(id); s.drag_flow = .Some(id); s.drag_origin_x = x; s.drag_x = x }
+        .FlowDragMove { x } => if s.drag_flow is .Some(_) { s.drag_x = x }
+        .FlowDragEnd => { let drag = s.drag_flow; let target = s.drag_release_target(); s.drag_flow = .None; if drag is .Some(from_id) && target is .Some(to_flow) { s.install_hold_past(from_id, to_flow.id) } }
+        .FlowDragCancel => s.drag_flow = .None
+        .HoldPast { match_id, release_id } => s.install_hold_past(match_id, release_id)
+        .DelaySelected { ms } => s.apply_rule_to_target(.Delay { ms }, false)
+        .DropSelected => s.apply_rule_to_target(.Drop, false)
+        .DuplicateSelected => s.apply_rule_to_target(.Duplicate { count: 1 }, true)
+        .ClearSchedule => { s.web.schedule.clear(); s.web_b.schedule.clear(); s.web.last_refusal = .None; s.outs.push(.SyncSchedule) }
+        .DismissRefusal => s.web.last_refusal = .None
+        .CycleClock => { s.web.chaos.clock_offset_ms = match s.web.chaos.clock_offset_ms { 0 => 3_600_000, 3_600_000 => 86_400_000, _ => 0 }; s.sync_chaos_out() }
+        .CycleTimezone => { s.web.chaos.timezone = match s.web.chaos.timezone { "" => "UTC", "UTC" => "Asia/Tokyo", _ => "" }; s.sync_chaos_out() }
+        .CycleNetwork => { s.web.chaos.network = match s.web.chaos.network { .Normal => .Slow3G, .Slow3G => .Offline, .Offline => .Normal }; s.sync_chaos_out() }
+        .CycleRole => {
+            let roles = s.learned_personas()
+            let pool: Vec<str> = if !roles.is_empty() { roles } else { ["admin", "member", "guest"] }
+            if s.web.chaos.role.is_empty() { s.web.chaos.role = pool[0].clone() }
+            else if pool.find_index({ p => p == s.web.chaos.role }) is .Some(i) && i + 1 < pool.len() { s.web.chaos.role = pool[i + 1].clone() }
+            else { s.web.chaos.role = "" }
+            s.sync_chaos_out()
+        }
+        .RequestBoot => {
+            if s.selected_repo.is_empty() { s.outs.push(.PickRepo); return }
+            // What booted last may be another worktree's: its steps, folder and branch say nothing about this one.
+            s.outs.push(.LoadRepoRecipe { repo: s.selected_repo.clone() })
+        }
+        .ApproveBoot => {
+            let .Some(approval) = s.pending_approval.take() else { return }
+            if s.transient is .Approval { s.transient = .None }
+            // Whoever set the approval also asked for its World.
+            let (id, branch) = if s.asked is .Some(a) && a.repo == approval.repo && a.worktree == approval.cwd { (a.id.clone(), a.branch.clone()) } else { (s.boot_target(approval.repo, approval.cwd), "") }
+            let root = if s.pending_worktree_root.is_empty() { approval.cwd.clone() } else { s.pending_worktree_root.clone() }
+            if !s.approved_repos.contains(approval.repo) { s.approved_repos.push(approval.repo.clone()) }
+            s.last_boot_steps = approval.commands.clone()
+            s.outs.push(.ApproveAndBoot { id, repo: approval.repo, worktree: approval.cwd, worktree_root: root, steps: approval.commands, branch })
+        }
+        .DismissApproval => { s.give_up_asked(); if s.transient is .Approval { s.transient = .None } }
+        .CancelBoot { id } => s.outs.push(.CancelWorld { id })
+        .StopWorld { id } => { s.bar_menu = .None; s.outs.push(.StopWorld { id }) }
+        .RebootWorld => if s.current_world() is .Some(w) {
+            s.auto_opened_url = ""
+            if s.last_boot_steps.is_empty() { s.outs.push(.TakeOverWorld { id: w.id, repo: w.repo, worktree: w.worktree, branch: w.branch }); return }
+            let steps = s.last_boot_steps.clone()
+            let root = if s.pending_worktree_root.is_empty() { w.worktree.clone() } else { s.pending_worktree_root.clone() }
+            s.outs.push(.BootWorld { id: w.id, repo: w.repo, worktree: w.worktree, worktree_root: root, steps, approved: s.approved_repos.contains(w.repo), branch: w.branch.clone() })
+        }
+        .DismissCrashBanner => match s.health { .Running { restarts, .. } | .Crashed { restarts, .. } | .Restarting { restarts, .. } => s.dismissed_restart = restarts, .Starting => () }
+        .RebuildGraph => s.outs.push(.RebuildGraph)
+        .StartLearn => {
+            s.open_inspector(.Learn)
+            let repo = if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
+            if !repo.is_empty() { s.outs.push(.StartLearn { repo }) }
+        }
+        .ProbeLearn => { let wid = s.active_world.clone() ?? (if s.current_world() is .Some(w) { w.id.clone() } else { data.WorldId.new("w-local-1") }); s.outs.push(.ProbeLearn { world_id: wid }) }
+        .MergeLearn => s.outs.push(.MergeLearn { expected_head: s.learn.main_head, expected_source: s.learn.learn_head })
+        .QuerySnapshot { snapshot } => s.outs.push(.QuerySnapshot { snapshot })
+        .CheckLearnStaleness => s.outs.push(.CheckLearnStaleness)
+        .ExportLearnRecipe => s.outs.push(.ExportLearnRecipe)
+        .ToggleLearnEvidence { key } => s.expanded_learn_key = if s.expanded_learn_key == key { "" } else { key }
+        .TogglePinMode => { s.bar_menu = .None; s.pin_mode = !s.pin_mode; s.web.pin_mode = s.pin_mode; if s.pin_mode { s.open_inspector(.Pin) }; s.outs.push(.SetPinMode { on: s.pin_mode }) }
+        .OpenCapsuleComposer => { s.prepare_capsule_draft(); s.capsule_composer_open = true }
+        .CloseCapsuleComposer => s.capsule_composer_open = false
+        .SelectAssertion { kind } => {
+            s.cap_assertion = kind
+            if (kind is .HttpStatus) && s.cap_expected.value.trim().is_empty() { s.cap_expected.set("200") }
+        }
+        .CycleCapsulePersona => {
+            let personas = s.learned_personas()
+            if personas.is_empty() { s.cap_persona = "" }
+            else if s.cap_persona.is_empty() { s.cap_persona = personas[0].clone() }
+            else if personas.find_index({ p => p == s.cap_persona }) is .Some(i) && i + 1 < personas.len() { s.cap_persona = personas[i + 1].clone() }
+            else { s.cap_persona = "" }
+        }
+        .CapsuleExpectedField { what: .Change { change } } => { let _ = s.cap_expected.apply_change(change) }
+        .CapsuleExpectedField { what: .Submit } => s.on(.FreezeCapsule, mut cmds)
+        .CapsuleExpectedField { what: .Escape } => s.capsule_composer_open = false
+        .CapsuleExpectedField { what: .Leave } => ()
+        .FreezeCapsule => {
+            let cur = s.current_world()
+            let repo = if cur is .Some(w) && !w.repo.is_empty() { w.repo.clone() } else { s.selected_repo.clone() }
+            let commit = if cur is .Some(w) && !w.branch.is_empty() { w.branch.clone() } else if !s.selected_branch.is_empty() { s.selected_branch.clone() } else { "" }
+            let persona = if !s.cap_persona.is_empty() { s.cap_persona.clone() } else if !s.web.chaos.role.is_empty() { s.web.chaos.role.clone() } else { let lp = s.learned_personas(); if !lp.is_empty() { lp[0].clone() } else { "" } }
+            let raw_anchor = if !s.cap_anchor.is_empty() { s.cap_anchor.clone() } else if !s.pins.is_empty() { s.pins[s.pins.len() - 1].primary_anchor.clone() } else if s.active_xray() is .Some(m) { m.hit.selector.clone() } else { "" }
+            let route = if !s.cap_route.is_empty() { s.cap_route.clone() } else if !s.web.url.is_empty() { workshop.flow_short_path(s.web.url) } else { "/" }
+            let wire_anchor = s.cap_assertion.wire_anchor(if !raw_anchor.is_empty() { raw_anchor } else { route.clone() })
+            let expected = s.cap_expected.value.trim().clone()
+            let eff_expected = if !expected.is_empty() { expected } else if s.cap_assertion is .HttpStatus { "200" } else { "" }
+            let sched = if s.web.schedule.is_empty() { "" } else { s.web.schedule.to_json(s.web.tier) }
+            s.capsule_composer_open = false
+            s.unfocus_proof()
+            s.outs.push(.FreezeCapsule { id: s.new_capsule_id("cap"), repo, commit, persona, start_route: route, anchor: wire_anchor, schedule_json: sched, assertion_name: s.cap_assertion.default_name(), expected: eff_expected })
+        }
+        .RunCapsule { base_ref, head_ref, tamper_check } => {
+            // The runtime runs the Capsule it holds, so the card shows that one.
+            if s.focused_capsule_id != s.held_capsule.id { s.unfocus_proof() }
+            let cur = s.current_world()
+            let repo = if !s.capsule.repo.is_empty() { s.capsule.repo.clone() } else if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if cur is .Some(w) { w.repo.clone() } else { "" }
+            let b_ref = if !base_ref.is_empty() { base_ref.clone() } else if !s.capsule.commit.is_empty() { s.capsule.commit.clone() } else { "main" }
+            let h_ref = if !head_ref.is_empty() { head_ref.clone() } else if cur is .Some(w) && !w.branch.is_empty() { w.branch.clone() } else if !s.selected_branch.is_empty() { s.selected_branch.clone() } else { "HEAD" }
+            s.outs.push(.RunCapsule { repo, base_ref: b_ref, head_ref: h_ref, tamper_check })
+        }
+        .DispatchPinToCaptain => if !s.pins.is_empty() { s.outs.push(.DispatchFencedPin { pin: s.pins[s.pins.len() - 1].clone() }) }
+        .DiscoverMcp { home } => s.outs.push(.DiscoverMcp { home })
+        .OpenMcpApproval { name } => { s.pending_mcp_server = .Some(name); s.transient = .Approval }
+        .DismissMcpApproval => { s.pending_mcp_server = .None; if s.transient is .Approval { s.transient = .None } }
+        .OpenMcpToolApproval { server, tool, op } => { s.pending_mcp_tool = .Some((server, tool, op)); s.transient = .Approval }
+        .DismissMcpToolApproval => { s.pending_mcp_tool = .None; if s.transient is .Approval { s.transient = .None } }
+        .ApproveMcpServer { name } => { s.pending_mcp_server = .None; if s.transient is .Approval { s.transient = .None }; s.outs.push(.ApproveMcpServer { name }) }
+        .ApproveMcpTool { server, tool, op } => { s.pending_mcp_tool = .None; if s.transient is .Approval { s.transient = .None }; s.outs.push(.ApproveMcpTool { server, tool, op }) }
+        .ProbeMcpBinding { op } => s.outs.push(.ProbeMcpBinding { op })
+        .CheckMcpDrift { server } => s.outs.push(.CheckMcpDrift { server })
+        .ToggleMultiverse => {
+            s.bar_menu = .None
+            if s.multiverse.active { s.close_multiverse(true) }
+            else {
+                let cur = s.current_world()
+                let repo = if cur is .Some(w) { w.repo.clone() } else { s.selected_repo.clone() }
+                let live: Vec<(str, str, str, str)> = []
+                for w in s.worlds {
+                    if (w.state is .Live) && w.repo == repo && !w.url.is_empty() && !live.any({ l => l.2 == w.url }) {
+                        live.push((w.id.text(), if !w.branch.is_empty() { w.branch.clone() } else { w.id.text() }, w.url.clone(), w.auth_token.clone()))
+                    }
+                }
+                // Over the limit, the World on the canvas always stays in.
+                while live.len() > workshop.MAX_MULTIVERSE_WORLDS {
+                    let _ = live.try_remove(live.find_index({ l => if cur is .Some(w) { l.0 != w.id.text() } else { true } }) ?? 0)
+                }
+                if live.len() >= 2 { s.url_error = ""; s.open_multiverse(live) }
+                else {
+                    let have = if live.is_empty() { "None is live" } else { "Only '${live[0].1}' is live" }
+                    s.url_error = "Compare needs at least 2 distinct live branch worlds in ${short_repo_name(repo)}. $have: start or take over another branch first."
+                }
+            }
+        }
+        .OpenMultiverse { worlds } => s.open_multiverse(worlds)
+        .SetMasterDriver { index } => {
+            if s.multiverse.set_master(index) && s.mv_secondary_idx == index {
+                for j in 0..s.multiverse.worlds.len() { if j != index { s.mv_secondary_idx = j; break } }
+            }
+        }
+        .ToggleMultiverseSync => s.multiverse.synced_hands = !s.multiverse.synced_hands
+        .CycleMultiverseViewport => {
+            let next_w = if s.multiverse.logical_width < 1100.0 { 1200.0 } else if s.multiverse.logical_width < 1240.0 { 1280.0 } else { 1024.0 }
+            for (sl, z) in s.multiverse.configure_viewports(s.effective_canvas_w(), next_w, s.visible_compare_count()) { s.outs.push(.SetStageZoom { slot: sl, zoom: z }) }
+        }
+        .SelectCompareBranch { index } => {
+            if index < s.multiverse.worlds.len() && index != s.multiverse.master_index { s.mv_secondary_idx = index }
+        }
+        .RemoveCompareBranch { index } => {
+            if s.multiverse.worlds.len() <= 2 { s.close_multiverse(true) }
+            else if s.multiverse.remove_world(index) is .Some(closed_sl) {
+                s.outs.push(.CloseSlots { slots: [closed_sl] })
+                if s.mv_secondary_idx >= s.multiverse.worlds.len() || s.mv_secondary_idx == s.multiverse.master_index {
+                    for j in 0..s.multiverse.worlds.len() { if j != s.multiverse.master_index { s.mv_secondary_idx = j; break } }
+                }
+                for (sl, z) in s.multiverse.configure_viewports(s.effective_canvas_w(), s.multiverse.logical_width, s.visible_compare_count()) { s.outs.push(.SetStageZoom { slot: sl, zoom: z }) }
+            }
+        }
+        .InspectCompareDiff => s.open_inspector(.Trace)
+        .ResumeMultiverse => s.multiverse.resume()
+        .CloseMultiverse => s.close_multiverse(true)
+        .ToggleAgentRead { repo } => {
+            let target = if !repo.trim().is_empty() { repo.trim() } else { s.selected_repo.clone() }
+            if !target.is_empty() {
+                let enabled = !s.agent_read_repos.contains(target)
+                if enabled { s.agent_read_repos.push(target.clone()) } else { s.agent_read_repos.retain({ r => r != target }) }
+                s.outs.push(.SetAgentRead { repo: target, enabled })
+            }
+        }
+        .ToggleHttpMode => { s.bar_menu = .None; s.set_surface(if s.surface is .Http { .Web } else { .Http }) }
+        .HttpSend { duplicate } => {
+            let owned = s.http.tier == "Owned" || (s.web.tier is .Owned)
+            if duplicate > 0 && !owned { s.http.refusal = "Blocked on ${s.web.tier.label()} tier (D5): Duplicate webhook delivery is gated to Owned worlds only."; return }
+            s.http.refusal = ""
+            let wid = s.active_world.clone() ?? (if s.current_world() is .Some(w) { w.id.clone() } else { data.WorldId.new("w-http-1") })
+            let body = if !s.http.body.is_empty() { s.http.body.clone() } else { "{\"event_id\":\"evt_wh_1042\",\"amount_cents\":4900}" }
+            s.outs.push(.SendHttpSurface { world_id: wid, method: s.http.method.clone(), path: s.http.path.clone(), body, duplicate })
+        }
+        .InspectJsonPath { path } => {
+            s.http.selected_path = path.clone()
+            let val = s.http.fields.find({ f => f.path == path }).map({ move f => f.value }) ?? ""
+            let sel = "json:$path"
+            let req: Option<workshop.RequestRecord> = match s.web.ring.find_for_chain([sel.clone()]) { .Some(r) => .Some(r), .None => s.web.ring.latest() }
+            s.web.xray = .Some(workshop.XrayMatch { hit: workshop.XrayHit { selector: sel.clone(), chain: [sel], tag: "json", text: val }, request: req, spans: workshop.correlate_spans(req, s.web.spans) })
+        }
+        .PinJsonField { path } => {
+            let clean = if path.starts_with("json:") { path.clone() } else { "json:$path" }
+            s.http.pinned_path = clean.clone()
+            let cur = s.current_world()
+            let repo = if cur is .Some(w) && !w.repo.is_empty() { w.repo.clone() } else { s.selected_repo.clone() }
+            let commit = if cur is .Some(w) && !w.branch.is_empty() { w.branch.clone() } else { s.selected_branch.clone() }
+            let aname = if s.http.path.starts_with("/webhooks") { "webhook_idempotent_single_insert" } else { "json_field_check" }
+            let exp = if s.http.path.starts_with("/webhooks") { "1" } else { s.http.fields.find({ f => f.path == path }).map({ move f => f.value }) ?? "" }
+            s.unfocus_proof()
+            s.outs.push(.FreezeCapsule { id: s.new_capsule_id("cap-http"), repo, commit, persona: "http", start_route: s.http.path.clone(), anchor: clean, schedule_json: "", assertion_name: aname, expected: exp })
+        }
+        .RunGauntlet { root } => s.outs.push(.RunGauntlet { root })
+    }
+}
+
+priv fn Screen.open_multiverse(mut s: Screen, worlds: Vec<(str, str, str, str)>) {
+    let distinct: Vec<(str, str, str, str)> = []
+    let seen_urls: Vec<str> = []
+    for item in worlds {
+        if item.2.is_empty() || seen_urls.contains(item.2) { continue }
+        seen_urls.push(item.2.clone())
+        distinct.push(item.clone())
+        if distinct.len() >= workshop.MAX_MULTIVERSE_WORLDS { break }
+    }
+    if distinct.len() < 2 {
+        s.url_error = "Compare needs at least 2 distinct live branch worlds. Start or take over a second branch first."
+        return
+    }
+    s.url_error = ""
+    s.set_layout(.CompareWorlds); let slots: [u32; 3] = [s.slot, s.slot_b, s.slot_c]; s.next_multiverse_run += 1
+    let run_id = if s.now_ms > 0 { "mv-${s.now_ms}-${s.next_multiverse_run}" } else { "mv-${s.next_multiverse_run}" }
+    let mv = workshop.Multiverse.new(run_id, s.multiverse.logical_width); mv.active = true; mv.synced_hands = false
+    let names: Vec<str> = []; let created: Vec<str> = []
+    for i in 0..distinct.len() {
+        let (wid, br, url, tok) = distinct[i].clone()
+        if !s.worlds.any({ ew => ew.id.text() == wid && (ew.state is .Live) }) { created.push(wid.clone()) }
+        let _ = mv.add_world(wid, br.clone(), br.clone(), slots[i], url, tok); names.push(br)
+    }
+    s.compare_created_worlds = created; s.mv_secondary_idx = 1
+    let vis = if distinct.len() == 3 && s.canvas_w > 0.0 && s.canvas_w < 1080.0 { 2u64 } else { distinct.len() }
+    let zooms = mv.configure_viewports(s.effective_canvas_w(), mv.logical_width, vis)
+    s.multiverse = mv
+    s.outs.push(.StartMultiverse { run_id: s.multiverse.run_id.clone(), snapshot: "mv-pin-${s.multiverse.run_id}", worlds: names })
+    for i in 0..s.multiverse.worlds.len() { let w = s.multiverse.worlds[i]; s.outs.push(.OpenMultiverseSlot { slot: w.slot, url: w.url.clone(), token: w.auth_token.clone(), zoom: if i < zooms.len() { zooms[i].1 } else { w.page_zoom } }) }
+}
+
+/// Closes Compare. Its slots include the main canvas, so `reopen` puts back the page that was on it.
+priv fn Screen.close_multiverse(mut s: Screen, reopen: bool) {
+    let wids: Vec<data.WorldId> = [data.WorldId.new(wid) for wid in std.mem.replace(mut s.compare_created_worlds, [])]
+    let run_id = s.multiverse.run_id.clone()
+    let closed_slots = s.multiverse.close(); s.set_layout(.Single)
+    if !closed_slots.is_empty() { s.outs.push(.CloseSlots { slots: closed_slots }) }
+    s.outs.push(.StopMultiverse { run_id, world_ids: wids.clone() })
+    if !reopen { return }
+    let page = s.web.url.clone()
+    if page.is_empty() && s.current_world() is .Some(w) && (w.state is .Live) && !wids.contains(w.id) { page = w.url.clone(); s.auto_opened_url = page.clone() }
+    if !page.is_empty() { s.push_open(page) }
+}
+
+pub fn Screen.tick(mut s: Screen, now_ms: u64) -> bool {
+    s.now_ms = now_ms; if !s.multiverse.active { return false }
+    let was_waiting = s.multiverse.barrier is .Waiting { .. }; s.multiverse.check_barrier_timeout(now_ms)
+    was_waiting && (s.multiverse.barrier is .TimedOut { .. })
+}
+
+pub fn Screen.on_multiverse_event(mut s: Screen, slot: u32, move ev: workshop.SurfaceEvent, now_ms: u64 = 0) -> bool {
+    if !s.multiverse.active { return false }
+    let idx: Option<u64> = .None
+    for i in 0..s.multiverse.worlds.len() { if s.multiverse.worlds[i].slot == slot { idx = .Some(i); break } }
+    let .Some(wi) = idx else { return false }
+    let ts = if now_ms > 0 { s.now_ms = now_ms; now_ms } else { s.now_ms }
+    let followups = s.multiverse.on_world_event(wi, move ev, ts); s.multiverse.check_barrier_timeout(ts)
+    for (sl, inp) in followups { s.outs.push(.SendStageInput { slot: sl, input: inp.clone() }) }
+    true
+}
+
+pub fn Screen.record_pin(mut s: Screen, move pin: data.PinnedPinInfo) {
+    while s.pins.len() >= 8 { let _ = s.pins.try_remove(0) }
+    s.pins.push(move pin)
+    // Single-use Pin Mode: capture 1 target then cleanly return to normal app interaction.
+    if s.pin_mode {
+        s.pin_mode = false
+        s.web.pin_mode = false
+        s.outs.push(.SetPinMode { on: false })
+    }
+    s.prepare_capsule_draft()
+}

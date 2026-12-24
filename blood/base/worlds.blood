@@ -1,0 +1,15 @@
+/// The ids of the worlds of Workshop.
+namespace base
+
+/// `w-` and ten hex digits, from a new `std.Uuid.v4()`.
+pub fn world_id(random: std.Uuid) -> TextId<of.World> { TextId<of.World> { text: "w-${last_digits(random, 10)}" } }
+
+/// Whether `text` can name a world: ASCII letters, digits and dashes, 40 characters at most.
+pub fn names_a_world(text: str) -> bool {
+    !text.is_empty() && text.len() <= 40 && std.bytes.of_str(text).all({ b => std.text.is_ascii_alnum(b) || b == '-' })
+}
+
+namespace base.of
+
+/// A Workshop world managed by `clawban-workshop`.
+@derive(Copy, Eq, Ord, Hash) pub struct World {}

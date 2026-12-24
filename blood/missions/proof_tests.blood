@@ -8,11 +8,11 @@ priv fn proving(stage: str, proof: str, head: Option<str>, meets: Vec<data.Passi
     .Prove { mission: mission_id(), stage: filled(.Some(stage.clone())), card: .None, proof: proof.clone(), head: head.clone(), meets: meets.clone() }
 }
 priv fn World.proof(w: World, at: u64) -> str { w.m().stages[at].value.proof.clone() ?? "" }
-priv fn World.sha(w: World, at: u64) -> str { w.m().stages[at].value.proof_head_sha.clone() ?? "" }
+fn World.sha(w: World, at: u64) -> str { w.m().stages[at].value.proof_head_sha.clone() ?? "" }
 priv fn said(id: str, evidence: Option<str>) -> data.PassingDraft { data.PassingDraft { evidence: evidence.clone(), id: id.clone() } }
 priv fn three() -> World fails { std.json.Bad } { World.building(numbered(3), .PauseEachStage, [])? }
 
-priv fn World.stale(w: World) -> Option<str> { let seen: data.Seen = w.seen(); site_of(w.boards, 0, w.settings, seen).stale(w.m(), 0) }
+fn World.stale(w: World) -> Option<str> { let seen: data.Seen = w.seen(); site_of(w.boards, 0, w.settings, seen).stale(w.m(), 0) }
 
 test "the proof section is the one under a heading that names proof" {
     for (body, want) in [

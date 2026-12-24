@@ -63,10 +63,10 @@ class Beside(unittest.TestCase):
 
 class Lines(unittest.TestCase):
     def test_what_only_runs_tests_counts_as_tests(self):
-        tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift proofs/a/proof.py proofs/a/tests/proof.sh proofs/a/scripts/x/y.sh"
+        tests = "base/ids_tests.blood scripts/drive/drive.m fixtures/workshop-demo/server.py fixtures/a/b.blood phone/ui/PhoneTests.swift proofs/a/proof.py proofs/a/tests/proof.sh proofs/a/scripts/x/y.sh"
         for file in (tests + " proofs/a/native/drive.m proofs/a/check-archive.sh").split():
             self.assertTrue(facts.is_test(file), file)
-        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
+        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood workshop/surface.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
             self.assertFalse(facts.is_test(file), file)
 
     def counted(self, budget, have, **limits):
@@ -157,22 +157,23 @@ class Deps(unittest.TestCase):
 
 class Chosen(unittest.TestCase):
     # `a` is what the engine's program is built from, `b` what the server's and the app are, and `shell` has native code, as has `a.c`.
-    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"]), "mac": ("mac", False, ["b", "shell"])}
-    ALL = {"asan", "ubsan", "build", "engine", "mcp", *facts.ABOUT}
+    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"]), "workshop.main": ("workshop/main", False, ["b"]), "mac": ("mac", False, ["b", "shell"])}
+    ALL = {"asan", "ubsan", "build", "engine", "mcp", "workshop", *facts.ABOUT}
 
     def test_a_change_runs_what_it_can_have_broken(self):
         native = {"asan", "ubsan"}
         for files, steps, names in (
             (["docs/a.md"], set(), []),
-            (["b/b.blood"], {"build", "mcp"}, []),
-            (["a/x.blood"], {"build", "engine", "mcp"}, []),
+            (["b/b.blood"], {"build", "mcp", "workshop"}, []),
+            (["a/x.blood"], {"build", "engine", "mcp", "workshop"}, []),
             (["a/c/x.blood"], native, ["a.c"]),
-            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "drop", "box", "build", "mcp"}, ["a.c", "shell"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "drop", "box", "build", "mcp", "workshop"}, ["a.c", "shell"]),
             (["scripts/drive/box_tests.m"], {"hands", "box"}, []),
             (["scripts/bar_test.sh"], {"bar"}, []),
-            (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
+            (["scripts/engine/check.sh"], native | {"engine", "mcp", "workshop"}, ["engine.rounds"]),
             (["scripts/mcp/check.sh"], {"mcp"}, []),
             (["pack/check.sh"], {"pack"}, []),
+            (["scripts/workshop/check.sh"], {"workshop"}, []),
             (None, self.ALL, []),
         ):
             with self.subTest(files=files):
@@ -183,7 +184,7 @@ class Chosen(unittest.TestCase):
                 self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
 
     def test_code_that_nobody_has_is_named(self):
-        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "proofs/x/x.m", "workspace.blood"]
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "proofs/x/x.m", "fixtures/demo/server.py", "third_party/lib/a.c", "workspace.blood"]
         self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
 
     def test_everything_runs_when_it_cant_tell(self):

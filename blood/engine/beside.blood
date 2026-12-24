@@ -20,7 +20,7 @@ const AGAIN_NS: u64 = 100 * MS
     Late
 }
 
-priv bundle Wire = { std.sys.Net, std.sys.Poll, std.sys.Clock, Codes }
+bundle Wire = { std.sys.Net, std.sys.Poll, std.sys.Clock, Codes }
 
 /// `path` is the socket's and `build` the caller's own: only an engine of the same one is asked.
 ///
@@ -71,7 +71,7 @@ pub fn tell_engine(path: str, build: str, call: data.Call, ms: u64) needs { Wire
     }
 }
 
-priv fn line_of(move call: data.Call) -> str { "${std.json.encode<Asks>(Asks { v: data.WIRE, call })}\n" }
+fn line_of(move call: data.Call) -> str { "${std.json.encode<Asks>(Asks { v: data.WIRE, call })}\n" }
 
 priv fn reply_to(path: str, build: str, call: data.Call, ms: u64, patience: Patience) -> data.Reply needs { Wire } fails { data.Gone } {
     let line: str = line_of(call.clone())
@@ -132,7 +132,7 @@ priv fn waited(mut poll: std.sys.Poller, end: u64) -> bool needs { Wire } {
 }
 
 /// Half a line does nothing at the other end, so one that didn't get out whole wasn't heard.
-priv fn said(fd: std.os.Fd, mut poll: std.sys.Poller, line: str, end: u64) needs { Wire } fails { Lost } {
+fn said(fd: std.os.Fd, mut poll: std.sys.Poller, line: str, end: u64) needs { Wire } fails { Lost } {
     let (out, sent): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
     out.push_str(line)
     while sent < out.len() {
@@ -150,7 +150,7 @@ priv fn wants(fd: std.os.Fd, mut poll: std.sys.Poller, what: std.sys.Interest) n
 }
 
 /// The engine's next line. It sends none before it was asked for one.
-priv fn heard_back(fd: std.os.Fd, mut poll: std.sys.Poller, end: u64) -> data.Reply needs { Wire } fails { Lost } {
+fn heard_back(fd: std.os.Fd, mut poll: std.sys.Poller, end: u64) -> data.Reply needs { Wire } fails { Lost } {
     let input: std.bytes.Bytes = std.bytes.Bytes.new()
     loop {
         let came: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut input, 65_536)?) } catch { e => if is_early(e) { .None } else { fail Lost.Cut } }

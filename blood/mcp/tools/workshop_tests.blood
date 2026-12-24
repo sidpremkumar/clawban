@@ -1,0 +1,52 @@
+/// Tests the 6 `workshop_*` MCP tool handlers: 55-tool invariance, board scoping, default-off opt-in refusal propagation, and durable op_id run/result.
+namespace mcp.tools
+
+priv fn ws_world(by: data.Caller, action: data.WorkshopAction, result: data.WorkshopQueryResult, is_confined: bool = false) -> World {
+    let w = world()
+    let q = data.WorkshopQuery { by, is_confined, board: n<base.of.Board>(GARDEN), action: action.clone() }
+    w.more.push((.WorkshopScoped(q), .Own(.WorkshopResult(result.clone()))))
+    w
+}
+
+test "workshop_* MCP tools preserve 55-tool port table and enforce board scope + schema validation" {
+    assert tables.tools().len() == 55
+    assert tables.workshop_tools().len() == 6
+    let captain: data.Caller = .Captain { board: n<base.of.Board>(GARDEN) }
+
+    // 1. Cross-board attempt by confined caller is rejected before touching House (by name and by UUID).
+    let cross = held(world(), "workshop_evidence", "{\"board\":\"House\"}", captain)
+    assert cross.said.is_none() && cross.why.contains("Access denied")
+    let cross_id = held(world(), "workshop_evidence", "{\"board\":\"${board_id(HOUSE)}\"}", captain)
+    assert cross_id.said.is_none() && cross_id.why.contains("scoped to its own board")
+
+    // 2. Default-off `workshop_agent_read` (engine refuses WorkshopScoped) propagates refusal cleanly.
+    let denied = held(world(), "workshop_evidence", "{}", captain)
+    assert denied.said.is_none() && !denied.why.is_empty()
+
+    // 3. Invalid arguments rejected by schema validation.
+    assert does(world(), "workshop_evidence", "{\"limit\":99}", captain).why.contains("`limit`")
+    assert does(world(), "workshop_run", "{}", captain).why.contains("`capsule_id`")
+    assert does(world(), "workshop_result", "{}", captain).why.contains("`op_id`")
+
+    // 4. Scoped happy paths for all 6 tools via authenticated `Read.WorkshopScoped`.
+    let w_ev = ws_world(captain, .Evidence { id: "ev-1", trace_id: "", limit: 20 }, data.WorkshopQueryResult { board_id: n<base.of.Board>(GARDEN), repo: "/work/garden", summary: "Scrubbed evidence ev-1", data_json: "{\"id\":\"ev-1\"}" }, true)
+    let ok_ev = held(w_ev, "workshop_evidence", "{\"id\":\"ev-1\"}", captain)
+    assert ok_ev.said is .Some(s) && s.words.contains("ev-1")
+
+    let w_map = ws_world(captain, .Map { route: "/api/order", snapshot: "" }, data.WorkshopQueryResult { board_id: n<base.of.Board>(GARDEN), repo: "/work/garden", summary: "Map for Garden", data_json: "{\"routes\":[\"POST /api/order\"]}" })
+    assert does(w_map, "workshop_map", "{\"route\":\"/api/order\"}", captain).said is .Some(s) && s.words.contains("Map for Garden")
+
+    let w_cap = ws_world(captain, .Capsule { capsule_id: "cap-1", mission: "" }, data.WorkshopQueryResult { board_id: n<base.of.Board>(GARDEN), repo: "/work/garden", summary: "Capsule cap-1", data_json: "{\"id\":\"cap-1\"}" })
+    assert does(w_cap, "workshop_capsule", "{\"capsule_id\":\"cap-1\"}", captain).said is .Some(s) && s.words.contains("Capsule cap-1")
+
+    let w_cmp = ws_world(captain, .Compare { run_id: "s10", worlds: ["base", "fix"] }, data.WorkshopQueryResult { board_id: n<base.of.Board>(GARDEN), repo: "/work/garden", summary: "Compare s10", data_json: "[]" })
+    assert does(w_cmp, "workshop_compare", "{\"run_id\":\"s10\",\"worlds\":[\"base\",\"fix\"]}", captain).said is .Some(s) && s.words.contains("Compare s10")
+
+    let op = data.WorkshopOpRecord { op_id: "op-99", board_id: n<base.of.Board>(GARDEN), repo: "/work/garden", capsule_id: "cap-1", base_ref: "base", head_ref: "fix", stage: "S1", ac_id: "AC-1", status: .Queued }
+    let w_run = ws_world(captain, .Run { op_id: "op-99", capsule_id: "cap-1", base_ref: "base", head_ref: "fix", mission_id: .None, stage: "S1", ac_id: "AC-1" }, data.WorkshopQueryResult { board_id: n<base.of.Board>(GARDEN), repo: "/work/garden", summary: "Queued op-99. Merging remains user-only.", data_json: std.json.encode<data.WorkshopOpRecord>(op), op: .Some(op.clone()) })
+    let ok_run = does(w_run, "workshop_run", "{\"capsule_id\":\"cap-1\",\"base_ref\":\"base\",\"head_ref\":\"fix\",\"stage\":\"S1\",\"ac_id\":\"AC-1\",\"op_id\":\"op-99\"}", captain)
+    assert ok_run.said is .Some(s) && s.words.contains("op-99") && s.words.contains("user-only") && ok_run.asks.is_empty()
+
+    let w_res = ws_world(captain, .Result { op_id: "op-99" }, data.WorkshopQueryResult { board_id: n<base.of.Board>(GARDEN), repo: "/work/garden", summary: "Operation op-99: completed.", data_json: std.json.encode<data.WorkshopOpRecord>(op), op: .Some(op) })
+    assert does(w_res, "workshop_result", "{\"op_id\":\"op-99\"}", captain).said is .Some(s) && s.words.contains("op-99")
+}

@@ -1,0 +1,61 @@
+/// Live Workshop stages in a window's slot (`native/stage.m`). Kept in a service of its own so apps and tests
+/// without Workshop don't have to provide it, and air-gapped from `ShellPage` (`native/page.m`).
+namespace shell
+
+/// What a live `ShellStage` emitted since the last poll.
+@derive(Copy, Eq, Show)
+pub enum StageEventKind {
+    Loaded
+    Failed
+    Net
+    Xray
+    Closed
+    Pinned
+    Semantic
+}
+
+@derive(Eq, Show)
+pub struct StageEvent {
+    pub host: u64
+    pub slot: u32
+    pub kind: StageEventKind
+    pub payload: str
+}
+
+pub extern service Stages {
+    fn open(host: u64, slot: u32, url: [u8]) -> u64 = "shell_stage_open";
+    fn open_owned(host: u64, slot: u32, url: [u8], token: [u8]) -> u64 = "shell_stage_open_owned";
+    fn inspect_at(host: u64, slot: u32, x: f64, y: f64) = "shell_stage_inspect_at";
+    fn send_input(host: u64, slot: u32, json: [u8]) = "shell_stage_send_input";
+    fn set_schedule(host: u64, slot: u32, json: [u8]) = "shell_stage_set_schedule";
+    fn set_chaos(host: u64, slot: u32, json: [u8]) = "shell_stage_set_chaos";
+    fn set_pin_mode(host: u64, slot: u32, on: u64) = "shell_stage_set_pin_mode";
+    fn set_zoom(host: u64, slot: u32, zoom: f64) = "shell_stage_set_zoom";
+    fn get_zoom(host: u64, slot: u32) -> f64 = "shell_stage_get_zoom";
+    fn option(host: u64, slot: u32, down: u64) = "shell_stage_option";
+    fn close(host: u64, slot: u32) = "shell_stage_close";
+    fn close_all() = "shell_stage_close_all";
+    fn web_pid(host: u64, slot: u32) -> u64 = "shell_stage_web_pid";
+    fn store_id(host: u64, slot: u32) -> u64 = "shell_stage_store_id";
+    fn next(mut head: [u64]) -> u64 = "shell_stage_next";
+    fn take(mut text: [u8]) = "shell_stage_take";
+}
+
+/// The oldest stage event waiting in `stage.m`'s queue, if any.
+pub fn next_stage_event() -> Option<StageEvent> needs { Stages } {
+    let head: [u64; 4] = [0; 4]
+    if Stages.next(mut head) == 0 { return .None }
+    let bytes: Vec<u8> = std.Vec.filled<u8>(head[3], 0)
+    Stages.take(mut bytes)
+    let payload = std.text.from_utf8_lossy(bytes)
+    let kind: StageEventKind = match head[0] {
+        1 => .Loaded
+        2 => .Failed
+        3 => .Net
+        4 => .Xray
+        6 => .Pinned
+        7 => .Semantic
+        _ => .Closed
+    }
+    .Some(StageEvent { host: head[1], slot: head[2].to_u32(), kind, payload })
+}

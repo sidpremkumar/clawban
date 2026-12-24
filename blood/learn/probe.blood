@@ -1,0 +1,240 @@
+/// Pass 2/3 Clawban live route & persona probing through the S4 front door,
+/// guarded `--if-head --if-source` promotion of `Proven` facts onto `main` + commit snapshots,
+/// file-hash staleness tracking, and Clean `.clawban/workshop.json` portable recipe export.
+namespace learn
+
+@derive(Eq, Show)
+pub struct HttpProbe {
+    pub ok: bool
+    pub status: u16 = 0
+    pub timing_ms: f64 = 0.0
+    pub set_cookie: str = ""
+    pub detail: str = ""
+}
+
+/// Loopback HTTP probe boundary (real TCP over `std.sys.Net` in live runs; fakeable in unit tests).
+pub shareable service ProbeNet {
+    fn request(port: u16, token: str, method: str, path: str, cookie: str) -> HttpProbe;
+}
+
+priv fn parse_http_status(header_text: str) -> u16 {
+    let first = header_text.split("\n")[0]
+    let parts = first.split(" ")
+    if parts.len() < 2 { return 0 }
+    (try std.text.parse_u64(parts[1].trim())).ok().map({ move v => v.to_u16() }) ?? 0
+}
+
+priv fn parse_workshop_cookie(header_text: str) -> str {
+    for line in header_text.lines() {
+        let lower = std.text.lower(line)
+        if lower.starts_with("set-cookie:") && lower.contains("workshop_user=") {
+            if (try line.find("workshop_user=")).ok() is .Some(pos) {
+                let tail = line[pos..]
+                let end = (try tail.find(";")).ok() ?? tail.len()
+                return tail[..end].trim().clone()
+            }
+        }
+    }
+    ""
+}
+
+/// Real loopback HTTP/1.1 probe client speaking exclusively to `127.0.0.1:<front_door_port>` with `X-Clawban-World-Token`.
+pub layer LiveProbeNet: ProbeNet needs { std.sys.Net, std.sys.Clock } {
+    fn request(port: u16, token: str, method: str, path: str, cookie: str) -> HttpProbe {
+        if !outside.is_allocated_loopback_port(port, true) { return HttpProbe { ok: false, detail: "invalid loopback port" } }
+        let t0 = std.sys.Clock.now()
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch {
+            e => return HttpProbe { ok: false, detail: e.kind.message() }
+        }
+        defer std.sys.Net.close_quiet(move fd)
+        let req = std.bytes.Bytes.new()
+        req.push_str("$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n")
+        if !token.is_empty() { req.push_str("X-Clawban-World-Token: $token\r\n") }
+        if !cookie.is_empty() { req.push_str("Cookie: $cookie\r\n") }
+        if method == "POST" { req.push_str("Content-Type: application/json\r\nContent-Length: 2\r\n") }
+        req.push_str("Connection: close\r\n\r\n")
+        if method == "POST" { req.push_str("{}") }
+        if (try std.sys.Net.send(fd, req.view_of())).is_err() { return HttpProbe { ok: false, detail: "send failed" } }
+        let buf = std.bytes.Bytes.new()
+        let _ = (try std.sys.Net.recv_upto(fd, mut buf, 4096)).is_ok()
+        let ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+        let text = std.text.from_utf8_lossy(buf)
+        let status = parse_http_status(text)
+        HttpProbe {
+            ok: status >= 200 && status < 400, status, timing_ms: ms, set_cookie: parse_workshop_cookie(text)
+            detail: if status > 0 { "HTTP $status" } else { "no HTTP response" }
+        }
+    }
+}
+
+priv fn fmt_ms(ms: f64) -> str {
+    let tenths = (ms * 10.0).to_u64()
+    "${tenths / 10}.${tenths % 10} ms"
+}
+
+/// Pass 2/3 Clawban live probe: requires `approved == true`, signs in as synthetic personas, visits discovered
+/// routes through the S4 front door, and marks each fact `Proven | Failed` on `learn/<id>`.
+pub fn probe_facts(
+    repo: str, branch_name: str, approved: bool, front_door_port: u16, auth_token: str, when: str
+    facts: Vec<data.LearnFact>, scrambler: redact.Scrambler, redactor: keys.Redactor
+) -> (Vec<data.LearnFact>, u64) needs { ProbeNet, graph.Graph, outside.Hashes } fails { LearnError } {
+    if !approved { fail err("ERR_UNAPPROVED", "Repo boot approval required before running live probes.") }
+    if !outside.is_allocated_loopback_port(front_door_port, true) { fail err("ERR_PORT", "Invalid front-door loopback port.") }
+    let branch = redact.clean_name(branch_name) ?? fail err("ERR_BRANCH", "invalid learn branch")
+    let out = facts.clone()
+    let session_cookie = ""
+    let learn_head = graph.Graph.branch_head(branch) catch { e => fail err(e.code, e.detail) }
+    let seq: u64 = 100
+
+    for i in 0..out.len() {
+        if out[i].kind != "persona" { continue }
+        let login = ProbeNet.request(front_door_port, auth_token, "GET", out[i].route, "")
+        let ck = if !login.set_cookie.is_empty() { login.set_cookie.clone() } else { session_cookie.clone() }
+        let me = if login.ok { ProbeNet.request(front_door_port, auth_token, "GET", "/me", ck) } else { HttpProbe { ok: false } }
+        out[i].http_status = login.status
+        out[i].timing_ms = login.timing_ms
+        if login.ok && me.ok {
+            if session_cookie.is_empty() && !ck.is_empty() { session_cookie = ck }
+            out[i].status = .Proven { when: when.clone(), evidence: "GET ${out[i].route} + /me -> HTTP ${login.status} (${fmt_ms(login.timing_ms)})" }
+        } else { out[i].status = .Failed { why: "persona probe failed (${login.detail})" } }
+        seq += 1
+        learn_head = graph.Graph.put_fact(to_clean_fact(out[i], repo, seq, scrambler, redactor), branch) catch { e => fail err(e.code, e.detail) }
+    }
+    for i in 0..out.len() {
+        if out[i].kind != "route" { continue }
+        let res = ProbeNet.request(front_door_port, auth_token, out[i].method, out[i].route, session_cookie)
+        out[i].http_status = res.status
+        out[i].timing_ms = res.timing_ms
+        out[i].status = if res.ok {
+            .Proven { when: when.clone(), evidence: "${out[i].method} ${out[i].route} -> HTTP ${res.status} (${fmt_ms(res.timing_ms)})" }
+        } else {
+            .Failed { why: "HTTP ${res.status} (${out[i].method} ${out[i].route}, excluded from main)" }
+        }
+        seq += 1
+        learn_head = graph.Graph.put_fact(to_clean_fact(out[i], repo, seq, scrambler, redactor), branch) catch { e => fail err(e.code, e.detail) }
+    }
+    (out, learn_head)
+}
+
+/// Guarded merge (`--if-head --if-source`): verifies exact `main` and `learn/<id>` heads, promotes ONLY `Proven`
+/// facts to `main` via a clean staging branch + `graph.Graph.merge_branch`, and pins a named commit snapshot.
+pub fn merge_proven(
+    repo: str, learn_branch: str, expected_head: u64, expected_source: u64, snapshot_name: str
+    facts: Vec<data.LearnFact>, scrambler: redact.Scrambler, redactor: keys.Redactor
+) -> (u64, Vec<data.LearnFact>, u64) needs { graph.Graph, outside.Hashes } fails { LearnError } {
+    let main = redact.clean_name(graph.MAIN_BRANCH) ?? fail err("ERR_BRANCH", "invalid main branch")
+    let src = redact.clean_name(learn_branch) ?? fail err("ERR_BRANCH", "invalid learn branch")
+    let snap = redact.clean_name(snapshot_name) ?? fail err("ERR_SNAPSHOT", "invalid snapshot name")
+    let cur_main = graph.Graph.branch_head(main) catch { e => fail err(e.code, e.detail) }
+    let cur_src = graph.Graph.branch_head(src) catch { e => fail err(e.code, e.detail) }
+    if cur_main != expected_head || cur_src != expected_source {
+        fail err("ERR_HEAD_CHANGED", "guarded merge rejected (main=$cur_main/$expected_head, source=$cur_src/$expected_source)")
+    }
+    let proven: Vec<data.LearnFact> = [f.clone() for f in facts if f.status is .Proven { .. }]
+    if proven.is_empty() { fail err("ERR_NOTHING_PROVEN", "No Proven facts to merge.") }
+
+    let promote = redact.clean_name("promote/$snapshot_name-$cur_src") ?? fail err("ERR_BRANCH", "invalid promote branch")
+    let _ = graph.Graph.create_branch(promote, main) catch { e => fail err(e.code, e.detail) }
+    let promote_head = cur_main
+    for i in 0..proven.len() {
+        promote_head = graph.Graph.put_fact(to_clean_fact(proven[i], repo, 1000 + i, scrambler, redactor), promote) catch { e => fail err(e.code, e.detail) }
+    }
+    let new_main = graph.Graph.merge_branch(promote, main, expected_head, promote_head) catch { e => fail err(e.code, e.detail) }
+    let before_snap = (try graph.Graph.health()).ok().map({ move h => h.bdb_bytes }) ?? 0
+    let _ = graph.Graph.create_snapshot(snap, main) catch { e => fail err(e.code, e.detail) }
+    let after_snap = (try graph.Graph.health()).ok().map({ move h => h.bdb_bytes }) ?? before_snap
+    let snap_delta = if after_snap >= before_snap { after_snap - before_snap } else { 0 }
+    (new_main, proven, snap_delta)
+}
+
+@derive(std.Json, Eq)
+priv struct CleanRouteDoc { kind: str = "", event: str = "", route: str = "", method: str = "", status: u16 = 0 }
+
+/// Historical commit snapshot lookup: returns sorted `Proven` routes recorded at `snapshot_name`.
+pub fn query_snapshot_routes(repo: str, snapshot_name: str, known_facts: Vec<data.LearnFact>, scrambler: redact.Scrambler)
+    -> Vec<str> needs { graph.Graph, outside.Hashes } fails { LearnError } {
+    let snap = redact.clean_name(snapshot_name) ?? fail err("ERR_SNAPSHOT", "invalid snapshot name")
+    let (routes, seen): (Vec<str>, Vec<str>) = ([], [])
+    for f in known_facts {
+        if f.kind != "route" || seen.contains(f.key) { continue }
+        seen.push(f.key.clone())
+        if (graph.Graph.get_fact_at_snapshot(fact_clean_id(scrambler, repo, f.key), snap) catch { e => fail err(e.code, e.detail) }) is .Some(raw) {
+            if (try std.json.decode<CleanRouteDoc>(raw)) is .Ok(doc) && doc.event == "learn.proven" && !doc.route.is_empty() {
+                routes.push("${doc.method} ${doc.route}")
+            }
+        }
+    }
+    routes.sort_by(|a: str, b: str| -> Ordering { std.Ord.cmp(a, b) })
+    routes
+}
+
+/// Checks file-hash staleness for every `Proven` fact; flips drifted facts to `Stale` (and persists on `main`).
+pub fn check_staleness(repo: str, facts: Vec<data.LearnFact>, scrambler: redact.Scrambler, redactor: keys.Redactor, persist_main: bool = true)
+    -> (Vec<data.LearnFact>, u32) needs { outside.Others, outside.Hashes, graph.Graph } fails { LearnError } {
+    let main = redact.clean_name(graph.MAIN_BRANCH) ?? fail err("ERR_BRANCH", "invalid main branch")
+    let out = facts.clone()
+    let flipped: u32 = 0
+    for i in 0..out.len() {
+        if !(out[i].status is .Proven { .. }) || out[i].source_file.is_empty() || out[i].file_hash.is_empty() { continue }
+        let full = std.path.join(repo, out[i].source_file)
+        let drifted = if !outside.is_below(full, repo) { true } else {
+            match (try outside.Others.part(full, repo, 0, MAX_SCAN_FILE)) {
+                .Ok(.Some(p)) => hash_bytes(p.bytes) != out[i].file_hash
+                _ => true
+            }
+        }
+        if drifted {
+            out[i].status = .Stale { why: "source hash drifted (${out[i].source_file})" }
+            flipped += 1
+            if persist_main {
+                let _ = graph.Graph.put_fact(to_clean_fact(out[i], repo, 9000 + i, scrambler, redactor), main) catch { e => fail err(e.code, e.detail) }
+            }
+        }
+    }
+    (out, flipped)
+}
+
+@derive(std.Json, Eq) pub struct ExportedRoute { pub method: str, pub route: str, pub status: u16 }
+@derive(std.Json, Eq) pub struct PortableRecipe { pub schema: u32 = 1, pub commit_sha: str, pub personas: Vec<str> = [], pub routes: Vec<ExportedRoute> = [] }
+
+/// The most a boot recipe may hold for a Capsule run to read it (`capsules.load_repo_boot_recipe`).
+const MAX_RECIPE_BYTES: u64 = 65_536
+
+/// `fresh` with the boot steps that the file already has, just as they are written there. Those are the repo's own words, not ours to lose.
+priv fn with_boot_steps(fresh: str, before: [u8]) -> str fails { LearnError } {
+    if std.text.from_utf8_lossy(before).trim().is_empty() { return fresh.clone() }
+    let kept = json.members(before) catch { _ => fail err("ERR_EXPORT", "the existing .clawban/workshop.json isn't a JSON object, so its boot steps can't be kept; it was left as it is") }
+    kept.retain({ m => m.key == "steps" || m.key == "boot_steps" })
+    if kept.is_empty() { return fresh.clone() }
+    let parts = json.members(std.bytes.of_str(fresh)) catch { _ => fail err("ERR_EXPORT", "the recipe can't be written") }
+    parts.append_move(move kept)
+    let whole = json.object(mut parts)
+    if whole.len() > MAX_RECIPE_BYTES { fail err("ERR_EXPORT", "with these routes .clawban/workshop.json would pass 64 KiB and its boot steps would no longer load; it was left as it is") }
+    whole
+}
+
+/// Exports ONLY `Clean` / `Proven` facts to `<repo>/.clawban/workshop.json` (0 PII/secret bytes, 0 `Failed` routes).
+/// Boot steps that the file already has stay in it.
+pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, redactor: keys.Redactor) -> str
+    needs { outside.Others } fails { LearnError } {
+    let (routes, personas): (Vec<ExportedRoute>, Vec<str>) = ([], [])
+    for f in facts {
+        if !(f.status is .Proven { .. }) { continue }
+        if f.kind == "route" {
+            routes.push(ExportedRoute { method: f.method.clone(), route: redact.normalize_route(f.route, redactor), status: f.http_status })
+        } else if f.kind == "persona" && f.key.starts_with("persona:") {
+            let p = redact.strip_secrets_and_pii(f.key[8..], redactor)
+            if !p.is_empty() && !personas.contains(p) { personas.push(p) }
+        }
+    }
+    let fresh = std.json.encode<PortableRecipe>(PortableRecipe { commit_sha: redact.strip_secrets_and_pii(commit_sha, redactor), personas, routes })
+    let dir = std.path.join(repo, ".clawban")
+    let target = std.path.join(dir, "workshop.json")
+    if !outside.is_below(dir, repo) || !outside.is_below(target, dir) { fail err("ERR_EXPORT", "export path escapes repository root") }
+    outside.Others.make_folder(dir, repo) catch { e => fail err("ERR_EXPORT", e.why) }
+    let prev_part = outside.Others.part(target, repo, 0, 1_048_576) catch { e => fail err("ERR_EXPORT", e.why) }
+    let prev: Option<Vec<u8>> = prev_part.map({ move p => p.bytes })
+    let whole = if prev is .Some(before) { with_boot_steps(fresh, before.view_of())? } else { fresh }
+    outside.Others.save_unlinked(target, prev, std.bytes.of_str(whole)) catch { e => fail err("ERR_EXPORT", e.why) }
+    target
+}

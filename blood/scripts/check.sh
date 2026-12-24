@@ -48,7 +48,8 @@ only_timed() {
 step deps scripts/facts.py deps
 step lines scripts/facts.py lines
 step map scripts/facts.py map
-step guard scripts/facts_tests.py
+guard() { scripts/facts_tests.py && scripts/workshop/facts_tests.py; }
+step guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/takeover/window_tests.sh && scripts/update/gate_tests.sh; }
 some hands hands
 some bar scripts/bar_test.sh
@@ -58,7 +59,7 @@ some drop scripts/drop_test.sh
 step check blood --db build/db/check check
 step lint lint
 # shellcheck disable=SC2086 # the packages are a list
-tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1" $packages; fi; }
+tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1" --all-reaching $packages; fi; }
 step test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
@@ -92,7 +93,7 @@ for name in ${again[@]+"${again[@]}"}; do
 done
 
 # These start real programs and have the same database as the build, so they come last, one after the other.
-for name in engine mcp pack takeover; do
+for name in engine mcp workshop pack takeover; do
     runs $name || continue
     if own "scripts/$name/check.sh" >"$logs/$name.log" 2>&1; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
         failed=1; echo "FAIL  $name"; tail -40 "$logs/$name.log" | sed 's/^/        /'

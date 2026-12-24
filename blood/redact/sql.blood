@@ -1,0 +1,400 @@
+/// SQL literal normalizer, route template normalizer, and secret/cookie/PII scrubber.
+/// Runs BEFORE any Workshop value can become `Clean` or enter agent prompt memory.
+namespace redact
+
+const REDACTED: str = "[REDACTED]"
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+priv fn is_ident_char(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c == '$' }
+priv fn is_token_char(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c == '-' || c == '.' || c == '+' || c == '/' || c == '=' || c == '~' }
+priv fn is_email_char(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-' }
+
+priv fn starts_fold(b: [u8], at: u64, needle: str) -> bool {
+    let w: [u8] = needle
+    if at + w.len() > b.len() { return false }
+    for i in 0..w.len() {
+        let ch = b[at + i]
+        let lo = if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }
+        if lo != w[i] { return false }
+    }
+    true
+}
+
+priv fn prev_is_ident(b: [u8], at: u64) -> bool {
+    at > 0 && is_ident_char(b[at - 1])
+}
+
+/// Normalizes a SQL statement by stripping all comments and replacing every unparameterized
+/// string, hex/bit, dollar-quoted, and numeric literal with `?`.
+/// Example: `SELECT * FROM users WHERE email = 'alice@x.com' AND id = 42` -> `SELECT * FROM users WHERE email = ? AND id = ?`
+pub fn normalize_sql(raw: str, redactor: keys.Redactor) -> str {
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        // Line comment: `-- ...`
+        if i + 1 < b.len() && b[i] == '-' && b[i + 1] == '-' {
+            i += 2
+            while i < b.len() && b[i] != '\n' { i += 1 }
+            out.push_byte(' ')
+            continue
+        }
+        // Block comment: `/* ... */`
+        if i + 1 < b.len() && b[i] == '/' && b[i + 1] == '*' {
+            i += 2
+            while i + 1 < b.len() && !(b[i] == '*' && b[i + 1] == '/') { i += 1 }
+            i = if i + 1 < b.len() { i + 2 } else { b.len() }
+            out.push_byte(' ')
+            continue
+        }
+        // Prefixed string literals: E'...' (C-style backslash escapes) and X'...', B'...', N'...' (standard SQL)
+        if !prev_is_ident(b, i) && i + 1 < b.len() && b[i + 1] == '\'' &&
+            (b[i] == 'e' || b[i] == 'E' || b[i] == 'x' || b[i] == 'X' || b[i] == 'b' || b[i] == 'B' || b[i] == 'n' || b[i] == 'N') {
+            let esc = b[i] == 'e' || b[i] == 'E'
+            i = skip_single_quoted(b, i + 1, esc)
+            out.push_byte('?')
+            continue
+        }
+        // Standard ANSI SQL single-quoted string literal `'...'` (`''` escapes only; lone `\` does not escape `'`)
+        if b[i] == '\'' {
+            i = skip_single_quoted(b, i, false)
+            out.push_byte('?')
+            continue
+        }
+        // Dollar-quoted PostgreSQL literal `$$...$$` or `$tag$...$tag$`
+        if b[i] == '$' && !prev_is_ident(b, i) {
+            if skip_dollar_quoted(b, i) is .Some(after) {
+                i = after
+                out.push_byte('?')
+                continue
+            }
+        }
+        // Hex numeric literal `0x...` or standalone decimal/float numeric literal
+        if !prev_is_ident(b, i) && std.text.is_ascii_digit(b[i]) {
+            let end = skip_number(b, i)
+            // Keep identifiers like `123abc` safe by only replacing pure numeric tokens not followed by ident chars.
+            if end >= b.len() || !is_ident_char(b[end]) {
+                i = end
+                out.push_byte('?')
+                continue
+            }
+        }
+        // Signed negative literal after SQL operator/delimiter (`= -42`, `, -3.14`, `(-5)`).
+        if b[i] == '-' && i + 1 < b.len() && std.text.is_ascii_digit(b[i + 1]) && after_sql_op(b, i) {
+            let end = skip_number(b, i + 1)
+            if end >= b.len() || !is_ident_char(b[end]) {
+                i = end
+                out.push_byte('?')
+                continue
+            }
+        }
+        // Double-quoted strings that contain whitespace, `@`, or look like values rather than clean identifiers.
+        if b[i] == '"' {
+            let end = skip_double_quoted(b, i)
+            let inner = b[i + 1..if end > i + 1 { end - 1 } else { i + 1 }]
+            if looks_like_clean_ident(inner) {
+                out.push_bytes(b[i..end])
+            } else {
+                out.push_byte('?')
+            }
+            i = end
+            continue
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    let collapsed = base.one_line(std.text.from_utf8_lossy(out))
+    let scrubbed = strip_secrets_and_pii(collapsed, redactor)
+    base.first_chars(scrubbed, 512)
+}
+
+priv fn skip_single_quoted(b: [u8], open: u64, backslash_escapes: bool) -> u64 {
+    let i = open + 1
+    while i < b.len() {
+        if backslash_escapes && b[i] == '\\' && i + 1 < b.len() {
+            i += 2
+            continue
+        }
+        if b[i] == '\'' {
+            if i + 1 < b.len() && b[i + 1] == '\'' {
+                i += 2
+                continue
+            }
+            return i + 1
+        }
+        i += 1
+    }
+    b.len()
+}
+
+priv fn skip_double_quoted(b: [u8], open: u64) -> u64 {
+    let i = open + 1
+    while i < b.len() {
+        if b[i] == '"' {
+            if i + 1 < b.len() && b[i + 1] == '"' {
+                i += 2
+                continue
+            }
+            return i + 1
+        }
+        i += 1
+    }
+    b.len()
+}
+
+priv fn looks_like_clean_ident(inner: [u8]) -> bool {
+    if inner.len() == 0 || inner.len() > 64 { return false }
+    if !(std.text.is_ascii_alpha(inner[0]) || inner[0] == '_') { return false }
+    for ch in inner {
+        if !(std.text.is_ascii_alnum(ch) || ch == '_') { return false }
+    }
+    true
+}
+
+priv fn skip_dollar_quoted(b: [u8], start: u64) -> Option<u64> {
+    let j = start + 1
+    while j < b.len() && (std.text.is_ascii_alnum(b[j]) || b[j] == '_') { j += 1 }
+    if j >= b.len() || b[j] != '$' { return .None }
+    let tag = b[start..j + 1]
+    let k = j + 1
+    while k + tag.len() <= b.len() {
+        if std.bytes.starts_with(b[k..], tag) { return .Some(k + tag.len()) }
+        k += 1
+    }
+    .Some(b.len())
+}
+
+priv fn skip_number(b: [u8], start: u64) -> u64 {
+    let i = start
+    if i + 2 <= b.len() && b[i] == '0' && (b[i + 1] == 'x' || b[i + 1] == 'X') {
+        i += 2
+        while i < b.len() && std.text.is_ascii_hexdigit(b[i]) { i += 1 }
+        return i
+    }
+    while i < b.len() && std.text.is_ascii_digit(b[i]) { i += 1 }
+    if i + 1 < b.len() && b[i] == '.' && std.text.is_ascii_digit(b[i + 1]) {
+        i += 1
+        while i < b.len() && std.text.is_ascii_digit(b[i]) { i += 1 }
+    }
+    if i < b.len() && (b[i] == 'e' || b[i] == 'E') {
+        let e = i + 1
+        if e < b.len() && (b[e] == '+' || b[e] == '-') { e += 1 }
+        if e < b.len() && std.text.is_ascii_digit(b[e]) {
+            i = e
+            while i < b.len() && std.text.is_ascii_digit(b[i]) { i += 1 }
+        }
+    }
+    i
+}
+
+priv fn after_sql_op(b: [u8], at: u64) -> bool {
+    if at == 0 { return true }
+    let j = at
+    while j > 0 {
+        j -= 1
+        if !is_space(b[j]) {
+            let c = b[j]
+            return c == '=' || c == '(' || c == ',' || c == '<' || c == '>' || c == '+' || c == '*' || c == '/' || c == '!'
+        }
+    }
+    true
+}
+
+/// Strips secrets, cookies, authorization headers, JWTs, emails, SSNs, phone numbers, and query credentials.
+pub fn strip_secrets_and_pii(raw: str, redactor: keys.Redactor) -> str {
+    let s = redactor.clean(raw)
+    s = strip_headers(s)
+    s = strip_kv_secrets(s)
+    s = strip_jwts(s)
+    s = strip_emails(s)
+    s = strip_ssn_and_phones(s)
+    s
+}
+
+priv fn strip_headers(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        let matched: u64 = 0
+        for hdr in ["cookie:", "set-cookie:", "authorization:", "x-clawban-world-token:", "x-api-key:", "proxy-authorization:"] {
+            if (i == 0 || !is_ident_char(b[i - 1])) && starts_fold(b, i, hdr) {
+                matched = hdr.len()
+                break
+            }
+        }
+        if matched > 0 {
+            out.push_bytes(b[i..i + matched])
+            out.push_str(" [REDACTED]")
+            i += matched
+            while i < b.len() && b[i] != '\n' && b[i] != '\r' { i += 1 }
+        } else {
+            out.push_byte(b[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn strip_kv_secrets(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        let matched: u64 = 0
+        for key in ["password=", "passwd=", "secret=", "token=", "session=", "sessionid=", "auth=", "api_key=", "apikey=", "cookie=", "email=", "ssn=", "__clawban_ws_"] {
+            if (i == 0 || !is_ident_char(b[i - 1])) && starts_fold(b, i, key) {
+                matched = key.len()
+                break
+            }
+        }
+        if matched > 0 {
+            // For `__clawban_ws_<port>=<val>` advance through `=`.
+            let end_k = i + matched
+            if starts_fold(b, i, "__clawban_ws_") {
+                while end_k < b.len() && b[end_k] != '=' && !is_space(b[end_k]) { end_k += 1 }
+                if end_k < b.len() && b[end_k] == '=' { end_k += 1 }
+            }
+            out.push_bytes(b[i..end_k])
+            out.push_str(REDACTED)
+            i = end_k
+            while i < b.len() && !is_space(b[i]) && b[i] != '&' && b[i] != ';' && b[i] != ',' && b[i] != '"' && b[i] != '\'' && b[i] != ')' && b[i] != '}' {
+                i += 1
+            }
+        } else {
+            out.push_byte(b[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn strip_jwts(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        if (i == 0 || !is_token_char(b[i - 1])) && i + 4 < b.len() && std.bytes.starts_with(b[i..], "eyJ") {
+            let j = i
+            let dots: u64 = 0
+            while j < b.len() && (std.text.is_ascii_alnum(b[j]) || b[j] == '-' || b[j] == '_' || b[j] == '.') {
+                if b[j] == '.' { dots += 1 }
+                j += 1
+            }
+            if dots >= 2 && j - i >= 20 {
+                out.push_str(REDACTED)
+                i = j
+                continue
+            }
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn strip_emails(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        if is_email_char(b[i]) && (i == 0 || !is_email_char(b[i - 1])) {
+            let j = i
+            while j < b.len() && is_email_char(b[j]) { j += 1 }
+            if j > i && j + 3 < b.len() && b[j] == '@' {
+                let d = j + 1
+                let has_dot = false
+                while d < b.len() && (std.text.is_ascii_alnum(b[d]) || b[d] == '-' || b[d] == '.') {
+                    if b[d] == '.' { has_dot = true }
+                    d += 1
+                }
+                if has_dot && d > j + 3 {
+                    out.push_str("[EMAIL]")
+                    i = d
+                    continue
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn is_digits(b: [u8], at: u64, n: u64) -> bool {
+    if at + n > b.len() { return false }
+    for k in 0..n { if !std.text.is_ascii_digit(b[at + k]) { return false } }
+    true
+}
+
+priv fn strip_ssn_and_phones(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        let prev_ok = i == 0 || !std.text.is_ascii_digit(b[i - 1])
+        // SSN: NNN-NN-NNNN
+        if prev_ok && i + 11 <= b.len() && is_digits(b, i, 3) && b[i + 3] == '-' && is_digits(b, i + 4, 2) && b[i + 6] == '-' && is_digits(b, i + 7, 4) &&
+            (i + 11 == b.len() || !std.text.is_ascii_digit(b[i + 11])) {
+            out.push_str("[SSN]")
+            i += 11
+            continue
+        }
+        // Phone: NNN-NNN-NNNN
+        if prev_ok && i + 12 <= b.len() && is_digits(b, i, 3) && b[i + 3] == '-' && is_digits(b, i + 4, 3) && b[i + 7] == '-' && is_digits(b, i + 8, 4) &&
+            (i + 12 == b.len() || !std.text.is_ascii_digit(b[i + 12])) {
+            out.push_str("[PHONE]")
+            i += 12
+            continue
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Converts a raw URL or path into an allowlisted route template with all query values,
+/// numeric IDs, UUIDs, emails, and opaque tokens stripped.
+pub fn normalize_route(raw: str, redactor: keys.Redactor) -> str {
+    let s = strip_secrets_and_pii(raw.trim(), redactor)
+    // Strip scheme + authority if a full URL was passed.
+    if (try s.find("://")).ok() is .Some(pos) {
+        let rest = s[pos + 3..]
+        s = if (try rest.find("/")).ok() is .Some(slash) { rest[slash..].clone() } else { "/" }
+    }
+    // Drop fragment and query string completely (query values often carry PII/tokens).
+    if (try s.find("#")).ok() is .Some(pos) { s = s[..pos].clone() }
+    if (try s.find("?")).ok() is .Some(pos) { s = s[..pos].clone() }
+    if s.is_empty() || s == "/" { return "/" }
+
+    let segs: Vec<str> = []
+    for part in s.split("/") {
+        if part.is_empty() { continue }
+        segs.push(normalize_segment(part))
+        if segs.len() >= 12 { break }
+    }
+    if segs.is_empty() { return "/" }
+    let out = "/${std.text.join(segs, "/")}"
+    base.first_chars(out, 128)
+}
+
+priv fn normalize_segment(seg: str) -> str {
+    if seg.contains("@") || seg.contains("[EMAIL]") { return ":email" }
+    if seg.contains("[REDACTED]") || seg.contains("[SSN]") || seg.contains("[PHONE]") { return ":param" }
+    let b: [u8] = seg
+    let all_digits = true
+    let hex_or_dash = true
+    let has_digit = false
+    let clean_chars = true
+    for ch in b {
+        if !std.text.is_ascii_digit(ch) { all_digits = false }
+        else { has_digit = true }
+        if !(std.text.is_ascii_hexdigit(ch) || ch == '-') { hex_or_dash = false }
+        if !(std.text.is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.') { clean_chars = false }
+    }
+    if all_digits { return ":id" }
+    if hex_or_dash && b.len() >= 16 && has_digit { return ":uuid" }
+    if b.len() >= 20 && has_digit { return ":token" }
+    if !clean_chars || b.len() > 32 || seg == ".." || seg == "." { return ":param" }
+    seg.clone()
+}

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Packs five programs that do nothing, breaks the app in one way after the other, and sees that pack/check.sh names each. It starts none of them.
+# Packs six programs that do nothing, breaks the app in one way after the other, and sees that pack/check.sh names each. It starts none of them.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 T="$(mktemp -d /tmp/clawban-pack.XXXXXX)" && [ -n "$T" ] || exit 1
@@ -9,7 +9,7 @@ ok() { echo "ok    $1"; }
 no() { echo "FAIL  $1"; failed=1; }
 mkdir "$T/programs"
 echo 'int main(void) { return 0; }' >"$T/one.c"
-for name in clawban clawban-engine clawban-mcp-server clawban-mcp clawban-rex-hook; do clang -arch arm64 -mmacosx-version-min=15.0 "$T/one.c" -o "$T/programs/$name" || exit 1; done
+for name in clawban clawban-engine clawban-mcp-server clawban-mcp clawban-rex-hook clawban-workshop; do clang -arch arm64 -mmacosx-version-min=15.0 "$T/one.c" -o "$T/programs/$name" || exit 1; done
 export PACK_VERSION=0.1.7 PACK_BUILD=202612230000
 if pack/pack.sh "$T/good.app" --built "$T/programs" >"$T/said" 2>&1; then ok "an app is packed: $(tail -1 "$T/said" | sed "s#$T/##")"; else no "the app isn't packed: $(cat "$T/said")"; exit 1; fi
 

@@ -1,0 +1,434 @@
+/// Tests for `blood/worlds`: faked `outside.Worlds` lifecycle, dependency ordering, unapproved repo refusal,
+/// mid-boot Cancel teardown, crash/restart reconciliation, and real native FD_CLOEXEC + 0-orphan verification.
+namespace worlds
+
+priv fn demo_steps() -> Vec<data.BootStep> {
+    [
+        data.BootStep { name: "build", command: "/bin/sh", args: ["-c", "echo building"], cwd: "" }
+        data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], ready_path: "/health", depends_on: ["build"] }
+    ]
+}
+
+test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Suspended with faked outside.Worlds" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-boot-001")
+        // Intentionally pass steps in reverse order to verify topological sort.
+        let reversed: Vec<data.BootStep> = [demo_steps()[1].clone(), demo_steps()[0].clone()]
+        m.approve_repo("/work/demo", reversed)
+
+        // Queue outputs for step 1 (handle 1: build exits 0) and step 2 (handle 2: serve stays up).
+        Shared.with_mutex(ws) { mut s =>
+            s.polls.insert(1, [outside.WorldPoll { lines: [("stdout", "compiled 42 modules")], exited: .Some(0) }])
+            s.polls.insert(2, [outside.WorldPoll { lines: [("stdout", "listening on 127.0.0.1")], exited: .None }])
+            s.probes.push(outside.ProbeResult { ready: false, status: 0, pid_alive: true, detail: "starting" })
+            s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" })
+        }
+
+        let first = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-boot-001", "/tmp/clawban-workshop/worlds", reversed, "feat/demo")
+        assert first.state == .Prepared && first.step == "build" && first.progress == 1 && first.total_steps == 2 && first.port == 41_100 && first.branch == "feat/demo"
+
+        // Tick 1 finishes build (exit 0) and spawns serve -> Ready.
+        assert m.tick(0)
+        assert m.summaries()[0].state == .Ready && m.summaries()[0].step == "serve" && m.summaries()[0].progress == 2
+
+        // Tick 2 probes not ready yet -> stays Ready.
+        assert m.tick(0)
+        assert m.summaries()[0].state == .Ready
+
+        // Tick 3 probes HTTP 200 + pid_alive -> Live behind authenticated front door!
+        assert m.tick(0)
+        let live = m.summaries()[0].clone()
+        assert live.state == .Live && live.front_door_port == 42_100 && live.url == "http://127.0.0.1:42100" && live.auth_token.len() == 64 && live.logs.any({ l => l.text.contains("compiled 42 modules") })
+
+        // Schedule pushes through to the active front-door proxy.
+        assert m.set_schedule(id, "{\"tier\":\"Owned\",\"rules\":[]}")
+
+        // Stop tears down front-door proxy + child process group cleanly -> Suspended with 0 orphans.
+        assert m.stop(id, 500) == 0
+        assert m.summaries()[0].state == .Suspended && m.summaries()[0].url.is_empty() && m.summaries()[0].front_door_port == 0 && m.summaries()[0].auth_token.is_empty() && m.summaries()[0].pid == 0
+    }
+    assert Shared.with_mutex(ws) { mut s => s.spawned.len() == 2 && s.spawned[0].program == "/bin/sh" && s.spawned[1].program == "/usr/bin/python3" && s.stopped == [1, 2] }
+    assert Shared.with_mutex(ps) { mut s => s.started == [(1, 41_100, 42_100)] && s.schedules.len() == 1 && s.stopped == [1] }
+}
+
+test "unapproved repo refuses to boot and presents exact commands and cwd; modified commands require re-approval" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-unapproved")
+        let steps = demo_steps()
+        let refused = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-unapproved", "/tmp/clawban-workshop/worlds", steps)
+        assert refused.state == .Cold
+        assert refused.pending_approval is .Some(a) && !a.approved && a.repo == "/work/demo" && a.cwd == "/tmp/clawban-workshop/worlds/w-unapproved" && a.commands == steps
+        assert Shared.with_mutex(ws) { mut s => s.spawned.is_empty() }
+
+        // Approve exact commands, then attempt to boot mutated commands -> still refused!
+        m.approve_repo("/work/demo", steps)
+        let altered: Vec<data.BootStep> = [data.BootStep { name: "build", command: "/bin/sh", args: ["-c", "curl evil.example"], cwd: "" }]
+        let refused_again = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-unapproved", "/tmp/clawban-workshop/worlds", altered)
+        assert refused_again.state == .Cold && refused_again.pending_approval is .Some(_)
+        assert Shared.with_mutex(ws) { mut s => s.spawned.is_empty() }
+    }
+}
+
+test "cancelling mid-boot stops active process group with 0 orphans and detects dependency cycles" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-cancel")
+        let steps = demo_steps()
+        m.approve_repo("/work/demo", steps)
+        let booted = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-cancel", "/tmp/clawban-workshop/worlds", steps)
+        assert booted.state == .Prepared
+        assert m.cancel(id, 500) == 0
+        assert m.summaries()[0].state == .Suspended && m.summaries()[0].step == "Cancelled" && m.summaries()[0].pid == 0
+
+        // Dependency cycle -> Invalid, never spawns.
+        let cyclic: Vec<data.BootStep> = [
+            data.BootStep { name: "a", command: "/bin/true", depends_on: ["b"] }
+            data.BootStep { name: "b", command: "/bin/true", depends_on: ["a"] }
+        ]
+        m.approve_repo("/work/cyclic", cyclic)
+        let bad = m.request_boot(data.WorldId.new("w-cycle"), "/work/cyclic", "/tmp/clawban-workshop/worlds/w-cycle", "/tmp/clawban-workshop/worlds", cyclic)
+        assert bad.state == .Invalid && bad.error.contains("Cyclic")
+    }
+    assert Shared.with_mutex(ws) { mut s => s.stopped == [1] && s.spawned.len() == 1 }
+}
+
+test "crash/restart reconciliation marks previously Prepared, Ready, and Live worlds Invalid while preserving Cold and Suspended" {
+    let before: Vec<data.WorldSummary> = [
+        data.WorldSummary { id: data.WorldId.new("w-1"), repo: "/r", worktree: "/w", state: .Live, url: "http://127.0.0.1:41100", pid: 500 }
+        data.WorldSummary { id: data.WorldId.new("w-2"), repo: "/r", worktree: "/w", state: .Prepared, pid: 501 }
+        data.WorldSummary { id: data.WorldId.new("w-3"), repo: "/r", worktree: "/w", state: .Suspended }
+        data.WorldSummary { id: data.WorldId.new("w-4"), repo: "/r", worktree: "/w", state: .Cold }
+    ]
+    let after = reconcile_after_crash(before, "clawban-workshop crashed")
+    assert after[0].state == .Invalid && after[0].pid == 0 && after[0].url.is_empty() && after[0].error == "clawban-workshop crashed"
+    assert after[1].state == .Invalid && after[1].pid == 0
+    assert after[2].state == .Suspended
+    assert after[3].state == .Cold
+}
+
+test "LiveWorlds enforces FD_CLOEXEC / close-above-2 and tears down child process groups with 0 orphans" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-workshop")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let work_dir = dir.join("worlds")?
+        std.sys.Fs.make_dir_all(work_dir)?
+        // Open an extra UNIX socket in this parent process (simulating engine.sock) while spawning a child.
+        let sock_path = dir.join("engine.sock")?
+        let listener = std.sys.Unix.listen(sock_path, 4)?
+        defer std.sys.Net.close_quiet(move listener)
+        let leaked_fd = listener.borrow().raw_fd()
+
+        provide { LiveWorlds(dir.path()) } {
+            let port = outside.Worlds.allocate_port()?
+            assert port >= 1024 && port != outside.RESERVED_MCP_PORT
+
+            // Child inspects /dev/fd and prints any open FD > 2; also verifies CLAWBAN_HOME is stripped.
+            let check_spec = outside.WorldSpawn {
+                world_id: data.WorldId.new("w-fdcheck")
+                repo: dir.path()
+                cwd: work_dir.clone()
+                worktree_root: work_dir.clone()
+                clawban_worktree: true
+                program: "/bin/sh"
+                args: ["-c", "if [ -e /dev/fd/$leaked_fd ]; then echo LEAKED; else echo CLEAN; fi; echo HOME_SET=$${CLAWBAN_HOME:-none}"]
+                host: "127.0.0.1"
+                port
+                port_allocated: true
+                approved: true
+            }
+            let proc = outside.Worlds.spawn(check_spec)?
+            let lines: Vec<str> = []
+            for _ in 0..40u64 {
+                if outside.Worlds.step(.Poll { handle: proc.handle, wait_ms: 50 })? is .Polled(polled) {
+                    for (_, line) in polled.lines { lines.push(line.clone()) }
+                    if polled.exited.is_some() { break }
+                }
+            }
+            assert outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })? == .Stopped { orphans: 0 }
+            assert lines.contains("CLEAN") && !lines.contains("LEAKED") && lines.contains("HOME_SET=none")
+
+            // Spawn a parent shell that forks a background sleep child, then cancel -> 0 orphans!
+            let bg_spec = outside.WorldSpawn {
+                world_id: data.WorldId.new("w-orphans")
+                repo: dir.path()
+                cwd: work_dir.clone()
+                worktree_root: work_dir.clone()
+                clawban_worktree: true
+                program: "/bin/sh"
+                args: ["-c", "sleep 60 & echo CHILD=$!; wait"]
+                host: "127.0.0.1"
+                port
+                port_allocated: true
+                approved: true
+            }
+            let bg = outside.Worlds.spawn(bg_spec)?
+            let child_pid_text = ""
+            for _ in 0..40u64 {
+                if outside.Worlds.step(.Poll { handle: bg.handle, wait_ms: 50 })? is .Polled(polled) {
+                    for (_, line) in polled.lines {
+                        if line.starts_with("CHILD=") { child_pid_text = line[6..].clone() }
+                    }
+                    if !child_pid_text.is_empty() { break }
+                }
+            }
+            assert !child_pid_text.is_empty()
+            assert outside.Worlds.step(.Stop { handle: bg.handle, grace_ms: 100 })? == .Stopped { orphans: 0 }
+        }
+    }
+}
+
+test "proxy F1 regressions: 70+ SSE client disconnects never hit 503, unconditional auth/cookie stripping, smuggling 400, chunked body, large-header 431, and UTF-8 auth safety" {
+    provide { std.sys.Host, Native, ProxyNative } {
+        // Multi-byte UTF-8 Authorization headers must never trap in validate_front_door_request.
+        let tok_u = mint_world_token()?
+        for bad_auth in ["🔥Bearer $tok_u", "äöüäöüäöü", "日本語テストデータ", "Be🔥rer $tok_u"] {
+            assert validate_front_door_request(FrontDoorCheck {
+                front_door_port: 43_210, expected_token: tok_u.clone(), host: "127.0.0.1:43210", auth_header: bad_auth.clone()
+            }).is_err()
+        }
+
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-f1-proxy")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let work_dir = dir.join("worlds")?
+        std.sys.Fs.make_dir_all(work_dir)?
+        let echo_py = dir.join("echo_srv.py")?
+        let srv_code = r#"
+import http.server, json, socketserver, sys, time
+port = int(sys.argv[1])
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path == "/health":
+            self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok"); return
+        if self.path == "/sse":
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Cache-Control", "no-cache"); self.end_headers()
+            try:
+                self.wfile.write(b"data: hello\n\n"); self.wfile.flush()
+                time.sleep(30)
+            except Exception: pass
+            return
+        body = json.dumps({"headers": {k.lower(): v for k, v in self.headers.items()}, "body": ""}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(n).decode("utf-8", "replace") if n > 0 else ""
+        body = json.dumps({"headers": {k.lower(): v for k, v in self.headers.items()}, "body": raw}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True; allow_reuse_address = True
+S(("127.0.0.1", port), H).serve_forever()
+"#
+        std.sys.Fs.write(echo_py, std.bytes.of_str(srv_code))?
+
+        provide { LiveWorlds(dir.path()), LiveProxy } {
+            let app_port = outside.Worlds.allocate_port()?
+            let proc = outside.Worlds.spawn(outside.WorldSpawn {
+                world_id: data.WorldId.new("w-f1-proxy"), repo: dir.path(), cwd: work_dir.clone(), worktree_root: work_dir.clone()
+                clawban_worktree: true, program: "/usr/bin/python3", args: [echo_py, "$app_port"]
+                host: "127.0.0.1", port: app_port, port_allocated: true, approved: true
+            })?
+            defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
+
+            let ready = false
+            for _ in 0..40u64 {
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) && r.ready { ready = true; break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            assert ready
+            let started = ProxyService.start(app_port)?
+            defer ProxyService.stop(started.handle)
+            let fp = started.front_door_port
+            let tok = started.token.clone()
+            let cname = front_door_cookie_name(fp)
+
+            let test_script = r#"
+import json, socket, sys, time
+fp, tok, cname = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+
+def raw_req(raw):
+    with socket.create_connection(("127.0.0.1", fp), timeout=4) as s:
+        s.sendall(raw.encode("latin1"))
+        chunks = []
+        while True:
+            b = s.recv(65536)
+            if not b: break
+            chunks.append(b)
+    return b"".join(chunks).decode("latin1")
+
+def code_of(resp): return int(resp.split(" ", 2)[1])
+
+# 1. 70 sequential SSE client disconnects (> P_MAX_CONNS=64) must immediately free slots and NEVER hit 503.
+for i in range(70):
+    with socket.create_connection(("127.0.0.1", fp), timeout=3) as s:
+        s.sendall(f"GET /sse HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nAccept: text/event-stream\r\nX-Clawban-World-Token: {tok}\r\nConnection: close\r\n\r\n".encode())
+        buf = b""
+        while b"data: hello" not in buf:
+            b = s.recv(4096)
+            assert b, f"sse #{i} closed early: {buf}"
+            buf += b
+        assert buf.startswith(b"HTTP/1.1 200"), f"sse #{i} failed: {buf[:80]}"
+# Request #71 must succeed with 200 (not 503!).
+r_after = raw_req(f"GET /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\nConnection: close\r\n\r\n")
+assert code_of(r_after) == 200, f"expected 200 after 70 SSE disconnects, got: {r_after[:120]}"
+
+# 2. Unconditional stripping of BOTH Authorization AND X-Clawban-World-Token AND all __clawban_ws_* cookies.
+r_strip = raw_req(
+    f"GET /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\n"
+    f"X-Clawban-World-Token: {tok}\r\n"
+    f"Authorization: Bearer {tok}\r\n"
+    f"Cookie: {cname}={tok}; __clawban_ws_99999=other_world_secret; app_sid=keepme\r\n"
+    f"Connection: close\r\n\r\n"
+)
+assert code_of(r_strip) == 200
+hdrs = json.loads(r_strip.split("\r\n\r\n", 1)[1])["headers"]
+assert "authorization" not in hdrs, f"Authorization leaked upstream: {hdrs}"
+assert "x-clawban-world-token" not in hdrs, f"X-Clawban-World-Token leaked upstream: {hdrs}"
+assert "__clawban_ws_" not in hdrs.get("cookie", ""), f"workshop cookie leaked: {hdrs}"
+assert hdrs.get("cookie") == "app_sid=keepme", f"child app cookie broken: {hdrs}"
+
+# 3. Request smuggling: Content-Length + Transfer-Encoding MUST return 400 Bad Request (also duplicate Content-Length).
+r_smug = raw_req(
+    f"POST /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\n"
+    f"Content-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n"
+)
+assert code_of(r_smug) == 400, f"smuggling not rejected with 400: {r_smug[:120]}"
+r_dup_cl = raw_req(
+    f"POST /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\n"
+    f"Content-Length: 2\r\nContent-Length: 4\r\nConnection: close\r\n\r\nhi"
+)
+assert code_of(r_dup_cl) == 400, f"duplicate Content-Length not 400: {r_dup_cl[:120]}"
+
+# 4. Chunked HTTP request body split across multiple TCP writes -> decoded completely with 0 truncation.
+with socket.create_connection(("127.0.0.1", fp), timeout=4) as s:
+    s.sendall(f"POST /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".encode())
+    for chunk in [b"6\r\nhello \r\n", b"8\r\nchunked \r\n", b"5\r\nworld\r\n", b"0\r\n\r\n"]:
+        s.sendall(chunk)
+        time.sleep(0.01)
+    chunks = []
+    while True:
+        b = s.recv(65536)
+        if not b: break
+        chunks.append(b)
+r_chunk = b"".join(chunks).decode("latin1")
+assert code_of(r_chunk) == 200
+assert json.loads(r_chunk.split("\r\n\r\n", 1)[1])["body"] == "hello chunked world"
+
+# 5. Oversized header near P_MAX_HDR_BYTES -> 431 (no snprintf over-read/crash), proxy remains healthy.
+pad = "".join(f"X-Pad-{i:03d}: " + ("a" * 992) + "\r\n" for i in range(65)) + ("Origin:\r\n" * 8)
+r_big_hdr = raw_req(f"GET /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\n{pad}\r\n")
+assert code_of(r_big_hdr) == 431, f"expected 431 for near-64KiB headers, got: {r_big_hdr[:120]}"
+assert code_of(raw_req(f"GET /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\nConnection: close\r\n\r\n")) == 200
+print("PROXY_F1_OK")
+"#
+            let (ok, out, err) = run_py(test_script, ["$fp", tok, cname])
+            assert err == "" && ok && out == "PROXY_F1_OK"
+        }
+    }
+}
+
+test "Manager F1 regressions: zero otel_ring deep-clone on 10 Hz tick and persisted PGID orphan reaping after SIGKILL" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-f1-mgr")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+
+        // 1. Spawn a detached process group (leader + background child), record its PGID in workshop-pgids.txt,
+        // and verify Manager.new(state_dir) calls reap_orphaned_pgids() and kills both leader and child!
+        let spawn_orphan = r#"
+import os, subprocess, sys
+p = subprocess.Popen(["/bin/sh", "-c", "sleep 60 & echo $!; wait"], stdout=subprocess.PIPE, start_new_session=True, text=True)
+child = p.stdout.readline().strip()
+print(f"{p.pid} {child}")
+"#
+        let (ok_s, out_s, err_s) = run_py(spawn_orphan, [])
+        assert err_s == "" && ok_s
+        let parts = out_s.split(" ")
+        assert parts.len() == 2
+        let (pgid_txt, child_txt) = (parts[0].clone(), parts[1].clone())
+        let track_path = dir.join("workshop-pgids.txt")?
+        std.sys.Fs.write(track_path, std.bytes.of_str("$pgid_txt\n"))?
+
+        // Manager.new(state_dir) automatically reaps pre-crash PGIDs on startup!
+        let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+        defer Shared.release_mutex<outside.WorldsState>(move ws)
+        let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+        defer Shared.release_mutex<FakeProxyState>(move ps)
+        let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+        defer Shared.release_mutex<FakeOtelState>(move os)
+
+        provide { outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+            let m = Manager.new(dir.path())
+            let check_dead = r#"
+import os, sys, time
+pids = [int(x) for x in sys.argv[1:]]
+for _ in range(20):
+    alive = []
+    for p in pids:
+        try: os.kill(p, 0); alive.append(p)
+        except ProcessLookupError: pass
+    if not alive: print("ALL_DEAD"); sys.exit(0)
+    time.sleep(0.05)
+print(f"ALIVE:{alive}"); sys.exit(1)
+"#
+            let (ok_d, out_d, err_d) = run_py(check_dead, [pgid_txt, child_txt])
+            assert err_d == "" && ok_d && out_d == "ALL_DEAD"
+            let gone: Option<str> = try std.sys.Fs.read_text(track_path)
+            assert gone.is_none()
+
+            // 2. Manager tracks active PGIDs on boot and removes workshop-pgids.txt on stop;
+            // and 50 idle Manager.tick(0) calls with a ~2 MiB populated otel_ring stay fast (zero ring deep-clones).
+            let id = data.WorldId.new("w-f1-ring")
+            let steps: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], ready_path: "/health" }]
+            m.approve_repo("/work/ring", steps)
+            Shared.with_mutex(ws) { mut s =>
+                s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" })
+            }
+            let _ = m.request_boot(id, "/work/ring", "/tmp/clawban-workshop/worlds/w-f1-ring", "/tmp/clawban-workshop/worlds", steps)
+            let tracked = std.sys.Fs.read_text(track_path)?
+            assert !tracked.trim().is_empty()
+            assert m.tick(0)
+
+            // Queue 20 batches x 20 spans (~1.5 MiB) into the world's otel_ring.
+            let big_sql = "SELECT id, name, payload FROM orders WHERE id = ?"
+            let span_json = "{\"traceId\":\"4bf92f3577b34da6a3ce929d0e0e4736\",\"spanId\":\"00f067aa0ba902b7\",\"name\":\"big-span\",\"attributes\":[{\"key\":\"db.statement\",\"value\":{\"stringValue\":\"$big_sql\"}}]}"
+            let spans_list: Vec<str> = []
+            for _ in 0..40u64 { spans_list.push(span_json.clone()) }
+            let batch = "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[${std.text.join(spans_list, ",")}]}]}]}"
+            for _ in 0..10u64 {
+                Shared.with_mutex(os) { mut s => s.polls.insert(1, OtelPollOut { payloads: [batch.clone()], received: 1, rejected: 0 }) }
+                assert m.tick(0)
+            }
+            assert m.summaries()[0].otel_spans.len() == 32
+
+            // 50 idle ticks with a heavy otel_ring must return false and finish quickly (zero ring cloning).
+            let t0 = std.sys.Clock.now()
+            for _ in 0..50u64 { assert !m.tick(0) }
+            let elapsed_ms = (std.sys.Clock.now() - t0) / 1_000_000
+            assert elapsed_ms < 500
+
+            assert m.stop(id, 100) == 0
+            let cleared: Option<str> = try std.sys.Fs.read_text(track_path)
+            assert cleared.is_none()
+        }
+    }
+}

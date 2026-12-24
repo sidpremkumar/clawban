@@ -230,6 +230,7 @@ priv fn Step.ask_checks(mut step: Step, m: data.Mission) {
 }
 
 priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.MissionCommand, by: data.Caller, now: data.Now) -> data.Outcome needs { outside.Hashes } fails { data.Refused } {
+    if what is .RecordCapsuleVerdict { .. } { return records_verdict(mut boards, what, by, now)? }
     // What has no tool is the user's alone, so a new command is too until `has_tool` names it. `together` asks for each part.
     if by != .User && !(what is .Together(_)) && !data.Command.Mission(what.clone()).has_tool() { fail no("Only the user decides that, in Clawban.", "") }
     if what is .Propose { board, goal, title, autonomy, milestone } {
@@ -537,6 +538,6 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             step.tell(m, declined(m))
         }
         .SyncToLinear { on, .. } => { m.sync_to_linear = on; if on { m.linear_note = .None } }
-        .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) => {}
+        .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) | .RecordCapsuleVerdict { .. } => {}
     }
 }
