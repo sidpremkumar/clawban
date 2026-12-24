@@ -43,7 +43,7 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
 
 /// An agent never starts with what `rex.allowed` leaves out, so nothing of that is added to the settings. What is there already may stay or go.
 priv fn may_start_with(was: data.Settings, next: data.Settings) fails { data.Refused } {
-    for cli in CLIS {
+    for cli in data.CLIS {
         let known: Vec<str> = left_out(was, cli)
         for arg in left_out(next, cli) {
             if known.find_index({ old => old == arg }) is .Some(i) {

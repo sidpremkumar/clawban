@@ -72,7 +72,7 @@ priv fn with_picture(edits: Vec<data.BoardEdit>) -> (Vec<data.BoardEdit>, Option
 
 /// Only a picture, by its first bytes, and only from where anybody could have it.
 priv fn downloaded(address: str) -> Vec<u8> needs { outside.Web } fails { outside.Failed } {
-    let got: outside.Response = outside.Web.ask(outside.Request { url: address.clone(), guarded: .Some("image/"), timeout_ms: 20_000, max_bytes: MOST_PICTURE, redirects: 3 })?
+    let got: outside.Response = outside.Web.ask(outside.Request { url: address.clone(), guarded: .Some("image/"), timeout_ms: 20_000, max_bytes: data.MOST_PICTURE, redirects: 3 })?
     if got.status < 200 || got.status > 299 { fail outside.Failed { fault: .Refused, why: "There is no picture at that address (status ${got.status}).", quoted: address.clone() } }
     let _ = kind_of(got.body) catch { data.Refused { why, .. } => fail outside.Failed { fault: .Refused, why: why.clone(), quoted: address.clone() } }
     got.body

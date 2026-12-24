@@ -32,7 +32,7 @@ priv fn events(cli: data.RexCli) -> Vec<str> {
 /// In single quotes for a shell, so that a space in the path doesn't split it.
 priv fn quoted(path: str) -> str { "'${path.replace("'", "'\\''")}'" }
 
-fn Setup.command(s: Setup, cli: data.RexCli) -> str { "${quoted(s.program)} --provider ${tool_of(cli)} --state-dir ${quoted(s.states)}" }
+fn Setup.command(s: Setup, cli: data.RexCli) -> str { "${quoted(s.program)} --provider ${cli.word()} --state-dir ${quoted(s.states)}" }
 
 /// Whether `command` runs our program. Anything but a space after its name would go on with the path.
 fn Setup.is_ours(s: Setup, command: str) -> bool { command == quoted(s.program) || command.starts_with("${quoted(s.program)} ") }

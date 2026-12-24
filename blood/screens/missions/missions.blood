@@ -116,7 +116,8 @@ pub struct Screen {
     /// The mission whose tab is open, and the one whose cards alone the board shows.
     pub on: Option<base.Id<base.of.Mission>> = .None
     pub filter: Option<base.Id<base.of.Mission>> = .None
-    folded: bool = false
+    /// Whether the open mission shows only its header.
+    pub folded: bool = false
     /// How wide it was at its last layout, 0 before the first.
     wide: f32 = 0.0
     revision: Option<u64> = .None
@@ -427,6 +428,13 @@ priv fn Screen.turn(mut s: Screen, to: Option<base.Id<base.of.Mission>>) {
     s.parts = []
 }
 
+pub fn Screen.fold(mut s: Screen, is: bool) {
+    if s.folded == is { return }
+    s.folded = is
+    s.reading = .None
+    s.arrange()
+}
+
 /// Opens a tab, which makes its mission the live one. The filter goes with the mission it was for.
 pub fn Screen.open(mut s: Screen, mission: Option<base.Id<base.of.Mission>>) {
     let .Some(page) = s.board else { return }
@@ -531,9 +539,8 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             if s.parts.len() > 1 { s.list.to(s.list.top(1)) }
         }
         .Fold => {
-            s.folded = !s.folded
-            s.reading = .None
-            s.arrange()
+            let is = !s.folded
+            s.fold(is)
         }
         .Wish(.Filter(to)) => s.set_filter(to)
         .Wish(wish) => if !(wish is .Web(url)) || base.is_web(url) { s.outs.push(.Wish(wish.clone())) }
