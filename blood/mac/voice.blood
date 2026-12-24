@@ -1,5 +1,5 @@
 /// Dictation with Hex, for one box at a time. Only the user's press on its microphone begins it: no page, link or agent gets here. It ends once
-/// that box is out of sight, and what was said goes only into the draft it was begun in, which is never sent by itself.
+/// that box is out of sight, and what was said until then is kept only if a question took its place. It goes only into the draft it was begun in, which is never sent by itself.
 namespace mac
 
 @derive(Eq) enum VoiceBox { Chat(str), Session(base.Id<base.of.Card>) }
@@ -12,10 +12,13 @@ priv fn Window.has_hex(w: Window) -> bool { w.prefs.page is .Some((page, _)) && 
 priv fn Window.dictates(mut w: Window, what: data.Dictate) { w.act(.App(.Dictate { what })) }
 
 /// Whether the user has that box before them, with its buttons, and nothing over it: whoever can't see them can't stop it.
-priv fn Window.has_voice_box(w: Window, box: VoiceBox) -> bool {
+priv fn Window.has_voice_box(w: Window, box: VoiceBox) -> bool { w.has_voice_place(box) && (box is .Session(_) || w.chats.screen.has_box()) }
+
+/// The same, also while a question of the agent's stands in the place of the chat's box.
+priv fn Window.has_voice_place(w: Window, box: VoiceBox) -> bool {
     if !w.is_open { return false }
     match box {
-        .Chat(key) => w.sees_box(thread_of(key).text) && w.chats.screen.talks[w.chats.screen.now].key == key && w.chats.screen.has_box() && w.shows_drawn() && (w.pull_talk().is_some() || w.panel.is_on() && w.panel.inside() is .Talk(_))
+        .Chat(key) => w.sees_box(thread_of(key).text) && w.chats.screen.talks[w.chats.screen.now].key == key && w.shows_drawn() && (w.pull_talk().is_some() || w.panel.is_on() && w.panel.inside() is .Talk(_))
         .Session(card) => w.sees_box(NEW_SESSION) && w.making.session.any({ s => s.card == card })
     }
 }
@@ -71,7 +74,10 @@ priv fn Window.writes(mut w: Window, box: VoiceBox, text: str) {
 
 /// After each message.
 fn Window.heed_voice(mut w: Window) {
-    if w.speaking is .Some(one) && !one.is_left && (!w.has_hex() || !w.has_voice_box(one.box)) { w.stops_speaking() }
+    if w.speaking.clone() is .Some(one) && !one.is_left && (!w.has_hex() || !w.has_voice_box(one.box)) {
+        // The user still speaks when the agent asks something, and didn't give it up: that goes into the draft, which is back after the answer.
+        if one.step == .Records && w.has_hex() && w.has_voice_place(one.box) { w.speaks(one.box, .Go) } else { w.stops_speaking() }
+    }
     let (is_on, one) = (w.has_hex(), w.speaking.clone())
     w.chats.screen.voice = voice_in(is_on, one, .Chat(w.chats.screen.talks[w.chats.screen.now].key.clone()))
     for s in mut w.making.session { s.voice = voice_in(is_on, one, .Session(s.card)) }

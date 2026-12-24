@@ -108,15 +108,8 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
 }
 
 priv fn draw_delete(mut v: ui.View<In>, title: str, t: kit.Theme) {
-    let look = kit.SheetLook { title: "Delete “$title”?", w: t.scaled(440.0), h: t.scaled(170.0) }
-    let wide = look.wide(v.vp())
-    kit.sheet(mut v, "question", look, t, .Cancel, { mut _v => }, { mut v =>
-        v.col("words", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
-            v.text("text", "The page and its versions go away for good. The board's cards and chats stay as they are.", t.words(mut v, .Body, .TextDim))
-        }
-    }, { mut v =>
-        kit.foot(mut v, kit.Foot { wide, close: "Keep Canvas", go: "Delete Canvas", danger: true }, t, .Cancel, .Confirm)
-    })
+    let words = "The page and its versions go away for good. The board's cards and chats stay as they are."
+    kit.question(mut v, "Delete “$title”?", words, kit.Foot { close: "Keep Canvas", go: "Delete Canvas", danger: true }, t, .Cancel, .Confirm)
 }
 
 priv fn draw_link(mut v: ui.View<In>, s: Screen, t: kit.Theme) {

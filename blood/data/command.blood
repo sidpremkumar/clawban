@@ -228,7 +228,8 @@ pub struct CardDraft {
     Unsend { thread: base.TextId<base.of.Thread>, message: str }
     /// Has one that waits go into the running turn, or in its place.
     Push { thread: base.TextId<base.of.Thread>, message: str, deliver: Deliver }
-    Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str> }
+    /// `each` is for a request that asks several questions: the user's own words for every one of them, "" where there are none.
+    Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str>, @std.Json(omit_empty: true) each: Vec<str> = [] }
     Stop { thread: base.TextId<base.of.Thread> }
     /// Brings the agent up in its own app. Only the user may.
     Show { thread: base.TextId<base.of.Thread> }

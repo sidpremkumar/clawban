@@ -257,6 +257,15 @@ test "what is typed as the app quits is with the engine before that ends, nothin
     }
 }
 
+test "a rename in a board's settings is named, and a look for T3 Code isn't one of the user's changes" {
+    let board = number<base.of.Board>(1)
+    let parts: Vec<data.BoardCommand> = [.Edit { board, edits: [.Name("Pier"), .Review(false)] }, .AddSection { name: "Room 1" }, .Edit { board, edits: [.Review(true)] }]
+    for (command, typed) in [
+        (data.Command.Board(.Together(parts)), Option<str>.Some("Pier, Room 1")), (.Board(.Together([])), .Some(""))
+        (.App(.T3 { opens: false }), .None), (.App(.T3 { opens: true }), .Some(""))
+    ] { std.test.assert_eq("typed", typed_in(command, false), typed) }
+}
+
 /// A disk with this much left, however much is written.
 priv layer HasFree(all: files.Folder, free: u64): Copies needs { Copies, std.sys.Fs, std.sys.Random } {
     fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused } { copy_file(.Some(all.clone()), id, path, { _ => free }, asks, going)? }

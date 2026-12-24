@@ -185,9 +185,9 @@ pub fn Screen.linear(mut s: Screen, is_connected: bool) {
     s.ask()
 }
 
-/// What came of an `Out.Ask`, or why nothing did, in words for the user.
-pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Named>, str>) {
-    if what is .Labels { folder } { return s.labels_came(folder, came) }
+/// What came of an `Out.Ask`, or why nothing did, in words for the user and of what kind.
+pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Named>, str>, kind: data.RefusedKind = .Other) {
+    if what is .Labels { folder } { return s.labels_came(folder, came, kind) }
     if what is .Projects | .Branches { .. } | .Models(_) | .Repo { .. } { return s.draft.agents.hear(what, came) }
     let .Some(f) = s.fresh.clone() else { return }
     f.hear(what, came)

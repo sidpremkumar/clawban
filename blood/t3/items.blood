@@ -211,6 +211,7 @@ fn request_of(item: str, kind: data.RequestKind, payload: std.json.Value, mask: 
     if json.filled(payload, "reason") is .Some(why) { text = "$text\n\n$why" }
     .Some(data.Request {
         choices: options_of(kind, payload, mask), id: item.clone(), kind, text: mask(text), url: if base.is_web(page) { .Some(page) } else { .None }
+        asks: if kind == .Question && questions.len() > 1 { [data.Asks { text: mask(json.text_in(q, "question") ?? ""), many: flag_in(q, "multiSelect") } for q in questions] } else { [] }
         many: questions.len() > 1 || questions.len() == 1 && flag_in(questions[0], "multiSelect"),
     })
 }

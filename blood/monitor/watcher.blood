@@ -603,7 +603,9 @@ fn Watcher.read_these(mut w: Watcher, due: Vec<str>, agents: Vec<OnCard>, now: b
         if there is .Some(pull) && has_pull(agents, url) is .Some(i) { was_there = was_there || agents[i].had_before(pull) }
         w.reads.modify(key, { mut read =>
             if there is .Some(pull) {
-                old = read.pull.clone()
+                // Checks that nobody knew for a while haven't failed anew.
+                old = if read.pull is .Some(was) { .Some(data.Pull { checks: if read.failing { .Failing } else { was.checks }, ..was.clone() }) } else { .None }
+                if !(pull.checks is .Unknown) { read.failing = pull.checks == .Failing }
                 let was_ready: bool = if old is .Some(was) { is_ready(was) } else { was_there }
                 if !is_ready(pull) { read.ready_since = .None } else if !was_ready { read.ready_since = .Some(read.ready_since ?? now) }
                 if pull.state != .Open || pull.review == .ChangesRequested { read.announced = false }

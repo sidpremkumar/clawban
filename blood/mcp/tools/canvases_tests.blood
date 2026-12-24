@@ -114,7 +114,7 @@ test "a page's queries are checked before it is put up, and tried after" {
     let .Some(.Publish { canvas, .. }) = did.drawn().get_cloned(0) else { assert false; return }
     assert canvas.queries.len() == 3 && canvas.queries.lookup("b") == .Some(up("some"))
     // Without Grafana one try is enough.
-    e.unread = [(.Query { query: up(expr), minutes: 15 }, data.Refused { why: "${data.GRAFANA_UNSET} Add it." }) for expr in ["none", "some", "bad"]]
+    e.unread = [(.Query { query: up(expr), minutes: 15 }, data.Refused { why: "Add Grafana.", kind: .GrafanaUnset }) for expr in ["none", "some", "bad"]]
     let without: Did = e.captain("canvas_publish", args)
     assert without.words().contains("\n- ${data.GRAFANA_UNSET} These queries weren't checked") && !without.words().contains("Query \"") && without.reads.filter({ read => read is .Query { .. } }).len() == 1
     // Neither is a second one tried after one that got no answer. What came before it is still said.

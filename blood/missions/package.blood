@@ -1,6 +1,6 @@
 /// The rules for missions: from a proposal over the plan and its build to the closing checks. It fills in `data.MissionRules`.
 Package {
-    name: "missions", caps: []
+    name: "missions", caps: [], test_caps: [.Clock, .Process]
     // Apple's hash, which only a test here provides.
     ffi: Ffi { symbols: ["CC_SHA256"] }
     deps: [
@@ -10,4 +10,6 @@ Package {
         Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
         Dep { name: "prompts", source: .Path { path: "../prompts" }, caps: [] }
     ]
+    // Its reading of a description.
+    test_deps: [Dep { name: "github", source: .Path { path: "../github" }, caps: [.Clock, .Process], allow_ffi: true }]
 }

@@ -84,11 +84,17 @@ test "a page that is refused holds up no other, and is asked for again only at n
         for _ in 0..2u64 { pages.refresh([gone.clone(), .Boards])? }
         assert asked(state) == 4 && pages.held.len() == 2 && pages.held[1].page == row("Orchard")
         assert pages.unread.len() == 1 && pages.unread[0].read == gone && pages.unread[0].why.why == "The fake has no such page."
+        // Of what kind the refusal is comes with it.
+        Shared.with_mutex(state) { mut s => s.unread = [(gone.clone(), Refused { why: "Nobody has that one.", kind: .Gone })] }
+        pages.heard(heard([.Changed(.Board(board()))]))
+        pages.refresh([gone.clone(), .Boards])?
+        assert pages.unread[0].why == (Refused { why: "Nobody has that one.", kind: .Gone })
+        Shared.with_mutex(state) { mut s => s.unread = [] }
         // It is back, as after an undo.
         Shared.with_mutex(state) { mut s => s.pages.push((gone.clone(), row("Garden"))) }
         pages.heard(heard([.Changed(.Board(board()))]))
         pages.refresh([gone.clone(), .Boards])?
-        assert asked(state) == 5 && pages.unread.is_empty()
+        assert asked(state) == 6 && pages.unread.is_empty()
     }
 }
 

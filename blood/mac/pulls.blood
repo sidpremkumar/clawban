@@ -297,6 +297,7 @@ fn Mac.asks_leave(mut a: Mac, why: Leaving, mut cmds: ui.Cmds<Msg>) {
 
 /// What is typed on a card's page goes to the engine first, and so does a name that is typed on the board or in the sidebar.
 fn Mac.quits(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.is_over = true
     a.window.is_due = true
     a.window.card.screen.save()
     a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.put_down(mut asked) }
@@ -489,14 +490,9 @@ fn draw_pulls_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         return v.scope("pulls-over", { move what: screens.review.ListIn => Msg.Pulls { what: .List { what: move what } } }) { mut v => screens.review.draw_over(mut v, "all", w.pulls.list, t) }
     }
     let is_quit = why is .Quit
-    let look = kit.SheetLook { title: if is_quit { "Quit with unsent words?" } else { "Discard what you wrote?" }, w: t.scaled(440.0), h: t.scaled(190.0) }
-    let wide = look.wide(v.vp())
     let words = "What you wrote about ${w.pulls.name()} isn't on GitHub yet. ${if is_quit { "Clawban keeps it for the next time you open it." } else { "It goes away for good." }}"
     v.stack("pulls-over", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
-        kit.sheet(mut v, "question", look, t, Msg.Pulls { what: .Stay }, { mut _v => }, { mut v =>
-            v.col("words", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v => v.text("text", words, t.words(mut v, .Body, .TextDim)) }
-        }, { mut v =>
-            kit.foot(mut v, kit.Foot { wide, close: "Keep Writing", go: if is_quit { "Quit" } else { "Discard" }, danger: !is_quit }, t, .Pulls { what: .Stay }, .Pulls { what: .Leave })
-        })
+        let f = kit.Foot { close: "Keep Writing", go: if is_quit { "Quit" } else { "Discard" }, danger: !is_quit }
+        kit.question(mut v, if is_quit { "Quit with unsent words?" } else { "Discard what you wrote?" }, words, f, t, Msg.Pulls { what: .Stay }, .Pulls { what: .Leave })
     }
 }

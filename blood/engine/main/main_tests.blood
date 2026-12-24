@@ -50,7 +50,7 @@ test "a list of tokens that can't be read stops the start with a sentence, and s
             assert !is_real && bridge.is_none()
             let list: str = dir.join("data/tokens/registry.json")?
             std.sys.write_text(list, "[broken")?
-            match move (try Own.of(place, held)) { .Ok(own) => { own.release(); assert false }, .Err(why) => { assert why.why.starts_with("The list of the agents' tokens can't be read") } }
+            match move (try Own.of(place, held)) { .Ok(own) => { own.release(); assert false }, .Err(why) => { assert why.why.starts_with("The list of the agents' tokens can't be read") && why.kind == .Other } }
             assert std.sys.Fs.read_text(list)? == "[broken"
             // One that iCloud hasn't brought yet stops nothing, and Settings gets a word.
             std.sys.Fs.rename(list, dir.join("data/tokens/.registry.json.icloud")?)?

@@ -40,12 +40,12 @@ pub enum NotHeld {
     Lock { why: str }
 }
 
-/// What `Busy` says. The app knows by it that an engine couldn't begin because another one still has the folder.
+/// What `Busy` says. By its kind the app knows that an engine couldn't begin because another one still has the folder.
 pub const IN_USE: str = "Another Clawban is using this data folder."
 
 /// As the user reads it.
 pub fn NotHeld.refusal(e: NotHeld, place: Place) -> data.Refused {
-    let other = data.Refused { why: IN_USE, quoted: place.path() }
+    let other = data.Refused { why: IN_USE, quoted: place.path(), kind: .Held }
     match e {
         .Busy { .. } => other
         .Boards(found) => found.refusal(place.path()) ?? other
@@ -81,7 +81,7 @@ fn tells(name: str) -> Tells {
     match name {
         "store.json" => .Swift
         "settings.json" | "canvases" => .Likely
-        "icons" | "outbox.json" | "rex-prompts" | "rex-state" | "secrets.json" | "session-restarts.json" | "tokens" => .Older
+        "icons" | "outbox.json" | "rex-prompts" | "rex-state" | "secrets.json" | "session-restarts.json" | "t3-token" | "tokens" => .Older
         // How the window was left. This Clawban's window may write it before its engine first saves, so a new user may have it.
         "ui-state.json" => .Nothing
         _ => .Nothing

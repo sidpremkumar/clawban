@@ -181,6 +181,16 @@ test "the box before the second press says which checks failed or still run, fol
         ([data.CheckEnd.Failed, .Pending, .Passed, .Pending].to_vec(), "1 check failed, 2 are still running."), ([data.CheckEnd.Failed, .Failed, .Pending].to_vec(), "2 checks failed, 1 is still running."), ([data.CheckEnd.Failed, .Skipped].to_vec(), "1 check failed.")
         ([data.CheckEnd.Pending].to_vec(), "1 check is still running."), ([data.CheckEnd.Pending, .Pending].to_vec(), "2 checks are still running."), ([data.CheckEnd.Passed, .Skipped].to_vec(), ""), (Vec.new<data.CheckEnd>(), "")
     ] { std.test.assert_eq("words", unfinished(data.PullPage { checks: runs(ends), ..ready() }), words) }
+    // GitHub gives 100 checks at most, and can keep them back. Then Merge doesn't stand out, whatever they all came to.
+    for (all, cut, ends, words) in [
+        (data.PrChecks.Failing, true, [data.CheckEnd.Passed].to_vec(), "A check failed that isn't in the list here."), (.Failing, true, [data.CheckEnd.Failed, .Pending].to_vec(), "1 check failed, 1 is still running. Not every check is in the list here.")
+        (.Passing, true, [data.CheckEnd.Passed].to_vec(), "Not every check is in the list here."), (.Unknown, false, Vec.new<data.CheckEnd>(), "Not every check is in the list here."), (.Passing, false, [data.CheckEnd.Passed].to_vec(), "")
+    ] {
+        let page = data.PullPage { checks: runs(ends), checks_cut: cut, ..ready() }
+        page.pull.checks = all
+        std.test.assert_eq("of all", unfinished(page), words)
+        std.test.assert_eq("Merge stands out", is_led(on_page(page)), words == "")
+    }
     let d = on_page(data.PullPage { checks: runs([data.CheckEnd.Pending, .Pending]), ..held_back(.Unstable, false) })
     d.press("Merge")
     assert d.says("2 checks are still running.")

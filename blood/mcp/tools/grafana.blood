@@ -50,12 +50,12 @@ fn Call.try_queries(call: Call, queries: Map<str, data.CanvasQuery>) -> Vec<str>
     let (names, at): (Vec<str>, u64) = (["\"$name\"" for (name, _) in queries.entries()], 0)
     for (name, query) in queries.entries() {
         at += 1
-        let (failed, is_late): (Option<str>, bool) = try {
+        let (failed, is_late, is_unset): (Option<str>, bool, bool) = try {
             if data.Engine.read(.Query { query: query.clone(), minutes: 15 })? is .Query(found) && found.rows.is_empty() { warnings.push("Query \"$name\" returned no rows.") }
-            (.None, false)
+            (.None, false, false)
         } catch {
-            data.Refused { why, quoted, may_have_happened } => (.Some(call.in_words(data.Refused { why, quoted })), may_have_happened)
-            data.Gone { .. } => (.Some("Clawban's engine didn't answer."), true)
+            data.Refused { why, quoted, may_have_happened, kind } => (.Some(call.in_words(data.Refused { why, quoted })), may_have_happened, kind == .GrafanaUnset)
+            data.Gone { .. } => (.Some("Clawban's engine didn't answer."), true, false)
         }
         is_late = is_late || std.sys.Clock.now() >= until
         let rest: str = if is_late && at < names.len() { " Not checked after that: ${std.text.join(names[at..].to_vec(), ", ")}." } else { "" }
@@ -65,7 +65,7 @@ fn Call.try_queries(call: Call, queries: Map<str, data.CanvasQuery>) -> Vec<str>
             break
         }
         // The same for all of them, and nothing more to learn.
-        if why.starts_with(data.GRAFANA_UNSET) { return ["${data.GRAFANA_UNSET} These queries weren't checked and will fail in the page. The user can set it up in Clawban → Settings → Grafana: its URL, a token, and that the token is for that URL."] }
+        if is_unset { return ["${data.GRAFANA_UNSET} These queries weren't checked and will fail in the page. The user can set it up in Clawban → Settings → Grafana: its URL, a token, and that the token is for that URL."] }
         warnings.push("Query \"$name\" failed: $why$rest")
         if is_late { break }
     }

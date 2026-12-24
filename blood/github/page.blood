@@ -4,22 +4,38 @@ namespace github
 const FILES: u64 = 100
 const FILE_PAGES: u64 = 5
 const LABELS_MS: u64 = 20_000
+/// Most characters of what GitHub says that it keeps back.
+const MOST_LACKS: u64 = 200
+/// Most pages of 100 people to choose a reviewer from.
+const PEOPLE_PAGES: u64 = 10
 
 fn read_page(held: Shared<std.sync.Mutex<Held>>, url: str) -> data.PullPage needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let id = PullId.parse(url) ?? fail refused("That isn't the address of a pull request.")
     let values: Vec<(str, str)> = [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name)), ("number", "${id.number}")]
     let answer = ask(held, PAGE, values, true, REVIEWING_MS)?
     let node = pull_in(answer.data, "repository") ?? fail answer.missing()
-    let pull = pull_of(node, .Some(url.clone())) ?? fail unreadable()
+    let pull = pull_of(node, .Some(url.clone()), answer.hides_checks) ?? fail unreadable()
     let (files, is_cut) = files_of(held, id)?
+    let lacks: Vec<str> = [line for (key, name, which) in [("comments", "comments", "newest"), ("reviews", "reviews", "newest"), ("reviewThreads", "review threads", "newest"), ("reviewRequests", "asked reviewers", "first"), ("latestReviews", "reviewers", "first")] if cut_line(node, key, name, which) is .Some(line)]
+    for thread in nodes(node, "reviewThreads") { if cut_line(thread, "comments", "comments", "first") is .Some(line) { lacks.push("${json.text_in(thread, "path") ?? "A thread"}: $line") } }
+    let more_checks: Option<str> = if rollup(node) is .Some(all) { cut_line(all, "contexts", "checks", "first") } else { .None }
+    if more_checks is .Some(line) { lacks.push(line.clone()) }
+    // A name that isn't there, such as a team's, is no loss.
+    if answer.refused is .Some(why) { if why.fault != .NotFound { lacks.push("GitHub kept something back: ${base.noted(if why.quoted.is_empty() { why.why } else { why.quoted }, MOST_LACKS)}") } }
     data.PullPage {
         as_admin: is_true(node, "viewerCanMergeAsAdmin"), base: json.text_in(node, "baseRefName") ?? "", changed: small_in(node, "changedFiles") ?? 0
-        checks: page_checks(node), comments: page_comments(node), files, is_cut
+        checks: page_checks(node), checks_cut: answer.hides_checks || more_checks.is_some(), comments: page_comments(node), files, is_cut, lacks
         merge: match json.text_in(node, "mergeStateStatus") ?? "" {
             "BEHIND" => .Behind, "BLOCKED" => .Blocked, "CLEAN" => .Clean, "DIRTY" => .Dirty, "DRAFT" => .Draft, "HAS_HOOKS" => .HasHooks, "UNSTABLE" => .Unstable, _ => .Unknown
         }
         pull, reviewers: page_reviewers(node), text: with_signed(json.text_in(node, "body") ?? "", json.text_in(node, "bodyHTML") ?? "")
     }
+}
+
+/// "Only the newest 100 of 140 comments are here."
+priv fn cut_line(from: std.json.Value, key: str, name: str, which: str) -> Option<str> {
+    let (here, all) = (nodes(from, key).len(), small_in(from.get_view(key)?, "totalCount")?)
+    if all.to_u64() > here { .Some("Only the $which $here of $all $name are here.") } else { .None }
 }
 
 /// 500 at most, and whether there are more.
@@ -144,10 +160,14 @@ fn read_names(held: Shared<std.sync.Mutex<Held>>, what: data.Source) -> Vec<data
         }
         .Reviewers { pull } => {
             let id = named_pull(pull)?
-            let answer = ask(held, REVIEWERS, [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name))], true, REVIEWING_MS)?
-            let .Some(repo) = answer.data.get_view("repository") else { fail answer.missing() }
-            if repo.is_null() { fail answer.missing() }
-            for user in nodes(repo, "assignableUsers") { if json.text_in(user, "login") is .Some(name) { out.push(data.Named { id: name.clone(), name }) } }
+            let after = "null"
+            for _ in 0..PEOPLE_PAGES {
+                let answer = ask(held, REVIEWERS, [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name)), ("after", after.clone())], true, REVIEWING_MS)?
+                let repo = json.object_in(answer.data, "repository") ?? fail answer.missing()
+                for user in nodes(repo, "assignableUsers") { if json.text_in(user, "login") is .Some(name) { out.push(data.Named { id: name.clone(), name }) } }
+                let next = next_in(repo, "assignableUsers") ?? break
+                after = next
+            }
         }
         _ => fail refused("GitHub has no such list.")
     }

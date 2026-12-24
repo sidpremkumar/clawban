@@ -87,7 +87,13 @@ test "what goes wrong is told apart, and only Linear's own no is a refusal" {
             assert teams().starts_with("$wanted: ")
         }
         Shared.with_mutex(state) { mut s => s.fault = .Some(failed(.TimedOut, "")) }
-        assert told_failure((try outside.Linear.archive(issue_id("i"))).err() ?? unreadable()) == "TimedOut: Linear took too long to answer, so nobody knows whether it was done."
+        assert told_failure((try outside.Linear.archive(issue_id("i"))).err() ?? unreadable()) == "TimedOut: No answer came from Linear, so nobody knows whether it was done."
+        // Something in front of Linear may answer for it once the change is there.
+        Shared.with_mutex(state) { mut s => s.fault = .None }
+        for (status, body) in [(503u32, ""), (200, r#"{"errors":[{"message":"x","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}"#)] {
+            set(state, status, body)
+            assert told_failure((try outside.Linear.archive(issue_id("i"))).err() ?? unreadable()) == "TimedOut: Linear returned HTTP $status, so nobody knows whether it was done."
+        }
     } }
 }
 
@@ -222,7 +228,7 @@ test "a new issue whose id is taken was made by an earlier try, and isn't made a
         for (second, wanted) in [
             ((200u32, "{\"data\":{\"issue\":${issue_json("9", "")}}}"), "ENG-9"), ((200, r#"{"data":{"issue":null}}"#), "Refused: Linear said no. | The id is taken.")
             // Whether it is there can't be told, so the card isn't touched.
-            ((503, ""), "Unreachable: Linear returned HTTP 503.")
+            ((503, ""), "TimedOut: Linear returned HTTP 503.")
         ] {
             Shared.with_mutex(state) { mut s =>
                 s.answers = [taken.clone(), second.clone()]

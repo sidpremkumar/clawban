@@ -105,10 +105,10 @@ pub fn Phone.prepare(mut p: Phone, window: ui.Size, measure: |str, ui.Font| -> f
 fn Phone.heed_talk(mut p: Phone) {
     for out in move p.talk.take() {
         match move out {
-            .Answer { chat: key, item, text, picked, secret } => {
-                let words: Option<str> = if picked.is_empty() { .Some(text) } else { .None }
+            .Answer { chat: key, item, text, picked, secret, each } => {
+                let words: Option<str> = if picked.is_empty() && each.is_empty() { .Some(text) } else { .None }
                 let thread = base.TextId<base.of.Thread> { text: key.clone() }
-                p.todo.push((.Agent(.Answer { thread, request: item.clone(), picked, text: words }), .Talk { key, item, secret }))
+                p.todo.push((.Agent(.Answer { thread, request: item.clone(), picked, text: words, each }), .Talk { key, item, secret }))
             }
             .Again { chat: key } => p.pages.again(newest(base.TextId<base.of.Thread> { text: key }))
             .Older { chat: key } => if p.talk.talks[p.talk.now].key == key { p.before = p.talk.talks[p.talk.now].oldest() }
@@ -145,7 +145,7 @@ fn Phone.follow(mut p: Phone, url: str) {
 fn draw_captain(mut v: ui.View<In>, p: Phone, cramped: bool) {
     // What is typed in the tray has all of the room over the keyboard.
     if p.types_there && p.room.typing { return draw_tray(mut v, p, true) }
-    let in_missions = !p.types_live && p.field != ui.Id.none() && p.field != p.talk.own_field() && !p.types_there
+    let in_missions = !p.types_live && p.field != ui.Id.none() && !p.talk.own_fields().contains(p.field) && !p.types_there
     if (!cramped && !(p.types_live && p.room.typing)) || in_missions { v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, p.bars(v.vp().h)) } }
     draw_chat(mut v, p, p.hint())
     if cramped && in_missions { return }

@@ -44,7 +44,7 @@ pub struct Tokens {
 priv fn refused(e: files.Failed) -> data.Refused { data.Refused { why: "Clawban couldn't keep an agent's token. ${e.text()}" } }
 
 /// For the user, who sees it in Settings.
-priv fn token_unread(e: files.Failed) -> data.Refused { data.Refused { why: "Agents in Rex may be unable to use Clawban's tools: ${e.text()}" } }
+priv fn token_unread(e: files.Failed) -> data.Refused { data.Refused { why: "Agents in Rex may be unable to use Clawban's tools: ${e.text()}", kind: if e.why is .Away { .Away } else { .Other } } }
 
 fn hash_of(token: str) -> str needs { outside.Hashes } { std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(token))) }
 
@@ -65,7 +65,7 @@ priv fn listed(folder: files.Folder) -> Vec<json.Kept<PaneToken>> needs { std.sy
 /// Reads what is there and writes nothing: a token whose pane never started opens nothing anyway. A list that can't be read is left alone, and then no token works until
 /// the engine is started again with a good one, or [[look_again]] finds one that iCloud hadn't brought. `troubles` says so.
 pub fn Tokens.open(folder: files.Folder, mut redactor: keys.Redactor) -> Tokens needs { std.sys.Fs, files.Notes } {
-    let panes: Vec<json.Kept<PaneToken>> = listed(folder) catch { why => return Tokens { folder: folder.clone(), is_away: why.why.contains(files.AWAY), broken: .Some(why) } }
+    let panes: Vec<json.Kept<PaneToken>> = listed(folder) catch { why => return Tokens { folder: folder.clone(), is_away: why.kind == .Away, broken: .Some(why) } }
     let t: Tokens = Tokens { folder: folder.clone(), panes }
     t.missing = [one.value.agent.clone() for one in t.panes]
     t.learn(mut redactor)
@@ -79,7 +79,7 @@ priv fn Tokens.learn(mut t: Tokens, mut redactor: keys.Redactor) needs { std.sys
         match (try t.read(agent)) {
             .Ok(.Some(token)) => redactor.register(token)
             .Ok(.None) => {}
-            .Err(why) => if why.why.contains(files.AWAY) { left.push(agent.clone()) }
+            .Err(why) => if why.kind == .Away { left.push(agent.clone()) }
         }
     }
     t.missing = left

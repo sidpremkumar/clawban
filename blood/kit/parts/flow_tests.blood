@@ -133,3 +133,23 @@ test "the buttons of a sheet stay in it, whatever is taken at its sides and howe
         assert no.x >= all.x && no.x + no.w <= yes.x && yes.x + yes.w <= all.x + all.w && (yes.h < 30.0) == whole
     }
 }
+
+priv struct Asks { words: str }
+priv fn draw_question(a: Asks, mut v: ui.View<bool>) {
+    v.stack("window", ui.Box.fill()) { mut v => question(mut v, "Delete this card?", a.words, Foot { go: "Delete Card", danger: true }, Theme.new(.Dark), true, true) }
+}
+
+test "a question is as high as what it says, and never higher than the window" {
+    let highs: Vec<f32> = []
+    for words in ["It goes away.", std.text.repeat("It goes away for good. ", 12), std.text.repeat("It goes away for good. ", 200)] {
+        let w = ui.Scene.open<bool>(512, 900.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(Asks { words: words.clone() }, mut ui.FakeShell {}, ui.OutlineText { advance: 7.8 }, draw_question)
+        let panel = ui.key("window").child("question").child("place").child("raised").child("panel")
+        let (all, text, foot) = (w.rect_of(panel) ?? ui.Rect.zero(), w.rect_of(panel.child("body").child("words").child("text")) ?? ui.Rect.zero(), w.rect_of(panel.child("foot")) ?? ui.Rect.zero())
+        assert all.h > 0.0 && all.y >= 0.0 && all.y + all.h <= 500.0 && foot.y + foot.h <= all.y + all.h
+        if all.h < 400.0 { assert (foot.y - text.y - text.h - SPACE_XL - 1.0).abs() < 1.5 }
+        highs.push(all.h)
+    }
+    assert highs[0] < 140.0 && highs[1] > highs[0] && highs[2] > highs[1]
+}

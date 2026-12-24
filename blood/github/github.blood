@@ -3,9 +3,9 @@ namespace github
 
 /// `held` is made with `Shared.new_mutex<Held>(Held {})`.
 pub layer Gh(held: Shared<std.sync.Mutex<Held>>): outside.GitHub needs { outside.Programs, outside.Hashes, std.sys.Clock } {
-    fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { read_named(held, pulls, "F", true)? }
+    fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { read_named(held, pulls, "F", true)?.pulls.clone() }
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { read_branches(held, folder, branches)? }
-    fn search(query: str) -> Vec<data.Pull> fails { outside.Failed } { read_search(held, query)? }
+    fn search(query: str) -> outside.FoundPulls fails { outside.Failed } { read_search(held, query)? }
     fn repo(folder: str) -> str fails { outside.Failed } { repo_in(folder)?.text() }
     fn open(pull: str) -> data.PullPage fails { outside.Failed } { read_page(held, pull)? }
     fn act(pull: str, what: data.PullAct) fails { outside.Failed } { act_on(held, pull, what)? }

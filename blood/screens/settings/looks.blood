@@ -109,10 +109,10 @@ priv fn draw_tile(mut v: ui.View<In>, tile: Tile, picked: str, t: kit.Theme) {
                     v.rect("second", ui.Box { w: .Fill, h: kit.pt(8.0), style: card })
                 }
             }
-            v.row("name", ui.Box { align: .Center, gap: 3.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.row("name", ui.Box { align: .Center, gap: 3.0 }) { mut v =>
                 let tone: kit.Tone = if on { .Text } else { .TextDim }
                 if tile.offer.group is .Followed { kit.symbol(mut v, "mark", "arrow.triangle.2.circlepath", t.icon(.Micro), t.color(tone)) }
-                v.text("words", tile.offer.short, if on { t.strong(mut v, .Meta, tone) } else { t.words(mut v, .Meta, tone) })
+                kit.one_line(mut v, "words", tile.offer.short, if on { t.strong(mut v, .Meta, tone) } else { t.words(mut v, .Meta, tone) })
             }
         }
         let style = ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), focus_for: id }

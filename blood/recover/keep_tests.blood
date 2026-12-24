@@ -237,7 +237,7 @@ priv layer InData: std.sys.Env {
     fn hostname() -> str fails { std.sys.IoError } { "" }
 }
 
-test "without the data folder nothing is written where it would be, and with it the unsent text is in there" {
+test "without the data folder nothing is written where it would be and no guard starts, and with it the unsent text is in there" {
     provide { files.Fake, files.NoNotes, AnApp, InData, Native } {
         std.sys.Fs.make_dir_all("/A.app/Contents/MacOS")?
         std.sys.write_text("/A.app/Contents/MacOS/clawban", "")?
@@ -245,11 +245,11 @@ test "without the data folder nothing is written where it would be, and with it 
         assert own_folder() == .Some("/data/recovery")
         // On trial, so that no test starts a guard.
         let none = watched(.None, true)
-        assert none.save(Work { draft: "more" }) && none.begin(AT, false) == Start {}
+        assert none.to_guard().is_none() && none.save(Work { draft: "more" }) && none.begin(AT, false) == Start {}
         none.end()
         assert !std.sys.Fs.exists("/data")?
         let kept = watched(.Some(files.Folder.open("/data/recovery")?), true)
-        assert kept.save(Work { draft: "ours" }) && std.sys.Fs.exists("/data/recovery/work.json")?
+        assert kept.to_guard() == .Some("/data/recovery") && kept.save(Work { draft: "ours" }) && std.sys.Fs.exists("/data/recovery/work.json")?
     }
 }
 

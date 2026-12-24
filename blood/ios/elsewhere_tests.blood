@@ -1,0 +1,149 @@
+namespace ios
+
+// What happens on the phone when something changes elsewhere while the user is in the middle of it.
+
+priv fn does(mut r: Rig, move what: In) {
+    r.p.on(move what, mut ui.Cmds.new<In>())
+    r.settle()
+}
+
+/// The first board as it is without some of its cards or columns.
+priv fn Rig.board_is(mut r: Rig, cards: Vec<u64>, columns: u64) {
+    r.made.boards[0].cards = [row.clone() for row in r.made.boards[0].cards if cards.any({ n => ios.made_up.card_id(n) == row.id })]
+    r.made.boards[0].board.columns = r.made.boards[0].board.columns.slice(0, columns)
+    r.made.changed(.Boards)
+    r.made.changed(.Board(ios.made_up.board_id(0)))
+    r.settle()
+}
+
+test "a card in hand stays that card when the board changes meanwhile, and is let go when it or its place is gone" {
+    // The finger is over the end of Review with card 215 in hand.
+    let ways: Vec<(Vec<u64>, u64, Option<Vec<u64>>)> = [([208, 215, 219, 221], 5, .Some([208, 215])), ([215, 219, 221], 5, .Some([215])), ([208, 212, 219], 5, .None), ([208, 212, 215], 1, .None), ([], 5, .None)]
+    for (cards, columns, want) in ways {
+        let r = rig(.Board, 0, 900.0)
+        let .Some(at) = r.spot("Move cards to Review") else { assert false; return }
+        assert r.p.pick_up(r.w, at.x + 5.0, at.y + 5.0)
+        r.board_is(cards, columns)
+        assert r.p.held.is_some() == want.is_some()
+        if want is .Some(there) {
+            assert r.p.board is .Some(board) && r.p.held is .Some(h) && board.cards[h.card].id == ios.made_up.card_id(215)
+            // Where it lay it stays, also when its place in the list is another one now.
+            r.p.put_down(true)
+            assert r.p.todo.is_empty() && r.in_column(ios.made_up.REVIEW) == [ios.made_up.card_id(n) for n in there]
+            let .Some(now) = r.spot("Move cards to Review") else { assert false; return }
+            assert r.p.pick_up(r.w, now.x + 5.0, now.y + 5.0)
+            r.p.carry(r.w, 5.0, 600.0, 0.0)
+            r.board_is(cards, columns)
+            r.p.put_down(true)
+            r.settle()
+            assert r.in_column(ios.made_up.NEEDS_YOU).contains(ios.made_up.card_id(215))
+        } else {
+            r.p.put_down(true)
+            assert r.p.todo.is_empty()
+        }
+    }
+}
+
+test "a card in hand is let go when somebody else moves it to another column" {
+    let r = rig(.Board, 0, 900.0)
+    let .Some(at) = r.spot("Move cards to Review") else { assert false; return }
+    assert r.p.pick_up(r.w, at.x + 5.0, at.y + 5.0)
+    for row in mut r.made.boards[0].cards { if row.id == ios.made_up.card_id(215) { row.column = ios.made_up.column_id(ios.made_up.NEEDS_YOU) } }
+    r.made.changed(.Board(ios.made_up.board_id(0)))
+    r.settle()
+    assert r.p.held is .None
+    r.p.put_down(true)
+    assert r.p.todo.is_empty() && r.in_column(ios.made_up.NEEDS_YOU).contains(ios.made_up.card_id(215))
+}
+
+test "nothing under a sheet can be picked up" {
+    let r = rig(.Board, 0, 900.0)
+    let .Some(at) = r.spot("Add review step") else { assert false; return }
+    does(mut r, .Sheet { which: .Some(.Boards) })
+    assert !r.p.pick_up(r.w, at.x + 20.0, at.y + 20.0) && r.p.held is .None
+}
+
+test "what a list says of itself later is for nobody once the board has fewer columns" {
+    let r = rig(.Board, 0, 900.0)
+    does(mut r, .Lane { col: ios.made_up.DONE, what: .Wheel { by: 40.0, t_ns: 1, precise: true } })
+    r.board_is([208, 212], 2)
+    does(mut r, .Lane { col: ios.made_up.DONE, what: .Fade { moves: 1 } })
+    assert r.p.lanes.len() == 2
+}
+
+test "words stay with whom they were for when the chat under them changes by itself" {
+    let r = rig()
+    let mate = ios.made_up.mission_id(1)
+    does(mut r, .OpenMission { mission: mate })
+    r.p.typed("Only for the mate")
+    // Its mission is over: the captain has the chat, and nothing of that is in the box.
+    let before = r.p.refills
+    r.made.missions[1].1.mission.phase = .Cancelled
+    r.made.changed(.Missions(ios.made_up.board_id(0)))
+    r.settle()
+    assert r.p.thread() == .Some(ios.made_up.thread("captain-0")) && r.p.draft() == "" && r.p.refills != before
+    r.p.typed("For the captain")
+    before = r.p.refills
+    r.made.missions[1].1.mission.phase = .Build
+    r.made.changed(.Missions(ios.made_up.board_id(0)))
+    r.settle()
+    assert r.p.refills == before && r.p.draft() == "For the captain"
+    does(mut r, .OpenMission { mission: mate })
+    assert r.p.draft() == "Only for the mate"
+}
+
+test "words go along to a new captain, mate or agent, and wait while the seat is empty" {
+    let topic: data.Topic = .Board(ios.made_up.board_id(0))
+    let a = rig()
+    does(mut a, .Open { card: ios.made_up.card_id(208) })
+    a.p.typed("Half a thought")
+    for name in ["", "somebody-new"] {
+        for row in mut a.made.boards[0].cards { if row.id == ios.made_up.card_id(208) { row.thread = if name == "" { .None } else { .Some(ios.made_up.thread(name)) } } }
+        a.made.changed(topic)
+        a.settle()
+        assert a.p.draft() == if name == "" { "" } else { "Half a thought" }
+    }
+    for with_mate in [false, true] {
+        let r = rig()
+        if with_mate { does(mut r, .OpenMission { mission: ios.made_up.mission_id(1) }) }
+        r.p.typed("Half a thought")
+        for seat in [Option<str>.None, .Some("somebody-new")] {
+            let who: Option<json.Kept<data.Coordinator>> = if seat is .Some(name) { .Some(json.keep(data.Coordinator { started_at: r.now, thread_id: ios.made_up.thread(name) })) } else { .None }
+            let before = r.p.refills
+            if with_mate { r.made.missions[1].1.mission.mate = who } else { r.made.boards[0].board.captain = who }
+            r.made.changed(if with_mate { data.Topic.Missions(ios.made_up.board_id(0)) } else { .Board(ios.made_up.board_id(0)) })
+            r.settle()
+            assert r.p.draft() == if seat.is_some() { "Half a thought" } else { "" }
+            // UIKit's box takes them over each time.
+            assert r.p.refills != before
+        }
+        assert r.p.unsent().contains("Half a thought")
+    }
+}
+
+test "the buttons at the right stay clear of the clock, however far it goes down, and all can be reached" {
+    // The short column of a phone on its side and a tall one; what UIKit says of the clock: nothing, less than it needs, as it is, and with
+    // something in the island.
+    for (w, h) in [(744.0f32, 402.0f32), (402.0, 744.0)] { for clock in [0.0f32, 60.0, 174.0, 215.0] { for text in [1.0f32, 3.1] { for card in [0u64, 208] {
+        let r = rig(if card > 0 { .Board } else { .Captain }, card, w, h, Room { right: 84.0, bottom: 20.0, text, clock, foot: 30.0 })
+        let limit = if clock > 0.0 { std.num.max(clock, 170.0) } else { 215.0 }
+        let names: Vec<str> = if card > 0 { ["Back", "Approve,"] } else { ["Captain", "Inbox, ", "Board", "Messages", "Canvas", "Boards", "Settings"] }
+        for name in names {
+            for _ in 0..12 { if r.beside(name) is .Some(at) && at.y + at.h > h - 30.0 { r.input(.Wheel { x: w - 42.0, y: h - 40.0, dx: 0.0, dy: 40.0 }) } }
+            assert r.beside(name) is .Some(at) && "$name ${at.y >= limit} ${at.y + at.h <= h - 29.5} ${at.h >= 44.0}" == "$name true true true"
+        }
+        // What runs in the island comes and goes.
+        let _ = r.p.set_room(Room { clock: limit + 40.0, ..r.p.room })
+        for _ in 0..12 { r.input(.Wheel { x: w - 42.0, y: h - 40.0, dx: 0.0, dy: -40.0 }) }
+        assert r.beside(names[0]) is .Some(at) && at.y >= limit + 40.0
+    } } } }
+}
+
+/// A button in the column at the right.
+priv fn Rig.beside(r: Rig, name: str) -> Option<ui.Rect> {
+    for id in r.w.slab.v.decl.id {
+        if !r.w.a11y.speak(id).contains(name) { continue }
+        if r.w.a11y.node(id) is .Some(sem) && sem.role is .Button && r.w.rect_of(id) is .Some(at) && at.x >= r.w.vp().w - 84.0 { return .Some(at) }
+    }
+    .None
+}

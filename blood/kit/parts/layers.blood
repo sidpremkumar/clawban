@@ -203,7 +203,10 @@ pub struct SheetLook {
     pub icon: str = ""
     pub subtitle: str = ""
     pub w: f32 = 520.0
+    /// 0 for one that is as high as what it says.
     pub h: f32 = 420.0
+    /// How high its body is, if that scrolls: then the sheet is as high as that needs.
+    pub fits: f32 = 0.0
     /// What of the window is something else's, such as a phone's clock and its keyboard. The sheet stays between.
     pub taken: ui.Insets = ui.Insets.zero()
 }
@@ -212,7 +215,10 @@ pub struct SheetLook {
 pub fn SheetLook.wide(s: SheetLook, window: ui.Size) -> f32 { std.num.min(s.w, window.w - s.taken.left - s.taken.right - EDGE * 2.0) }
 
 /// How high it is there.
-fn SheetLook.high(s: SheetLook, window: ui.Size) -> f32 { std.num.min(s.h, window.h - s.taken.top - s.taken.bottom - EDGE * 2.0) }
+fn SheetLook.high(s: SheetLook, window: ui.Size) -> f32 {
+    let most = window.h - s.taken.top - s.taken.bottom - EDGE * 2.0
+    if s.h > 0.0 { std.num.min(s.h, most) } else { most }
+}
 
 /// How many sheets lay over the window in its last layout: forms, questions, Settings. It is asked of what is drawn, so a new sheet counts by
 /// itself. A menu, a `popover` and a tooltip are none.
@@ -234,10 +240,12 @@ pub fn sheet_head<Msg>(w: ui.Scene<Msg>) -> Option<ui.Rect> {
 @inline
 pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
     let (w, h) = (s.wide(v.vp()), s.high(v.vp()))
+    let panel = ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }
+    if s.h <= 0.0 { panel.h = .Hug; panel.max_h = h }
     cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), false, move close) { mut v =>
         v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
-                v.col("panel", ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }) { mut v =>
+                v.col("panel", panel) { mut v =>
                     v.describe_dialog()
                     v.describe(0, s.title)
                     body(mut v)
@@ -255,9 +263,18 @@ pub fn sheet<Msg: std.Clone>(
     head: |mut ui.View<Msg>| -> (), body: |mut ui.View<Msg>| -> (), foot: |mut ui.View<Msg>| -> (),
 ) {
     // Where the window is too low for the sheet, its bars and a title in very large text would leave its body no room.
-    let (h, title, tall) = (s.high(v.vp()), t.font(.Title).size_pt, t.bar(.Sheet))
-    if h < s.h { title = std.num.min(title, h / 12.0); tall = std.num.min(tall, h / 6.0) }
     let look = s.clone()
+    let (title, tall) = (t.font(.Title).size_pt, t.bar(.Sheet))
+    if s.fits > 0.0 {
+        // A line of the title breaks between words, so it holds a little less than its width.
+        let lines = std.f32.ceil(v.measure_text(s.title, t.font(.Title)) / ((s.wide(v.vp()) - 2.0 * SPACE_XL) * 0.85))
+        look.h = std.num.max(tall, lines * title * 1.3 + 12.0) + tall + 2.0 + s.fits
+    }
+    let h = look.high(v.vp())
+    if h < look.h || look.h <= 0.0 { title = std.num.min(title, h / 12.0); tall = std.num.min(tall, h / 6.0) }
+    let inside = ui.Box.fill()
+    // The buttons stay in the window, however much it says.
+    if look.h <= 0.0 { inside.h = .Hug; inside.max_h = h - 2.0 * tall - 2.0; inside.style = v.style(ui.Style { clip_children: true }) }
     plain_sheet(mut v, key, look, t, move close) { mut v =>
         let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
         let pad = ui.Insets.xy(SPACE_XL, 6.0)
@@ -270,7 +287,7 @@ pub fn sheet<Msg: std.Clone>(
             head(mut v)
         }
         rule(mut v, "under", t)
-        v.col("body", ui.Box.fill()) { mut v => body(mut v) }
+        v.col("body", inside) { mut v => body(mut v) }
         rule(mut v, "over", t)
         v.row("foot", ui.Box { min_h: tall, gap: SPACE_MD, align: .Center, style: bar, pad }) { mut v => foot(mut v) }
     }
@@ -315,6 +332,15 @@ pub fn foot<Msg>(mut v: ui.View<Msg>, f: Foot, t: Theme, move close: Msg, move g
     } }
     button(mut v, "cancel", f.close, ButtonLook { room }, t, move close)
     button(mut v, f.key, f.go, ButtonLook { kind: if f.danger { .PrimaryDanger } else { .Primary }, disabled: !f.can_go, busy: f.busy, room }, t, move go)
+}
+
+/// A question over the window, as high as what it says.
+pub fn question<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, words: str, f: Foot, t: Theme, move close: Msg, move go: Msg) {
+    let look = SheetLook { title: title.clone(), w: t.scaled(440.0), h: 0.0 }
+    let below = Foot { wide: look.wide(v.vp()), ..f.clone() }
+    sheet(mut v, "question", look, t, close.clone(), { mut _v => }, { mut v =>
+        v.col("words", ui.Box { w: .Fill, pad: ui.Insets.all(SPACE_XL) }) { mut v => v.text_box("text", words, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+    }, { mut v => foot(mut v, below, t, close.clone(), go.clone()) })
 }
 
 /// A line across.

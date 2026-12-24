@@ -351,8 +351,13 @@ priv fn all_pulls(of_repos: bool, wants: Needed, homes: Homes) -> data.PullsPage
         if of_repos && out.repos.any({ r => std.text.eq_ignore_ascii_case(r.repo, repo) }) { continue }
         match (try outside.GitHub.search(if of_repos { "repo:$repo is:pr is:open sort:created-desc" } else { one.clone() })) {
             .Ok(found) => {
-                let rows: Vec<data.PullRow> = [data.PullRow { pull: pull.clone() } for pull in found if pull.state == .Open && known.insert(data.pull_key(pull.url))]
-                if of_repos { out.repos.push(data.RepoPulls { repo, is_cut: found.len() >= MOST_FOUND, pulls: rows }) } else { for row in rows { out.rest.push(row.clone()) } }
+                let rows: Vec<data.PullRow> = [data.PullRow { pull: pull.clone() } for pull in found.pulls if pull.state == .Open && known.insert(data.pull_key(pull.url))]
+                if of_repos { out.repos.push(data.RepoPulls { repo, is_cut: found.pulls.len() >= MOST_FOUND || found.why.is_some(), pulls: rows }) } else {
+                    for row in rows { out.rest.push(row.clone()) }
+                    if found.pulls.len() >= MOST_FOUND { out.trouble = .Some(out.trouble.clone() ?? "Only the first $MOST_FOUND that GitHub found are here.") }
+                }
+                // Some of it is better than none, but it is never shown as all.
+                if found.why is .Some(why) { if is_no_use(mut out, why) { return out } }
             }
             .Err(why) => if is_no_use(mut out, why) { return out }
         }
@@ -360,7 +365,10 @@ priv fn all_pulls(of_repos: bool, wants: Needed, homes: Homes) -> data.PullsPage
     let left: Vec<str> = wants.named.filter({ url => !known.contains_str(data.pull_key(url)) })
     if !left.is_empty() {
         match (try outside.GitHub.search(std.text.join(left, " "))) {
-            .Ok(found) => { for pull in found { out.rest.push(data.PullRow { pull: pull.clone() }) } }
+            .Ok(found) => {
+                for pull in found.pulls { out.rest.push(data.PullRow { pull: pull.clone() }) }
+                if found.why is .Some(why) { let _ = is_no_use(mut out, why) }
+            }
             .Err(why) => { let _ = is_no_use(mut out, why) }
         }
     }

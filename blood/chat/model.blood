@@ -32,8 +32,9 @@ pub enum Body {
     Call { tool: Tool, summary: str, input: str, output: str, drew: Option<Drew> = .None }
     Thought { text: str }
     /// `answer` is what was picked or typed, once it was.
+    /// `parts` are its questions, where it asks several: each choice has its question's number before it.
     /// What answers a `secret` one is never shown.
-    Question { text: str, choices: Vec<Choice>, many: bool = false, url: str = "", answer: str, secret: bool = false }
+    Question { text: str, choices: Vec<Choice>, many: bool = false, url: str = "", answer: str, secret: bool = false, parts: Vec<kit.Part> = [] }
     Notice { text: str, error: bool }
 }
 

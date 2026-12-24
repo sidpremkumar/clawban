@@ -131,7 +131,7 @@ test "a token goes out only to the server it was entered for" {
                 let sent = s.sent()
                 std.test.assert_eq("$call to $address with $kept_for", !sent.is_empty(), goes)
                 assert sent.all({ one => one.redirects == 0 })
-                if !goes { assert why is .Some(no) && no.fault is .NotReady && no.why.starts_with("${data.GRAFANA_UNSET} ${if kept_for == "" { "The saved token is used once you confirm its address in" } else { "Its token was entered for another address." }}") }
+                if !goes { assert why is .Some(no) && no.fault is .NotReady && no.kind == .GrafanaUnset && no.why.starts_with("${data.GRAFANA_UNSET} ${if kept_for == "" { "The saved token is used once you confirm its address in" } else { "Its token was entered for another address." }}") }
             }
         }
     }
@@ -143,7 +143,7 @@ test "without an address or a token Grafana isn't asked" {
     provide { std.sys.Clock.Test, Wires(s.net), OwnGrafana(s.address) } {
         for (address, key) in [("", Option<str>.Some(KEY)), ("ftp://x", .Some(KEY)), ("g.example.com", .None), ("g.example.com", .Some("  "))] {
             s.is_set(address, key)
-            for why in [failure(try outside.Grafana.names(.GrafanaSources)), failure(try outside.Grafana.query(metrics("up"), 60))] { assert why.fault is .NotReady && why.why.starts_with("${data.GRAFANA_UNSET} Add") }
+            for why in [failure(try outside.Grafana.names(.GrafanaSources)), failure(try outside.Grafana.query(metrics("up"), 60))] { assert why.fault is .NotReady && why.kind == .GrafanaUnset && why.why.starts_with("${data.GRAFANA_UNSET} Add") }
         }
         assert s.sent().is_empty()
     }

@@ -7,7 +7,10 @@ namespace ios
 
 /// What the phone says of itself: the text size, what the clock and the home indicator take of each side, and whether `bottom` is the
 /// keyboard, and how many seconds its clock is ahead of UTC. An iPhone is always drawn dark, as in the app of today.
-@derive(Copy, Eq) pub struct Room { pub text: f32 = 1.0, pub left: f32 = 0.0, pub top: f32 = 0.0, pub right: f32 = 0.0, pub bottom: f32 = 0.0, pub typing: bool = false, pub zone_s: i32 = 0 }
+@derive(Copy, Eq) pub struct Room { pub text: f32 = 1.0, pub left: f32 = 0.0, pub top: f32 = 0.0, pub right: f32 = 0.0, pub bottom: f32 = 0.0, pub typing: bool = false, pub zone_s: i32 = 0
+    /// What UIKit keeps free for itself at the top and the bottom of a column at the right edge. 0 for `clock` when it doesn't say.
+    pub clock: f32 = 0.0, pub foot: f32 = 0.0
+}
 
 pub enum In {
     Go { place: Place }, Open { card: base.Id<base.of.Card> }, OpenMission { mission: base.Id<base.of.Mission> }, Back
@@ -114,6 +117,8 @@ pub struct Phone {
     pub drafts: Vec<Draft> = []
     /// Another number when Blood itself changed what is in the box, so that UIKit's text view takes it over.
     pub refills: u32 = 0
+    /// Whose words that view has.
+    boxed: Option<base.TextId<base.of.Thread>> = .None
     /// How high the text in the box is, which only UIKit can tell.
     pub draft_h: f32 = 0.0
     pub held: Option<Held> = .None
@@ -321,7 +326,7 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
             .Done
         } catch {
             // What is quoted of a secret may be the secret.
-            data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if one.1 is .Bridge { secret: true, .. } | .Tray { secret: true, .. } | .Talk { secret: true, .. } { "" } else { quoted }, may_have_happened })
+            data.Refused { why, quoted, may_have_happened, kind } => .Refused(data.Refused { why, kind, quoted: if one.1 is .Bridge { secret: true, .. } | .Tray { secret: true, .. } | .Talk { secret: true, .. } { "" } else { quoted }, may_have_happened })
             data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
         } }
         if how is .Refused(_) { refused = true }
@@ -342,6 +347,13 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
         if p.is_away { break }
     }
     if refused && answers.any({ one => p.is_answered(one) }) { p.trouble = ANSWERED }
+    // The chat may be another one by news alone, and nobody gets words that were for somebody else.
+    let to = p.box()
+    if to != p.boxed {
+        p.boxed = move to
+        p.refills += 1
+        p.draft_h = 0.0
+    }
     changed
 }
 
@@ -429,6 +441,7 @@ priv fn Phone.take(mut p: Phone) -> bool {
     }
     let same_board = board == p.board
     if same_board && missions == p.missions && open == p.open { return talked }
+    let in_hand = p.in_hand()
     p.board = move board
     p.missions = move missions
     p.open = move open
@@ -445,6 +458,7 @@ priv fn Phone.take(mut p: Phone) -> bool {
         p.heed()
     }
     if !same_board { p.sort_cards() }
+    p.hold_on(move in_hand)
     p.fit_body()
     true
 }
@@ -467,11 +481,14 @@ fn Phone.sort_cards(mut p: Phone) {
     }
 }
 
-/// Whose words are in the box on screen: those for a chat, or for the canvas that lies over it.
+/// Whose words are in the box on screen: those for a card's agent, a captain or a mate, or for the canvas that lies over the chat. They are
+/// kept for the card or the seat, so they go along to whoever has it next.
 fn Phone.box(p: Phone) -> Option<base.TextId<base.of.Thread>> {
     if p.wall.is_some() { return p.wall_draft() }
-    let to = p.thread()?
-    .Some(if p.is_over && p.canvas_of() is .Some(id) { canvas_box(id) } else { to })
+    let _ = p.thread()?
+    if p.is_over && p.canvas_of() is .Some(id) { return .Some(canvas_box(id)) }
+    let seat = if p.card is .Some(id) { "card ${id.text()}" } else if p.crew.on is .Some(id) { "mate ${id.text()}" } else { "captain ${p.on?.text()}" }
+    .Some(base.TextId<base.of.Thread> { text: seat })
 }
 
 /// What is written there and not sent.
@@ -486,6 +503,7 @@ pub fn Phone.typed(mut p: Phone, text: str) {
     // The first letter is already for whoever the empty box names.
     if p.reader() is .Some(one) { p.wall = .Some(one.key()) }
     let .Some(of) = p.box() else { return }
+    p.boxed = .Some(of.clone())
     p.drafts.retain({ d => d.of != of })
     if text != "" { p.drafts.push(Draft { of, text: text.clone() }) }
 }
@@ -640,7 +658,8 @@ fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
         .Lane { col, what } => {
             // Fingers that go across move the columns, wherever they are.
             if what is .Past { .. } { p.across.on(what, mut cmds, { w => In.Across { what: w } }) }
-            else { p.lanes[col].1.on(what, mut cmds, { w => In.Lane { col, what: w } }) }
+            // A list's timers come later, and the board may have fewer columns by then.
+            else if col < p.lanes.len() { p.lanes[col].1.on(what, mut cmds, { w => In.Lane { col, what: w } }) }
         }
         .Body { what } => p.body.on(what, mut cmds, { w => In.Body { what: w } })
         .Look => {}

@@ -44,6 +44,17 @@ test "signing in to Linear waits, can be given up, and only the last one counts"
     assert r.outs() == "{\"SetSecret\":{\"name\":\"linear-oauth\",\"value\":null}} "
 }
 
+test "a Linear sign-in that ran out can be renewed without signing out first" {
+    let r = rig(1200.0)
+    r.go("integrations")
+    let page = kept([data.LINEAR_SIGN_IN])
+    page.services = [data.ServiceRow { service: .Linear, state: .NeedsSetup, says: "Your Linear sign-in expired." }]
+    r.page(page.clone())
+    assert r.says().contains("expired") && !r.says().contains("Signed in with Linear") && r.says().contains("Sign Out")
+    r.press("Sign in with Linear")
+    assert r.outs() == "\"SignIn\" "
+}
+
 test "a key is sent at its button and is out of its field from then on, also when it is refused" {
     let r = rig(1200.0)
     r.go("integrations")
@@ -210,6 +221,32 @@ test "a review button is saved once it has a label and a command, and what a new
     r.press("Remove button 1")
     let left = r.outs()
     assert !left.contains("Approve") && left.contains("Land")
+}
+
+test "a button whose label is being written anew is still there if Settings close meanwhile, and only Remove takes it away" {
+    let r = rig(1200.0)
+    let all = data.Settings {}
+    all.review.value.actions = .Some([button("a", "Approve", "gh pr review"), button("b", "Land", "land")])
+    r.news(all)
+    r.go("reviews")
+    r.press("Label of button 1")
+    for _ in 0..10 { r.input(.Key { key: .Backspace }) }
+    r.waits()
+    r.press("Command of button 2")
+    r.types(" now")
+    r.waits()
+    let saved = r.outs()
+    assert saved.contains("Approve") && saved.contains("gh pr review") && saved.contains("land now")
+    // What stays is what was saved last, not what the page came with.
+    for _ in 0..10 { r.input(.Key { key: .Backspace }) }
+    r.press("Label of button 1")
+    r.types("Yes")
+    r.a.s.close()
+    let last = r.outs()
+    assert last.contains("Yes") && !last.contains("Approve") && last.contains("land now")
+    r.press("Remove button 2")
+    let left = r.outs()
+    assert left.contains("Yes") && !left.contains("Land")
 }
 
 test "a board's buttons show while the settings have none, and are saved with the first change" {

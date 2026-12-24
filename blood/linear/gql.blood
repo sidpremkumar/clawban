@@ -67,7 +67,7 @@ priv fn ask(key: outside.Secret, query: str, variables: str, reads: bool) -> Ans
     // Most of these come with status 400.
     if answer.status == 429 || codes.contains("RATELIMITED") { fail too_many(answer) }
     if answer.status == 401 || codes.contains("AUTHENTICATION_ERROR") { fail failed(.NotReady, "Linear rejected the API key.") }
-    if answer.status >= 500 || codes.contains("INTERNAL_SERVER_ERROR") { fail unavailable(answer.status) }
+    if answer.status >= 500 || codes.contains("INTERNAL_SERVER_ERROR") { fail unavailable(answer.status, !reads) }
     // It was done all the same, and as a refusal it would undo what the user changed.
     if !said.is_empty() && got is .Some(e) { if e.data is .Some(d) { if d.done is .Some(done) { if done.success { fail unreadable() } } } }
     if !said.is_empty() { fail refused_with(std.text.join(said, "; "), [key.expose()]) }
@@ -255,7 +255,8 @@ priv fn gql_save(key: outside.Secret, issue: Option<str>, what: data.IssueChange
         // Perhaps it was made by an earlier try whose answer got lost: then the id is taken, by this very issue.
         let there: Vec<data.Issue> = gql_issues(key, .One(id.text)) catch { again => {
             if again.fault == .Refused || again.fault == .NotFound { fail why.clone() }
-            fail again
+            // As when the answer to the first got lost, or it would be made once more under another id.
+            fail failed(.TimedOut, again.why)
         } }
         for first in there { return data.SavedIssue { link: first.link.clone(), text: .Some(first.description.clone()), title: .Some(first.title.clone()) } }
         fail why

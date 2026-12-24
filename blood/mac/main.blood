@@ -115,6 +115,10 @@ pub struct Mac {
     /// Whether it puts its item in the menu bar. Off in tests and trials, as that is the user's own.
     has_tray: bool = false
     asks: Vec<shell.Ask<Win, Msg>> = []
+    /// The user was asked, at the last look, whether the app may quit with unsent words.
+    asks_quit: bool = false
+    /// The app quits. Nothing takes that back, so only `quits` sets it.
+    is_over: bool = false
     window: Window = Window.new()
     toasts: kit.Toasts = kit.Toasts.new()
     /// Counts messages: while it stands still, there is nothing new to save.
@@ -559,6 +563,10 @@ impl shell.App<Win, Msg> for Mac {
         a.window.heed_inbox()
         a.window.heed_chat(a.window.chats.screen.take())
         a.asks.append_move(std.mem.replace(mut a.window.chats.asks, []))
+        // However the question before the app quits goes away: without a quit, whoever asked for it hears that.
+        let asks_quit = a.window.pulls.asking == .Some(.Quit)
+        if a.asks_quit && !asks_quit && !a.is_over { a.asks.push(.Stays) }
+        a.asks_quit = asks_quit
         for one in a.toasts.to_say() { a.asks.push(.Say { text: one.text.clone(), urgent: one.urgent }) }
         std.mem.replace(mut a.asks, [])
     }
@@ -694,7 +702,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         // Here, so once in each turn, whether the window is told anything or not.
         let was_up = s.trial.is_up
         s.trial.look(stand, ui.WindowHost.now_ns())
-        if s.trial.is_on && s.trial.is_up && !was_up { recover.guarded() }
+        if s.trial.is_on && s.trial.is_up && !was_up { s.kept.guarded() }
         let is = alerts_of(shell.Notices.permission())
         if is != alerts {
             alerts = is

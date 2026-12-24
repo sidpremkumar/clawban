@@ -7,7 +7,10 @@ const DAY_MS: i64 = 86_400_000
 
 priv fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
 priv fn unreadable() -> outside.Failed { failed(.Unreadable, NOT_READABLE) }
-priv fn unavailable(status: u32) -> outside.Failed { failed(.Unreachable, "Linear returned HTTP $status.") }
+/// `changes`: the request would change something, and what answered so may be in front of a Linear that did it.
+priv fn unavailable(status: u32, changes: bool = false) -> outside.Failed {
+    if changes { failed(.TimedOut, "Linear returned HTTP $status, so nobody knows whether it was done.") } else { failed(.Unreachable, "Linear returned HTTP $status.") }
+}
 
 priv fn too_long() -> outside.Failed { failed(.Refused, "That is more than 6000 issues. Link the board to a project in Linear instead of the whole team.") }
 const MOST_MILESTONE_PAGES: u64 = 10
@@ -53,7 +56,7 @@ priv fn send(request: outside.Request) -> outside.Response needs { outside.Web }
     let reads: bool = request.reads
     outside.Web.ask(request) catch { outside.Failed { fault, why, .. } => match fault {
         .DryRun => fail failed(.DryRun, why)
-        .TimedOut => fail failed(.TimedOut, if reads { "Linear took too long to answer." } else { "Linear took too long to answer, so nobody knows whether it was done." })
+        .TimedOut => fail failed(.TimedOut, if reads { "Linear took too long to answer." } else { "No answer came from Linear, so nobody knows whether it was done." })
         _ => fail failed(.Unreachable, "Linear can't be reached. $why")
     } }
 }

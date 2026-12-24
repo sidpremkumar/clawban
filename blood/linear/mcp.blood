@@ -35,16 +35,16 @@ priv fn call(session: Shared<std.sync.Mutex<SignedIn>>, tool: str, arguments: st
         token = access(session, token)?
         answer = post_tool(token, body, reads)?
     }
-    answered(answer, token, tool)?
+    answered(answer, token, tool, !reads)?
 }
 
 priv fn turned_down() -> outside.Failed { failed(.NotReady, "Linear rejected the sign-in. Sign in again in Settings.") }
 
 /// The JSON in the text of a tool's answer, or what went wrong.
-priv fn answered(answer: outside.Response, token: str, tool: str) -> std.json.Value needs { std.sys.Clock } fails { outside.Failed } {
+priv fn answered(answer: outside.Response, token: str, tool: str, changes: bool = false) -> std.json.Value needs { std.sys.Clock } fails { outside.Failed } {
     if answer.status == 401 || answer.status == 403 { fail turned_down() }
     if answer.status == 429 { fail too_many(answer) }
-    if answer.status >= 500 { fail unavailable(answer.status) }
+    if answer.status >= 500 { fail unavailable(answer.status, changes) }
     let .Some(reply) = json_in(reply_in(std.text.from_utf8_lossy(answer.body))) else { fail (if answer.status / 100 == 2 { unreadable() } else { unavailable(answer.status) }) }
     if reply.get_view("error") is .Some(error) {
         // The arguments were wrong. Any other code is the server's trouble, not the change's.
@@ -67,7 +67,7 @@ priv fn answered(answer: outside.Response, token: str, tool: str) -> std.json.Va
             let code: i64 = status.as_i64() ?? 0
             if code == 401 { fail turned_down() }
             if code == 429 { fail too_many(outside.Response { status: 429, headers: Map.new(), body: [] }) }
-            if code >= 500 && code < 600 { fail unavailable(code.to_u32()) }
+            if code >= 500 && code < 600 { fail unavailable(code.to_u32(), changes) }
         }
     }
     if why.trim().is_empty() { why = "Linear refused $tool." }

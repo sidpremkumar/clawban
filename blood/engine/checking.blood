@@ -139,7 +139,13 @@ priv fn told_of(notes: Vec<str>) -> data.Answer { data.Answer { made: [], notes:
 priv fn ready() -> Option<Map<str, bool>> needs { outside.Secrets, outside.Accounts } {
     let out: Map<str, bool> = Map.new()
     out.insert(data.T3_APP.clone(), outside.Accounts.is_here(.T3))
-    for name in SECRETS { out.insert(name.clone(), ((try outside.Secrets.get(name)).ok()?).is_some()) }
+    for name in SECRETS {
+        match (try outside.Secrets.get(name)) {
+            .Ok(kept) => out.insert(name.clone(), kept.is_some())
+            // There is one, in a file of its own that can't be read. The others are known all the same.
+            .Err(_) => if name == data.T3_TOKEN { out.insert(name.clone(), true) } else { return .None }
+        }
+    }
     .Some(out)
 }
 

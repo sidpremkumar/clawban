@@ -40,16 +40,17 @@ fn Screen.fill_actions(mut s: Screen) {
     s.actions = [Action.of(one) for one in all]
 }
 
-/// Saves those that are whole, if that is something new.
+/// Saves those that are whole, if that is something new. One that is being written anew stays as it was saved until it is whole again.
 fn Screen.save_actions(mut s: Screen) {
     if !std.mem.replace(mut s.actions_changed, false) { return }
     let all: Vec<json.Kept<data.ReviewAction>> = []
-    for a in s.actions {
-        if a.parts() < 2 { continue }
-        let one = a.kept.clone()
-        one.value.title = a.title.value.trim().clone()
-        one.value.command = a.command.value.trim().clone()
-        all.push(move one)
+    for a in mut s.actions {
+        if a.parts() == 0 || a.parts() == 1 && (a.kept.value.title == "" || a.kept.value.command == "") { continue }
+        if a.parts() == 2 {
+            a.kept.value.title = a.title.value.trim().clone()
+            a.kept.value.command = a.command.value.trim().clone()
+        }
+        all.push(a.kept.clone())
     }
     let now = std.json.encode(all)
     if now == s.actions_from { return }

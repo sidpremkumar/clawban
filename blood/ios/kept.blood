@@ -36,5 +36,12 @@ priv fn answers_of(text: str) -> Option<Vec<screens.sent.Kept>> { if text == "" 
 
 /// Each answer is one line. Words for another question of the same row stay beside these: the form has a draft for each.
 priv fn joined(older: Vec<screens.sent.Kept>, newer: Vec<screens.sent.Kept>) -> str {
-    std.json.encode([screens.sent.Kept { words: if newer.find({ n => n.key == one.key && n.ask == one.ask }) is .Some(now) { both(one.words, now.words, " ") } else { one.words.clone() }, ..one.clone() } for one in older])
+    let all: Vec<screens.sent.Kept> = older.clone()
+    for one in mut all {
+        let .Some(now) = newer.find({ n => n.key == one.key && n.ask == one.ask }) else { continue }
+        one.words = both(one.words, now.words, " ")
+        // The fields of several questions, each with its own.
+        for i in 0..now.rest.len() { if i < one.rest.len() { one.rest[i] = both(one.rest[i], now.rest[i], " ") } else { one.rest.push(now.rest[i].clone()) } }
+    }
+    std.json.encode(all)
 }

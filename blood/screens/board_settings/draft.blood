@@ -78,19 +78,13 @@ priv fn Draft.ids(d: Draft) -> Vec<base.Id<base.of.Column>> {
     out
 }
 
-priv fn ColumnEdit.is_touched(c: ColumnEdit) -> bool {
-    let .Some(was) = c.was else { return true }
-    c.name.value != was.name || c.role != was.role || c.colour != was.custom_color_hex || c.hidden != was.hidden
-}
-
-/// The column is like that now. What the user changed of it stays.
+/// The column is like that now. Only what the user changed of it stays, each part by itself.
 priv fn ColumnEdit.hear(mut c: ColumnEdit, now: data.Column) {
-    if !c.is_touched() {
-        c.name.set(now.name)
-        c.role = now.role
-        c.colour = now.custom_color_hex.clone()
-        c.hidden = now.hidden
-    }
+    let .Some(was) = c.was.clone() else { return }
+    if c.name.value == was.name { c.name.set(now.name) }
+    if c.role == was.role { c.role = now.role }
+    if c.colour == was.custom_color_hex { c.colour = now.custom_color_hex.clone() }
+    if c.hidden == was.hidden { c.hidden = now.hidden }
     c.was = .Some(now.clone())
 }
 

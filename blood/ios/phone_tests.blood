@@ -283,7 +283,7 @@ test "the chat on screen is the one that gets the words, and without a mate, or 
 }
 
 test "a pull request says only what is known of its checks" {
-    for (checks, want) in [(data.PrChecks.Passing, "checks pass, "), (.Failing, "checks failing, "), (.Pending, "checks running, "), (.None, "")] {
+    for (checks, want) in [(data.PrChecks.Passing, "checks pass, "), (.Failing, "checks failing, "), (.Pending, "checks running, "), (.Unknown, "checks not known, "), (.None, "")] {
         let r = rig(.Board, 208)
         let .Some((b, i)) = r.made.find(ios.made_up.card_id(208)) else { assert false; return }
         r.made.boards[b].cards[i].pulls[0].checks = checks
@@ -1121,4 +1121,19 @@ test "what is written to the captain is in view once it is sent, also for whoeve
     r.p.on(.Send, mut ui.Cmds.new<In>())
     r.settle()
     assert r.p.talk.place().1 && r.says("Approve both")
+}
+
+test "several questions in the captain's chat each have a field, and go together once all have an answer" {
+    let r = rig()
+    let choices: Vec<data.InboxOption> = [data.InboxOption { label: "1. Oak" }, data.InboxOption { label: "1. Elm" }]
+    r.asks(data.Request { id: "q", kind: .Question, many: true, text: "1. Which wood?\n\n2. Which days?", choices, asks: [data.Asks { text: "Which wood?" }, data.Asks { text: "Which days?" }] })
+    let before = r.made.talks[0].items.len()
+    r.tap("Oak")
+    r.tap("Send")
+    assert r.made.talks[0].requests.len() == 1 && r.made.talks[0].items.len() == before
+    assert r.to_field("Your answer to question 2")
+    r.input(.Commit { text: "2. Sunday" })
+    assert r.p.types(r.w).on && r.p.talk.own_fields().contains(r.p.field)
+    r.input(.Key { key: .Enter })
+    assert r.made.talks[0].requests.is_empty() && r.made.talks[0].items.len() == before + 1 && r.made.talks[0].items[before].text == "1. Oak, 2. Sunday"
 }

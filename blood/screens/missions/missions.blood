@@ -408,7 +408,7 @@ fn Screen.form(s: Screen, m: data.Mission, q: data.Question) -> kit.FormLook {
 priv fn Screen.answer(mut s: Screen, mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, move what: kit.FormIn) {
     let (Some(r), Some(o)) = (s.row(mission), s.own_at(mission)) else { return }
     let .Some(a) = s.asked_at(o, question) else { return }
-    if what is .Words { what: .Change { change } } { let _ = s.own[o].asked[a].words.apply_change(change); return }
+    if what is .Words { what: .Change { change }, .. } { let _ = s.own[o].asked[a].words.apply_change(change); return }
     let .Some(i) = s.rows[r].mission.questions.view_of().find_index({ q => q.value.id == question }) else { return }
     let look = s.form(s.rows[r].mission, s.rows[r].mission.questions[i].value)
     if look.answer(what, s.own[o].asked[a].words.value) is .Some(words) { s.act(mission, .Answer { question }, words) }

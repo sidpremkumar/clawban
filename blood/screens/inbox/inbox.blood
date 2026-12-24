@@ -272,8 +272,8 @@ priv fn Inbox.is_elsewhere(s: Inbox, key: str) -> bool {
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another form is used.
 priv fn Inbox.forget(mut s: Inbox) {
-    let gone: Vec<str> = [t.key.clone() for t in s.sent.typed if !(s.is_elsewhere(t.key) || t.key == s.crew_key() || s.still_asks(t))]
-    s.sent.keep(s.used, { key, _, _ => !gone.contains(key) })
+    let gone: Vec<(str, str)> = [(t.key.clone(), t.ask.clone()) for t in s.sent.typed if !(s.is_elsewhere(t.key) || t.key == s.crew_key() || s.still_asks(t))]
+    s.sent.keep(s.used, { key, ask, _ => !gone.view_of().any({ g => g.0 == key && g.1 == ask }) })
 }
 
 /// Whether that is still asked. While its agent waits and nobody knows yet with what, as after a start or an answer, words for a plain question stay.
@@ -348,12 +348,12 @@ pub fn Inbox.on(mut s: Inbox, move what: In, mut cmds: ui.Cmds<In>) {
 /// Something happened in the form that asked `ask`.
 priv fn Inbox.heard(mut s: Inbox, key: str, ask: str, move what: kit.FormIn) {
     // It comes when the user goes on to another form, or to this one's Send.
-    if what is .Words { what: .Leave } { return }
+    if what is .Words { what: .Leave, .. } { return }
     if s.ask(key) is .Some(it) && it.id == ask {
         s.use_form(key)
         let .Some(said) = s.sent.hears(key, it, move what) else { return }
         if s.agent(key) is .Some(card) && card.thread is .Some(thread) {
-            s.asks_for(key, .Agent(.Answer { thread: thread.clone(), request: ask.clone(), picked: said.picked, text: said.text }), ask, it.kind == .Secret)
+            s.asks_for(key, .Agent(.Answer { thread: thread.clone(), request: ask.clone(), picked: said.picked, text: said.text, each: said.each }), ask, it.kind == .Secret)
         } else if s.item(key) is .Some(row) {
             let answer = if said.picked.is_empty() { said.text ?? "" } else { said.picked[0].clone() }
             s.asks_for(key, .Inbox(.Answer { board: row.board, item: row.item.id.clone(), answer, on_own: false }), ask)
@@ -370,7 +370,7 @@ fn Inbox.shows_crew(s: Inbox) -> bool { s.has_crew || s.is_crew_alone }
 /// After a layout. True when it has to be laid out again; `next_due` is for a tooltip.
 pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let lists = [s.at.child("list"), s.tray_at.child("room").child("list")]
-    s.sent.drop_unseen(w, { key, _ => [list.child("rows").child("strip").child(key).child("middle").child("line").child("well").child("form") for list in lists] })
+    s.sent.drop_unseen(w, { key, ask => [list.child("rows").child("strip").child(key).child("middle").child("line").child("well").child("ask-$ask") for list in lists] })
     let tab = if s.shows_crew() { s.crew.scroll.measured(w, s.at.child("messages")) } else { s.tab.scroll.measured(w, s.at.child("list")) }
     if s.layers.measured(w, now_ns) { tab = true }
     s.tray.scroll.measured(w, s.tray_at.child("room").child("list")) || tab

@@ -89,13 +89,16 @@ priv fn merge(held: Shared<std.sync.Mutex<Held>>, id: PullId, head: str, method:
     }
 }
 
+/// `gh` reads a list of names as a line of CSV.
+priv fn one_name(name: str) -> str { if name.contains(",") || name.contains("\"") { "\"${name.replace("\"", "\"\"")}\"" } else { name.clone() } }
+
 /// Labels the repository doesn't have fail as `NotFound`, quoted one per line. For a pull request that isn't there nothing is quoted.
 priv fn label(held: Shared<std.sync.Mutex<Held>>, id: PullId, add: Vec<str>, remove: Vec<str>) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let args: Vec<str> = ["pr", "edit", id.url()]
     for (flag, names) in [("--add-label", add.clone()), ("--remove-label", remove.clone())] {
         if !names.is_empty() {
             args.push(flag.clone())
-            args.push(std.text.join(names, ","))
+            args.push(std.text.join([one_name(name) for name in names], ","))
         }
     }
     if args.len() == 3 { return }
@@ -107,7 +110,7 @@ priv fn label(held: Shared<std.sync.Mutex<Held>>, id: PullId, add: Vec<str>, rem
     let unquoted = std.text.join([words[i].clone() for i in 0..words.len() if i % 2 == 0], "")
     if !missing.is_empty() && !says_used_up(unquoted) { fail outside.Failed { fault: .NotFound, why: "GitHub has no such label.", quoted: std.text.join(missing, "\n") } }
     // The rest of what `gh` prints is advice.
-    fail refusal(held, outside.Ran { errors: ran.errors.trim().split("\n")[0].clone(), ..ran })
+    fail refusal(held, outside.Ran { errors: ran.errors.trim().split("\n")[0].clone(), ..ran }, true)
 }
 
 /// The labels `gh` couldn't find. `gh pr edit` stops at the first, `could not add label: 'foo' not found`; other commands name them

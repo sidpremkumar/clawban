@@ -1,13 +1,13 @@
 /// One pull request's page worked with a pointer or read by a screen reader, without a window.
 namespace screens.review
 
-struct Paper { s: PullScreen, t: kit.Theme }
+struct Paper { s: PullScreen, t: kit.Theme, wide: f32 = 900.0 }
 struct Desk { a: Paper, w: ui.Scene<PageIn> }
 
 fn draw_paper(a: Paper, mut v: ui.View<PageIn>) { v.row("window", ui.Box.fill()) { mut v => draw_pull(mut v, "pull", a.s, a.t) } }
 
-fn desk() -> Desk {
-    let d = Desk { a: Paper { s: PullScreen { now: base.Moment { ms: NOW }, ..PullScreen.new(ui.key("window").child("pull"), 7, address(37)) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<PageIn>(16384, 900.0, 900.0) }
+fn desk(wide: f32 = 900.0) -> Desk {
+    let d = Desk { a: Paper { s: PullScreen { now: base.Moment { ms: NOW }, ..PullScreen.new(ui.key("window").child("pull"), 7, address(37)) }, t: kit.Theme.new(.Dark), wide }, w: ui.Scene.open<PageIn>(16384, wide, 900.0) }
     d.w.prefer(.Instant)
     d.settle()
     d
@@ -16,7 +16,7 @@ fn Desk.settle(mut d: Desk) {
     lay(mut d.a)
     hands.settle(mut d.a, mut d.w, draw_paper, { mut a, w => lay(mut a); a.s.measured(w) })
 }
-priv fn lay(mut a: Paper) { a.s.prepare(900.0, a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 }) }
+priv fn lay(mut a: Paper) { a.s.prepare(a.wide, a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 }) }
 priv fn hear_page(mut a: Paper, move m: PageIn, move cmds: ui.Cmds<PageIn>) -> ui.Cmds<PageIn> {
     a.s.on(move m, mut cmds)
     let out = ui.Cmds.new<PageIn>()
@@ -101,6 +101,29 @@ test "a link that somebody wrote opens only in the browser, and one that leads e
     assert on_github("http://www.github.com/acme/garden/pull/3/files?x=1") == .Some(.Web("https://github.com/acme/garden/pull/3")) && on_github("file:///a") is .None
 }
 
+test "on a narrow column the title has the whole width, and no fact, label or button breaks its words or leaves the column" {
+    let log = ""
+    for wide in [900.0f32, 380.0, 300.0] {
+        let page = a_page()
+        page.pull.title = "Ask before deleting a trip"
+        page.pull.review = .Approved
+        page.pull.labels = [data.Label { name: "trips" }]
+        page.checks.truncate(2)
+        let d = desk(wide)
+        d.a.s.take(.Pull(page))
+        d.settle()
+        let head = d.a.s.at.child("head")
+        let title = d.w.rect_of(head.child("words")) ?? ui.Rect.zero()
+        if (title.w == wide - 32.0) != (wide < 500.0) || (wide == 380.0 && title.h >= 30.0) { log.push("title $wide ${title.w} ${title.h}; ") }
+        for (name, high) in [("Open", 26.0f32), ("#37", 26.0), ("ada", 26.0), ("work/37 → main", 26.0), ("+12 −3 in 2 files", 26.0), ("Approved", 26.0), ("updated 1h ago", 26.0), ("trips", 26.0), ("Checks: 1 failed, 1 passed", 32.0), ("Review", 32.0), ("Merge", 32.0), ("Open on GitHub", 32.0), ("Copy the link", 32.0), ("Read it again", 32.0)] {
+            let at = ui.Rect.zero()
+            for node in d.w.a11y.curr.nodes { if at.w == 0.0 && d.w.a11y.speak(node.id).starts_with(hands.spoken(name)) { at = d.w.rect_of(node.id) ?? at } }
+            if !(at.w > 0.0 && at.h <= high && at.x >= 0.0 && at.x + at.w <= wide - 15.0) { log.push("$wide $name ${at.x} ${at.w} ${at.h}; ") }
+        }
+    }
+    assert log == ""
+}
+
 test "the header says that it was approved or that changes are asked for, and a check's row why it waits" {
     for (review, word, says) in [(data.PrReview.Approved, "Approved", true), (.ChangesRequested, "Changes", true), (.ReviewRequired, "Review", false), (.None, "Approved", false)] {
         let page = a_page()
@@ -114,6 +137,21 @@ test "the header says that it was approved or that changes are asked for, and a 
         tell(mut d, .Fold)
         assert d.w.rect_of(d.row("check-2").child("over").child("face").child("note")).is_some() && d.w.rect_of(d.row("check-1").child("over").child("face").child("note")).is_none()
     }
+}
+
+test "a page says what it lacks, and counts no checks that it doesn't have" {
+    let page = data.PullPage { checks_cut: true, lacks: ["Only the first 4 of 150 checks are here."], ..a_page() }
+    let d = desk()
+    d.a.s.take(.Pull(page.clone()))
+    d.settle()
+    assert d.says("Only the first 4 of 150 checks are here.") && d.says("Checks: 1 failed, 1 running, 2 passed, and more · ")
+    page.checks = []
+    page.pull.checks = .Unknown
+    d.a.s.take(.Pull(page))
+    d.settle()
+    assert d.says("Checks not known · ") && !d.says("No checks")
+    d.press("Checks not known")
+    assert d.says("GitHub didn't say how the checks stand.") && !d.says("No CI checks reported yet.")
 }
 
 test "the checks fold out with those that failed first, and open their page if it is one of the web" {
@@ -191,5 +229,5 @@ test "branches, times and sums are said short" {
     for (ms, says) in [(9_000u64, "9s"), (75_000, "1m 15s"), (7_260_000, "2h 1m")] { std.test.assert_eq(says, took(ms), says) }
     let one = data.Reviewer { name: "a", verdict: .Some(.ChangesRequested) }
     std.test.assert_eq("reviewers", reviewers_line([one]), "0 of 1 approved, 1 asked for changes")
-    std.test.assert_eq("checks", checks_line([check("a", .Skipped, "")]), "Checks skipped")
+    std.test.assert_eq("checks", checks_line(data.PullPage { checks: [check("a", .Skipped, "")], ..a_page() }), "Checks skipped")
 }

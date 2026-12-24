@@ -98,7 +98,7 @@ static int32_t signs_of(SecCodeRef code, const uint8_t *real, size_t length) {
                 | (has(own, CFSTR("com.apple.security.cs.disable-library-validation")) ? LOADS_ANY : 0)
                 | (has(own, CFSTR("com.apple.security.get-task-allow")) || has(own, CFSTR("com.apple.security.cs.allow-dyld-environment-variables")) ? IS_OPEN : 0)
                 | (CFStringHasPrefix(id, installed) ? IS_REAL : 0)
-                | (our_certificate() != NULL && SecCodeCheckValidity(code, kSecCSDefaultFlags, our_certificate()) == errSecSuccess ? IS_OURS : 0);
+                | (our_certificate() != NULL && SecCodeCheckValidity(code, kSecCSNoNetworkAccess, our_certificate()) == errSecSuccess ? IS_OURS : 0);
         }
     }
     if (about != NULL) { CFRelease(about); }
@@ -116,6 +116,7 @@ int32_t engine_own_signs(const uint8_t *real, size_t length) {
 
 // Of the process with this token: its code in `out`, and how it is signed. -1 when it is gone, or is another program by now, or its code
 // isn't what was signed, or it runs without the hardened runtime, or any of it can't be read.
+// Everybody waits while one is looked at, so macOS isn't to ask the network for it.
 int32_t engine_caller_code(const uint8_t *token, size_t size, const uint8_t *real, size_t length, uint8_t *out, size_t room) {
     if (size != TOKEN || room != HASH) { return -1; }
     CFDataRef data = CFDataCreate(NULL, token, TOKEN);
@@ -123,7 +124,7 @@ int32_t engine_caller_code(const uint8_t *token, size_t size, const uint8_t *rea
     CFDictionaryRef which = CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     SecCodeRef code = NULL;
     bool found = SecCodeCopyGuestWithAttributes(NULL, which, kSecCSDefaultFlags, &code) == errSecSuccess
-        && SecCodeCheckValidity(code, kSecCSDefaultFlags, NULL) == errSecSuccess && is_hardened(code) && hash_of(code, out);
+        && SecCodeCheckValidity(code, kSecCSNoNetworkAccess, NULL) == errSecSuccess && is_hardened(code) && hash_of(code, out);
     int32_t signs = found ? signs_of(code, real, length) : -1;
     if (code != NULL) { CFRelease(code); }
     CFRelease(which);

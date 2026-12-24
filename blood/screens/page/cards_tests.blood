@@ -136,7 +136,7 @@ test "beside a canvas in a chat too a button leads to the settings while Grafana
     one.queries.insert("up", json.keep(a_query("up")))
     f.chat(.Canvas, "Status", .Page(Source.of(data.CanvasPage { canvas: move one, html: "<p>s</p>" })))
     assert f.a.c.heard(50, .Loaded { height: 300.0 }) && f.a.c.heard(50, .Said { text: "{\"type\":\"query\",\"id\":1,\"name\":\"up\",\"range\":\"1h\"}" })
-    f.a.c.answered(a_query("up"), 60, .Err(data.Refused { why: data.GRAFANA_UNSET.clone() }))
+    f.a.c.answered(a_query("up"), 60, .Err(data.Refused { why: data.GRAFANA_UNSET.clone(), kind: .GrafanaUnset }))
     f.settle()
     f.a.c.outs.clear()
     f.press("Grafana Settings…")
