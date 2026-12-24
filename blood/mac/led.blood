@@ -17,17 +17,18 @@ struct Led {
     has_secret: bool = false
     /// Where the user was when `next` came.
     from: Spot = Spot {}
-    /// Whether they are on their way somewhere since (`Window.heads`), which may be the place they are at.
+    /// Whether they are on their way somewhere since (`Window.heads`), which may be the place they are at, or picked a mission or a canvas in
+    /// the panel. Those two aren't in `Spot`, for they change by themselves too, as when a mission ends.
     went: bool = false
 }
 
-/// All that says where the window stands. `yard` is `.None` until the board's page says whether it opens in its yard.
-@derive(Eq) struct Spot { on: sidebar.On = .Nothing, card: Option<base.Id<base.of.Card>> = .None, pull: str = "", covered: bool = false, yard: Option<bool> = .None }
+/// All that says where the window stands. `agent`: whose chat is in the panel, and `panel` its tab, whether it is open, and whether it has the message board: only the user changes them. `yard` is `.None` until the board's page says whether it opens in its yard.
+@derive(Eq) struct Spot { on: sidebar.On = .Nothing, card: Option<base.Id<base.of.Card>> = .None, pull: str = "", agent: Option<base.Id<base.of.Card>> = .None, panel: Option<(screens.captain.Tab, bool, bool)> = .None, covered: bool = false, yard: Option<bool> = .None }
 
 fn Window.spot(w: Window) -> Spot {
     // Only there does the user open it. Beside a board's queue it comes and goes by itself.
     let pull = if w.side.on is .Pulls && !w.pulls.page.is_empty() { w.pulls.page[0].url.clone() } else { "" }
-    Spot { on: w.side.on, card: w.card.on, pull, covered: w.panel.covered, yard: if w.stands() is .Some(it) { .Some(it.yard) } else { .None } }
+    Spot { on: w.side.on, card: w.card.on, pull, agent: w.panel.left.agent_card, panel: .Some((w.panel.left.tab, w.panel.left.open, w.panel.left.crew_open)), covered: w.panel.covered, yard: if w.stands() is .Some(it) { .Some(it.yard) } else { .None } }
 }
 
 /// The window comes to the front. While the user is in Clawban already, a sheet is open, a secret is typed or the pull request in sight has

@@ -110,16 +110,17 @@ test "a board is changed, and what was set is cleared" {
     let models: data.ByRole<data.T3Model> = data.ByRole<data.T3Model> { agent: a_model("small-1"), captain: a_model("big-1"), minion: a_model("big-1") }
     // From the branch that work starts from there.
     let place: data.T3Workspace = data.T3Workspace { base_branch: "trunk", move_to_review_on_finish: .Some(true), ..t3_place("g") }
-    assert did.commands() == [.Board(.Edit { board, edits: [.T3(.Some(place)), .Models(.Some(models.clone())), .CaptainInstructions(.Some("On call."))] })]
+    assert did.commands() == [.Board(.Edit { board, edits: [.Still { t3: .None, models: .None }, .T3(.Some(place)), .Models(.Some(models.clone())), .CaptainInstructions(.Some("On call."))] })]
 
     // Another project keeps how the board works, also that it works in the project's folder.
     let own: data.T3Workspace = data.T3Workspace { base_branch: "develop", auto_move_cards: false, project_folder: .Some(true), ..t3_place("g") }
     w.boards[0].t3 = .Some(json.keep(own.clone()))
     w.boards[0].models = .Some(json.keep(models.clone()))
-    assert update(w, r#","t3_project":"shed""#).commands() == [.Board(.Edit { board, edits: [.T3(.Some(data.T3Workspace { base_branch: "develop", auto_move_cards: false, project_folder: .Some(true), ..t3_place("s") }))] })]
+    let still: data.BoardEdit = .Still { t3: .Some(own), models: .Some(models.clone()) }
+    assert update(w, r#","t3_project":"shed""#).commands() == [.Board(.Edit { board, edits: [still.clone(), .T3(.Some(data.T3Workspace { base_branch: "develop", auto_move_cards: false, project_folder: .Some(true), ..t3_place("s") }))] })]
     let cleared: Did = update(w, r#","mate_instructions":null,"models":{"agent":""},"notify_mate":false,"auto_settle_on_done":true"#)
-    assert cleared.commands() == [.Board(.Edit { board, edits: [.Models(.Some(data.ByRole<data.T3Model> { agent: .None, ..models })), .CaptainInstructions(.None), .NotifyCaptain(false), .AutoSettleOnDone(true)] })]
-    assert update(w, r#","models":{"all":null}"#).commands() == [.Board(.Edit { board, edits: [.Models(.None)] })]
+    assert cleared.commands() == [.Board(.Edit { board, edits: [still.clone(), .Models(.Some(data.ByRole<data.T3Model> { agent: .None, ..models })), .CaptainInstructions(.None), .NotifyCaptain(false), .AutoSettleOnDone(true)] })]
+    assert update(w, r#","models":{"all":null}"#).commands() == [.Board(.Edit { board, edits: [still, .Models(.None)] })]
 }
 
 test "an icon is one emoji, a picture from the web or a file, or cleared" {
@@ -155,7 +156,7 @@ test "nobody who is held to a board sets up another one or has a file read, and 
 
 test "what goes wrong with the crew of a new board is told, and is no failure" {
     // Of one that may be there all the same the agent hears so, and starts no second.
-    for (may_have_happened, words) in [(false, "The captain didn't start: No room."), (true, "The captain didn't start: No room. It may have happened all the same.")] {
+    for (may_have_happened, words) in [(false, "The captain didn't start: No room."), (true, "The captain didn't start: No room. It may have happened all the same, so look before you try again.")] {
         let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: .Some(data.Refused { why: "No room.", may_have_happened }) })
         defer Shared.release_mutex<data.Pretend>(move state)
         provide { data.FakeEngine(state) } { assert a_call("create_board", "{}", .Agent, false).start_crew(world().boards[0])? == words }

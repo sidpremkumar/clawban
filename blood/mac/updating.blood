@@ -5,7 +5,11 @@
 /// app finds none of an older build. The app may ask about unsent words first. When the user stays then, the new one goes in as they quit.
 namespace mac
 
-struct Updating { its: update.Updates = update.Updates {}, todo: Vec<update.Do> = [] }
+struct Updating {
+    its: update.Updates = update.Updates {}, todo: Vec<update.Do> = []
+    /// What `behind.blood` is to write down before `todo` goes out.
+    mark: Option<str> = .None
+}
 
 @derive(Eq) pub enum UpdateIn {
     /// How the updater began: what this copy can do, and what the user chose the last time.
@@ -16,12 +20,19 @@ struct Updating { its: update.Updates = update.Updates {}, todo: Vec<update.Do> 
 
 priv fn Updating.then(mut u: Updating, what: Option<update.Do>) { if what is .Some(it) { u.todo.push(it) } }
 
-fn Updating.hand_over(mut u: Updating) needs { update.Sparkle } { for what in std.mem.replace(mut u.todo, []) { update.act(what) } }
+fn Updating.hand_over(mut u: Updating, folder: Option<files.Folder>) needs { std.sys.Fs, std.sys.Random, update.Sparkle } {
+    if u.mark_now() is .Some(build) { if folder is .Some(f) { leave_mark(f, build) } }
+    for what in std.mem.replace(mut u.todo, []) { update.act(what) }
+}
 
 fn Window.update_heard(mut w: Window, it: UpdateIn) {
     match it {
         .Began(its) => w.updating.its = its.clone()
-        .Said(line) => w.updating.then(w.updating.its.hear(line))
+        .Said(line) => {
+            let was_asked = w.updating.its.is_asked
+            w.updating.then(w.updating.its.hear(line))
+            w.updating.marks(was_asked, line)
+        }
     }
     w.show_updates()
 }
@@ -40,6 +51,7 @@ fn Mac.update_from_menu(mut a: Mac, it: Command) {
 /// The user's wish. Only `is_restart` gets one in.
 fn Window.look_for_update(mut w: Window, is_restart: bool) {
     if !w.updating.its.is_on { return }
+    if is_restart { w.updating.mark = .Some("") }
     w.updating.then(if is_restart { w.updating.its.ask() } else { w.updating.its.look() })
     w.show_updates()
 }

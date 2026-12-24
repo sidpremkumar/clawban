@@ -12,7 +12,7 @@ fn card_prompt(card: data.Card, board: data.Board, extra: str, ticket: Option<da
     let mark: Option<base.Fence> = if works_in is .Rex { .. } || board.rex.is_some() { .Some(fence.clone()) } else { .None }
     let parts: Vec<str> = []
     if mark.is_some() { parts.push(fence.instruction()) }
-    let issue: Option<data.IssueLink> = if ticket is .Some(read) { .Some(read.link.clone()) } else { issue_of(card) }
+    let issue: Option<data.IssueLink> = if ticket is .Some(read) { .Some(read.link.clone()) } else if data.issue_of(card) is .Some(link) { .Some(link.value.clone()) } else { .None }
     if ticket is .Some(read) {
         parts.append_move(ticket_parts(read, mark, fence))
     } else {

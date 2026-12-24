@@ -28,7 +28,7 @@ KEEPS_OUT = {
 # The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame, drop and box build
 # parts of `shell`.
 ABOUT = {
-    "hands": ("scripts/measure", "scripts/drive", "scripts/facts.py"),
+    "hands": ("scripts/measure", "scripts/drive", "scripts/takeover", "scripts/facts.py"),
     "bar": ("scripts/bar_test.sh", "shell"),
     "drain": ("scripts/drain_test.sh", "shell"),
     "frame": ("scripts/frame_test.sh", "shell"),
@@ -146,6 +146,12 @@ def unseen_sheet(text):
                 or re.search(r"\bblocks_input: (?!false)", text) and not re.search(r"\bkit\.(plain_)?sheet\(", text))
 
 
+def runs_as_press(text):
+    """Whether native code runs a script in a page by itself. To WebKit that is a press of the user's, after which a page may copy."""
+    rest = re.sub(r"^void shell_page_run\([^;{]*\{.*?^\}|^- \(void\)_evaluateJavaScript:[^;{]*;", "", text, flags=re.M | re.S)
+    return bool(re.search(r"(evaluate|callAsync)JavaScript", rest))
+
+
 def deps():
     table, bad = allowed(), []
     if not table:
@@ -172,6 +178,8 @@ def deps():
     # The window asks `kit.sheets` whether a sheet is open, before an agent or a key takes the user elsewhere.
     bad += [f"{f}: draw what covers the window with kit.sheet or kit.plain_sheet, or kit.sheets misses it" for f in files()
             if f.startswith(own) and f.endswith(".blood") and not f.startswith("kit/") and not is_test(f) and unseen_sheet((ROOT / f).read_text())]
+    bad += [f"{f}: run a script in a page with shell_page_run, or the page may copy without a press" for f in files()
+            if f.startswith("shell/") and runs_as_press((ROOT / f).read_text(errors="replace"))]
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
     return bad
