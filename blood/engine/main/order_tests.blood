@@ -112,6 +112,45 @@ test "an engine whose app is gone ends half a minute later by itself, with a new
     }
 }
 
+test "the first board is made only in a folder that has nothing in it, and nothing that is there is written over" {
+    provide { std.sys.Host, engine.Limits, engine.Codes, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes } {
+        let none = std.json.encode(json.keep(data.Workspace {}))
+        // The file that is there, what the refusal says of it, and how many boards there are once the engine began.
+        let cases: Vec<(str, str, str, u64)> = [
+            ("", "", "", 1)
+            ("workspace.json", "{ not json", "can't be read", 0), ("workspace.json", "", "can't be read", 0)
+            ("workspace.json", "{\"schema\":1,\"boards\":[],\"cards\":[]}", "from an older Clawban", 0), ("store.json", "{\"version\":1}", "from an older Clawban", 0)
+            ("workspace.backup.json", none.clone(), "aren't in their folder", 0), ("workspace.unreadable-1.json", "{", "aren't in their folder", 0)
+            ("settings.json", "{}", "aren't in their folder", 0), ("canvases/plan.html", "x", "aren't in their folder", 0)
+            // Things of an older one that say nothing of boards: it starts, with none.
+            ("icons/boat.png", "x", "", 0), ("secrets.json", "{}", "", 0), ("session-restarts.json", "{}", "", 0)
+            // The user has no board any more.
+            ("workspace.json", none.clone(), "", 0)
+        ]
+        for (name, text, refusal, count) in cases {
+            let dir = std.r#test.TempDir.new_in("/tmp", "order")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("data")?
+            if name != "" {
+                std.sys.Fs.make_dir_all(home)?
+                if name.contains("/") { std.sys.Fs.make_dir_all("$home/${name.split("/")[0]}")? }
+                std.sys.write_text("$home/$name", text)?
+            }
+            provide { Told(home, "/made/up"), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
+                match move (try begun("7")) {
+                    .Ok(b) => {
+                        let all: u64 = b.server.owner.boards.value.boards.len()
+                        b.release()
+                        assert refusal == "" && all == count && std.json.decode<json.Kept<data.Workspace>>(std.sys.Fs.read_text("$home/workspace.json")?)?.value.boards.len() == count
+                    }
+                    .Err(why) => { assert refusal != "" && why.why.contains(refusal) && (name == "workspace.json" || !std.sys.Fs.exists("$home/workspace.json")?) }
+                }
+            }
+            if name != "" { assert std.sys.Fs.read_text("$home/$name")? == text }
+        }
+    }
+}
+
 test "Grafana's address is noted before anybody is served, and without room for it the engine serves all the same" {
     for is_dry_run in [false, true] {
         let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})

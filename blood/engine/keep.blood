@@ -41,12 +41,21 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
     }
 }
 
-/// Reads the boards and the settings once, at the start of the engine. A new user gets `first`, saved at once: a folder with settings and no boards would
+/// What a Clawban leaves in its folder that says nothing of boards, and that this one never has before its first start.
+priv const LEFT: [str; 6] = ["icons", "outbox.json", "rex-prompts", "rex-state", "secrets.json", "session-restarts.json"]
+
+/// Whether nobody's things are in the folder. `store` said already that there are no boards, no copy of any and no sign that there were some.
+priv fn is_bare(home: str) -> bool needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(home) catch { std.sys.IoError { .. } => return false }
+    !all.view_of().any({ entry => LEFT.contains(entry.name) })
+}
+
+/// Reads the boards and the settings once, at the start of the engine. A new user, in whose folder is nothing, gets `first`, saved at once: a folder with settings and no boards would
 /// be taken for one that lost them. After any refusal nothing was written, and nothing can be.
 pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move seen: data.Seen, first: data.Workspace = data.Workspace {}) -> Owner needs { Rules, Saves } fails { data.Refused } {
     let found: data.Opened = Shared.with_mutex(held) { mut h => h.open() }
     if found.refusal(place.path()) is .Some(why) { fail why }
-    let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(first.clone()) }
+    let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(if is_bare(place.path()) { first.clone() } else { data.Workspace {} }) }
     if found is .New { Keeper.save(place.path(), boards)? }
     // Only now: nothing is written beside boards that can't be read, not even a copy of the settings.
     let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(SETTINGS, seen.at) catch { e => fail data.Refused { why: e.text() } } }
