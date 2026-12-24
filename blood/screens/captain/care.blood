@@ -69,6 +69,7 @@ priv fn words(mut v: ui.View<In>, key: str, text: str, t: kit.Theme, tone: kit.T
 
 /// What the panel has open over the window: the last thing drawn in it, in a view with the id `s.over`.
 pub fn draw_over(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
+    if s.covered { return }
     if s.picker is .Some(p) { return draw_picker(mut v, p, s.now, t) }
     let .Some((what, layer)) = s.under else { return }
     match what { .Stuck => draw_stuck(mut v, s, layer, t), .Full => draw_full(mut v, s, layer, t) }

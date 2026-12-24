@@ -575,7 +575,7 @@ priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + st
 }
 
 /// Whether a key goes to no text field, and to nothing that lies over the whole window.
-priv fn is_free<Msg>(w: ui.Scene<Msg>) -> bool {
+pub fn is_free<Msg>(w: ui.Scene<Msg>) -> bool {
     let all = w.vp()
     w.field_route(w.focused()).is_none() && !w.slab.out.hits.view_of().any({ h => h.blocks && h.at.w >= all.w && h.at.h >= all.h })
 }

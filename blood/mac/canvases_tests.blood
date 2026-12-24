@@ -254,3 +254,24 @@ test "the toolbar's sheet links a page to the board, also without a captain, and
     r.shows(board_page(2, false))
     assert !r.says("Canvas link")
 }
+
+test "a card's page takes the place of the canvas in the panel, which comes back as it was" {
+    let r = at_canvas()
+    r.a.window.panel.outs.push(.ShowCard(number(9)))
+    r.hear(.Minute)
+    assert r.web() == "" && r.says("Card panel") && !r.says("Map quay")
+    assert !r.a.window.reads.contains(canvas_read("reef")) && !r.a.window.reads.contains(.Canvases { board: number(1) })
+    r.press("Close panel")
+    r.has_page("reef")
+    assert r.web() == "reef $CANVAS_SLOT" && !r.says("Card panel")
+    // The toolbar is there beside a card's page. Its sheet lies over the page, and the captain's canvas takes the place.
+    r.a.window.panel.outs.push(.ShowCard(number(9)))
+    r.hear(.Minute)
+    r.hear(.Cards { what: .Option(.LinkCanvas) })
+    assert r.says("Canvas link") && r.a.window.card.on == .Some(number(9))
+    r.press("Close")
+    assert !r.says("Canvas link") && r.says("Card panel") && r.web() == ""
+    r.hear(.Cards { what: .Option(.CaptainsCanvas) })
+    r.has_page("reef")
+    assert r.web() == "reef $CANVAS_SLOT" && r.a.window.card.on.is_none() && !r.says("Card panel")
+}

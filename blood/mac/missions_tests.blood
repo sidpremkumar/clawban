@@ -23,7 +23,9 @@ priv fn Rig.asked(mut r: Rig) -> data.Mission {
     let _ = r.commands()
     asks
 }
+/// As the shell passes it on.
 priv fn Rig.key(mut r: Rig, ch: u32, down: bool) {
+    if down && !shell.is_free(r.w) { return }
     if shell.App.hear(r.a, shell.Event<Win>.Key { win: .Main, key: .Char { ch }, mods: ui.Mods {}, down }) is .Some(msg) { r.hear(msg) }
 }
 
@@ -95,6 +97,32 @@ test "a number key answers the question on show once, a held one nothing more, a
     r.hear(.Captain)
     r.key('1', true)
     assert r.commands().is_empty()
+}
+
+test "a number key answers no question that a card's page or its sheet covers" {
+    let r = at_missions()
+    let asks = r.asked()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    r.key('1', true)
+    r.key('1', false)
+    assert r.says("Card: Paint the pier") && r.commands().is_empty()
+    r.a.window.card.screen.outs.push(.Wish { card: number(21), wish: .LinkIssue })
+    r.hear(.Minute)
+    // The page goes from under the sheet, and the captain's panel with the question is there again. No field has the keyboard.
+    r.hear(.Captain)
+    r.w.input_with(mut r.a, .Focus { id: ui.Id.none() }, shown, heard)
+    r.hear(.Minute)
+    assert r.says("Link Linear Ticket") && r.a.window.has_missions()
+    let _ = r.commands()
+    r.key('1', true)
+    r.key('1', false)
+    std.test.assert_eq("under the sheet", r.commands().len(), 0)
+    r.hear(.Card { what: .Sheet { what: .Close } })
+    assert !r.says("Link Linear Ticket")
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Mission(.Answer { mission: asks.id, question: number(70), answer: "Hemp" })
 }
 
 test "the Bridge leads to a mission, its name goes into the message, and only a web address opens" {

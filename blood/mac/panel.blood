@@ -10,6 +10,7 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     if on == w.on { return }
     let yard = w.yard_moves(on)
     w.on = on
+    if w.card.on.is_some() { w.close_card() }
     w.page = .None
     w.missions.page = .None
     w.picking = .None
@@ -93,7 +94,10 @@ fn Window.heed_panel(mut w: Window) -> str {
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .CopyLink(board) => w.chats.asks.push(.Copy { text: "clawban://board/${board.text()}" })
             .Settings(_) => later = "Board settings"
-            .ShowCard(card) => w.cards.find = .Some(card)
+            .ShowCard(card) => {
+                w.open_card(card)
+                w.cards.find = .Some(card)
+            }
             .OpenChat(_) | .OpenApp(_) => later = "Opening the agent's app"
         }
     }
