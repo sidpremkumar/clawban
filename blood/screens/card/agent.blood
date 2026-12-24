@@ -32,7 +32,7 @@ priv fn Screen.opener(s: Screen, agent: data.Agent) -> ui.Id {
 
 /// What has the keyboard when the card opens. A request with only options has none of it, so that no key meant for the card answers it.
 fn Screen.first(s: Screen, k: Known) -> ui.Id {
-    let .Some(kept) = k.card.agent else { return s.button(.More) }
+    let .Some(kept) = k.card.agent else { return s.first_of_start(k) }
     let (agent, at): (data.Agent, ui.Id) = (kept.value.clone(), s.part("agent"))
     match main_of(agent, k.has_rex) {
         .ResetLoop => at.child("loop").child("reset").child("press")
@@ -76,7 +76,7 @@ fn Screen.hears(mut s: Screen, k: Known, ask: str, move what: kit.FormIn, mut cm
 
 priv fn filled(is_main: bool) -> kit.Kind { if is_main { .Primary } else { .Plain } }
 
-priv fn note(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Meta, tone)) }
+fn note(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Meta, tone)) }
 
 @inline
 priv fn callout(mut v: ui.View<In>, key: str, tone: kit.Tone, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
@@ -85,7 +85,7 @@ priv fn callout(mut v: ui.View<In>, key: str, tone: kit.Tone, t: kit.Theme, body
 }
 
 fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
-    let .Some(kept) = k.card.agent else { return }
+    let .Some(kept) = k.card.agent else { return draw_start(mut v, s, k, t) }
     let agent: data.Agent = kept.value.clone()
     let (main, rex, gone) = (main_of(agent, k.has_rex), in_rex(agent), in_rex(agent) && agent.status is .Missing)
     let app = if rex { "Rex" } else { "T3 Code" }
