@@ -51,3 +51,68 @@ test "a key the record begins to write wins over the one kept" {
     tree.value.thread_id = .Some(base.TextId<base.of.Thread> { text: "new" })
     assert std.json.encode<Kept<Tree>>(tree) == r#"{"leaves":[],"threadID":"new","z":1}"#
 }
+
+/// A record read by its plain rule: it is written out as a whole, and what isn't in that is unknown. `Kept` takes a shorter way to the
+/// same, and has to keep the same bytes, as a key that is lost here is lost from the user's file.
+@derive(Eq)
+priv struct Plain<T> { value: T, extras: Vec<Extra> }
+
+impl<T: std.Json> std.Json for Plain<T> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put(mut out, mut at, joined(std.json.encode<T>(x.value), x.extras)) }
+    fn from_json(bytes: [u8], mut at: u64) -> Plain<T> fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Plain<T> fails { std.json.Bad } {
+        let start: u64 = at
+        let value: T = std.Json.from_json_at(bytes, mut at, depth)?
+        let known: Vec<str> = [one.key.clone() for one in members(std.json.encode<T>(value))?]
+        Plain<T> { value, extras: [one.clone() for one in members(bytes[start..at])? if one.raw != "null" && !known.contains(one.key)] }
+    }
+    fn absent() -> Plain<T> fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "an object", found: .Missing } }
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
+enum Wood { Oak, Elm }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+struct Bud { @std.Json(omit_empty: true) kind: Option<Wood>, @std.Json(omit_empty: true) names: Vec<str>, order: Order }
+
+/// `B` is a bud, kept by either rule.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+struct Twig<B> { @std.Json(default: true) buds: Vec<B>, by_name: Map<str, B>, @std.Json(omit_empty: true) first: Option<B>, own: B }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+struct Bush<T> { main: T, twigs: Vec<T> }
+
+/// What is written for `text`, or how it is refused.
+priv fn again<T: std.Json>(text: str) -> str { try { std.json.encode<T>(std.json.decode<T>(text)?) } catch { std.json.Bad { at, .. } => "refused at $at" } }
+
+test "a key that nobody knows is kept as by the plain rule, byte for byte, wherever it stands" {
+    let bud: str = r#"{<"kind":"oak","names":["a"],"order":1.0>}"#
+    let twig: str = "{<\"buds\":[$bud,$bud],\"byName\":{<\"a\":$bud,\"b\":$bud>},\"first\":$bud,\"own\":$bud>}"
+    // Another order of the keys, spaces, and nothing where something may be missing.
+    let loose: str = "{ < \"own\" : {<\"order\":2,\"kind\":null>} ,\"first\":null, \"byName\":{} > }"
+    let long: str = "x".repeat(5_000)
+    let news: Vec<str> = [
+        r#""new":1"#, r#""new":1.0"#, r#""new":-0.0"#, r#""new":1E+2"#, r#""new":123456789012345678901234567890.123456789012345678901234567890"#, r#""new":null"#, r#""new":[]"#, r#""new":{}"#
+        r#""new":{ "a" : [1, {"b":null,"c":{"d":"é\u00e9\/"}}] }"#, r#""new":1,"new":2"#, r#""new":null,"new":null"#, r#""\u006eew":1,"new":2"#, r#""\u006eew":1"#, r#""":1"#, r#""New":true,"a\"b":false"#
+        r#""order":1.0"#, r#""\u006frder":3.0"#, r#""kind":"tulip""#, r#""kind":null"#, r#""names":[]"#, r#""first":7"#, r#""own":{}"#, r#""twigs":[]"#, "\"new\":\"$long\"", "\"$long\":1", "\"é\":\"😀\""
+    ]
+    let (kept, refused): (u64, u64) = (0, 0)
+    for whole in ["{<\"main\":$twig,\"twigs\":[$twig,$loose]>}", "{<\"twigs\":[],\"main\":$loose>}"] {
+        // Each place where a key may stand, at the start of an object and at its end, and last of all none.
+        let parts: Vec<str> = whole.replace(">", "<>").split("<")
+        for spot in 1..=parts.len() {
+            for new in news {
+                let text: str = ""
+                for i in 0..parts.len() {
+                    let is_end: bool = parts[i].starts_with(">")
+                    let part: str = if is_end { parts[i][1..].clone() } else { parts[i].clone() }
+                    text.push(if i != spot { part } else if is_end { ",$new$part" } else { "$new,$part" })
+                }
+                let plain: str = again<Plain<Bush<Plain<Twig<Plain<Bud>>>>>>(text)
+                assert again<Kept<Bush<Kept<Twig<Kept<Bud>>>>>>(text) == plain
+                if plain.starts_with("refused") { refused += 1 } else { kept += 1 }
+            }
+        }
+    }
+    assert kept > 500 && refused > 100
+}
