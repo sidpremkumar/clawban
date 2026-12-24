@@ -101,3 +101,17 @@ test "only the user's press opens T3 Code, once, whatever the engine wishes" {
     let (late, _, refused) = r.opening()
     assert late.is_empty() && refused == [(3, false)]
 }
+
+test "all of it fits on its sheet, also in the smallest window and with the largest text" {
+    let panel = kit.panel_id(ui.key("mac").child("t3-closed"))
+    for (w, h) in [(1500.0f32, 900.0f32), (900.0, 560.0)] {
+        let r = gated()
+        r.t3_stands(.Closed)
+        r.sized(w, h)
+        for zoom in 0..12 {
+            let (Some(sheet), Some(icon), Some(words), Some(buttons)) = (r.w.rect_of(panel), r.w.rect_of(panel.child("words").child("icon")), r.w.rect_of(panel.child("words").child("words")), r.w.rect_of(panel.child("words").child("actions"))) else { assert false; return }
+            std.test.assert_eq("$w by $h, bigger $zoom times: ${sheet.y} ${sheet.h}, ${icon.y}, ${buttons.y} ${buttons.h}", [icon.y >= sheet.y, buttons.y + buttons.h <= sheet.y + sheet.h, buttons.x >= sheet.x && buttons.x + buttons.w <= sheet.x + sheet.w, words.y + words.h <= buttons.y, sheet.y >= 0.0 && sheet.y + sheet.h <= h], [true, true, true, true, true])
+            r.hear(.Do { it: .TextBigger })
+        }
+    }
+}
