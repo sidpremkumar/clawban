@@ -63,9 +63,9 @@ test "the engine that the window cases play with speaks the app's words" {
             let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
             let .Board(first) = data.Engine.read(.Board(page.boards[0].id))? else { assert false; return }
             assert first.board.columns.len() == 4 && first.cards.len() == 16
-            // The file is `made_up_missions()` as JSON, and its stages have their cards on the board.
+            // The file is `samples.missions()` as JSON, and its stages have their cards on the board.
             let .Missions(all) = data.Engine.read(.Missions(page.boards[0].id))? else { assert false; return }
-            assert all == screens.missions.made_up_missions()
+            assert all == samples.missions()
             let .Cancel(left_over) = all.missions[1].next[1] else { assert false; return }
             let ids = [all.missions[1].stages[0].stage.card_id ?? left_over.unstarted[0], left_over.unstarted[0], left_over.unstarted[1]]
             for i in 0..3 { assert first.cards.view_of().any({ c => c.id == ids[i] && c.title == all.missions[1].stages[i].stage.title }) }

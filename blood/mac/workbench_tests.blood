@@ -6,7 +6,7 @@ priv fn at_ropes() -> Rig {
     let r = crewed()
     r.has_canvases(["quay", "reef"])
     r.lists(1, ["quay", "reef"])
-    let page = screens.missions.made_up_missions()
+    let page = samples.missions()
     page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
     page.missions[1].mission.canvas_id = .Some(cv("reef"))
     let ropes = page.missions[1].mission.id
@@ -203,7 +203,7 @@ test "on the workbench nothing is answered or approved without the user's own pr
     let sent = r.commands()
     assert sent.len() == 1 && sent[0].1 is .Mission(.Answer { answer, .. }) && answer == "Hemp"
     // A plan is approved by its button alone.
-    let page = screens.missions.made_up_missions()
+    let page = samples.missions()
     r.missions(1, page)
     r.hear(.Yard { what: .Show { chat: .Mission(page.missions[0].mission.id), mention: false } })
     let _ = r.commands()
@@ -268,7 +268,7 @@ test "whatever is put into the box of a chat that the user hid shows it, and sen
 test "the claw takes an answer and an approved plan to the mate, once the engine has them, and another mission ends that" {
     for (approves, says) in [(false, "Catching D"), (true, "Catching Approve")] {
         let r = at_ropes()
-        let page = screens.missions.made_up_missions()
+        let page = samples.missions()
         let i: u64 = if approves { 0 } else { 1 }
         if !approves { page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })] }
         r.missions(1, page)
@@ -328,7 +328,7 @@ test "the user gets to Approve anyway at the workbench and presses it, also in t
     for (w, h) in [(1280.0f32, 800.0f32), (900.0, 560.0)] {
         let r = at_ropes()
         r.sized(w, h)
-        let id = screens.missions.made_up_missions().missions[0].mission.id
+        let id = samples.missions().missions[0].mission.id
         r.hear(.Missions { what: .Wish(.Workbench(id)) })
         // That its tab is the open one goes to the engine with the next event.
         r.hear(.Front { is: true })
@@ -352,9 +352,9 @@ test "the user approves a reviewed plan at the workbench with one press, also in
     for (w, h) in [(1280.0f32, 800.0f32), (900.0, 560.0)] {
         let r = at_ropes()
         r.sized(w, h)
-        let page = screens.missions.made_up_missions()
+        let page = samples.missions()
         let (id, name) = (page.missions[0].mission.id, "Approve and make 4 cards")
-        page.missions[0].mission.review = .Some(json.keep(screens.missions.made_up_review(2)))
+        page.missions[0].mission.review = .Some(json.keep(samples.review(2)))
         page.missions[0].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
         r.missions(1, page)
         r.hear(.Missions { what: .Wish(.Workbench(id)) })

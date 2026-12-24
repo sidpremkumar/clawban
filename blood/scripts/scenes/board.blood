@@ -6,7 +6,7 @@ priv const LIGHTS: f32 = 16.0
 
 pub fn read_board(folder: str) -> Vec<board.Column> needs { std.sys.Fs } fails { NoData } {
     let text = read(folder, "board.json")?
-    try { board.parse(text)? } catch { _ => fail NoData { why: "board.json isn't as data.py writes it" } }
+    try { parse(text)? } catch { _ => fail NoData { why: "board.json isn't as data.py writes it" } }
 }
 
 pub fn board_of(move cols: Vec<board.Column>) -> board.Board { board.Board.new(ui.key("window").child("place").child("scene").child("board"), move cols) }
