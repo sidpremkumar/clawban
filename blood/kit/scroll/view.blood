@@ -32,8 +32,10 @@ pub fn scroll<Msg: std.Clone>(
     send: |ScrollIn| -> Msg, row: |mut ui.View<Msg>, u64| -> (),
 ) {
     let all = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) })
+    let turn: Option<Turn> = .None
     for over in [false, true] {
         if over {
+            turn = wheel_asked(v)
             let (rows, strip) = open_scroll(mut v, s)
             let at = s.shown()
             // One more turn for the kept row.
@@ -42,9 +44,37 @@ pub fn scroll<Msg: std.Clone>(
             v.end(move strip)
             v.end(move rows)
         }
-        around(mut v, over, label, s, look, t, { what => send(what) })
+        around(mut v, over, turn, label, s, look, t, { what => send(what) })
     }
     v.end(move all)
+}
+
+/// A turn of the wheel.
+@derive(Copy) struct Turn { dx: f32, dy: f32, precise: bool, t_ns: u64 }
+
+/// Blood draws once more to ask what listens under the pointer, and asks nobody else when that says `.Pass`: neither the box around it nor
+/// what lies under it. So the list looks before its rows whether the wheel is asked for, and after them whether one of them let it go by.
+/// Blood doesn't promise these fields. The tests of this list and of `yard` fail when they change.
+fn wheel_asked<Msg>(v: ui.View<Msg>) -> Option<Turn> {
+    if v.input_request is .Some(one) && one.event.kind is .Wheel { dx, dy, precise } { .Some(Turn { dx, dy, precise, t_ns: one.event.time_ns }) } else { .None }
+}
+fn was_let_by<Msg>(v: ui.View<Msg>) -> bool { v.input_request is .None && v.input_reply == ui.engine.INPUT_REPLY_PASS }
+fn answers<Msg>(mut v: ui.View<Msg>, move msg: Msg) {
+    v.reply = .Some(move msg)
+    v.input_reply = ui.engine.INPUT_REPLY_SEND
+}
+
+/// For what belongs to a list and stands beside it, such as a column's header: a turn of the wheel that nothing in `body` takes comes as `Past`.
+pub fn lets_by<Msg>(mut v: ui.View<Msg>, send: |ScrollIn| -> Msg, body: |mut ui.View<Msg>| -> ()) {
+    let turn = wheel_asked(v)
+    body(mut v)
+    if turn is .Some(e) && was_let_by(v) { answers(mut v, send(.Past { dx: e.dx, dy: e.dy, t_ns: e.t_ns, precise: e.precise })) }
+}
+
+/// What a turn of the wheel is for this list, if anything.
+fn Scroll.takes(s: Scroll, look: ScrollLook, e: Turn) -> Option<ScrollIn> {
+    if s.ours(e.dx, e.dy) is .Some(by) { return .Some(.Wheel { by, t_ns: e.t_ns, precise: e.precise }) }
+    if look.inside { .Some(.Past { dx: e.dx, dy: e.dy, t_ns: e.t_ns, precise: e.precise }) } else { .None }
 }
 
 /// Too little to be seen or pointed at.
@@ -77,9 +107,11 @@ fn open_scroll<Msg>(mut v: ui.View<Msg>, s: Scroll) -> (ui.Group, ui.Group) {
     (move rows, move strip)
 }
 
-/// What lies under the rows, and what lies over them.
-fn around<Msg>(mut v: ui.View<Msg>, over: bool, label: str, s: Scroll, look: ScrollLook, t: Theme, send: |ScrollIn| -> Msg) {
+/// What lies under the rows, and what lies over them. `turn` is what the wheel was asked for before the rows.
+fn around<Msg>(mut v: ui.View<Msg>, over: bool, turn: Option<Turn>, label: str, s: Scroll, look: ScrollLook, t: Theme, send: |ScrollIn| -> Msg) {
     if !over { listens(mut v, label, s, look, send); return }
+    // Where a row let it go by, the list has it.
+    if turn is .Some(e) && was_let_by(v) && s.takes(look, e) is .Some(what) { answers(mut v, send(what)) }
     let id = v.scope_id().child(LISTENS)
     if look.takes_keys && s.can_move() {
         v.key(.PageUp, ui.Mods {}, send(.PageUp))
@@ -103,10 +135,7 @@ priv fn listens<Msg>(mut v: ui.View<Msg>, label: str, s: Scroll, look: ScrollLoo
     v.spacer(LISTENS, .Fill, .Fill)
     v.describe(0, label)
     v.on_input { move e => match e.kind {
-        .Wheel { dx, dy, precise } => match s.ours(dx, dy) {
-            .Some(by) => .Send(send(.Wheel { by, t_ns: e.time_ns, precise }))
-            .None => if look.inside { .Send(send(.Past { dx, dy, t_ns: e.time_ns, precise })) } else { .Pass }
-        }
+        .Wheel { dx, dy, precise } => if s.takes(look, Turn { dx, dy, precise, t_ns: e.time_ns }) is .Some(what) { .Send(send(what)) } else { .Pass }
         .Down { button: .Left, .. } if look.presses_rows => .Send(send(.PressRow { y: e.y, more: e.mods.shift, names: e.mods.cmd }))
         .Move => if s.near || !s.can_move() { .Pass } else { .Send(send(.Near)) }
         .Down { button: .Left, .. } => if look.presses { .Send(send(.Press { x: e.rect.x + e.x, y: e.rect.y + e.y, up: false })) } else { .Pass }
