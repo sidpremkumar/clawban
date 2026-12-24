@@ -41,7 +41,8 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
 - **6c, the list of secrets:** `Server.now` copies the whole redactor for every turn of the engine. See what that takes with many keys and tokens,
   and under many small changes; 6c's script can take it.
 - **6c, the number on the Dock:** `Server.tell_app` makes the whole Bridge after each change of what is in it and once a minute. That is 29 ms with 50 boards
-  of 100 cards and 0.8 with 10 of 30, on a busy Mac. 6c's script can take its CPU over an hour.
+  of 100 cards and 0.8 with 10 of 30, on a busy Mac. Since then only the cards that wait for the user get a row. Take it again; 6c's script
+  can take its CPU over an hour, too.
 - **6h, waiting for a program** (`work`): each wait opens a poller and copies a descriptor. One poller kept for all programs would save
   both. Whether it is worth it shows with the event streams of a dozen agents at once.
 - **6a, the pages with 5,000 cards:** `Read.Boards` and `Read.Board` with 5,000 cards on 50 boards, and a search at each key press.

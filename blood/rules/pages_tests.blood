@@ -45,6 +45,48 @@ test "the Bridge has what blocks before what is to be seen, the longest wait fir
     assert bridge(w) == "Pick!,Failed,Done late"
 }
 
+test "the Bridge has each card that waits, in its column's order, with what it is part of, and no other" {
+    let w: data.Workspace = world()
+    let number: u64 = 0
+    // Every way an agent can stand, in every column of two boards; the later a card is made, the higher it is.
+    for board in [GARDEN, HOUSE] { for at in 0..w.boards[0].value.columns.len() { for status in [data.AgentStatus.Running, .Waiting, .Completed, .Failed, .Cancelled] { for kind in 0..5u64 {
+        number += 1
+        let i: u64 = with_card(mut w, number, board, at, "$number")
+        w.cards[i].value.sort_order = json.Order { value: 1_000.0 - (number / 2).to_f64() }
+        if number > 7 { w.cards[i].value.parent_card_id = .Some(n<base.of.Card>(number - 7)) }
+        w.cards[i].value.pending_archive = kind == 3
+        let agent: data.Agent = an_agent("t-$number", status)
+        agent.updated_at = .Some(NOW)
+        if status == .Waiting { agent.waiting_request = .Some("Which?") }
+        if kind == 1 { agent.settled = .Some(true) }
+        if kind == 2 { agent.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW) })) }
+        if kind != 4 { w.cards[i].value.agent = .Some(json.keep(agent)) }
+    } } } }
+    // As the board's own page has them, row for row.
+    let there: Vec<data.CardRow> = []
+    for b in [0u64, 1] { if page_for(w, .Board(w.boards[b].value.id), now().seen) is .Some(.Board(page)) { for row in page.cards { if row.needs.is_some() { there.push(row.clone()) } } } }
+    let rank: fn(data.CardRow) -> u32 = { row => if row.needs == .Some(.Answer) { 0 } else if row.needs == .Some(.Failed) { 3 } else { 4 } }
+    there.sort_by { a, b => rank(a).cmp(rank(b)) }
+    let shown: Vec<data.CardRow> = []
+    if page_for(w, .Bridge, now().seen) is .Some(.Bridge(rows)) { for row in rows { if row.what is .Card { row: card, .. } { shown.push(card.clone()) } } }
+    assert shown == there && shown.len() > 20 && shown.any({ row => row.parent.is_some() && row.subtasks.len() == 2 })
+}
+
+test "cards that wait for nobody cost the Bridge no memory, however many there are" {
+    let takes: Vec<u64> = []
+    for (running, waiting) in [(2u64, 1u64), (500, 1), (2, 40)] {
+        let w: data.Workspace = world()
+        for i in 0..running { waiting_card(mut w, i + 1, GARDEN, "Runs", .Running, 0) }
+        for i in 0..waiting { waiting_card(mut w, i + 1_001, HOUSE, "Asks", .Waiting, 0) }
+        let start: u64 = std.perf.heap_allocs()
+        let rows: Vec<data.BridgeRow> = bridge_rows(w, now().seen)
+        takes.push(std.perf.heap_allocs() - start)
+        assert rows.len() == waiting
+    }
+    // The count does see a row.
+    assert takes[0] == takes[1] && takes[2] > takes[0] + 39
+}
+
 test "an ask stands in for its card, and reaches the user after the captain" {
     let w: data.Workspace = world()
     waiting_card(mut w, 1, GARDEN, "Water", .Completed, 0)
