@@ -49,29 +49,6 @@ priv fn regroups(c: data.CardRow, now: base.Moment, next: Option<i64>) -> Option
     if c.finished_at is .Some(at) { sooner(held, at.ms + data.UNREAD_FINISH_MS, now) } else { held }
 }
 
-/// When what a card says changes by the time alone: its group, or how many minutes its agent has been running.
-pub fn next_change(c: data.CardRow, now: base.Moment) -> Option<base.Moment> {
-    let next = regroups(c, now, .None)
-    if c.group(now) is .Some(.Running) && c.agent_since is .Some(since) { next = sooner(next, since.ms + (std.num.max(now.ms - since.ms, 0) / 60_000 + 1) * 60_000, now) }
-    if next is .Some(ms) { .Some(base.Moment { ms }) } else { .None }
-}
-
-/// When the window has to set `now` and draw again although nothing happened. It also sets it whenever something did, which costs
-/// nothing: rows are made again only when an agent changes its group. Hidden, the sidebar asks for nothing.
-pub fn Sidebar.next_look(s: Sidebar) -> Option<base.Moment> {
-    if s.hidden { return .None }
-    let next: Option<i64> = .None
-    for b in s.page.boards { for until in b.held { next = sooner(next, until.ms + 1, s.now) } }
-    for c in s.page.agents {
-        if s.folded.agents {
-            next = regroups(c, s.now, next)
-        } else if next_change(c, s.now) is .Some(at) {
-            next = sooner(next, at.ms, s.now)
-        }
-    }
-    if next is .Some(ms) { .Some(base.Moment { ms }) } else { .None }
-}
-
 /// "web-app #42", from the address of a pull request.
 fn pull_name(p: data.Pull) -> str {
     let .Some((repo, number)) = data.pull_parts(p.url) else { return "#${p.number}" }

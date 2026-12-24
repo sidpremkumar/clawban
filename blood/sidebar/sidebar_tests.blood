@@ -641,11 +641,11 @@ test "agents of all boards are listed by what they are up to, and move as the ti
     let says = r.says()
     assert says.contains("Active Agents, 4") && says.contains("Runs, Running, button") && says.contains("The build broke")
     // A second later is no reason for new rows. The end of what the captain holds is, and then each whole minute is drawn again.
-    for (ms, made, next) in [(1000i64, 1u64, 5001i64), (5000, 1, 5001), (5001, 2, 60_000), (60_000, 2, 120_000), (725_000, 2, 780_000)] {
+    for (ms, made) in [(1000i64, 1u64), (5000, 1), (5001, 2), (60_000, 2), (725_000, 2)] {
         r.a.s.now = base.Moment { ms }
         r.a.s.show(r.p, r.revision)
         r.settle()
-        assert r.a.s.made == made && r.a.s.next_look() == .Some(base.Moment { ms: next })
+        assert r.a.s.made == made
     }
     assert r.names().contains("[group-Needs Input] [${agent_key(id(33))}]") && r.has(r.a.s.row_id(agent_key(id(31))).child("face").child("time")) && !r.has(r.a.s.row_id(agent_key(id(32))).child("face").child("time"))
     assert [ran(ms) for ms in [0i64, 59_000, 60_000, 725_000, 7_500_000]] == ["<1m", "<1m", "1m", "12m", "2h 5m"]
@@ -655,11 +655,10 @@ test "agents of all boards are listed by what they are up to, and move as the ti
     r.click(r.a.s.press_id("fold-agents"))
     assert !r.names().contains("group-") && r.outs() == [Out.Keep]
     // Folded, only the count changes, once the finished one is no news.
-    assert r.a.s.next_look() == .Some(base.Moment { ms: data.UNREAD_FINISH_MS })
     let made = r.a.s.made
     r.a.s.now = base.Moment { ms: data.UNREAD_FINISH_MS }
     r.a.s.show(r.p, r.revision)
-    assert r.a.s.made == made + 1 && r.a.s.next_look() is .None
+    assert r.a.s.made == made + 1
 }
 
 test "an agent with work to review opens its pull request, and of several the user picks one" {
