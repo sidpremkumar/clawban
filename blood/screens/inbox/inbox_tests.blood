@@ -291,6 +291,16 @@ test "Tab reaches every control, and what is typed stays while its form is out o
     r.settle()
     r.input(.Commit { text: " done" })
     assert r.a.s.sent.unsent()[0].words == "Half done"
+    // A screen reader keeps the field, too, so it has some room.
+    assert r.w.rect_of(r.w.focused()) is .Some(at) && at.h > 0.0
+}
+
+/// Nothing reaches over an edge of the tab or of the tray, which are `wide` each.
+fn Rig.is_inside(r: Rig, wide: f32) needs { std.test.Asserts } {
+    for node in r.w.a11y.curr.nodes {
+        let says: str = r.w.a11y.speak(node.id)
+        if says != "group" && r.w.rect_of(node.id) is .Some(at) { std.test.assert_eq("$says at $wide", at.x >= 0.0 && at.x + at.w <= 2.0 * wide && (at.x >= wide || at.x + at.w <= wide), true) }
+    }
 }
 
 test "all of an item and of an agent stays in the tab and in the tray, however narrow they are and large the text is" {
@@ -305,8 +315,7 @@ test "all of an item and of an agent stays in the tab and in the tray, however n
         r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
         r.w.input_with(mut r.a, .Resize { width: 2.0 * wide, height: 6000.0 }, draw_shown, hear)
         r.settle()
-        // Not the pages' names above the list, which don't go under each other.
-        for node in r.w.a11y.curr.nodes { let says: str = r.w.a11y.speak(node.id); if says != "group" && says != "Message board, button" && r.w.rect_of(node.id) is .Some(at) { assert at.x >= 0.0 && at.x + at.w <= 2.0 * wide && (at.x >= wide || at.x + at.w <= wide) } }
+        r.is_inside(wide)
         for name in ["Discuss with captain", "Open agent chat", "Open Card"] { assert r.says().contains(name) }
     }
 }

@@ -96,6 +96,8 @@ pub struct Inbox {
     told: Vec<Told> = []
     /// The room in an item's well, in the tab and in the tray, 0 before `prepare`.
     in_tab: f32 = 0.0
+    /// How wide the tab is, or 0 while it isn't on show.
+    wide: f32 = 0.0
     in_tray: f32 = 0.0
     sizes: kit.text.Sizes = kit.text.Sizes {}
     crew: Crew
@@ -341,7 +343,7 @@ priv fn Inbox.heard(mut s: Inbox, key: str, ask: str, move what: kit.FormIn) {
 /// After a layout. True when it has to be laid out again; `next_due` is for a tooltip.
 pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let lists = [s.at.child("list"), s.tray_at.child("room").child("list")]
-    s.sent.drop_unseen(w, { key, _ => [list.child("rows").child("strip").child(key).child("line").child("well").child("form") for list in lists] })
+    s.sent.drop_unseen(w, { key, _ => [list.child("rows").child("strip").child(key).child("middle").child("line").child("well").child("form") for list in lists] })
     let tab = if s.has_crew { s.crew.scroll.measured(w, s.at.child("messages")) } else { s.tab.scroll.measured(w, s.at.child("list")) }
     if s.layers.measured(w, now_ns) { tab = true }
     s.tray.scroll.measured(w, s.tray_at.child("room").child("list")) || tab

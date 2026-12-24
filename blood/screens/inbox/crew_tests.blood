@@ -141,8 +141,30 @@ test "Tab reaches the message board, and its box and menu can be left by the key
     for name in ["Message board", "To", "Send"] { assert seen.view_of().any({ one => one.starts_with(name) }) }
     let cmds = ui.Cmds.new<In>()
     r.a.s.on(.Crew { what: .Typed { heard: .Escape } }, mut cmds)
-    assert hands.focuses(mut cmds) == [r.a.s.at.child("foot").child("page").child("tools").child("to").child("press")]
+    assert hands.focuses(mut cmds) == [r.a.s.at.child("foot").child("page").child("tools").child("whom").child("to").child("press")]
+    // That is the menu's button, as it stands in the page.
+    assert r.w.a11y.speak(r.a.s.at.child("foot").child("page").child("tools").child("whom").child("to").child("press")).starts_with("To")
     r.press("To")
     r.key(.Escape)
     assert r.a.s.layers.open.is_empty()
+}
+
+test "the message board stays in its page, however narrow that is and large the text is" {
+    for (wide, text) in [(760.0f32, 1.0f32), (375.0, 1.0), (375.0, 1.8), (320.0, 1.8)] {
+        let r = on_board([message(n, "mission mate: Light the pier", .Some("board captain"), .Some(20)) for n in 1..201])
+        r.a.tab = wide
+        r.a.tray = wide
+        r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
+        r.w.input_with(mut r.a, .Resize { width: 2.0 * wide, height: 900.0 }, draw_shown, hear)
+        r.settle()
+        r.a.s.crew.scroll.to(0.0)
+        r.settle()
+        r.is_inside(wide)
+        for name in ["Needs you", "Message board · 200", "Show earlier messages", "Send"] { std.test.assert_eq("$name at $wide, $text", r.says().contains(hands.spoken(name)), true) }
+        // The menu and Send, under each other or beside each other.
+        r.writes("Light it")
+        assert r.w.a11y.speak(r.a.s.at.child("foot").child("page").child("tools").child("whom").child("to").child("press")).starts_with("To")
+        r.press("Send")
+        assert r.sent().len() == 1
+    }
 }

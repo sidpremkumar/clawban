@@ -2,6 +2,7 @@
 namespace screens.inbox
 
 priv const WIDE: f32 = 860.0
+priv const PAD: f32 = 12.0
 priv const NOTHING: str = "Nothing on the message board yet. Each mission's mate posts here when the board's captain should know something, and the board's captain writes back to them here."
 
 fn draw_crew(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
@@ -16,7 +17,7 @@ fn draw_crew(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
         }
     }
     kit.rule(mut v, "over", t)
-    v.row("foot", ui.Box { h: .Hug, justify: .Center, pad: ui.Insets.all(12.0) }) { mut v => draw_write(mut v, s, t) }
+    v.row("foot", ui.Box { h: .Hug, justify: .Center, pad: ui.Insets.all(PAD) }) { mut v => draw_write(mut v, s, t) }
 }
 
 /// One message: from whom to whom, the mission it is about, when, and its words.
@@ -47,14 +48,17 @@ priv fn draw_write(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
     v.col("page", ui.Box { max_w: WIDE, gap: 8.0 }) { mut v =>
         s.crew.draft.draw_plain("box", s.crew.slot, 1, t, mut v, In.Crew { what: .Focus })
         draw_trouble(mut v, s, s.crew_key(), t)
-        v.row("tools", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            if !all.is_empty() {
+        let room = std.num.max(std.num.min(s.wide - 2.0 * PAD, WIDE), 0.0)
+        let to = v.measure_text("To", t.font(.Meta)) + 8.0
+        let menu = if room > 0.0 { std.num.min(t.scaled(220.0), room - to) } else { t.scaled(220.0) }
+        kit.flow(mut v, "tools", room, 8.0, [if all.is_empty() { 0.0 } else { to + menu }, kit.button_width(mut v, "Send", t)], { mut v, i =>
+            if i == 1 { return kit.button(mut v, "send", "Send", kit.ButtonLook { kind: .Primary, disabled: !s.can_write(), tip: "Send (⏎). ⇧⏎ starts a new line." }, t, .Crew { what: .Send }) }
+            v.row("whom", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                if all.is_empty() { return }
                 v.text("label", "To", t.words(mut v, .Meta, .TextFaint))
-                kit.menu_button(mut v, "to", "To", if s.crew.reader() is .Some(one) { one.name() } else { "Pick someone" }, kit.pt(t.scaled(220.0)), s.layers, t, { what => In.Crew { what: .To { what } } })
+                kit.menu_button(mut v, "to", "To", if s.crew.reader() is .Some(one) { one.name() } else { "Pick someone" }, kit.pt(menu), s.layers, t, { what => In.Crew { what: .To { what } } })
             }
-            v.space()
-            kit.button(mut v, "send", "Send", kit.ButtonLook { kind: .Primary, disabled: !s.can_write(), tip: "Send (⏎). ⇧⏎ starts a new line." }, t, .Crew { what: .Send })
-        }
+        }, .Whole)
     }
 }
 
