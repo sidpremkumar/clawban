@@ -1,4 +1,4 @@
-/// A mission's canvas beside its decisions, in the Shipping Yard of the app's window, on pages that the test brings.
+/// A mission's workbench, with its canvas or its plan beside what it asks, in the Shipping Yard of the app's window, on pages that the test brings.
 namespace mac
 
 /// Board 1 with a mission that is being built, asks something and has a canvas. Its chat is on show beside the board.
@@ -20,7 +20,7 @@ priv fn Rig.has_canvases(mut r: Rig, ids: [str]) {
     r.shows(page)
 }
 /// The canvas, the mission's column and the yard's list, as far as they are drawn.
-priv fn Rig.canvas_at(r: Rig) -> Option<ui.Rect> { r.w.rect_of(r.a.window.panel.at.child("yard").child("canvas")) }
+priv fn Rig.canvas_at(r: Rig) -> Option<ui.Rect> { r.w.rect_of(r.a.window.panel.at.child("yard").child("canvas").child("drawn")) }
 priv fn Rig.column(r: Rig) -> f32 { if r.w.rect_of(r.a.window.panel.at.child("inside").child("room")) is .Some(at) { at.w } else { 0.0 } }
 priv fn Rig.has_list(r: Rig) -> bool { r.w.rect_of(r.a.window.panel.at.child("yard").child("list").child("all")).is_some() }
 
@@ -152,4 +152,78 @@ test "the line beside the canvas is dragged, and in a narrow window the list lea
     r.a.window.side.width = 240.0
     r.hear(.Minute)
     assert r.has_list() && r.column() == was - 20.0
+}
+
+test "a mission without a canvas has the workbench too, with its plan, and a canvas that comes takes its place" {
+    let r = at_ropes()
+    r.has_canvases(["quay"])
+    let ropes = r.a.window.panel.left.mission
+    if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
+    assert r.a.window.has_yard() && r.says("Blueprint: Sort the ropes") && r.says("No visual blueprint canvas yet") && r.says("Hemp or steel?") && r.canvas_at().is_none() && r.web() == "" && r.column() >= 330.0
+    // The chat is folded while it asks, and what is put into its box shows it.
+    assert r.a.window.missions.screen.hides_chat()
+    let _ = r.commands()
+    r.press("Draw blueprint canvas")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { .. })
+    r.has_canvases(["quay", "reef"])
+    r.has_page("reef")
+    assert r.canvas_at().is_some() && r.says("Blueprint: Sort the ropes") && !r.says("No visual blueprint canvas yet") && r.web() == "reef ${CANVAS_SLOT + 1}"
+    if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Mention(id)) }) }
+    assert !r.a.window.missions.screen.hides_chat() && r.draft().contains("Sort the ropes")
+}
+
+test "on the workbench nothing is answered or approved without the user's own press: not by a held key, while typing, under a sheet, in the back or in a closed window" {
+    let r = at_ropes()
+    r.press("Workbench")
+    let _ = r.commands()
+    // In the answer's own field.
+    r.press("Your answer")
+    r.key('1', true)
+    r.key('1', false)
+    assert r.commands().is_empty()
+    r.w.input_with(mut r.a, .Focus { id: ui.Id.none() }, shown, heard)
+    // Under what lies over the window.
+    r.press("Mission details")
+    r.key('1', true)
+    r.key('1', false)
+    assert r.commands().is_empty()
+    r.presses_key(.Escape)
+    r.w.input_with(mut r.a, .Focus { id: ui.Id.none() }, shown, heard)
+    // Held since before the window was closed.
+    r.hear(.Closed)
+    r.key('1', true)
+    r.hear(.Reopened)
+    assert r.commands().is_empty()
+    r.key('1', false)
+    r.hear(.Minute)
+    r.key('1', true)
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Mission(.Answer { answer, .. }) && answer == "Hemp"
+    // A plan is approved by its button alone.
+    let page = screens.missions.made_up_missions()
+    r.missions(1, page)
+    r.hear(.Yard { what: .Show { chat: .Mission(page.missions[0].mission.id), mention: false } })
+    let _ = r.commands()
+    r.key('1', false)
+    r.key('1', true)
+    r.presses_key(.Enter)
+    assert r.says("Approve the plan?") && r.commands().is_empty()
+}
+
+test "half an answer to a mission is kept for the next start, and is in no file besides, in no log and in nothing that goes out" {
+    let r = at_ropes()
+    r.press("Workbench")
+    r.press("Your answer")
+    r.w.input_with(mut r.a, .Commit { text: "tarred-twine" }, shown, heard)
+    r.hear(.Minute)
+    let work = r.a.work()
+    assert work.missions.contains("tarred-twine")
+    let next = rig()
+    next.a.restore(recover.Start { work })
+    assert next.a.work().missions == r.a.work().missions && next.commands().is_empty()
+    let kept = r.a.work()
+    kept.missions = ""
+    assert !std.json.encode(kept).contains("tarred-twine") && !std.json.encode(r.a.window.left).contains("tarred-twine") && !r.a.window.orders.view_of().any({ one => one is .Act { command, .. } && std.json.encode(command).contains("tarred-twine") })
 }
