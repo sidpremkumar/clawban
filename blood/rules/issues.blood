@@ -16,13 +16,10 @@ priv fn noon(day: Option<str>, seen: data.Seen) -> Option<base.Moment> {
 /// The day on this Mac, as Linear writes it.
 priv fn today(seen: data.Seen) -> str { seen.at.plus(base.Span.minutes(seen.zone_minutes)).day() }
 
-/// The next sync would drop an issue of another team or project from a Linear board.
 priv fn check_scope(issue: data.Issue, board: data.Board) fails { data.Refused } {
-    let .Some(link) = board.linear.clone() else { return }
-    if link.value.team_id != issue.team { fail no_for("That issue is in another team than this board's. It can be on a board of its team, or on one of your own.", issue.link.identifier) }
-    if link.value.project_id.is_some() && link.value.project_id != issue.project {
-        fail no_for("That issue isn't in this board's project, so the next sync would drop it. Add it to the project in Linear first.", issue.link.identifier)
-    }
+    if board.takes(issue) { return }
+    if board.linear is .Some(link) && link.value.team_id != issue.team { fail no_for("That issue is in another team than this board's. It can be on a board of its team, or on one of your own.", issue.link.identifier) }
+    fail no_for("That issue isn't in this board's project, so the next sync would drop it. Add it to the project in Linear first.", issue.link.identifier)
 }
 
 /// A card that syncs with the issue and is on its way out keeps it until Linear has archived it.
