@@ -64,7 +64,7 @@ line here is open**, that is until every line says "merged".
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | in PR #660 | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | not begun | – |
-| Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | in PR #678 | |
+| Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | in PR #679 | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
@@ -77,7 +77,7 @@ line here is open**, that is until every line says "merged".
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | in PR #672 | 45 / 20 |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
-| The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 6a | being built | – |
+| The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built: the Bridge and Missions are merged | – |
 | Why a card stays in its column, and where it goes next | 8 | 3c | not begun | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
@@ -100,7 +100,7 @@ line here is open**, that is until every line says "merged".
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Search and import | 8 | 6f | being built | 966 / 191 |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
-| New Session: the form for a board | 8 | 6g | in PR #626 | 351 / 184, without its agents |
+| New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | being built: all but the screen is there | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |

@@ -33,7 +33,7 @@ fn Registration.file(r: Registration, cli: data.RexCli) -> str { "${r.home}/${ma
 
 priv fn Registration.state(r: Registration, cli: data.RexCli) -> data.ToolsState needs { outside.Others, outside.Programs } fails { outside.Failed } {
     let bridge: str = r.program()?
-    if outside.Programs.find(match cli { .Claude => "claude", .Codex => "codex", .Agy => "agy" }).is_none() { return .NoProgram }
+    if outside.Programs.find(cli.word()).is_none() { return .NoProgram }
     let files: Vec<str> = if cli == .Claude { [one.file.clone() for one in r.claudes()] } else { [r.file(cli)] }
     let has: Vec<Option<str>> = []
     for path in files { has.push(command_in(path, cli, outside.load_text(path)? ?? "")?) }

@@ -16,14 +16,18 @@ fn read_link(url: str) -> Option<kit.text.AppLink> {
     kit.text.AppLink.parse(if std.text.eq_ignore_ascii_case(text[..start], DEV) { "clawban://${text[start..]}" } else { text })
 }
 
-/// A link that the user pressed. The one place from which a web address leaves for the browser: never for a link that macOS hands over.
-fn Window.press_link(mut w: Window, url: str) { if base.is_web(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } else { let _ = w.follow(url) } }
+/// A link that the user pressed. Never for a link that macOS hands over.
+fn Window.press_link(mut w: Window, url: str) { if base.is_web(url) { w.open_web(url) } else { let _ = w.follow(url) } }
+
+/// An address that the data has. Nothing but a web address opens.
+fn Window.open_web(mut w: Window, url: str) { if base.is_web(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } }
 
 /// Where the user goes from here on, or `.None` for somewhere by hand. Whatever they were on their way to before is over.
 fn Window.heads(mut w: Window, to: Option<Goal>, part: Option<Part> = .None, mission: Option<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = .None) {
     w.goal = to
     w.part = part
     w.missions.goal = mission
+    w.cards.find = .None
 }
 
 /// False for what is no link to a place in Clawban.
@@ -70,7 +74,7 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
     says
 }
 
-priv fn Window.has(w: Window, id: base.Id<base.of.Board>) -> bool { w.boards.boards.view_of().any({ b => b.id == id }) }
+fn Window.has(w: Window, id: base.Id<base.of.Board>) -> bool { w.boards.boards.view_of().any({ b => b.id == id }) }
 
 /// Back or Forward, past boards that are gone.
 fn Window.step(mut w: Window, back: bool) {

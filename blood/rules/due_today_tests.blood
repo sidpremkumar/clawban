@@ -106,7 +106,7 @@ test "a board for another day takes what was asked for over the last such board"
 
     // Another place to work leaves the models of the old one behind.
     let place: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/garden", repo_title: "garden" }
-    let edits: Vec<data.BoardEdit> = [.Name("Friday push"), .CaptainInstructions(.Some("Ship.")), .Rex(.Some(place))]
+    let edits: Vec<data.BoardEdit> = [.Name("Friday push"), .CaptainInstructions(.Some("Ship.")), .Rex(.Some(place.clone()))]
     let _ = with_issues(mut w, asks("2026-12-10", edits), seen, settings)?
     let other: view data.Board = w.boards[6].value
     assert other.name == "Friday push" && other.captain_instructions == .Some("Ship.") && other.rex.is_some() && other.t3.is_none() && other.models.is_none()
@@ -120,4 +120,16 @@ test "a board for another day takes what was asked for over the last such board"
     // Nothing is made without the icon that was asked for.
     let web: data.BoardEdit = .IconFrom { path: "https://example.com/a.png" }
     assert why_not(mut w, asks("2026-12-11", [web]), more) == "Give today's board an icon from the web once it is there." && w.boards.len() == 7
+
+    // In Rex, too, the roles nobody chose a model for have those of the last such board.
+    let old: data.RexChoice = data.RexChoice { cli: .Claude, model: .Some("opus") }
+    let new: data.RexChoice = data.RexChoice { cli: .Codex, model: .Some("gpt") }
+    let last: data.RexWorkspace = data.RexWorkspace { models: .Some(json.keep(data.ByRole<data.RexChoice> { agent: .Some(json.keep(old.clone())), captain: .Some(json.keep(old.clone())) })), ..place.clone() }
+    w.boards[5].value.t3 = .None
+    w.boards[5].value.rex = .Some(json.keep(last))
+    let mine: data.RexWorkspace = data.RexWorkspace { models: .Some(json.keep(data.ByRole<data.RexChoice> { agent: .Some(json.keep(new.clone())) })), ..place.clone() }
+    let _ = with_issues(mut w, asks("2026-12-11", [.Rex(.Some(mine))]), more, settings)?
+    let .Some(rex) = w.boards[7].value.rex.clone() else { assert false; return }
+    let .Some(chosen) = rex.value.models.clone() else { assert false; return }
+    assert chosen.value.agent == .Some(json.keep(new)) && chosen.value.captain == .Some(json.keep(old)) && chosen.value.minion.is_none()
 }
