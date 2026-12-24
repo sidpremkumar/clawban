@@ -106,6 +106,23 @@ test "a card that a link leads to is on its board, not behind the yard" {
     assert !r.a.window.has_yard() && r.has_board()
 }
 
+test "a card's page stands beside the board, and the yard is there again once it closes" {
+    let r = in_yard()
+    for way in ["its button", "the yard's", "the captain's"] {
+        r.a.window.panel.outs.push(.ShowCard(number(9)))
+        r.hear(.Minute)
+        r.hear(.Minute)
+        assert r.says("Card panel") && r.has_board() && !r.a.window.has_yard() && !r.says("Captain panel") && r.a.window.chats.thread is .None
+        match way { "its button" => r.press("Close panel"), "the yard's" => r.turns(), _ => r.hear(.Captain) }
+        std.test.assert_eq(way, r.is_yard(1) && !r.has_board() && r.a.window.card.on.is_none() && r.chat_is("captain-1"), true)
+    }
+    // Back goes to the board, where the user was before the yard, and the page doesn't stay.
+    r.a.window.panel.outs.push(.ShowCard(number(9)))
+    r.hear(.Minute)
+    r.hear(.Side { what: .Back })
+    assert r.has_board() && !r.a.window.panel.in_yard() && r.a.window.card.on.is_none()
+}
+
 test "the menu offers the yard only on a board with a captain" {
     let r = in_yard()
     for (n, has) in [(1u64, true), (3, false)] {
