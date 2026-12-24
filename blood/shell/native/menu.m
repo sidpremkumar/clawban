@@ -20,12 +20,14 @@ static void set_keys(NSMenuItem *item, NSString *keys) {
 }
 
 static NSMenuItem *make_item(NSArray<NSString *> *parts, ShellMenus *target, NSInteger tag) {
-    NSString *flags = parts[1], *title = parts[3];
+    NSArray<NSString *> *how = [parts[1] componentsSeparatedByString:@":"];
+    NSString *flags = how[0], *title = parts[3];
     if ([title isEqual:@"-"]) return NSMenuItem.separatorItem;
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(pick:) keyEquivalent:@""];
     set_keys(item, parts[2]);
     item.target = target;
     item.tag = tag;
+    if (how.count > 1) item.image = [NSImage imageWithSystemSymbolName:how[1] accessibilityDescription:nil];
     item.enabled = [flags containsString:@"e"];
     item.state = [flags containsString:@"c"] ? NSControlStateValueOn : NSControlStateValueOff;
     if ([flags containsString:@"d"]) {

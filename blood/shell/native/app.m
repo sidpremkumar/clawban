@@ -256,6 +256,16 @@ void shell_start(void) {
 
 // MARK: Windows
 
+// Whether the display is off. A Mac that sleeps wakes for a moment now and then with it off, and the window in front counts as seen then.
+// The answer costs some 30 microseconds, so it is kept for a second, on a clock that goes on in the Mac's sleep.
+static uint64_t g_display_asked;
+static bool display_sleeps(void) {
+    static bool is;
+    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    if (!g_display_asked || now - g_display_asked > NSEC_PER_SEC) g_display_asked = now, is = CGDisplayIsAsleep(CGMainDisplayID());
+    return is;
+}
+
 void shell_watch(uint64_t host) {
     NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
     if (!window || shell_window(host)) return;
@@ -268,8 +278,11 @@ void shell_watch(uint64_t host) {
     g_windows[free].secret = false;
     // Once for all windows, as some open again and again.
     static id seen;
-    if (!seen) seen = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
+    if (seen) return;
+    seen = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
         usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
+    for (NSNotificationName name in @[NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification])
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_display_asked = 0, shell_wake(); }];
 }
 
 // The red, yellow and green button from the window's `lights` on, and the box round them as much higher.
@@ -322,7 +335,7 @@ void shell_lights(uint64_t host, float x, float y) {
 
 // 1 while someone can see the window. The window in front counts, whatever AppKit says of it.
 static bool is_seen(NSWindow *window) {
-    if (!window.isVisible || window.isMiniaturized) return false;
+    if (!window.isVisible || window.isMiniaturized || display_sleeps()) return false;
     return window.isKeyWindow || (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }
 uint64_t shell_seen(uint64_t host) { return is_seen(shell_window(host)); }

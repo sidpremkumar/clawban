@@ -130,6 +130,19 @@ test "a canvas in a chat is told of its board, gets taller, and is opened by who
     assert f.a.c.heard(50, .Picked(kit.WebPart { tag: "p", at: "p", words: "s" })) && f.a.c.outs == [.Quote { text: "> On the canvas \"Status\" (v2): \"s\" (`p`)" }]
 }
 
+test "beside a canvas in a chat too a button leads to the settings while Grafana isn't set up, and asks for nothing" {
+    let f = frames("")
+    let one = data.Canvas { id: base.TextId<base.of.Canvas> { text: "s" }, title: "Status", updated_at: NOW, version: 2 }
+    one.queries.insert("up", json.keep(a_query("up")))
+    f.chat(.Canvas, "Status", .Page(Source.of(data.CanvasPage { canvas: move one, html: "<p>s</p>" })))
+    assert f.a.c.heard(50, .Loaded { height: 300.0 }) && f.a.c.heard(50, .Said { text: "{\"type\":\"query\",\"id\":1,\"name\":\"up\",\"range\":\"1h\"}" })
+    f.a.c.answered(a_query("up"), 60, .Err(data.Refused { why: data.GRAFANA_UNSET.clone() }))
+    f.settle()
+    f.a.c.outs.clear()
+    f.press("Grafana Settings…")
+    assert f.a.c.outs == [.Settings]
+}
+
 test "a page in a chat is shown as the agent wrote it, is told nothing, and is named in a quote" {
     let f = frames("")
     f.a.c.on_board(.Some(a_board(1)), NOW, base.Span.hours(0))

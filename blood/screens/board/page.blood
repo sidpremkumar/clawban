@@ -118,7 +118,7 @@ priv fn pull(p: data.Pull) -> board.Pull {
         else if p.review == .Approved { .Approved } else if p.auto_merge { .AutoMerge } else { .None }
     board.Pull {
         number: p.number, state: match p.state { .Merged => .Merged, .Closed => .Closed, .Open => if p.draft { .Draft } else { .Open } }
-        failing: open && p.checks == .Failing, signal, title: p.title.clone(), url: p.url.clone(), added: p.added ?? 0, removed: p.removed ?? 0
+        failing: open && p.checks == .Failing, signal, title: p.title.clone(), url: p.url.clone(), added: p.added ?? 0, removed: p.removed ?? 0, labels: [one.name.clone() for one in p.labels]
     }
 }
 
