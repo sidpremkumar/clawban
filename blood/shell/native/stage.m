@@ -246,6 +246,10 @@ static NSString *const STAGE_NET_JS = @""
 "  };\n"
 "  window.__workshopStats = () => ({ pending: pending.length, pendingBytes, activeTimers, refusedCount, duplicateSentCount, uncoveredCount });\n"
 "  // --- 1. fetch interception ---\n"
+"  const isProxyCovered = (u) => {\n"
+"    if (!window.__workshopOwnedOrigin) return false;\n"
+"    try { return new URL(String(u || ''), location.href).origin === window.__workshopOwnedOrigin; } catch (_) { return false; }\n"
+"  };\n"
 "  const origFetch = window.fetch.bind(window);\n"
 "  window.fetch = function(input, init) {\n"
 "    const id = nextId++;\n"
@@ -254,12 +258,13 @@ static NSString *const STAGE_NET_JS = @""
 "    const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();\n"
 "    const clickSel = (t0 - lastClick.ts < 800) ? lastClick.selector : '';\n"
 "    const bodyBytes = init && typeof init.body === 'string' ? init.body.length : 0;\n"
+"    const proxied = isProxyCovered(url);\n"
 "    if (chaos.network === 'offline') {\n"
 "      emitFlow(id, 'fetch', method, url, 0, t0, 0, 'covered', 'dropped', 'Offline');\n"
 "      recordNet(id, 'fetch', method, url, 0, 0, clickSel, 'Offline');\n"
 "      return Promise.reject(new TypeError('Failed to fetch (Workshop Offline)'));\n"
 "    }\n"
-"    const decision = evalRule('fetch', method, url);\n"
+"    const decision = proxied ? { action: 'pass', rule: null } : evalRule('fetch', method, url);\n"
 "    if (decision.action === 'drop') {\n"
 "      emitFlow(id, 'fetch', method, url, 0, t0, 0, 'covered', 'dropped', 'Dropped by schedule');\n"
 "      recordNet(id, 'fetch', method, url, 0, 0, clickSel, 'Dropped by schedule');\n"
@@ -269,19 +274,19 @@ static NSString *const STAGE_NET_JS = @""
 "      const dur = performance.now() - t0;\n"
 "      const st = decision.action === 'refused' ? 'refused' : 'done';\n"
 "      const det = extraDetail || (decision.action === 'refused' ? 'Blocked on Foreign tier (D5)' : '');\n"
-"      emitFlow(id, 'fetch', method, url, res.status, t0, dur, 'covered', st, det);\n"
+"      if (!proxied) emitFlow(id, 'fetch', method, url, res.status, t0, dur, 'covered', st, det);\n"
 "      recordNet(id, 'fetch', method, url, res.status, dur, clickSel, '');\n"
 "      if (decision.action === 'duplicate' && decision.rule) {\n"
 "        const copies = Math.min(Number(decision.rule.duplicateCount) || 1, 5);\n"
 "        for (let c = 0; c < copies; c++) { duplicateSentCount++; origFetch(input, init).catch(() => {}); }\n"
 "      }\n"
-"      releasePending('fetch', method, url);\n"
+"      if (!proxied) releasePending('fetch', method, url);\n"
 "      return res;\n"
 "    }, (err) => {\n"
 "      const dur = performance.now() - t0;\n"
-"      emitFlow(id, 'fetch', method, url, 0, t0, dur, 'covered', 'dropped', String(err));\n"
+"      if (!proxied) emitFlow(id, 'fetch', method, url, 0, t0, dur, 'covered', 'dropped', String(err));\n"
 "      recordNet(id, 'fetch', method, url, 0, dur, clickSel, String(err));\n"
-"      releasePending('fetch', method, url);\n"
+"      if (!proxied) releasePending('fetch', method, url);\n"
 "      throw err;\n"
 "    });\n"
 "    const netDelay = chaos.network === '3g' ? 400 : 0;\n"
@@ -319,20 +324,21 @@ static NSString *const STAGE_NET_JS = @""
 "    const t0 = performance.now();\n"
 "    const clickSel = (t0 - lastClick.ts < 800) ? lastClick.selector : '';\n"
 "    const bodyBytes = typeof body === 'string' ? body.length : 0;\n"
+"    const proxied = isProxyCovered(meta.url);\n"
 "    const failXhr = (msg) => {\n"
-"      emitFlow(id, 'xhr', meta.method, meta.url, 0, t0, 0, 'covered', 'dropped', msg);\n"
+"      if (!proxied) emitFlow(id, 'xhr', meta.method, meta.url, 0, t0, 0, 'covered', 'dropped', msg);\n"
 "      recordNet(id, 'xhr', meta.method, meta.url, 0, 0, clickSel, msg);\n"
 "      delayRun(0, () => { xhr.dispatchEvent(new ProgressEvent('error')); xhr.dispatchEvent(new ProgressEvent('loadend')); });\n"
 "    };\n"
 "    if (chaos.network === 'offline') { failXhr('Offline'); return; }\n"
-"    const decision = evalRule('xhr', meta.method, meta.url);\n"
+"    const decision = proxied ? { action: 'pass', rule: null } : evalRule('xhr', meta.method, meta.url);\n"
 "    if (decision.action === 'drop') { failXhr('Dropped by schedule'); return; }\n"
 "    const fire = (extraDetail) => {\n"
 "      xhr.addEventListener('loadend', () => {\n"
 "        const dur = performance.now() - t0;\n"
 "        const st = decision.action === 'refused' ? 'refused' : (xhr.status === 0 ? 'dropped' : 'done');\n"
 "        const det = extraDetail || (decision.action === 'refused' ? 'Blocked on Foreign tier (D5)' : '');\n"
-"        emitFlow(id, 'xhr', meta.method, meta.url, xhr.status, t0, dur, 'covered', st, det);\n"
+"        if (!proxied) emitFlow(id, 'xhr', meta.method, meta.url, xhr.status, t0, dur, 'covered', st, det);\n"
 "        recordNet(id, 'xhr', meta.method, meta.url, xhr.status, dur, clickSel, xhr.status === 0 ? 'network error' : '');\n"
 "        if (decision.action === 'duplicate' && decision.rule) {\n"
 "          const copies = Math.min(Number(decision.rule.duplicateCount) || 1, 5);\n"
@@ -344,7 +350,7 @@ static NSString *const STAGE_NET_JS = @""
 "            origSend.call(dup, body);\n"
 "          }\n"
 "        }\n"
-"        releasePending('xhr', meta.method, meta.url);\n"
+"        if (!proxied) releasePending('xhr', meta.method, meta.url);\n"
 "      }, { once: true });\n"
 "      origSend.call(xhr, body);\n"
 "    };\n"
@@ -430,6 +436,7 @@ static NSString *const STAGE_NET_JS = @""
 "  const seenUncovered = new Set();\n"
 "  const reportUncovered = (entry) => {\n"
 "    if (!entry || !entry.name) return;\n"
+"    if (isProxyCovered(entry.name)) return;\n"
 "    const init = String(entry.initiatorType || 'resource').toLowerCase();\n"
 "    if (init === 'fetch' || init === 'xmlhttprequest') return;\n"
 "    const key = entry.name + '@' + Math.round(entry.startTime || 0);\n"
@@ -587,21 +594,26 @@ static NSString *const STAGE_XRAY_JS = @""
 @interface ShellStage : WKWebView <WKNavigationDelegate, WKScriptMessageHandler>
 @property uint64_t host;
 @property uint32_t slot;
+@property uint16_t ownedPort;
+@property NSString *ownedOrigin;
 @property WKNavigation *load;
 @property bool closed;
+- (void)clearOwnedCookies;
 @end
 
 static NSMutableDictionary<NSString *, ShellStage *> *g_stages;
 static NSMutableDictionary<NSString *, NSString *> *g_stage_schedules;
 static NSMutableDictionary<NSString *, NSString *> *g_stage_chaos;
+static NSMutableDictionary<NSString *, NSString *> *g_stage_owned_origin;
 static NSMutableArray<NSArray *> *g_stage_events;
 
 static NSString *stage_key(uint64_t host, uint32_t slot) { return [NSString stringWithFormat:@"%llu/%u", host, slot]; }
 
-static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJson, NSString *chaosJson) {
+static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJson, NSString *chaosJson, NSString *ownedOrigin) {
     [ucc removeAllUserScripts];
-    NSString *boot = [NSString stringWithFormat:@"window.__workshopBootSchedule = %@; window.__workshopBootChaos = %@;",
-        schedJson ?: @"null", chaosJson ?: @"null"];
+    NSString *originLiteral = ownedOrigin.length ? [NSString stringWithFormat:@"\"%@\"", ownedOrigin] : @"null";
+    NSString *boot = [NSString stringWithFormat:@"window.__workshopBootSchedule = %@; window.__workshopBootChaos = %@; window.__workshopOwnedOrigin = %@;",
+        schedJson ?: @"null", chaosJson ?: @"null", originLiteral];
     [ucc addUserScript:[[WKUserScript alloc] initWithSource:boot
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:WKContentWorld.pageWorld]];
     [ucc addUserScript:[[WKUserScript alloc] initWithSource:STAGE_NET_JS
@@ -611,6 +623,47 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
 }
 
 @implementation ShellStage
+- (void)clearOwnedCookies {
+    self.ownedPort = 0;
+    self.ownedOrigin = nil;
+    WKHTTPCookieStore *store = self.configuration.websiteDataStore.httpCookieStore;
+    [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+        for (NSHTTPCookie *c in cookies) {
+            if ([c.name hasPrefix:@"__clawban_ws_"]) [store deleteCookie:c completionHandler:nil];
+        }
+    }];
+}
+
+- (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))handler {
+    (void)w;
+    if (self.ownedPort > 0 && action.targetFrame && action.targetFrame.isMainFrame) {
+        NSURL *dest = action.request.URL;
+        bool sameOwned = [dest.scheme.lowercaseString isEqualToString:@"http"]
+            && [dest.host isEqualToString:@"127.0.0.1"]
+            && dest.port.unsignedIntValue == self.ownedPort;
+        if (!sameOwned) {
+            // Never leak Owned front-door cookies when navigating away to any other host or port.
+            NSString *k = stage_key(self.host, self.slot);
+            [g_stage_owned_origin removeObjectForKey:k];
+            self.ownedPort = 0;
+            self.ownedOrigin = nil;
+            stage_install_scripts(self.configuration.userContentController, g_stage_schedules[k], g_stage_chaos[k], nil);
+            WKHTTPCookieStore *store = self.configuration.websiteDataStore.httpCookieStore;
+            [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+                dispatch_group_t grp = dispatch_group_create();
+                for (NSHTTPCookie *c in cookies) {
+                    if ([c.name hasPrefix:@"__clawban_ws_"]) {
+                        dispatch_group_enter(grp);
+                        [store deleteCookie:c completionHandler:^{ dispatch_group_leave(grp); }];
+                    }
+                }
+                dispatch_group_notify(grp, dispatch_get_main_queue(), ^{ handler(WKNavigationActionPolicyAllow); });
+            }];
+            return;
+        }
+    }
+    handler(WKNavigationActionPolicyAllow);
+}
 - (void)emit:(int)kind text:(NSString *)payload {
     if (self.closed || g_stage_events.count >= MOST_STAGE_EVENTS) return;
     NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding] ?: NSData.data;
@@ -687,6 +740,7 @@ static void stage_init_once(void) {
     g_stages = [NSMutableDictionary new];
     g_stage_schedules = [NSMutableDictionary new];
     g_stage_chaos = [NSMutableDictionary new];
+    g_stage_owned_origin = [NSMutableDictionary new];
     g_stage_events = [NSMutableArray new];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^NSEvent *(NSEvent *e) {
         stage_broadcast_option((e.modifierFlags & NSEventModifierFlagOption) != 0);
@@ -702,6 +756,7 @@ static void stage_init_once(void) {
             [g_stages removeObjectForKey:k];
             [g_stage_schedules removeObjectForKey:k];
             [g_stage_chaos removeObjectForKey:k];
+            [g_stage_owned_origin removeObjectForKey:k];
         }
     }];
 }
@@ -711,20 +766,24 @@ static bool is_allowed_stage_url(NSURL *url) {
     return ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) && url.host.length > 0;
 }
 
-uint64_t shell_stage_open(uint64_t host, uint32_t slot, const uint8_t *url_bytes, size_t len) {
-    stage_init_once();
-    NSString *raw = stage_text(url_bytes, len);
-    NSURL *url = [NSURL URLWithString:raw];
-    if (!url || !is_allowed_stage_url(url)) return 0;
+static bool is_valid_world_token(const uint8_t *bytes, size_t len) {
+    if (len < 32 || len > 128) return false;
+    for (size_t i = 0; i < len; i++) {
+        uint8_t c = bytes[i];
+        bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_';
+        if (!ok) return false;
+    }
+    return true;
+}
 
-    NSString *k = stage_key(host, slot);
+static ShellStage *ensure_stage(uint64_t host, uint32_t slot, NSString *k) {
     ShellStage *stage = g_stages[k];
     if (!stage) {
         WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
         // Fresh non-persistent store per slot gives 100% cookie & localStorage isolation between Split personas (Spike 2).
         cfg.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
         WKUserContentController *ucc = cfg.userContentController;
-        stage_install_scripts(ucc, g_stage_schedules[k], g_stage_chaos[k]);
+        stage_install_scripts(ucc, g_stage_schedules[k], g_stage_chaos[k], g_stage_owned_origin[k]);
 
         stage = [[ShellStage alloc] initWithFrame:NSMakeRect(0, 0, 800, 600) configuration:cfg];
         stage.host = host;
@@ -740,7 +799,60 @@ uint64_t shell_stage_open(uint64_t host, uint32_t slot, const uint8_t *url_bytes
         g_stages[k] = stage;
         shell_slot_put(host, slot, stage);
     }
+    return stage;
+}
+
+uint64_t shell_stage_open(uint64_t host, uint32_t slot, const uint8_t *url_bytes, size_t len) {
+    stage_init_once();
+    NSString *raw = stage_text(url_bytes, len);
+    NSURL *url = [NSURL URLWithString:raw];
+    if (!url || !is_allowed_stage_url(url)) return 0;
+
+    NSString *k = stage_key(host, slot);
+    [g_stage_owned_origin removeObjectForKey:k];
+    ShellStage *stage = ensure_stage(host, slot, k);
+    [stage clearOwnedCookies];
+    stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], g_stage_chaos[k], nil);
     stage.load = [stage loadRequest:[NSURLRequest requestWithURL:url]];
+    return (uint64_t)(__bridge void *)stage;
+}
+
+// Opens an Owned World behind `127.0.0.1:<front-door>`, authenticating via an `HttpOnly; SameSite=Strict` cookie
+// injected into the stage's isolated `WKWebsiteDataStore.httpCookieStore` + initial bootstrap header (never URL query tokens,
+// and strictly refused for non-loopback / Foreign origins).
+uint64_t shell_stage_open_owned(uint64_t host, uint32_t slot, const uint8_t *url_bytes, size_t len,
+                                const uint8_t *token_bytes, size_t token_len) {
+    stage_init_once();
+    if (!is_valid_world_token(token_bytes, token_len)) return 0;
+    NSString *raw = stage_text(url_bytes, len);
+    NSURL *url = [NSURL URLWithString:raw];
+    if (!url || ![url.scheme.lowercaseString isEqualToString:@"http"] || ![url.host isEqualToString:@"127.0.0.1"]) return 0;
+    unsigned int port = url.port.unsignedIntValue;
+    if (port < 1024 || port > 65535 || port == 47821) return 0;
+
+    NSString *k = stage_key(host, slot);
+    NSString *origin = [NSString stringWithFormat:@"http://127.0.0.1:%u", port];
+    NSString *token = stage_text(token_bytes, token_len);
+    g_stage_owned_origin[k] = origin;
+
+    ShellStage *stage = ensure_stage(host, slot, k);
+    stage.ownedPort = (uint16_t)port;
+    stage.ownedOrigin = origin;
+    stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], g_stage_chaos[k], origin);
+
+    NSString *setCookie = [NSString stringWithFormat:@"__clawban_ws_%u=%@; Path=/; HttpOnly; SameSite=Strict", port, token];
+    NSArray<NSHTTPCookie *> *cookies = [NSHTTPCookie cookiesWithResponseHeaderFields:@{ @"Set-Cookie": setCookie } forURL:url];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    [req setValue:token forHTTPHeaderField:@"X-Clawban-World-Token"];
+
+    WKHTTPCookieStore *store = stage.configuration.websiteDataStore.httpCookieStore;
+    if (cookies.count > 0) {
+        [store setCookie:cookies.firstObject completionHandler:^{
+            if (!stage.closed) stage.load = [stage loadRequest:req];
+        }];
+    } else {
+        stage.load = [stage loadRequest:req];
+    }
     return (uint64_t)(__bridge void *)stage;
 }
 
@@ -766,7 +878,7 @@ void shell_stage_set_schedule(uint64_t host, uint32_t slot, const uint8_t *json,
     g_stage_schedules[k] = clean;
     ShellStage *stage = g_stages[k];
     if (!stage) return;
-    stage_install_scripts(stage.configuration.userContentController, clean, g_stage_chaos[k]);
+    stage_install_scripts(stage.configuration.userContentController, clean, g_stage_chaos[k], g_stage_owned_origin[k]);
     [stage callAsyncJavaScript:@"if (window.__workshopApplySchedule) window.__workshopApplySchedule(JSON.parse(json))"
         arguments:@{ @"json": clean } inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 }
@@ -779,7 +891,7 @@ void shell_stage_set_chaos(uint64_t host, uint32_t slot, const uint8_t *json, si
     g_stage_chaos[k] = clean;
     ShellStage *stage = g_stages[k];
     if (!stage) return;
-    stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], clean);
+    stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], clean, g_stage_owned_origin[k]);
     [stage callAsyncJavaScript:@"if (window.__workshopApplyChaos) window.__workshopApplyChaos(JSON.parse(json))"
         arguments:@{ @"json": clean } inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 }
@@ -798,6 +910,7 @@ void shell_stage_close(uint64_t host, uint32_t slot) {
         ShellStage *stage = g_stages[k];
         [g_stage_schedules removeObjectForKey:k];
         [g_stage_chaos removeObjectForKey:k];
+        [g_stage_owned_origin removeObjectForKey:k];
         if (!stage) return;
         [stage closeStage];
         [g_stages removeObjectForKey:k];
@@ -813,6 +926,7 @@ void shell_stage_close_all(void) {
         }
         [g_stage_schedules removeAllObjects];
         [g_stage_chaos removeAllObjects];
+        [g_stage_owned_origin removeAllObjects];
     }
     shell_wake();
 }

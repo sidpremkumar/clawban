@@ -209,3 +209,36 @@ test "unapproved repo shows boot-command approval sheet, Approve & Boot emits Ap
     r.on(.DismissCrashBanner)
     assert !r.says("clawban-workshop recovered")
 }
+
+test "Owned live world renders status header with cold-start time, OpenOwned auth out, and 5/5 proxy-covered flows with 0 Uncovered badges" {
+    let r = rig()
+    let id = data.WorldId.new("w-owned-1")
+    let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1400, restarts: 0 }
+        approved_repos: ["/work/demo"]
+        worlds: [data.WorldSummary {
+            id: id.clone(), repo: "/work/demo", worktree: "/tmp/clawban-workshop/worlds/demo", branch: "feat/s4"
+            state: .Live, url: "http://127.0.0.1:42100", port: 41100, front_door_port: 42100
+            auth_token: tok.clone(), cold_start_ms: 185, pid: 2400, proxy_requests: 5, proxy_rejected: 2
+            proxy_flows: [
+                data.ProxyFlow { seq: 1, transport: "doc", method: "GET", path: "/", status: 200, duration_ms: 0.9 }
+                data.ProxyFlow { seq: 2, transport: "script", method: "GET", path: "/app.js", status: 200, duration_ms: 0.6 }
+                data.ProxyFlow { seq: 3, transport: "img", method: "GET", path: "/api/pixel.gif", status: 200, duration_ms: 0.4 }
+                data.ProxyFlow { seq: 4, transport: "http", method: "POST", path: "/api/order", status: 200, duration_ms: 1.1 }
+                data.ProxyFlow { seq: 5, transport: "http", method: "POST", path: "/api/save", status: 200, duration_ms: 1.2 }
+            ]
+        }]
+    })
+    assert r.a.s.outs == [.OpenOwned { url: "http://127.0.0.1:42100", token: tok }]
+    r.a.s.web.url = "http://127.0.0.1:42100"
+    r.a.s.web.tier = .Owned
+    r.a.s.web.status = .Ready
+    r.step()
+
+    assert r.a.s.web.uncovered_count() == 0 && r.a.s.web.covered_count() == 5
+    assert r.says("Owned") && r.says("feat/s4") && r.says("Cold start 185 ms") && r.says("127.0.0.1:42100")
+    assert r.says("Proxy 100% (5 covered") && r.says("0 Uncovered)") && r.says("2 blocked (403)")
+    assert r.says("0 Uncovered") && r.says("5 covered")
+    assert r.says("GET /app.js") && r.says("GET /api/pixel.gif") && r.says("POST /api/order") && r.says("POST /api/save")
+}

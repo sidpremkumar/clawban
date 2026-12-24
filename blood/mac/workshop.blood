@@ -12,6 +12,8 @@ struct WorkshopHere {
     open_host: Option<u64> = .None
     /// Remembered route to return to when toggling Workshop off via ⌥⌘W.
     before: sidebar.On = .Nothing
+    /// Card currently waiting on its `CardPage` to resolve worktree/branch for Take Over.
+    taking_over: Option<base.Id<base.of.Card>> = .None
 }
 
 fn WorkshopHere.new(at: ui.Id) -> WorkshopHere {
@@ -19,8 +21,12 @@ fn WorkshopHere.new(at: ui.Id) -> WorkshopHere {
 }
 
 /// Live `WKWebView` driver implementing `workshop.LiveSurface` over `shell.Stages`.
-layer WkStage(host: u64, slot: u32): workshop.LiveSurface needs { shell.Stages } {
-    fn open(url: str) -> bool { shell.Stages.open(host, slot, std.bytes.of_str(url)) != 0 }
+/// When `token` is non-empty, opens through `open_owned` (`HttpOnly; SameSite=Strict` cookie auth on `127.0.0.1:<front-door>`).
+layer WkStage(host: u64, slot: u32, token: str): workshop.LiveSurface needs { shell.Stages } {
+    fn open(url: str) -> bool {
+        if !token.is_empty() { shell.Stages.open_owned(host, slot, std.bytes.of_str(url), std.bytes.of_str(token)) != 0 }
+        else { shell.Stages.open(host, slot, std.bytes.of_str(url)) != 0 }
+    }
     fn inspect_at(x: f64, y: f64) { shell.Stages.inspect_at(host, slot, x, y) }
     fn send_input(input: workshop.SurfaceInput) {
         match input {
@@ -77,6 +83,37 @@ fn Mac.toggle_workshop(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+/// Starts Card "Take Over": switches to Workshop and requests the card's page to resolve its branch & worktree.
+fn Window.start_take_over(mut w: Window, card: base.Id<base.of.Card>) {
+    if !(w.side.on is .Workshop) { w.workshop.before = w.side.on }
+    w.workshop.taking_over = .Some(card)
+    w.side.on = .Workshop
+}
+
+/// Resolves a card's `(repo, worktree, branch)` from its `CardPage` + current `BoardPage` and boots its Owned World.
+fn Window.finish_take_over(mut w: Window, page: data.CardPage) {
+    if w.workshop.taking_over != .Some(page.card.id) { return }
+    w.workshop.taking_over = .None
+    let board: Option<data.Board> = if w.page is .Some(bp) && bp.0.board.id == page.card.board_id { .Some(bp.0.board.clone()) } else { .None }
+    let repo: str = if page.card.rex is .Some(x) && !x.value.repo_path.is_empty() { x.value.repo_path.clone() }
+        else if page.card.t3 is .Some(x) && !x.value.workspace_root.is_empty() { x.value.workspace_root.clone() }
+        else if board is .Some(b) && b.rex is .Some(x) && !x.value.repo_path.is_empty() { x.value.repo_path.clone() }
+        else if board is .Some(b) && b.t3 is .Some(x) && !x.value.workspace_root.is_empty() { x.value.workspace_root.clone() }
+        else if page.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.is_empty() { p.clone() }
+        else { "" }
+    if repo.is_empty() { return }
+    let worktree: str = if page.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.is_empty() { p.clone() } else { repo.clone() }
+    let branch: str = if page.card.agent is .Some(a) && a.value.branch is .Some(b) && !b.is_empty() { b.clone() }
+        else if page.card.rex is .Some(x) && !x.value.base_branch.is_empty() { x.value.base_branch.clone() }
+        else if page.card.t3 is .Some(x) && !x.value.base_branch.is_empty() { x.value.base_branch.clone() }
+        else if board is .Some(b) && b.rex is .Some(x) && !x.value.base_branch.is_empty() { x.value.base_branch.clone() }
+        else if board is .Some(b) && b.t3 is .Some(x) && !x.value.base_branch.is_empty() { x.value.base_branch.clone() }
+        else { "main" }
+    let id = data.WorldId.new("w-card-${base.first_chars(page.card.id.text(), 8)}")
+    w.workshop.screen.take_over(id, repo, worktree, branch)
+    w.asked += 1
+}
+
 /// Optional repo boot recipe file (`clawban-workshop.json`) read when booting a local worktree.
 @derive(std.Json, Eq)
 priv struct RepoRecipe { steps: Vec<data.BootStep> = [] }
@@ -101,52 +138,64 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
         for out in std.mem.replace(mut a.window.workshop.screen.outs, []) {
             match out {
                 .Open { url } => {
-                    provide { WkStage(h, WORKSHOP_SLOT) } {
+                    provide { WkStage(h, WORKSHOP_SLOT, "") } {
+                        let _ = a.window.workshop.screen.web.open_live(url)
+                    }
+                    a.window.workshop.open_host = .Some(h)
+                    changed = true
+                }
+                .OpenOwned { url, token } => {
+                    provide { WkStage(h, WORKSHOP_SLOT, token) } {
                         let _ = a.window.workshop.screen.web.open_live(url)
                     }
                     a.window.workshop.open_host = .Some(h)
                     changed = true
                 }
                 .OpenB { url } => {
-                    provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                    let b_tok = if a.window.workshop.screen.current_world() is .Some(w) && w.front_door_port > 0 && url.starts_with("http://127.0.0.1:${w.front_door_port}") { w.auth_token.clone() } else { "" }
+                    provide { WkStage(h, WORKSHOP_SLOT_B, b_tok) } {
                         let _ = a.window.workshop.screen.web_b.open_live(url)
                     }
                     a.window.workshop.open_host = .Some(h)
                     changed = true
                 }
                 .CloseStage => {
-                    provide { WkStage(h, WORKSHOP_SLOT) } {
+                    provide { WkStage(h, WORKSHOP_SLOT, "") } {
                         a.window.workshop.screen.web.close_live()
                     }
-                    provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                    provide { WkStage(h, WORKSHOP_SLOT_B, "") } {
                         a.window.workshop.screen.web_b.close_live()
                     }
                     a.window.workshop.open_host = .None
                     changed = true
                 }
                 .CloseStageB => {
-                    provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                    provide { WkStage(h, WORKSHOP_SLOT_B, "") } {
                         a.window.workshop.screen.web_b.close_live()
                     }
                     changed = true
                 }
                 .SyncSchedule => {
-                    provide { WkStage(h, WORKSHOP_SLOT) } {
+                    provide { WkStage(h, WORKSHOP_SLOT, "") } {
                         a.window.workshop.screen.web.sync_schedule_live()
                     }
                     if a.window.workshop.screen.stage_b_visible() {
-                        provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                        provide { WkStage(h, WORKSHOP_SLOT_B, "") } {
                             a.window.workshop.screen.web_b.sync_schedule_live()
                         }
+                    }
+                    if a.window.workshop.screen.current_world() is .Some(w) && (w.state is .Live) && w.front_door_port > 0 {
+                        let json = a.window.workshop.screen.web.schedule.to_json(a.window.workshop.screen.web.tier)
+                        a.window.orders.push(.Workshop(.SetSchedule { id: w.id, schedule_json: json }))
                     }
                     changed = true
                 }
                 .SyncChaos => {
-                    provide { WkStage(h, WORKSHOP_SLOT) } {
+                    provide { WkStage(h, WORKSHOP_SLOT, "") } {
                         a.window.workshop.screen.web.sync_chaos_live()
                     }
                     if a.window.workshop.screen.stage_b_visible() {
-                        provide { WkStage(h, WORKSHOP_SLOT_B) } {
+                        provide { WkStage(h, WORKSHOP_SLOT_B, "") } {
                             a.window.workshop.screen.web_b.sync_chaos_live()
                         }
                     }
@@ -167,13 +216,26 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     }
                     changed = true
                 }
-                .BootWorld { id, repo, worktree, worktree_root, steps, approved } => {
-                    a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved }))
+                .TakeOverWorld { id, repo, worktree, branch } => {
+                    let steps = load_repo_steps(worktree)
+                    let root = std.path.parent(worktree) ?? worktree.clone()
+                    a.window.workshop.screen.active_world = .Some(id.clone())
+                    a.window.workshop.screen.pending_worktree_root = root.clone()
+                    a.window.workshop.screen.last_boot_steps = steps.clone()
+                    if a.window.workshop.screen.approved_repos.contains(repo) {
+                        a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: root, steps, approved: true, branch: branch.clone() }))
+                    } else {
+                        a.window.workshop.screen.prompt_approval(id, repo, worktree, root, steps)
+                    }
                     changed = true
                 }
-                .ApproveAndBoot { id, repo, worktree, worktree_root, steps } => {
+                .BootWorld { id, repo, worktree, worktree_root, steps, approved, branch } => {
+                    a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved, branch: branch.clone() }))
+                    changed = true
+                }
+                .ApproveAndBoot { id, repo, worktree, worktree_root, steps, branch } => {
                     a.window.orders.push(.Workshop(.ApproveRepo { repo: repo.clone(), commands: steps.clone() }))
-                    a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved: true }))
+                    a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved: true, branch: branch.clone() }))
                     changed = true
                 }
                 .CancelWorld { id } => {
@@ -188,10 +250,10 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
         }
         if drain_both_stages(h, mut a.window.workshop.screen) { changed = true }
     } else if a.window.workshop.open_host is .Some(prev) {
-        provide { WkStage(prev, WORKSHOP_SLOT) } {
+        provide { WkStage(prev, WORKSHOP_SLOT, "") } {
             a.window.workshop.screen.web.close_live()
         }
-        provide { WkStage(prev, WORKSHOP_SLOT_B) } {
+        provide { WkStage(prev, WORKSHOP_SLOT_B, "") } {
             a.window.workshop.screen.web_b.close_live()
         }
         a.window.workshop.open_host = .None

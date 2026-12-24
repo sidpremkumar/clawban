@@ -180,7 +180,7 @@ priv fn draw_xray_bar(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             v.text("hint", "Hold Option over any element to inspect its HTTP request", t.words(mut v, .Meta, .TextDim))
         }
         v.space()
-        let n = s.web.ring.len()
+        let n = std.num.max(s.web.ring.len(), s.web.flows.len())
         kit.badge(mut v, "count", if n == 1 { "1 request" } else { "$n requests" }, kit.BadgeLook { as_: .Mono }, t)
         if s.web.xray is .None && s.web.ring.latest() is .Some(last) {
             v.text("latest", last.summary(), t.words(mut v, .Mono, .TextFaint))

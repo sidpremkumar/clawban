@@ -59,15 +59,33 @@ pub struct WorldLogLine {
     pub text: str
 }
 
+/// One traffic event captured by a world's authenticated reverse-proxy front door (100% traffic coverage).
+@derive(std.Json, Eq)
+pub struct ProxyFlow {
+    pub seq: u64
+    pub transport: str = "http"
+    pub method: str = "GET"
+    pub path: str = "/"
+    pub status: u16 = 0
+    pub duration_ms: f64 = 0.0
+    pub state: str = "done"
+    pub detail: str = ""
+}
+
 /// Snapshot of a single world reported by `clawban-workshop` to `clawban-engine` and read by the Mac UI.
 @derive(std.Json, Eq)
 pub struct WorldSummary {
     pub id: WorldId
     pub repo: str
     pub worktree: str
+    pub branch: str = ""
     pub state: WorldState
     pub url: str = ""
     pub port: u16 = 0
+    pub front_door_port: u16 = 0
+    /// Per-world cryptographic bootstrap token minted in `clawban-workshop`; memory-only, never persisted or logged.
+    pub auth_token: str = ""
+    pub cold_start_ms: u64 = 0
     pub pid: u32 = 0
     pub step: str = ""
     pub progress: u32 = 0
@@ -75,6 +93,9 @@ pub struct WorldSummary {
     pub error: str = ""
     pub logs: Vec<WorldLogLine> = []
     pub pending_approval: Option<WorldApproval> = .None
+    pub proxy_requests: u64 = 0
+    pub proxy_rejected: u64 = 0
+    pub proxy_flows: Vec<ProxyFlow> = []
 }
 
 /// Supervision health of the 4th program `clawban-workshop`.
@@ -97,8 +118,9 @@ pub struct WorkshopPage {
 /// Lifecycle orders queued by `Program.App` in `clawban-engine` and polled by `Program.Workshop`.
 @derive(std.Json, Eq)
 pub enum WorkshopOrder {
-    Boot { id: WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<BootStep>, approved: bool }
+    Boot { id: WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<BootStep>, approved: bool, branch: str = "" }
     ApproveRepo { repo: str, commands: Vec<BootStep> }
+    SetSchedule { id: WorldId, schedule_json: str }
     Cancel { id: WorldId }
     Stop { id: WorldId }
 }
@@ -111,9 +133,11 @@ pub enum WorkshopCall {
     /// Sent ONLY by `Program.Workshop` to claim queued lifecycle orders.
     PollOrders
     /// Sent ONLY by `Program.App` to request booting a repository world.
-    BootWorld { id: WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<BootStep>, approved: bool }
+    BootWorld { id: WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<BootStep>, approved: bool, branch: str = "" }
     /// Sent ONLY by `Program.App` after the user confirms the exact boot commands in the approval sheet.
     ApproveRepo { repo: str, commands: Vec<BootStep> }
+    /// Sent ONLY by `Program.App` to push an S2 event-order schedule to a world's front-door reverse proxy.
+    SetSchedule { id: WorldId, schedule_json: str }
     /// Sent ONLY by `Program.App` to cancel an in-flight cold start and tear down its process group.
     CancelWorld { id: WorldId }
     /// Sent ONLY by `Program.App` to stop a live world cleanly.
@@ -143,7 +167,7 @@ pub fn Call.may_come_from_workshop(call: Call) -> bool {
 pub fn WorkshopCall.may_come_from(call: WorkshopCall, program: Program) -> bool {
     match program {
         .Workshop => call is .Heartbeat { .. } | .PollOrders | .Status
-        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .CancelWorld { .. } | .StopWorld { .. } | .Status
+        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .Status
         .Server => false
     }
 }

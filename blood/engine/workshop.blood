@@ -79,16 +79,16 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             w.pending_orders.push(.ApproveRepo { repo: repo.clone(), commands: commands.clone() })
             (.Ok, true)
         }
-        .BootWorld { id, repo, worktree, worktree_root, steps, approved } => {
+        .BootWorld { id, repo, worktree, worktree_root, steps, approved, branch } => {
             let is_ok = w.is_repo_approved(repo, steps)
             let summary = if is_ok {
                 data.WorldSummary {
-                    id: id.clone(), repo: repo.clone(), worktree: worktree.clone()
+                    id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone()
                     state: .Prepared, step: "Starting…", total_steps: steps.len().to_u32()
                 }
             } else {
                 data.WorldSummary {
-                    id: id.clone(), repo: repo.clone(), worktree: worktree.clone()
+                    id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone()
                     state: .Cold, total_steps: steps.len().to_u32()
                     pending_approval: .Some(data.WorldApproval {
                         repo: repo.clone(), cwd: worktree.clone(), commands: steps.clone()
@@ -101,8 +101,12 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             } else {
                 w.worlds.push(summary)
             }
-            w.pending_orders.push(.Boot { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved: is_ok && approved })
+            w.pending_orders.push(.Boot { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved: is_ok && approved, branch: branch.clone() })
             (.Ok, true)
+        }
+        .SetSchedule { id, schedule_json } => {
+            w.pending_orders.push(.SetSchedule { id: id.clone(), schedule_json: schedule_json.clone() })
+            (.Ok, false)
         }
         .CancelWorld { id } => {
             w.pending_orders.push(.Cancel { id: id.clone() })
@@ -127,6 +131,9 @@ pub fn WorkshopState.on_worker_died(mut w: WorkshopState, reason: str) -> bool {
             world.state = .Invalid
             world.pid = 0
             world.url = ""
+            world.front_door_port = 0
+            world.auth_token = ""
+            world.proxy_flows = []
             world.step = "Interrupted by worker restart"
             world.error = "clawban-workshop stopped ($why); re-boot world to reconnect."
         }
