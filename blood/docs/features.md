@@ -54,7 +54,9 @@ line here is open**, that is until every line says "merged".
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
-| The Shipping Yard | 8 | 6e | its list merged; in the window not begun | 620 / 200 |
+| The Shipping Yard: its list | 8 | 6e | merged | – |
+| The Shipping Yard in the window, with its chats and the message board | 8 | 6e | in PR #690 | – |
+| The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | not begun | after the canvases in the window |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
@@ -74,6 +76,7 @@ line here is open**, that is until every line says "merged".
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
 | The card's page: starting an agent | 8 | 3c | merged | |
+| The card's page: a half-typed secret goes with the page, the window and the engine, as in the chats | 8 | 3c | not begun | with the lines above |
 | The card's sheets for labels and for its thread | 8 | 3c | merged | |
 | The card's sheet for a ticket in Linear | 8 | 3c | merged | 230 / 165 |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
@@ -105,12 +108,16 @@ line here is open**, that is until every line says "merged".
 | The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | not begun | 75 / 30 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
+| Threads that no card has, found by their titles: the engine's part | 8 | 6h | in PR #692 | – |
 | Search, and what a new session's words are about already | 8 | 6f | merged | 966 / 191, with the next line |
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | in PR #694 | |
 | Import: its window | 8 | 6f | being built | |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f, once 6h's `SearchThreads` is merged | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
-| New Session: in the window, with the form for a board, skills after a slash, files and similar sessions | 8 | 6a | not begun | 350 / 150 |
+| New Session: in the window, with the form for a board beside it | 8 | 6a | in PR #685 | – |
+| New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | not begun | 80 / 50 |
+| New Session: skills after a slash, files, similar sessions and a pasted pull request | 8 | 6a, with 6e's lists | not begun | 350 / 150 for this and the line above |
+| New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
