@@ -62,11 +62,14 @@ fn from_word(text: str) -> str {
     text[at..].clone()
 }
 
-/// On one line, in at most `most` characters: for lists and notifications.
-fn one_line(text: str, most: u64) -> str {
-    let words: str = std.text.join(entries(unix(text).replace("\n", " ").replace("\t", " ").split(" "), text.len(), text.len()), " ")
-    if std.text.char_count(words) > most { "${trimmed(first(words, most))}…" } else { words }
-}
+/// See [[base.noted]]. The "…" isn't among the `most` characters.
+fn one_line(text: str, most: u64) -> str { base.noted(text, most + 1) }
+
+/// The longest sentence of whoever reviewed or checked, in a message to a coordinator. A goal and what the user decided go in whole.
+const SAID_MOST: u64 = 600
+
+/// Several texts of others in one line.
+fn noted_all(all: Vec<str>, between: str) -> str { std.text.join(all.map { one => base.noted(one, SAID_MOST) }, between) }
 
 /// The same but for upper and lower case.
 fn same(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }

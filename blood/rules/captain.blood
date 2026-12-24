@@ -16,7 +16,7 @@ priv fn crew_prompt(boards: data.Workspace, settings: data.Settings, id: base.Id
 }
 
 priv fn on_t3(board: data.Board, seat: data.Seat, most: u64) -> str {
-    let named: str = "for the Clawban board \"${board.name}\" (board id ${board.id.text()})"
+    let named: str = "for the Clawban board \"${base.noted(board.name)}\" (board id ${board.id.text()})"
     let who: str = "You are the **captain** (coordinator) $named."
     let part: str = "$ALONE\n$ASK\n$HEARS\n$SUBTASKS$HANDS_OFF"
     let ends: str = ALONE_STARTS
@@ -42,7 +42,7 @@ priv fn on_t3(board: data.Board, seat: data.Seat, most: u64) -> str {
 }
 
 priv fn on_rex(board: data.Board, seat: data.Seat) -> str {
-    let named: str = "for the Clawban Rex board \"${board.name}\" (board id ${board.id.text()})"
+    let named: str = "for the Clawban Rex board \"${base.noted(board.name)}\" (board id ${board.id.text()})"
     let who: str = "You are the **captain** (coordinator) $named."
     let own: str = REX_NOTIFY
     if seat == .Minion {
@@ -62,16 +62,16 @@ priv fn about_linear(board: data.Board) -> str {
     let said: str = "This is a local board (not synced to Linear)."
     if board.linear is .Some(kept) {
         let to: view data.LinearLink = kept.value
-        said = "The board mirrors Linear (${to.project_name ?? to.team_name}, team ${to.team_key}). Cards you add or edit sync to Linear automatically; keep titles and notes good enough to read as Linear issues. Each synced card's `linear.assignee` is who the issue is assigned to in Linear (`is_you: true` is the user). Use it when the user talks about who owns work, e.g. \"my cards\" or \"what's Sam working on\". Assignment is changed in Linear, not through Clawban."
+        said = "The board mirrors Linear (${base.noted(to.project_name ?? to.team_name)}, team ${base.noted(to.team_key, 20)}). Cards you add or edit sync to Linear automatically; keep titles and notes good enough to read as Linear issues. Each synced card's `linear.assignee` is who the issue is assigned to in Linear (`is_you: true` is the user). Use it when the user talks about who owns work, e.g. \"my cards\" or \"what's Sam working on\". Assignment is changed in Linear, not through Clawban."
     }
     if board.pr_labels.is_empty() { return said }
-    let labels: str = std.text.join(board.pr_labels.map { l => "`$l`" }, ", ")
+    let labels: str = std.text.join(board.pr_labels.map { l => "`${base.noted(l, 60)}`" }, ", ")
     "$said Clawban automatically adds the GitHub labels $labels to every PR an agent opens for this board's cards (unless a card has its own PR labels), so agents don't need to label their PRs."
 }
 
 priv fn linked(board: data.Board) -> str {
     if board.linked_canvases.is_empty() { return "" }
-    let named: Vec<str> = board.linked_canvases.map { c => "${c.value.title} (${c.value.address()}, id `${c.value.id.text}`)" }
+    let named: Vec<str> = board.linked_canvases.map { c => "${base.noted(c.value.title)} (${c.value.address()}, id `${c.value.id.text}`)" }
     " Linked now: ${std.text.join(named, "; ")}."
 }
 

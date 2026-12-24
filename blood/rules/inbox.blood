@@ -130,23 +130,24 @@ priv fn settle(mut board: data.Board, i: u64, how: str, at: base.Moment) {
     }
 }
 
+/// Only what the user typed here goes as it is. Their answer that an agent passes on arrives whole, on one line.
 priv fn tell_minion(board: data.Board, item: data.InboxItem, answer: str, by: data.Caller, on_own: bool) -> Vec<data.Command> {
     if board.minion.is_none() { return [] }
-    let text: str = if by == .User { "[User] Re: ${item.summary} — $answer" } else if on_own {
+    let text: str = if by == .User { "[User] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — $answer" } else if on_own {
         let name: str = agent_name(by)
-        "[$name] Re: ${item.summary} — $answer (the ${std.text.lower(name)} answered this, not the user, and it is still the user's to change)"
-    } else { "[User] Re: ${item.summary} — $answer${passed_on(by)}" }
+        "[$name] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — ${base.noted(answer, WORDS)} (the ${std.text.lower(name)} answered this, not the user, and it is still the user's to change)"
+    } else { "[User] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — ${base.in_a_line(answer)}${passed_on(by)}" }
     [.Crew(.Tell { board: board.id, seat: .Minion, card: card_of(item), text, notes: [] })]
 }
 
 /// What the captain hears when the user brings an item to talk it through.
 priv fn to_discuss(boards: data.Workspace, item: data.InboxItem, fence: base.Fence) -> str {
-    let text: str = "[Inbox] ${item.summary}"
+    let text: str = "[Inbox] ${base.noted(item.summary, SUMMARY_LIMIT)}"
     if card_of(item) is .Some(id) {
         for card in boards.cards {
             if card.value.id != id { continue }
             let issue: str = if card.value.linear is .Some(link) { "${link.value.identifier} " } else { "" }
-            text.push("\nCard: $issue${card.value.title} clawban://card/${id.text()}")
+            text.push("\nCard: ${base.noted("$issue${card.value.title}")} clawban://card/${id.text()}")
         }
     }
     let detail: str = item.detail.trim()
@@ -154,8 +155,8 @@ priv fn to_discuss(boards: data.Workspace, item: data.InboxItem, fence: base.Fen
     if !item.options.is_empty() { text.push("\n\nOptions:") }
     for i in 0..item.options.len() {
         let option: view data.InboxOption = item.options[i].value
-        text.push("\n${i + 1}. ${option.label}")
-        if option.detail is .Some(more) { text.push(" — $more") }
+        text.push("\n${i + 1}. ${base.noted(option.label, 200)}")
+        if option.detail is .Some(more) { text.push(" — ${base.noted(more, WORDS)}") }
         if item.pick is .Some(pick) { if pick.to_u64() == i { text.push(" (the minion's pick)") } }
     }
     let id: str = item.id.text.clone()

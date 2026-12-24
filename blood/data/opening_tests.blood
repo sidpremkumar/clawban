@@ -1,0 +1,54 @@
+namespace data
+
+const POND: str = "https://github.com/acme/pond/pull/7"
+
+test "the user's own address for a pull request is filled in from the link's checked parts, and nothing in the link adds to it" {
+    let whole: str = "https%3A%2F%2Fgithub%2Ecom%2Facme%2Fpond%2Fpull%2F7"
+    for (text, wanted) in [
+        (" review://open/{owner}/{repo}?n={number}&u={url} ", "review://open/acme/pond?n=7&u=$whole"), ("https://example.com/{owner}/{repo}/{number}", "https://example.com/acme/pond/7")
+        ("review:{number}", "review:7"), ("my-app.2+x:///{repo}", "my-app.2+x:///pond"), ("review://user@host:8080/{repo}", "review://user@host:8080/pond"), ("review://open", "review://open")
+        // The scheme and the host are the user's own words.
+        ("{owner}://open", "-"), ("{repo}:7", "-"), ("app.{owner}:7", "-"), ("review://{owner}/7", "-"), ("review://{owner}", "-"), ("review://x.{repo}:80/7", "-"), ("https://{owner}.example.com/7", "-"), ("review://%41/7", "-"), ("{url}", "-"), ("https:{owner}", "-")
+        // No address.
+        ("", "-"), ("  ", "-"), ("no address", "-"), ("example.com/{repo}", "-"), ("review:", "-"), (":7", "-"), ("7up://a", "-"), ("review://a b", "-"), ("review://a/\\n{repo}", "-"), ("review://a\\{repo}", "-"), ("https:///{repo}", "-"), ("http:pond", "-")
+    ] { assert (own_address(text.replace("\\n", "\n"), POND) ?? "-") == wanted }
+    // The same whatever follows in the link, and only for a pull request.
+    let text: str = "review://open/{owner}/{repo}/{number}?u={url}"
+    for more in ["/files", "?a=1&{owner}", "#c{repo}", "/files?x=%0A&y=/../..#{url}"] { assert own_address(text, "$POND$more") == own_address(text, POND) && own_address(text, POND).is_some() }
+    for other in ["https://github.com/acme/pond/issues/7", "https://example.com/acme/pond/pull/7", "https://github.com/acme/../pull/7", "https://github.com/ac%2Fme/pond/pull/7", "https://github.com/{repo}/pond/pull/7", "https://linear.app/v/issue/PLA-1", ""] {
+        assert own_address(text, other).is_none()
+    }
+    // What a part could bring along is escaped.
+    assert escaped("a/b?c=d&e#f\n{url}%", "-_.~") == "a%2Fb%3Fc%3Dd%26e%23f%0A%7Burl%7D%25"
+}
+
+test "an address for a file, a script, another computer or Clawban itself is never the user's own one, however it is written" {
+    for scheme in [
+        "file", "javascript", "data", "about", "blob", "vbscript", "applescript", "smb", "afp", "ftp", "ssh", "telnet", "x-apple.systempreferences", "x-apple", "x-apple-reminderkit", "X-Apple.Anything", "vnc", "nfs", "cifs", "sftp", "x-man-page", "shortcuts", "clawban", "clawban-runelab", "clawban-dev", "FILE", "JavaScript", "Clawban", " file", "file ", "\tdata", "java script", "bloCK", "ſsh"
+    ] {
+        assert !may_be_own("$scheme://a/7") && !may_be_own("$scheme:7") && own_address("$scheme://a/{number}", POND).is_none() && own_address("$scheme:{number}", POND).is_none()
+    }
+    for fine in ["review://a/7", "review:7", "filed://a", "https://example.com/7"] { assert may_be_own(fine) }
+}
+
+test "the window takes only what the known apps get for this very link, and the user's own address only with its setting" {
+    let ticket: str = "https://linear.app/v/issue/PLA-1/a-title?x=1#c"
+    let (task, page): (str, str) = ("donzo://task/tsk:a%201", "linear://linear.app/v/issue/PLA-1/a-title?x=1#c")
+    let review: str = "linear://linear.app/review/acme/pond/pull/7"
+    let cases: Vec<(str, Vec<str>, Vec<str>)> = [
+        (ticket.clone(), [task.clone(), page.clone()], [task.clone(), page.clone()]), (POND.clone(), ["donzo-code://pr/acme/pond/7", review.clone()], ["donzo-code://pr/acme/pond/7", review.clone()])
+        // One bad entry is left out, and the others stay.
+        (ticket.clone(), ["file:///usr/bin/true", "linear://evil.example/v/issue/PLA-1", "linear://linear.app/v/issue/PLA-2", "donzo://task/", "donzo://task/a/b", "donzo://task/a?b", "donzo://settings/a", "DONZO://task/a", "clawban://board/x", "https://example.com", "", page.clone()], [page.clone()])
+        (POND.clone(), ["donzo-code://pr/acme/pond/8", "donzo-code://pr/acme/pond/7/x", "donzo-code://evil/acme/pond/7", task.clone(), page.clone(), "$review?x"], [])
+        ("https://linear.app/v/project/pond-1", [task.clone(), "linear://linear.app/v/project/pond-1"], ["linear://linear.app/v/project/pond-1"])
+        ("https://example.com/a", [task.clone(), page.clone(), "https://example.com/a"], []), ("file:///usr/bin/true", ["file:///usr/bin/true"], []), ("", [""], [])
+    ]
+    for (url, apps, left) in cases { assert Opening { apps: apps.clone() }.checked(url) == left }
+    let own: str = "review://open/7"
+    for by in [Option<PrTarget>.None, .Some(.Browser), .Some(.LinearApp), .Some(.DonzoCode), .Some(.Custom)] {
+        assert Opening { own: .Some(own.clone()), by }.checked(POND) == (if by == .Some(.Custom) { [own.clone()] } else { [] })
+        assert Opening { own: .Some(own.clone()), by }.checked(ticket).is_empty() && Opening { own: .Some("file:///a"), by }.checked(POND).is_empty()
+        // Among the apps it is no known one.
+        assert Opening { apps: [own.clone()], by }.checked(POND).is_empty()
+    }
+}

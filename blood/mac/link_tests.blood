@@ -35,6 +35,7 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
             if words == "no" { fail data.Refused { why: "T3 Code didn't answer." } }
             return .Own(.FoundThreads(data.FoundThreads {}))
         }
+        if what is .Sources(.Opens { url }) { return .Own(.Opens(data.Opening { apps: [url.replace("https", "linear")] })) }
         if !(what is .Boards | .Search(_)) { fail data.Refused { why: "That board is gone." } }
         Shared.with_mutex(state) { mut f =>
             if !f.is_up { fail data.Gone { may_have_acted: false } }
@@ -93,7 +94,16 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
 }
 
 /// The next that comes, within ten seconds.
-priv fn next(l: Link) -> Option<Came> { l.came.recv_timeout(10_000_000_000).ok() }
+priv fn hears(l: Link) -> Option<Came> { l.came.recv_timeout(10_000_000_000).ok() }
+
+/// The next but for `.Missed`.
+priv fn next(l: Link) -> Option<Came> {
+    loop {
+        let came: Option<Came> = hears(l)
+        // Each engine says it once at its start, before or after a page.
+        if !(came is .Some(.Missed)) { return move came }
+    }
+}
 
 priv fn boards_of(what: Option<Came>) -> str { if what is .Some(.Page { it }) && it.page is .Boards(page) { page.suggested[0].name.clone() } else { "" } }
 
@@ -157,6 +167,21 @@ test "an engine that dies is started again, and what is on screen is read anew" 
                 moment()
             }
             set(state) { mut f => ok.push(f.starts == 1 && f.answered.len() == 3 && f.answered.contains((4, true)) && f.answered.contains((5, false)) && f.answered.contains((6, false))) }
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "how labelling pull requests went comes to the window, and that nobody will hear it from another engine" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let (ok, garden): (Vec<bool>, base.Id<base.of.Board>) = ([], base.Id { uuid: std.Uuid { hi: 1, lo: 1 } })
+            ok.push(hears(l) is .Some(.Joined) && hears(l) is .Some(.Missed))
+            set(state) { mut f => f.events.push(.PullsLabelled { board: garden, went: data.LabelsWent { labelled: 2 } }) }
+            ok.push(hears(l) is .Some(.Labelled { board, went }) && board == garden && went.labelled == 2)
+            set(state) { mut f => f.is_up = false }
+            ok.push(hears(l) is .Some(.Apart { .. }) && hears(l) is .Some(.Joined) && hears(l) is .Some(.Missed))
             ok
         }
         assert !held.contains(false)
@@ -257,6 +282,29 @@ test "a slow look outside holds up no other page, and neither does one that fail
             }
             assert !held.contains(false)
         }
+    }
+}
+
+test "where a pressed link opens is known while a slow look outside stands still" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker, shell.Room } {
+        let held = with_link(Far {}) { l, state =>
+            let ok: Vec<bool> = []
+            settles(l, [.SearchThreads("pier"), .Boards])
+            begins(state, 1)
+            for n in [7u64, 8] {
+                let what = data.Read.Sources(.Opens { url: "https://linear.app/a/issue/A-$n" })
+                l.fresh(n, what)
+                ok.push(next(l) is .Some(.Fresh { n: came, it: .Ok(it) }) && came == n && it.read == what && it.page is .Own(.Opens(_)))
+            }
+            // It still stands there.
+            set(state) { mut f =>
+                ok.push(f.far == 1 && !f.may_go_on)
+                f.may_go_on = true
+            }
+            ok.push(next(l) is .Some(.Page { it }) && it.read == .SearchThreads("pier"))
+            ok
+        }
+        assert !held.contains(false)
     }
 }
 

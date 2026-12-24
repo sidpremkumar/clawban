@@ -121,11 +121,11 @@ fn Owner.forget_gone(mut o: Owner) -> bool {
 }
 
 /// Why captains and minions couldn't start. That of a mission's mate is in the inbox.
-fn Owner.unseated(o: Owner) -> Vec<data.Trouble> {
+fn Owner.unseated(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
     let out: Vec<data.Trouble> = []
     for s in o.starts {
         let .Some(why) = s.ended else { continue }
-        if s.seat is .MissionMate(_) || o.seen.at.since(why.since).ms > TOLD_FOR.ms { continue }
+        if s.seat is .MissionMate(_) || of.is_some() && of != .Some(s.board) || o.seen.at.since(why.since).ms > TOLD_FOR.ms { continue }
         out.push(data.Trouble { since: why.since, text: "No new ${seat_in_words(o.boards.value, s.board, s.seat)}: ${why.text}" })
     }
     out
