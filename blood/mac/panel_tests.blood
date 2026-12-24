@@ -71,7 +71,16 @@ test "a board's panel has a width of its own, and nothing is kept of one that is
     r.hear(.Side { what: .Go(.Board(number(1))) })
     r.shows(board_page(1, true))
     assert r.a.window.panel.wide() == wide
+    // The one that isn't on show: the other says itself how far to the side it is.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, true))
     let _ = r.a.window.left.value.boards.value.scroll_x.insert(number<base.of.Board>(1).text(), 40.0)
+    // Without an engine, beside an older one that has the folder, and in a folder that has no boards now, nothing is forgotten.
+    r.came(.Apart { why: data.Refused { why: "An older Clawban has the folder." }, gave_up: false })
+    r.came(.Quiet { why: "It died." })
+    r.page(.Boards(data.BoardsPage {}))
+    r.page(boards(2))
+    assert kept(r) == [number<base.of.Board>(1).text()] && !r.a.window.left.value.boards.value.scroll_x.is_empty()
     r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(2), name: "Board 2", symbol: "tray", open: 2 }] }))
     assert kept(r).is_empty() && r.a.window.left.value.boards.value.scroll_x.is_empty()
 }

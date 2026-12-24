@@ -566,18 +566,16 @@ priv fn Saving.keeps(mut s: Saving, a: Mac) needs { std.sys.Fs, std.sys.Random, 
     s.saved = s.kept.save(a.work())
 }
 
-/// What the window asked for goes to the engine.
+/// What the window asked for goes out: after each turn, and after what it is told between two of them. Everything that somebody outside the
+/// window is to do for it is taken out here and nowhere else, or it would wait for the next event.
 fn Mac.passes_on(mut a: Mac, mut s: Saving, link: Link) needs { std.sys.Fs, std.sys.Random, files.Notes } {
     s.keeps(a)
     a.window.hand_over(link)
 }
 
-/// A turn, with `hand` for what else is taken out of the app.
-priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -> bool needs { Screen } {
-    let goes_on = l.turn_keeping({ mut a =>
-        s.keeps(a)
-        hand(mut a)
-    })
+/// A turn. `hand` saves, and takes out of the app what it gives.
+priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac, mut Saving|) -> bool needs { Screen } {
+    let goes_on = l.turn_keeping({ mut a => hand(mut a, mut s) })
     if goes_on && !s.saved && s.told { l.send(.Unsaved) }
     s.told = s.saved
     goes_on
@@ -587,8 +585,8 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -
 fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<(Timing, u64)>, trouble: str) needs { Screen, shell.Links, shell.Notices, std.sys.Clock, std.sys.Env } {
     let minute: i64 = 0
     let says = trouble.clone()
-    while turn(mut l, mut s, { mut a =>
-        a.window.hand_over(link)
+    while turn(mut l, mut s, { mut a, mut saving =>
+        a.passes_on(mut saving, link)
         a.window.making.mint()
         a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
         // A file that wasn't read is never written.
@@ -691,7 +689,7 @@ priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Nati
     let (a, s) = began(word)
     a.window.stand = .Apart { why: why.clone(), gave_up: false }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    while turn(mut l, mut s, { mut _a => }) {}
+    while turn(mut l, mut s, { mut a, mut saving => saving.keeps(a) }) {}
     s.kept.end()
 }
 

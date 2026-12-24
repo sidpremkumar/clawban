@@ -142,8 +142,9 @@ fn Window.keep_left(mut w: Window, board: str, move kept: json.Kept<screens.capt
     w.rests += 1
 }
 
-/// Nor of boards that are gone since the page before.
+/// Nor of boards that are gone since the page before. A page without any forgets none: their folder may only be another one, or away.
 fn Window.forget_boards(mut w: Window, now: [data.BoardRow]) {
+    if now.is_empty() { return }
     for was in w.boards.boards {
         if now.any({ b => b.id == was.id }) { continue }
         let key = was.id.text()
