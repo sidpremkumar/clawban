@@ -103,6 +103,7 @@ fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.
     // What was heard before this may have ended the window, and the app can't draw it then. Nobody gets its picture any more.
     if l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) {
         if heard is .PastePicture { path } { forget(path) }
+        if heard is .Written { paths, .. } { for path in paths { forget(path) } }
         return
     }
     if App.typed(l.seat.app, win, slot, move heard) is .Some(msg) { l.send_to(win, msg) }

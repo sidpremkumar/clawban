@@ -25,6 +25,8 @@ priv const RULE: f32 = 1.0
     @std.Json(omit_empty: true) pub mission: Option<base.Id<base.of.Mission>> = .None
     /// The Shipping Yard shows the message board in place of the board's chat.
     pub crew_open: bool = false
+    /// There the board's chat has all the room, without the board's canvas beside it.
+    pub board_canvas_hidden: bool = false
     pub mission_collapsed: bool = false, pub open: bool = false, pub shipping_yard: bool = false, pub tab: Tab = .Chat
 }
 
@@ -56,6 +58,8 @@ pub enum In {
     Run { wish: Wish, seat: data.Seat, turn: u64 }
     Menu { which: Listed }
     Open { what: Under }
+    /// Hides the board's canvas in the yard, or shows it again.
+    Canvas
     /// Closes what `Open` opened.
     Shut
     /// The chat of a card's agent, or for `.None` the captain's.
@@ -273,6 +277,9 @@ pub fn Panel.toggle_yard(mut s: Panel) {
     s.outs.push(.Keep)
 }
 
+/// Whether the yard shows the board's own chat, the only one that the board's canvas belongs to.
+pub fn Panel.on_board_chat(s: Panel) -> bool { s.in_yard() && !s.left.crew_open && s.left.agent_card.is_none() && s.left.mission.is_none() }
+
 /// The message board, in the yard.
 pub fn Panel.open_crew(mut s: Panel) {
     s.covered = false
@@ -395,6 +402,10 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
             if to != now { s.width = to }
         }
         .Close => s.close()
+        .Canvas => {
+            s.left.board_canvas_hidden = !s.left.board_canvas_hidden
+            s.outs.push(.Keep)
+        }
         .Back => {
             s.left.agent_card = .None
             s.keeps()
