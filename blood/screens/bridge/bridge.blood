@@ -138,7 +138,7 @@ priv fn Bridge.show_pages(mut s: Bridge) {
         let .Item { at } = s.lines[i] else { continue }
         if !is_drawn(s.rows[at]) { continue }
         let key = key_of(s.rows[at])
-        if s.is_open(i, key) { wanted.push(screens.page.Wanted { key, title: title_of(s.rows[at]) }) }
+        if s.is_open(i, key) { wanted.push(screens.page.Wanted { key, kind: .Item, title: title_of(s.rows[at]) }) }
     }
     s.pages.shows(wanted)
     for key in s.pages.missing() { if drawn_for(s.rows, key) is .Some(html) { s.pages.came(key, .Page(screens.page.Source.of_item(html))) } }
@@ -331,7 +331,7 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
-        .Drawn(what) => s.pages.on(move what)
+        .Drawn(what) => s.pages.on(what)
     }
 }
 

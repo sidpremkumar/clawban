@@ -182,6 +182,8 @@ fn Window.shows_chat(mut w: Window, is_open: bool) {
 fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
     for out in move outs {
         match move out {
+            // `item_of` leaves out what a call drew until this window has cards for it.
+            .Drew { .. } | .Pressed { .. } => ()
             .Send { chat: key, id, text, pictures, steer } => {
                 // `with_copies` puts names in the place of these paths.
                 w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn }, pictures: pictures.clone() }))
