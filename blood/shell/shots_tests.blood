@@ -52,6 +52,13 @@ test "a long page is cut off, and a part is drawn where it ends up" {
         let did = plays(shot("#a"), still(900.0, part))
         assert did[4] == why
     }
+    // One that says it is very wide ends where the widest page does, also when it only becomes so at the new height.
+    let news = still(900.0, .Some(box(100.0, 0.0, 300.0, 20_000.0)))
+    news.push(sees(900.0, 0.0, .Some(box(100.0, 0.0, 50_000.0, 20_000.0))))
+    let grown = plays(shot("#a"), news)
+    assert grown[5] == "take 100 0 2300 10000"
+    assert cut(box(100.0, 0.0, 50_000.0, 20_000.0)) == .Some(box(100.0, 0.0, 2_300.0, 10_000.0))
+    assert cut(box(2_400.0, 0.0, 50.0, 50.0)) is .None && cut(box(50_000.0, 0.0, 50.0, 50.0)) is .None
 }
 
 test "what fails or hangs ends with a reason" {

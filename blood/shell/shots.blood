@@ -24,6 +24,8 @@ priv const APART: u64 = 0
 priv const FIRST_H: f64 = 800.0
 /// A longer page is cut off here. The engine says so to whoever asked.
 priv const MOST_H: f64 = 10_000.0
+/// The widest page there may be. Nothing right of it is drawn, however wide the page says that a part is.
+priv const MOST_W: f64 = 2_400.0
 priv const POLL: f64 = 0.1
 /// How many times in a row a page has to be as high as before.
 priv const STEADY: u64 = 3
@@ -98,7 +100,7 @@ priv fn ended(why: str) -> (ShotStep, Vec<ShotDo>) { (.Drawing, [.End(why.clone(
 /// What of it can be drawn, if anything. A page may say anything of itself.
 priv fn cut(at: Area) -> Option<Area> {
     let (x, y) = (std.num.max(at.x, 0.0), std.num.max(at.y, 0.0))
-    let w = std.num.min(at.x + at.w, MOST_H) - x
+    let w = std.num.min(at.x + at.w, MOST_W) - x
     let h = std.num.min(at.y + at.h, MOST_H) - y
     if w >= 1.0 && h >= 1.0 { .Some(Area { x, y, w, h }) } else { .None }
 }
