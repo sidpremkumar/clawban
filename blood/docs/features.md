@@ -71,7 +71,7 @@ line here is open**, that is until every line says "merged".
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
 | The card's page: starting an agent | 8 | 3c | merged | |
 | The card's sheets for labels and for its thread | 8 | 3c | merged | |
-| The card's sheet for a ticket in Linear | 8 | 3c | in PR #685 | 230 / 165 |
+| The card's sheet for a ticket in Linear | 8 | 3c | in PR #686 | 230 / 165 |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | in PR #672 | 45 / 20 |
