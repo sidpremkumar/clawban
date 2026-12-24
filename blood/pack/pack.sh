@@ -15,7 +15,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 app="${1:-}" built=""
 [ "${2:-}" != --built ] || built="$(cd "${3:?--built needs a folder}" && pwd)"
 case "$app" in *.app) ;; *) die "usage: pack.sh APP [--built FOLDER], and APP ends in .app" ;; esac
-case "$app" in /Applications/*|"$HOME"/Applications/*) die "not into a folder of installed apps" ;; esac
+mkdir -p "$(dirname "$app")"
+app="$(cd "$(dirname "$app")" && pwd -P)/$(basename "$app")"
+[ ! -L "$app" ] || die "$app is a link"
+case "$(tr '[:upper:]' '[:lower:]' <<< "$app")" in /applications/*|*/users/*/applications/*) die "not into a folder of installed apps" ;; esac
 id="${PACK_ID:-dev.clawban.blood.pack}" sign="${PACK_SIGN:--}"
 # Only what this script made goes.
 [ ! -e "$app" ] || [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" == dev.clawban.blood.* ]] || die "$app is there and isn't one of these"
@@ -43,7 +46,7 @@ fi
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-app="$(cd "$app" && pwd)" plist="$app/Contents/Info.plist"
+plist="$app/Contents/Info.plist"
 cp "$root/pack/AppIcon.icns" "$app/Contents/Resources/"
 # As text: the engine and the bridge read their app's id there (`store.bundle_of`).
 plutil -create xml1 "$plist"

@@ -57,6 +57,8 @@ refuses() { local words="$1"; shift; if env "$@" >"$T/said" 2>&1; then no "it di
 refuses "isn't one for development" PACK_ID=com.sidpremkumar.clawban pack/pack.sh "$T/real.app" --built "$T/programs"
 refuses "isn't one for development" PACK_ID=dev.clawban.blood pack/pack.sh "$T/real.app" --built "$T/programs"
 refuses "not into a folder of installed apps" pack/pack.sh /Applications/Never.app --built "$T/programs"
+ln -s /Applications "$T/apps"
+refuses "not into a folder of installed apps" pack/pack.sh "$T/apps/Never.app" --built "$T/programs"
 mkdir -p "$T/theirs.app/Contents"
 refuses "isn't one of these" pack/pack.sh "$T/theirs.app" --built "$T/programs"
 [ -d "$T/theirs.app/Contents" ] && [ ! -e "$T/real.app" ] && ok "and nothing of it was touched" || no "something was made or taken away"

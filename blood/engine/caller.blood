@@ -46,10 +46,9 @@ pub shareable extern service Codes {
 }
 
 /// `.None` for a program that can't be read.
-priv fn Signs.of(bits: i32) -> Option<Signs> {
+fn Signs.of(bits: i32) -> Option<Signs> {
     if bits < 0 { return .None }
-    let has = { one: i32 => bits & one != 0 }
-    .Some(Signs { ad_hoc: has(1), loads_any: has(2), is_open: has(4), is_real: has(8) })
+    .Some(Signs { ad_hoc: bits & 1 != 0, loads_any: bits & 2 != 0, is_open: bits & 4 != 0, is_real: bits & 8 != 0 })
 }
 
 /// Whether an engine that is signed as `engine` listens to the program `who` of its own, which is signed as `it`. An engine is made for
