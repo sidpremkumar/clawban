@@ -192,7 +192,7 @@ test "the first steps read the keys and keep nothing" {
     assert first.is_done && outside.asked(system).is_empty()
 }
 
-test "each refused tool is written into the log, also those that wait when the engine ends" {
+test "each refused tool is written into the log, also those that wait when the engine ends, but by no quiet engine" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new_in("/tmp", "refusals")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -204,8 +204,14 @@ test "each refused tool is written into the log, also those that wait when the e
         defer Shared.release_mutex<keys.Redactor>(move secrets)
         for tool in ["clawban_delete_board", "clawban_set_mate"] { assert denials.send(data.Denial { by: .Agent, reason: "interactive_only", tool: tool.clone() }).is_ok() }
         denials.close()
-        write_refusals(denials, panes, secrets, files.Folder.open(dir.join("logs")?)?)
+        write_refusals(denials, panes, secrets, .Some(files.Folder.open(dir.join("logs")?)?))
         let lines: Vec<str> = std.sys.Fs.read_text(dir.join("logs/rex-audit.log")?)?.trim().split("\n")
         assert lines.len() == 2 && lines[0].contains("clawban_delete_board") && lines[1].contains("clawban_set_mate") && lines.all({ line => line.contains("\"reason\":\"interactive_only\"") })
+        let more: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(4)
+        defer std.sync.Channel.release(move more)
+        assert more.send(data.Denial { by: .Agent, reason: "interactive_only", tool: "clawban_set_mate" }).is_ok()
+        more.close()
+        write_refusals(more, panes, secrets, .None)
+        assert std.sys.Fs.read_text(dir.join("logs/rex-audit.log")?)?.trim().split("\n") == lines
     }
 }

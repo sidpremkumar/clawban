@@ -78,9 +78,10 @@ priv fn naming(home: str) -> Option<Vec<str>> needs { Keeper, std.sys.Fs, files.
     if is_there {
         let work: files.Folder = files.Folder.open(path) catch { files.Failed { .. } => return .None }
         let plain: files.Folder = work.unlinked() catch { files.Failed { .. } => return .None }
-        // What couldn't be read when the app opened was put aside under the second name.
-        if read_whole(plain, "work-broken.json")? != "" { return .None }
         out.push(read_whole(plain, "work.json")?)
+        // What couldn't be read when the app opened was put aside under such a name, or only iCloud has it: nobody knows what it names.
+        let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return .None }
+        if all.any({ e => e.name.contains("work-broken") }) { return .None }
     }
     .Some(out)
 }
