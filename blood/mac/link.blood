@@ -155,7 +155,8 @@ struct OnItsWay { n: u64, is_long: bool, typed: str, is_over: bool = false }
 /// `.None` for what the user wouldn't miss, and for a message, which its chat brings back.
 fn typed_in(command: data.Command, hides: bool) -> Option<str> {
     let typed = match command {
-        .Agent(.Send { .. } | .Unsend { .. } | .Show { .. } | .LookAgain { .. }) | .App(.Look { .. } | .Open { .. } | .Reread { .. } | .Recheck { .. } | .FindSetting { .. } | .Dictate { .. }) | .Card(.MarkRead { .. }) | .Noticed(_) => return .None
+        .Agent(.Send { .. } | .Unsend { .. } | .Show { .. } | .LookAgain { .. }) | .App(.Look { .. } | .Open { .. } | .Reread { .. } | .Recheck { .. } | .FindSetting { .. } | .T3 { opens: false } | .Dictate { .. }) | .Card(.MarkRead { .. }) | .Noticed(_) => return .None
+        .Board(.Together(parts)) => std.text.join([typed for part in parts if typed_in(.Board(part.clone()), hides) is .Some(typed) && typed != ""], ", ")
         .Board(.EditColumn { edit: .Name(name), .. }) => name.clone()
         .Board(.RenameSection { name, .. }) => name.clone()
         .Board(.AddSection { name }) => name.clone()
