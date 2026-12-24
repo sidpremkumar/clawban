@@ -55,6 +55,7 @@ fn Window.show_missions(mut w: Window) {
             w.missions.screen.open(if begun { .Some(id) } else { .None })
         }
         w.panel.mates = []
+        w.panel.mate_notes = [(data.Seat.MissionMate(row.mission.id), left.value.clone()) for row in them.missions if row.mission.handoff_digest is .Some(left)]
         for row in them.missions { if row.mission.has_mate() && row.mission.mate is .Some(mate) { w.panel.mates.push((row.mission.id, mate.value.thread_id.clone())) } }
     } else { return }
     w.missions.of = w.on
@@ -79,6 +80,7 @@ fn Window.mission_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some(i) = at else { return false }
     let .Some((_, mission)) = w.missions.asked.try_remove(i) else { return false }
     w.missions.screen.answered(mission, how.why())
+    w.crane.sets_off(n, how is .Did(_))
     !(how is .Did(_))
 }
 
@@ -88,6 +90,7 @@ fn Window.heed_missions(mut w: Window) {
         match out {
             .Do(command) => {
                 w.act(command.clone())
+                w.load_crane(command)
                 // Its buttons wait for that. Showing a tab waits for nothing.
                 if (if command is .Mission(what) { what.mission() } else { w.missions.screen.on }) is .Some(id) { w.missions.asked.push((w.count, id)) }
             }

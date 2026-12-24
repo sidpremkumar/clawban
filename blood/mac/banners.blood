@@ -55,33 +55,21 @@ fn Window.banners(w: Window) -> Vec<Banner> {
     banners_for(row, uses, w.services, w.left.value.dismissed.value.rex_banner)
 }
 
-/// What isn't there yet is named.
-fn Window.heed_banner(mut w: Window, does: BannerDo) -> str {
+fn Window.heed_banner(mut w: Window, does: BannerDo) {
     match does {
-        .OpenRex => "Opening Rex"
-        .EnableRex => {
-            w.prefs.to = .Some("rex")
-            ""
-        }
-        .OpenOlder => {
-            w.prefs.to = .Some(screens.settings.OLDER)
-            ""
-        }
+        .OpenRex => w.brings_up(.Rex)
+        .EnableRex => w.prefs.to = .Some("rex")
+        .OpenOlder => w.prefs.to = .Some(screens.settings.OLDER)
         // That starts nothing: what waits goes on waiting, and Settings still has it.
-        .CloseOlder => {
-            w.act(.Crew(.FromBefore(.Close)))
-            ""
-        }
+        .CloseOlder => w.act(.Crew(.FromBefore(.Close)))
         // Until the next engine says how it was started.
         .StartNormally => {
             w.quiet = ""
             w.orders.push(.StartNormally)
-            ""
         }
         .Dismiss => {
             w.left.value.dismissed.value.rex_banner = true
             w.rests += 1
-            ""
         }
     }
 }

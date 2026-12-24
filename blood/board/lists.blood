@@ -270,8 +270,8 @@ pub fn List.menu<Msg>(l: List, row: u64, send: |ListIn| -> Msg) -> shell.Menu<Ms
             let card = l.card(at)
             m.item("Show Card", send(.Do { out: .Card { card: card.id.clone() } }))
             if card.agent.is_there() {
-                m.item("Open Agent Chat", send(.Do { out: .Agent { card: card.id.clone(), what: .Chat } }))
-                m.item("Open in T3", send(.Do { out: .Agent { card: card.id.clone(), what: .OpenApp } }))
+                if card.chats { m.item("Open Agent Chat", send(.Do { out: .Agent { card: card.id.clone(), what: .Chat } })) }
+                m.item("Open in ${card.app()}", send(.Do { out: .Agent { card: card.id.clone(), what: .OpenApp } }))
             }
             let pulls = shown_pulls(card)
             if card.issue != "" || pulls.len() > 0 { m.line() }
@@ -457,8 +457,8 @@ priv fn draw_card_row(mut v: ui.View<ListIn>, l: List, at: Slot, i: u64, t: kit.
             }
             if pulls.len() > 2 { kit.badge(mut v, "more", "+${pulls.len() - 2}", kit.BadgeLook {}, t) }
             if card.agent.is_there() {
-                kit.icon_button(mut v, "chat", "Open agent chat", "bubble.left", kit.ButtonLook {}, t, .Do { out: .Agent { card: card.id.clone(), what: .Chat } })
-                kit.icon_button(mut v, "app", "Open in T3", "arrow.up.right.square", kit.ButtonLook {}, t, .Do { out: .Agent { card: card.id.clone(), what: .OpenApp } })
+                if card.chats { kit.icon_button(mut v, "chat", "Open agent chat", "bubble.left", kit.ButtonLook {}, t, .Do { out: .Agent { card: card.id.clone(), what: .Chat } }) }
+                kit.icon_button(mut v, "app", "Open in ${card.app()}", "arrow.up.right.square", kit.ButtonLook {}, t, .Do { out: .Agent { card: card.id.clone(), what: .OpenApp } })
             }
         }
     }
@@ -479,7 +479,7 @@ priv fn draw_pulls_of(mut v: ui.View<ListIn>, card: Card, t: kit.Theme) {
             }
         }
         if card.settled is .Some(is) {
-            let tip = if is { "Bring the T3 thread back into the active list" } else { "Mark the T3 thread done (settle it)" }
+            let tip = if is { "Bring the T3 thread back into the active list" } else if card.in_rex { "Close the Rex pane (settle it)" } else { "Mark the T3 thread done (settle it)" }
             kit.button(mut v, "settle", if is { "Unsettle" } else { "Settle" }, kit.ButtonLook { tip, busy: card.settling, disabled: !is && card.agent.works() }, t, .Do { out: .Settle { card: card.id.clone(), is: !is } })
         }
     }

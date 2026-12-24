@@ -263,3 +263,17 @@ test "the button to an agent names its app on the Mac, and on a phone the chat i
         assert r.a.s.outs.view_of().any({ one => one is .Show(.App { card, .. }) && card == id(4) })
     }
 }
+
+test "the wheel over the field for an answer moves what stands around it" {
+    let rows = one_of_each()
+    rows[1].what = .Question { mission: id(20), title: "Pond", question: data.Question { id: id(21), options: ["$n metres" for n in 1..40], question: "How deep?" }, waiting: 1 }
+    let r = rig(move rows, 1000.0)
+    r.key(.Down)
+    r.a.s.pane.to_end()
+    r.settle()
+    let was = r.a.s.pane.offset()
+    let .Some(q) = r.w.rect_of(kit.form_field(r.form(id<base.of.Question>(21).text()))) else { assert false; return }
+    r.input(.Wheel { x: q.x + 20.0, y: q.y + q.h / 2.0, dy: -30.0 })
+    std.test.assert_eq("up", r.a.s.pane.offset() - was, -30.0)
+    assert r.kept() == "" && r.sent().is_empty()
+}

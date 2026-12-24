@@ -21,7 +21,7 @@ priv fn Small.draws(mut s: Small) {
     let _ = s.w.step_with(s.r.a, mut host, ui.OutlineText {}, drawn)
     let _ = shell.App.laid_out(mut s.r.a, Win.Quick, s.w, 0)
 }
-priv fn Small.says(s: Small, text: str) -> bool { s.w.a11y.curr.nodes.view_of().any({ n => s.w.a11y.speak(n.id).contains(text) }) }
+priv fn Small.says(s: Small, text: str) -> bool { hands.says(s.w).contains(hands.spoken(text)) }
 priv fn Small.types(mut s: Small, text: str) { s.r.a.window.quick.title.set(text) }
 priv fn Small.ends(mut s: Small, n: u64, move how: Ended) {
     s.r.came(.Ended { n, how: move how })

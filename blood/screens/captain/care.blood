@@ -14,6 +14,8 @@ fn Panel.under_id(s: Panel, what: Under) -> ui.Id { (if s.in_yard() { s.own_id()
 fn Panel.options_id(s: Panel) -> ui.Id { s.own_id().child("bar").child("options") }
 fn Panel.switch_id(s: Panel) -> ui.Id { if s.known is .Some(k) && k.agent.is_some() { s.own_id().child("bar").child("switch") } else { s.line_id().child("switch") } }
 
+fn Panel.pulls_id(s: Panel) -> ui.Id { s.own_id().child("bar").child("pulls") }
+
 fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
     let .Some(captain) = k.captain else { return }
     let (stuck, full, chats) = (s.stuck_lines(), s.warned(), s.chats().len() > 0)
@@ -54,14 +56,16 @@ fn draw_full_button(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
 
 /// Under the bar: nobody answers in this chat any more, and what didn't work.
 fn draw_strips(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
-    if s.on_seat() is .Some((seat, who)) && who.is is .Gone {
+    if s.row_on_show(k) is .Some(row) && k.agent is .Some((_, who)) { draw_agent_strips(mut v, s, k, row, who, t) }
+    if s.on_seat() is .Some((seat, who)) && s.cant_go_on(who) {
         let (name, busy) = (seat.name(), s.is_changing(k, seat))
         v.col("gone", strip()) { mut v =>
-            words(mut v, "why", "The $name's thread is gone. A new $name starts without its notes.", t, .RedText)
+            words(mut v, "why", "${who.lost_words("The $name")} A new $name starts without its notes, and what you wrote here goes along to it.", t, .RedText)
             kit.button(mut v, "new", if busy { "Starting…" } else { "Start a new $name" }, kit.ButtonLook { kind: .Primary, busy }, t, .Run { wish: .ReplaceLost, seat, turn: s.turn })
         }
         kit.rule(mut v, "after-gone", t)
     }
+    if s.on_seat() is .Some((seat, who)) { draw_elsewhere(mut v, s, who, .OpenChat { seat }, t) }
     if s.trouble is .Some(why) && why.board == k.id {
         v.col("wrong", strip()) { mut v =>
             draw_trouble(mut v, why, t)
@@ -69,6 +73,41 @@ fn draw_strips(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
         }
         kit.rule(mut v, "after-wrong", t)
     }
+}
+
+priv fn Panel.cant_go_on(s: Panel, who: Sitter) -> bool { who.is is .Gone || s.lost.contains(who.thread) }
+priv fn Sitter.lost_words(who: Sitter, name: str) -> str { if who.is is .Gone { "$name's thread is gone." } else { "$name can't go on, as its worktree is gone." } }
+
+/// The same for a card's agent, and why Clawban has stopped sending it on.
+priv fn draw_agent_strips(mut v: ui.View<In>, s: Panel, k: Known, row: data.CardRow, who: Sitter, t: kit.Theme) {
+    let busy = s.is_busy_with(k, row.id)
+    if s.cant_go_on(who) {
+        v.col("gone", strip()) { mut v =>
+            words(mut v, "why", "${who.lost_words("This agent")} A new one starts from the card, and hears what you wrote here. To pick another thread, open the card.", t, .RedText)
+            kit.button(mut v, "new", if busy { "Starting…" } else { "Start a new agent" }, kit.ButtonLook { kind: .Primary, busy }, t, .Agent { what: .New })
+        }
+        return kit.rule(mut v, "after-gone", t)
+    }
+    if row.stuck is .Some(guard) {
+        v.col("stuck", strip()) { mut v =>
+            let paused = guard.paused_at.is_some()
+            kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(t.shade(if paused { .Red } else { .Amber })) }, t)
+            if guard.summary is .Some(why) && why != "" { words(mut v, "why", why, t, .TextDim) }
+            kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy }, t, .Agent { what: .ResetLoop })
+        }
+        kit.rule(mut v, "after-stuck", t)
+    }
+    draw_elsewhere(mut v, s, who, .ShowAgent, t)
+}
+
+/// Whoever is on show waits for an answer that this chat can't take.
+priv fn draw_elsewhere(mut v: ui.View<In>, s: Panel, who: Sitter, open: In, t: kit.Theme) {
+    if !(who.is is .NeedsUser) || s.is_answered_here || !(s.inside() is .Talk(_)) { return }
+    v.col("elsewhere", strip()) { mut v =>
+        words(mut v, "why", "It waits for your answer, which only ${app_name(who.app)} can take.", t, .AmberText)
+        kit.button(mut v, "open", "Answer in ${app_name(who.app)}", kit.ButtonLook { kind: .Primary }, t, open.clone())
+    }
+    kit.rule(mut v, "after-elsewhere", t)
 }
 
 priv fn strip() -> ui.Box { ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_LG) } }
@@ -119,7 +158,7 @@ priv fn draw_stuck(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme)
 
 priv fn draw_full(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme) {
     let .Some(f) = s.warned() else { return }
-    let .Some((seat, _)) = s.on_seat() else { return }
+    let .Some((seat, who)) = s.on_seat() else { return }
     let .Some(k) = s.known else { return }
     let (name, busy) = (seat.name(), s.is_changing(k, seat))
     kit.popover(mut v, "under", "How full the chat is", layer, t.scaled(340.0), t, In.Shut) { mut v =>
@@ -127,6 +166,7 @@ priv fn draw_full(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme) 
             v.text("title", "The $name's chat is ${percent(f)} full", t.words(mut v, .Title, .Text))
             words(mut v, "ratio", ratio(f), t, if is_nearly_full(f) { .RedText } else { .AmberText })
             words(mut v, "what", "A new $name can go on from the notes this one leaves. If it has left none lately, it is asked to write them first, and you replace it once they are there.", t, .TextDim)
+            words(mut v, "notes", s.notes_words(k, seat, who), t, .TextDim)
             v.row("buttons", ui.Box { w: .Hug }) { mut v => kit.button(mut v, "replace", if busy { "Replacing…" } else { "Replace the $name" }, kit.ButtonLook { kind: .Primary, busy }, t, .Run { wish: .Replace, seat, turn: s.turn }) }
         }
     }

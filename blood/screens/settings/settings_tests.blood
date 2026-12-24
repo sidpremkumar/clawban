@@ -384,6 +384,17 @@ test "Claude is asked at the button alone, and what it names can be pressed" {
     assert r.a.s.asked == Asked {} && !r.a.s.is_busy(.Find)
 }
 
+test "the wheel over a field of the settings moves them" {
+    let r = rig(240.0)
+    r.go("links")
+    r.press("Open pull requests in")
+    r.press("Custom")
+    let was = r.a.s.list.offset()
+    let by: f32 = if was > 10.0 { -10.0 } else { 10.0 }
+    r.input(hands.wheel(r.w, hands.find(r.w, "Address for pull requests"), by))
+    std.test.assert_eq("moved", r.a.s.list.offset() - was, by)
+}
+
 test "what waits from the older Clawban is in Settings with its buttons, and gone when nothing does" {
     let r = rig(1600.0)
     r.go("system")

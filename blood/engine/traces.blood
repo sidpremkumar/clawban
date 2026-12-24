@@ -109,14 +109,14 @@ fn needed(boards: data.Workspace) -> Map<str, str> {
 priv fn note(mut files: Map<str, str>, name: str) { files.insert(name.lower(), name.clone()) }
 
 /// `None` for a list that can't be read. Then it stays as it is and no file goes, which is no reason to refuse a change.
-fn noted(boards: json.Kept<data.Workspace>) -> Option<Vec<str>> {
-    for extra in boards.extras { if extra.key == REMOVALS { return .Some(std.json.decode<Vec<str>>(extra.raw) catch { std.json.Bad { .. } => return .None }) } }
+fn noted(boards: json.Kept<data.Workspace>, key: str = REMOVALS) -> Option<Vec<str>> {
+    for extra in boards.extras { if extra.key == key { return .Some(std.json.decode<Vec<str>>(extra.raw) catch { std.json.Bad { .. } => return .None }) } }
     .Some([])
 }
 
-fn set_noted(mut boards: json.Kept<data.Workspace>, list: Vec<str>) {
-    boards.extras = boards.extras.filter({ e => e.key != REMOVALS })
-    if !list.is_empty() { boards.extras.push(json.Extra { key: REMOVALS, raw: std.json.encode<Vec<str>>(list) }) }
+fn set_noted(mut boards: json.Kept<data.Workspace>, list: Vec<str>, key: str = REMOVALS) {
+    boards.extras = boards.extras.filter({ e => e.key != key })
+    if !list.is_empty() { boards.extras.push(json.Extra { key: key.clone(), raw: std.json.encode<Vec<str>>(list) }) }
 }
 
 /// Notes in `new` which files nobody needs any more, before it is saved.

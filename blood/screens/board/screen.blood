@@ -30,6 +30,12 @@ namespace screens.board
     Chat(base.Id<base.of.Card>), App(base.Id<base.of.Card>)
     /// Here comes one of the app's threads or panes, and there an issue, into this column if there is one.
     Import(data.Runtime), ImportIssue(Option<base.Id<base.of.Column>>)
+    /// A new session, or one of an app's, whose card goes into this column.
+    Session { column: base.Id<base.of.Column>, what: board.Session }
+    /// The sheets of a card, which needn't be open: the labels of its pull requests, a ticket for it, another thread.
+    Labels(base.Id<base.of.Card>), LinkIssue(base.Id<base.of.Card>), Thread(base.Id<base.of.Card>)
+    /// The user wants the card gone. The window asks first, as nothing brings it back here.
+    Delete(base.Id<base.of.Card>)
     /// The board shows all missions again.
     AllMissions
     /// The board is no review board any more. It loses its queries by that, so the window asks the user first.
@@ -38,9 +44,9 @@ namespace screens.board
 }
 
 /// What a menu is about.
-@derive(Copy, Eq) pub enum Of { Card(board.Slot), Column(u64), Row(u64), Options, New }
+@derive(Copy, Eq) pub enum Of { Card(board.Slot), Move(board.Slot), Column(u64), Row(u64), Options, New }
 
-pub enum In { Board(board.In), Next(board.NextIn), List(board.ListIn), Tools(board.ToolIn), Option(board.OptionPick), New(board.NewPick) }
+pub enum In { Board(board.In), Next(board.NextIn), List(board.ListIn), Tools(board.ToolIn), Option(board.OptionPick), New(board.NewPick), Colour(kit.ColourIn), Shut }
 
 /// What the user wants of a new agent: nothing in particular.
 const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
@@ -55,6 +61,8 @@ pub struct Screen {
     pub can_sync: bool = false
     /// Where agents start on a board that says nothing of it.
     pub runtime: data.Runtime = .T3
+    /// The boards a card can move to, by id and name. This one may be among them.
+    pub boards: Vec<(str, str)> = []
     pub board: board.Board, pub next: board.NextBar, pub list: board.List
     /// The window gives it the board's icon, and the sidebar's state.
     pub bar: board.Toolbar
@@ -73,12 +81,20 @@ pub struct Screen {
     syncing: Vec<(u64, base.Id<base.of.Board>)> = []
     /// Cards whose agent is being settled, or brought back.
     settles: Vec<(u64, base.Id<base.of.Card>)> = []
+    /// Cards that a ticket is being made for in Linear.
+    tickets: Vec<(u64, base.Id<base.of.Card>)> = []
     /// Cards whose agent is being started. Each stays until its command failed, or a page came after it was done: that one says how it is.
     starts: Vec<Starting> = []
+    /// The column whose colour is chosen, and what that opened.
+    paints: Option<Painting> = .None
+    pub layers: kit.Layers = kit.Layers.new()
     adds: Vec<Adding> = []
     /// Titles of cards that weren't made. Each waits until its field is free.
     drafts: Vec<NewCard> = []
 }
+
+/// `custom` is the user's own colour, also before the page has it.
+struct Painting { column: str, custom: Option<str>, picker: kit.ColourPicker }
 
 struct Starting { n: u64, card: base.Id<base.of.Card>, is_over: bool = false }
 
@@ -126,7 +142,7 @@ pub fn Screen.fresh(mut s: Screen, n: u64, page: data.BoardPage, revision: u64, 
 /// as when the user goes elsewhere on the board.
 pub fn Screen.leave(mut s: Screen) {
     s.board.put_down(mut ui.Cmds.new<board.In>())
-    s.hears_board()
+    s.hears_board(mut ui.Cmds.new<In>())
     if s.typed() is .Some(new) { s.drafts.push(new) }
     s.ahead = []
     s.awaits = .None
@@ -134,12 +150,14 @@ pub fn Screen.leave(mut s: Screen) {
     s.bar.clear()
     s.bar.tools = .None
     s.close_lists()
+    s.shut(mut ui.Cmds.new<In>())
     s.page = .None
     let empty = board.Board.new(s.board.at, [])
     empty.bars = s.board.bars
     empty.tint = s.board.tint
     empty.loud = s.board.loud
     empty.less_motion = s.board.less_motion
+    empty.scale = s.board.scale
     s.board = move empty
 }
 
@@ -147,10 +165,11 @@ pub fn Screen.leave(mut s: Screen) {
 /// elsewhere, and the words for a new card wait in their field.
 pub fn Screen.put_down(mut s: Screen, mut cmds: ui.Cmds<In>) {
     s.close_lists()
+    s.shut(mut cmds)
     let asked = ui.Cmds.new<board.In>()
     s.board.put_down(mut asked)
     s.pass(move asked, mut cmds)
-    s.hears_board()
+    s.hears_board(mut cmds)
 }
 
 /// Also once another app is in front.
@@ -162,10 +181,14 @@ pub fn Screen.close_lists(mut s: Screen) {
 /// Shows the page again, as another minute or another theme wants.
 pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(page) = s.page else { return }
+    s.board.around = board.Around { boards: [one.clone() for one in s.boards if one.0 != page.board.id.text()], apps: s.apps() }
+    s.board.scale = s.site.theme.scaled(1.0)
     s.board.tint = s.site.look.status_colors
     s.board.loud = s.site.look.loud_working_cards
     s.board.show(board.narrowed(s.with_settling(page, s.site), s.filter))
     fill_next(mut s.next, page, s.inbox, s.is_syncing(), s.site)
+    // Its column may be gone, or hidden.
+    if s.paints is .Some(p) && s.board.colour_id(p.column).is_none() { s.shut(mut cmds) }
     s.bar.title = page.board.name.clone()
     s.bar.tools = .Some(tools(page, s.captain_open))
     let asked = ui.Cmds.new<board.ListIn>()
@@ -176,7 +199,7 @@ pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
         if new.board != .Some(page.board.id) { continue }
         if s.board.write(s.on_board(page, if new.column is .Some(c) { c.text() } else { "" }), new.title) {
             let _ = s.drafts.try_remove(i)
-            return s.hears_board()
+            return s.hears_board(mut cmds)
         }
     }
 }
@@ -247,7 +270,7 @@ priv fn Screen.finds(mut s: Screen, id: str, mut cmds: ui.Cmds<In>) -> bool {
     let asked = ui.Cmds.new<board.In>()
     let found = s.board.show_card(id, mut asked)
     s.pass(move asked, mut cmds)
-    s.hears_board()
+    s.hears_board(mut cmds)
     found
 }
 
@@ -274,6 +297,8 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
     } else if s.settles.view_of().find_index({ one => one.0 == n }) is .Some(i) {
         let _ = s.settles.try_remove(i)
         shows = true
+    } else if s.tickets.view_of().find_index({ one => one.0 == n }) is .Some(i) {
+        let _ = s.tickets.try_remove(i)
     } else if s.starts.view_of().find_index({ one => one.n == n }) is .Some(i) {
         if failed { let _ = s.starts.try_remove(i) } else { s.starts[i].is_over = true }
     } else if s.adds.view_of().find_index({ one => one.n == n }) is .Some(i) {
@@ -333,15 +358,18 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             .Import { from } => s.outs.push(.Go(.Import(if from == "Rex" { .Rex } else { .T3 })))
             .Issue => s.outs.push(.Go(.ImportIssue(.None)))
         }
+        .Colour(what) => s.chooses(move what, mut cmds)
+        .Shut => s.shut(mut cmds)
     }
-    s.hears_board()
+    s.hears_board(mut cmds)
     s.hears_bars(mut cmds)
 }
 
-priv fn Screen.hears_board(mut s: Screen) {
+priv fn Screen.hears_board(mut s: Screen, mut cmds: ui.Cmds<In>) {
     for one in std.mem.replace(mut s.board.asks, []) {
         match one {
             .CardMenu { at, x, y } => s.outs.push(.Menu { of: .Card(at), x, y })
+            .MoveMenu { at, x, y } => s.outs.push(.Menu { of: .Move(at), x, y })
             .ColumnMenu { col, x, y } => s.outs.push(.Menu { of: .Column(col), x, y })
             .Say { text } => s.outs.push(.Say { text: text.clone() })
         }
@@ -350,7 +378,7 @@ priv fn Screen.hears_board(mut s: Screen) {
     for one in std.mem.replace(mut s.board.outs, []) {
         match one {
             .Opened { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.outs.push(.Go(.Card(id))) }
-            .Pressed { card, what } => s.pressed(card, what)
+            .Pressed { card, what } => s.pressed(card, what, mut cmds)
             .Moved { card, column, at } => if base.Id.parse<base.of.Card>(card) is .Some(id) && base.Id.parse<base.of.Column>(column) is .Some(to) {
                 // Among those on show: what the filter hides stays on its side of the next one.
                 let before: Option<base.Id<base.of.Card>> = .None
@@ -359,7 +387,8 @@ priv fn Screen.hears_board(mut s: Screen) {
             }
             .Renamed { card, title } => s.edits(card, .Title(title.clone()))
             .Prioritised { card, to } => s.edits(card, .Priority(match to { .None => 0, .Urgent => 1, .High => 2, .Medium => 3, .Low => 4 }))
-            .Deleted { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { let _ = s.asks(.Card(.Delete { card: id })) }
+            .ToBoard { card, board } => if base.Id.parse<base.of.Card>(card) is .Some(id) && base.Id.parse<base.of.Board>(board) is .Some(to) { let _ = s.asks(.Card(.MoveToBoard { card: id, board: to })) }
+            .Deleted { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.outs.push(.Go(.Delete(id))) }
             .Added { column, title } => {
                 let new = NewCard { board: .Some(on), column: base.Id.parse<base.of.Column>(column), title: title.clone() }
                 if new.command() is .Some(command) { s.adds.push(Adding { n: s.asks(command), new }) }
@@ -369,8 +398,10 @@ priv fn Screen.hears_board(mut s: Screen) {
                 s.saves(.Board(.MoveColumn { board: on, column: id, before }))
             }
             .ColumnRenamed { column, name } => s.edits_column(on, column, .Name(name.clone()))
-            .Coloured { column, to } => s.edits_column(on, column, .Color(.Some(to.hex())))
+            .Coloured { column, to } => s.edits_column(on, column, .Color(if to is .Some(colour) { .Some(colour.hex()) } else { .None }))
+            .Colours { column } => s.paint(column, mut cmds)
             .Collapsed { column, is } => s.edits_column(on, column, .Collapsed(is))
+            .Sessions { column, what } => if base.Id.parse<base.of.Column>(column) is .Some(id) { s.outs.push(.Go(.Session { column: id, what })) }
             .Named { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.outs.push(.Go(.Mention(id))) }
             .Beside => s.outs.push(.Go(.NoCard))
             .Imports { column } => s.outs.push(.Go(.ImportIssue(base.Id.parse<base.of.Column>(column))))
@@ -383,22 +414,78 @@ priv fn Screen.edits_column(mut s: Screen, on: base.Id<base.of.Board>, column: s
     if base.Id.parse<base.of.Column>(column) is .Some(id) { s.saves(.Board(.EditColumn { board: on, column: id, edit: edit.clone() })) }
 }
 
+/// Opens the picker for a column's colour.
+priv fn Screen.paint(mut s: Screen, column: str, mut cmds: ui.Cmds<In>) {
+    s.shut(mut cmds)
+    let custom: Option<str> = .None
+    if s.page is .Some(page) { for c in page.board.columns { if c.value.id.text() == column { custom = c.value.custom_color_hex.clone() } } }
+    let .Some(choice) = s.choice(column, custom) else { return }
+    s.paints = .Some(Painting { column: column.clone(), custom, picker: kit.ColourPicker.new(choice.custom ?? choice.own) })
+    s.layers.on(.Open { from: s.board.colour_id(column) }, mut cmds)
+}
+
+priv fn Screen.choice(s: Screen, column: str, custom: Option<str>) -> Option<kit.ColourChoice> {
+    let page = s.page?
+    for c in page.board.columns { if c.value.id.text() == column { return .Some(screens.theme.colour_choice(c.value.name, c.value.role, custom, .Some(c.value.clone()), s.site.look, s.site.theme)) } }
+    .None
+}
+
+/// What is chosen is saved at once, as from the menu.
+priv fn Screen.chooses(mut s: Screen, move what: kit.ColourIn, mut cmds: ui.Cmds<In>) {
+    let .Some(p) = std.mem.replace(mut s.paints, .None) else { return }
+    if s.choice(p.column, p.custom) is .Some(choice) && p.picker.on(move what, choice) is .Some(done) {
+        let pick: board.Pick = match done { .Pick { colour } => .Paint { to: colour }, .Reset => .Unpaint }
+        p.custom = match done { .Pick { colour } => .Some(colour.hex()), .Reset => .None }
+        let asked = ui.Cmds.new<board.In>()
+        s.board.on(.Picked { id: p.column.clone(), what: pick }, mut asked)
+        s.pass(move asked, mut cmds)
+    }
+    s.paints = .Some(move p)
+}
+
+priv fn Screen.shut(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    if s.paints.is_none() { return }
+    s.paints = .None
+    s.layers.on(.Close, mut cmds)
+}
+
 /// Addresses come from outside: anything but a web page stays shut.
 priv fn is_web(url: str) -> bool { url.contains("://") && base.web_address(url).is_some() }
 priv fn Screen.browses(mut s: Screen, url: str) { if is_web(url) { s.outs.push(.Browse { url: url.clone() }) } }
 priv fn Screen.opens(mut s: Screen, pull: str, on: board.Site) { if is_web(pull) { s.outs.push(.Pull { url: pull.clone(), on }) } }
 
-priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press) {
+priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui.Cmds<In>) {
     let .Some(id) = base.Id.parse<base.of.Card>(card) else { return }
     match what {
         .Start => if !s.starts.view_of().any({ one => one.card == id }) { s.starts.push(Starting { n: s.asks(.Agent(.Start { card: id, how: FREELY })), card: id }) }
-        .Answer | .Chat => s.outs.push(.Go(.Chat(id)))
+        // Only Rex itself takes an answer to one of its own.
+        .Answer | .Chat => s.outs.push(.Go(if what is .Answer && s.row(card) is .Some(row) && row.runtime == .Some(.Rex) { .App(id) } else { .Chat(id) }))
         .OpenApp => s.outs.push(.Go(.App(id)))
         .Pulls => if s.row(card) is .Some(row) {
             if row.pulls.len() == 1 { return s.opens(row.pulls[0].url, .Chosen) }
             s.lists(.None, card)
         }
+        .Issue => if s.row(card) is .Some(row) && row.issue_url is .Some(url) { s.browses(url) }
+        .CopyIssue => if s.row(card) is .Some(row) && row.issue is .Some(issue) { s.outs.push(.Copy { text: issue }) }
+        .PullOnGitHub => if s.row(card) is .Some(row) && row.pulls.len() > 0 { s.opens(row.pulls[0].url, .GitHub) }
+        .CopyPull => if s.row(card) is .Some(row) && row.pulls.len() > 0 { s.outs.push(.Copy { text: row.pulls[0].url.clone() }) }
+        .Parent => if s.row(card) is .Some(row) && row.parent is .Some(whole) { s.show_card(whole, mut cmds) }
+        .LinkIssue => s.outs.push(.Go(.LinkIssue(id)))
+        .Labels => s.outs.push(.Go(.Labels(id)))
+        .Thread => s.outs.push(.Go(.Thread(id)))
+        .CreateTicket => if !s.tickets.view_of().any({ one => one.1 == id }) { s.tickets.push((s.asks(.Card(.CreateTicket { card: id })), id)) }
+        .AutoMove => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetAutoMove { card: id, on: !(row.moves is .Along) })) }
+        .HandsOff => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetHandsOff { card: id, on: !row.hands_off })) }
+        .Dismiss => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.DismissTurn { card: id, dismissed: !row.turn_dismissed })) }
+        .Settle => if s.row(card) is .Some(row) { s.settles_it(id, !row.settled, mut cmds) }
     }
+}
+
+/// Once, until it is known how that went.
+priv fn Screen.settles_it(mut s: Screen, card: base.Id<base.of.Card>, is: bool, mut cmds: ui.Cmds<In>) {
+    if s.settles.view_of().any({ one => one.1 == card }) { return }
+    s.settles.push((s.asks(.Agent(.Settle { card, settled: is, remove_worktree: false })), card))
+    if !s.is_ahead() { s.again(mut cmds) }
 }
 
 /// Opens a list: the cards behind a count, or else the pull requests, of one card if it is named.
@@ -444,14 +531,11 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
     for one in std.mem.replace(mut s.list.outs, []) {
         match one {
             .Card { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.show_card(id, mut cmds) }
-            .Agent { card, what } => s.pressed(card, what)
+            .Agent { card, what } => s.pressed(card, what, mut cmds)
             .Pull { url, on } => s.opens(url, on)
             .Copy { text } => s.outs.push(.Copy { text: text.clone() })
-            .Settle { card, is } => if base.Id.parse<base.of.Card>(card) is .Some(id) && !s.settles.view_of().any({ one => one.1 == id }) {
-                s.settles.push((s.asks(.Agent(.Settle { card: id, settled: is, remove_worktree: false })), id))
-                if !s.is_ahead() { s.again(mut cmds) }
-            }
-            .Issue { card } => if s.row(card) is .Some(row) && row.issue_url is .Some(url) { s.browses(url) }
+            .Settle { card, is } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.settles_it(id, is, mut cmds) }
+            .Issue { card } => s.pressed(card, .Issue, mut cmds)
             .CopyCard { card } => if s.row(card) is .Some(row) { s.outs.push(.Copy { text: row.issue_url.clone() ?? first_pull(row) ?? "clawban://card/$card" }) }
             // What comes of it shows on the cards like any other look at GitHub.
             .Refresh => if s.page is .Some(page) { let _ = s.asks(.App(.Reread { board: .Some(page.board.id) })) }
@@ -513,6 +597,7 @@ priv fn Screen.option(mut s: Screen, pick: board.OptionPick, mut cmds: ui.Cmds<I
 pub fn Screen.menu<Msg>(s: Screen, of: Of, send: |move In| -> Msg) -> shell.Menu<Msg> {
     match of {
         .Card(at) => s.board.card_menu(at, { what => send(.Board(what.clone())) })
+        .Move(at) => s.board.move_menu(at, { what => send(.Board(what.clone())) })
         .Column(col) => s.board.column_menu(col, { what => send(.Board(what.clone())) })
         .Row(row) => s.list.menu(row, { what => send(.List(what.clone())) })
         .New => board.new_menu(s.apps(), { what => send(.New(what.clone())) })
@@ -544,6 +629,7 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
     s.bar.measured(w)
     if s.next.measured(w) { again = true }
     if s.list.measured(w) { again = true }
+    if s.paints.is_some() && s.layers.measured(w, now_ns) { again = true }
     again
 }
 
@@ -565,5 +651,8 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     v.stack(key, ui.Box.fill()) { mut v =>
         v.scope("list", { move what: board.NextIn => In.Next(move what) }) { mut v => board.draw_next_over(mut v, "more", s.next, t) }
         v.scope("lists", { move what: board.ListIn => In.List(move what) }) { mut v => board.draw_list(mut v, "under", s.list, t) }
+        if s.paints is .Some(p) && s.layers.open.len() > 0 && s.choice(p.column, p.custom) is .Some(choice) {
+            kit.popover(mut v, "colour", "Color of ${choice.title}", s.layers.open[0], kit.colour_wide(t), t, .Shut) { mut v => kit.colour_picker(mut v, p.picker, choice, t, { move what => In.Colour(move what) }) }
+        }
     }
 }

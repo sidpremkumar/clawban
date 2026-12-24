@@ -467,3 +467,57 @@ test "the sidebar hears which review board it is, and why the last sync failed" 
         assert rows[0].review == preset && rows[0].trouble.is_none() && rows[2].trouble == .Some("no network") && rows[2].review.is_none() && rows[3].trouble.is_none()
     }
 }
+
+priv fn row_on(w: data.Workspace, board: u64, card: u64) -> data.CardRow fails { data.Refused } {
+    let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(board)), now().seen) else { fail data.Refused { why: "no page" } }
+    page.cards.find({ row => row.id == c(card) }) ?? fail data.Refused { why: "no card" }
+}
+
+test "a card's row says whether it moves with its agent, and why it doesn't" {
+    // The project moves cards, the card's own word, whether a move out of Done said it.
+    let cases: Vec<(bool, Option<bool>, Option<bool>, data.Moves)> = [
+        (true, .None, .None, .Along), (true, .Some(true), .None, .Along), (true, .Some(false), .None, .Stays), (true, .Some(false), .Some(true), .Reopened), (false, .Some(false), .None, .Never), (false, .None, .None, .Never)
+    ]
+    for (project, own, by_move, wanted) in cases {
+        let w: data.Workspace = world()
+        waits_in(mut w, 1, GARDEN, 1, "Water it", .Running, 0)
+        w.cards[0].value.t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: project, project_id: base.TextId { text: "p" }, project_title: "Made up", workspace_root: "/made-up" }))
+        w.cards[0].value.auto_move = own
+        w.cards[0].value.auto_move_off_by_move = by_move
+        assert row_on(w, GARDEN, 1)?.moves == wanted
+        w.cards[0].value.agent = .None
+        assert row_on(w, GARDEN, 1)?.moves == .Never
+    }
+}
+
+test "a card's row says how it stands with Linear, only on a board that syncs" {
+    let w: data.Workspace = world()
+    let _ = with_synced(mut w, 1, ENG, 0, "In step")
+    let waits = with_synced(mut w, 2, ENG, 0, "Waits")
+    w.cards[waits].value.dirty = true
+    let _ = with_card(mut w, 3, ENG, 0, "Only here")
+    let loose = with_card(mut w, 4, GARDEN, 0, "No such board")
+    w.cards[loose].value.dirty = true
+    w.cards[loose].value.local_only = .Some(true)
+    for (board, card, wanted) in [(ENG, 1u64, data.LinearSync.InStep), (ENG, 2, .Waiting), (ENG, 3, .OnlyHere), (GARDEN, 4, .InStep)] { assert row_on(w, board, card)?.linear_sync == wanted }
+}
+
+test "a card's row has the turn that was put aside, the subtasks given up, and an issue it is part of that is on no card" {
+    let w: data.Workspace = world()
+    w.boards[0].value.columns.push(json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 7, lo: 7 } }, name: "Canceled", role: .Canceled }))
+    waits_in(mut w, 1, GARDEN, 1, "Whole", .Completed, 0)
+    if w.cards[0].value.agent.clone() is .Some(kept) { kept.value.turn_dismissed = .Some(true); w.cards[0].value.agent = .Some(kept) }
+    for number in [2u64, 3] {
+        let i = with_card(mut w, number, GARDEN, 0, "Part")
+        w.cards[i].value.parent_card_id = .Some(c(1))
+        if number == 2 { w.cards[i].value.column_id = base.Id<base.of.Column> { uuid: std.Uuid { hi: 7, lo: 7 } } }
+    }
+    let far = with_card(mut w, 4, GARDEN, 0, "Far")
+    w.cards[far].value.parent_identifier = .Some("ENG-77")
+    let whole = row_on(w, GARDEN, 1)?
+    assert whole.turn_dismissed && whole.canceled == 1 && whole.subtasks == [0, 1] && whole.parent_issue.is_none()
+    assert row_on(w, GARDEN, 4)?.parent_issue == .Some("ENG-77") && row_on(w, GARDEN, 4)?.parent.is_none() && row_on(w, GARDEN, 3)?.parent_issue.is_none()
+    // Its own issue is no part of itself.
+    w.cards[far].value.linear = .Some(a_link(77))
+    assert row_on(w, GARDEN, 4)?.parent_issue.is_none()
+}

@@ -231,3 +231,9 @@ test "a finished mission's row says its goal while the pointer rests on it, and 
     r.press("Old")
     assert r.asked() == ""
 }
+
+test "the wheel over a chat that can be named moves the list" {
+    let r = rig([mission(n, "Mend pier $n") for n in 1..60u64])
+    r.input(hands.wheel(r.w, hands.find(r.w, "Mend pier 1"), 30.0))
+    std.test.assert_eq("moved", r.a.s.list.offset(), 30.0)
+}

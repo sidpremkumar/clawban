@@ -81,7 +81,7 @@ test "the board's own button opens the search, which shows an agent's chat and a
     assert !r.a.window.finds.is_open() && r.says("New T3 Session")
 }
 
-test "a thread and an agent's own app aren't opened by what the engine found, and the search stays" {
+test "a thread and an agent open in their own app by a press, through the engine, and never by the link that was found" {
     let r = on_board()
     r.commands_it(.FindAgent)
     r.keys_in("buoy")
@@ -89,11 +89,16 @@ test "a thread and an agent's own app aren't opened by what the engine found, an
     r.brings(.SearchThreads("buoy"), .Own(.FoundThreads(data.FoundThreads { threads: [data.Thread { id: base.TextId { text: "a" }, link: .Some("https://harbour.example/away"), runtime: .T3, status: .Completed, title: "A lost buoy" }] })))
     assert r.says("A lost buoy")
     r.press("Open in T3 Code")
-    assert r.a.window.finds.is_open() && r.says("Opening a thread in its app isn't in this version yet.")
+    assert !r.a.window.finds.is_open() && r.a.toasts.is_empty()
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Show { thread: base.TextId { text: "a" } })
+    r.commands_it(.FindAgent)
+    r.keys_in("buoy")
     r.brings(.Search("buoy"), .Search(data.SearchPage { cards: [agent_on(9, "Rotate the lamps", 1)] }))
     r.hear(.Finds { what: .Search { what: .Find { what: .Step { by: .First } } } })
     r.press("Open the agent in the app it runs in")
-    assert r.a.window.finds.is_open() && r.commands().is_empty()
+    // Its thread isn't known here, so its card is shown.
+    assert !r.a.window.finds.is_open() && r.commands().is_empty() && r.a.window.goal is .Some(_)
     for ask in shell.App.asks(mut r.a) { assert !(ask is .OpenWeb { .. }) }
 }
 
@@ -347,7 +352,7 @@ test "the search and the import don't open over another sheet, and a pasted link
             }
             "mission" => {
                 r = crewed()
-                let page = screens.missions.made_up_missions()
+                let page = samples.missions()
                 let id = page.missions[1].mission.id
                 r.missions(1, page)
                 r.hear(.Missions { what: .Ask { mission: id, act: .Cancel, from: ui.key("mac") } })

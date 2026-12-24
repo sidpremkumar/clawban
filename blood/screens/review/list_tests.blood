@@ -74,7 +74,7 @@ priv fn Rig.tab(mut r: Rig, filter: screens.pick.Filter) {
 priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
 priv fn Rig.numbers(r: Rig) -> str { std.text.join(["${(data.pull_parts(url) ?? ("", 0)).1}" for url in r.a.s.urls], " ") }
 fn wished(mut outs: Vec<Wish>) -> str {
-    std.text.join([match one { .Pull(url) => "pull $url", .Web(url) => "web $url", .Link(url) => "link $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Mention(words) => "mention $words", .Again(_) => "again", .Anew(_) => "anew", .Card(card) => if card == id(4) { "card 4" } else { "card" }, .Do { n, .. } => "do $n", .Box { slot, .. } => "box $slot" } for one in std.mem.replace(mut outs, [])], "; ")
+    std.text.join([match one { .ToPage => "to the page", .Reviews => "settings", .Viewed { files, .. } => "viewed ${std.text.join(files, " ")}", .Pull(url) => "pull $url", .Web(url) => "web $url", .Link(url) => "link $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Mention(words) => "mention $words", .Again(_) => "again", .Anew(_) => "anew", .Card(card) => if card == id(4) { "card 4" } else { "card" }, .Do { n, .. } => "do $n", .Box { slot, .. } => "box $slot" } for one in std.mem.replace(mut outs, [])], "; ")
 }
 priv fn Rig.outs(mut r: Rig) -> str { wished(mut r.a.s.outs) }
 
@@ -89,6 +89,14 @@ test "the most urgent of a repository comes first, those of the boards before th
         std.test.assert_eq("rows", r.numbers(), numbers)
     }
     for words in ["Pull request #36, Save a search and run it again, Open, Checks failing", "Pull request #43, Update the tiles, Draft, Checks pending", "Pull request #41, Write a trail as text, Merged", "Show the card of #36", "acme/garden", "acme/harbour"] { std.test.assert_eq(words, r.says(words), true) }
+    let sizes: Vec<bool> = [r.w.rect_of(r.a.s.list_id().child("rows").child("strip").child(address(n)).child("row").child("over").child("face").child("size")).is_some() for n in [41u64, 38]]
+    assert sizes == [true, false]
+    // The card's title stands beside its button where there is room.
+    let named = garden()
+    named[4].card_title = "Searches that stay"
+    let wide = rig(named, harbour())
+    let titled: Vec<bool> = [wide.w.rect_of(wide.a.s.list_id().child("rows").child("strip").child(address(n)).child("row").child("over").child("of")).is_some() for n in [36u64, 38]]
+    assert titled == [true, false]
     // A search shows only what it finds, by what is most urgent.
     let more = page([[], [row(a_pull(31, "Draw the chart"))]], [row(data.Pull { checks: .Failing, ..a_pull(90, "Light the pier") })])
     more.repos[1].is_cut = true
@@ -134,6 +142,7 @@ test "the keyboard goes through the rows, opens one, and copies its link" {
     std.test.assert_eq("wishes", r.outs(), "pull ${address(42)}")
     r.key(.Char { ch: 'c' }, true)
     std.test.assert_eq("wishes", r.outs(), "copy ${address(42)}")
+    assert r.a.s.copied.is_on(address(42)) && !r.a.s.copied.is_on(address(36))
     r.key(.End)
     assert r.a.s.picked == address(90) && r.w.focused() == r.a.s.row_id(address(90))
     r.key(.Down)
@@ -177,6 +186,7 @@ test "review opens the only one, or lets the user choose among those that are op
     let r = open()
     r.press("Review")
     assert r.outs() == "" && r.says("Review which PR?") && r.a.s.found.len() == 7
+    for words in ["Pull request #90, Light the pier, Open, Checks passing, acme/harbour, Review", "acme/garden, Approved", "acme/garden, Changes"] { std.test.assert_eq(words, r.says(words), true) }
     r.type_in("trip")
     assert r.a.s.found.len() == 2
     r.press("Open all 2")

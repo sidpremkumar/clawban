@@ -10,7 +10,7 @@
 | `clawban-mcp/src/registry_tests.rs` `a_call_needs_only_a_name` | `mcp/call_tests.blood` "a call needs only a name" |
 | `clawban-mcp/src/registry_tests.rs` `an_answer_is_mcp_content` | `mcp/marks_tests.blood` "an answer is MCP content, and a refusal's quoted words are marked" |
 | `clawban-mcp/src/authz/tests.rs` `the_lists_are_the_swift_apps` | `tables/tools_tests.blood` "each role has the recorded tools" |
-| `clawban-mcp/src/authz/tests.rs` `the_document_says_the_same_as_the_lists` | `tables/make_tests.blood` "what is made from the tables is up to date": the document is made from the same rows |
+| `clawban-mcp/src/authz/tests.rs` `the_document_says_the_same_as_the_lists` | `scripts/tables/make_tests.blood` "what is made from the tables is up to date": the document is made from the same rows |
 | `clawban-mcp/src/authz/tests.rs` `each_role_gets_its_tools_and_no_others` | `mcp/guard_tests.blood` "each role gets its tools and no others" |
 | `clawban-mcp/src/authz/tests.rs` `a_t3_agent_clawban_started_is_held_to_its_role` | `mcp/guard_tests.blood` "each role gets its tools and no others", and that such an agent is confined in `engine/known_tests.blood` "who calls is known by its token, else by a pane or a thread that is on a board" |
 | `clawban-mcp/src/authz/tests.rs` `the_user_may_use_every_tool` | `mcp/guard_tests.blood` "the user's own agents may use every tool, and a coordinator that isn't confined all but theirs" |

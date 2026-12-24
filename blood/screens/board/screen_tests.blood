@@ -177,13 +177,13 @@ test "names, priorities, colours and places are commands" {
     let r = rig(few())
     let todo = id<base.of.Column>(11).text()
     assert r.picks(21, .Rank { to: .High }) == [Out.Do { n: 1, command: .Card(.Edit { card: id(21), edits: [.Priority(2)] }) }]
-    assert r.picks(21, .Delete) == [Out.Do { n: 2, command: .Card(.Delete { card: id(21) }) }]
-    assert r.picks(21, .Press { what: .Start }) == [Out.Do { n: 3, command: .Agent(.Start { card: id(21), how: FREELY }) }]
+    assert r.picks(21, .Delete) == [Out.Go(.Delete(id(21)))]
+    assert r.picks(21, .Press { what: .Start }) == [Out.Do { n: 2, command: .Agent(.Start { card: id(21), how: FREELY }) }]
     assert r.picks(21, .Press { what: .Answer }) == [Out.Go(.Chat(id(21)))] && r.picks(21, .Press { what: .OpenApp }) == [Out.Go(.App(id(21)))]
-    assert r.does(.Board(.Picked { id: todo.clone(), what: .Collapse { is: true } })) == [Out.Do { n: 4, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Collapsed(true) }) }]
-    assert r.does(.Board(.Picked { id: todo.clone(), what: .Paint { to: kit.parse_hex("#FF0000") ?? kit.white(0.0) } })) == [Out.Do { n: 5, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Color(.Some("#FF0000")) }) }]
+    assert r.does(.Board(.Picked { id: todo.clone(), what: .Collapse { is: true } })) == [Out.Do { n: 3, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Collapsed(true) }) }]
+    assert r.does(.Board(.Picked { id: todo.clone(), what: .Paint { to: kit.parse_hex("#FF0000") ?? kit.white(0.0) } })) == [Out.Do { n: 4, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Color(.Some("#FF0000")) }) }]
     let moved = r.does(.Board(.Picked { id: todo, what: .Right }))
-    assert moved[0] == Out.Do { n: 6, command: .Board(.MoveColumn { board: id(1), column: id(11), before: .Some(id(13)) }) }
+    assert moved[0] == Out.Do { n: 5, command: .Board(.MoveColumn { board: id(1), column: id(11), before: .Some(id(13)) }) }
 }
 
 test "a card out of sight is shown: the filter ends, the mission's too, and Done opens" {
@@ -347,4 +347,99 @@ test "the lists open under their buttons, also with what the board leaves out, a
 test "Refresh in the board's list of pull requests has those of this board looked at" {
     let r = rig(few())
     assert r.does(.List(.Do { out: .Refresh })) == [Out.Do { n: 1, command: .App(.Reread { board: .Some(id(1)) }) }]
+}
+
+test "what a card's menu asks for goes to the engine once, and what needs a sheet or another place to the window" {
+    let p = few()
+    p.cards[1] = data.CardRow { runtime: .Some(.Rex), agent: .Some(.Waiting), hands_off: true, moves: .Along, turn_dismissed: true, ..row(22, 11, "Rope for the pier") }
+    p.cards[2] = data.CardRow { pulls: [pr(7)], parent: .Some(id(24)), ..row(23, 11, "Paint the boat") }
+    let r = rig(p)
+    let (one, two) = (id<base.of.Card>(21), id<base.of.Card>(22))
+    let sends: Vec<(u64, board.Press, data.Command)> = [
+        (21, .HandsOff, .Card(.SetHandsOff { card: one, on: true })), (22, .HandsOff, .Card(.SetHandsOff { card: two, on: false })), (21, .AutoMove, .Card(.SetAutoMove { card: one, on: true })), (22, .AutoMove, .Card(.SetAutoMove { card: two, on: false }))
+        (21, .Dismiss, .Card(.DismissTurn { card: one, dismissed: true })), (22, .Dismiss, .Card(.DismissTurn { card: two, dismissed: false })), (21, .CreateTicket, .Card(.CreateTicket { card: one }))
+        (22, .Settle, .Agent(.Settle { card: two, settled: true, remove_worktree: false }))
+    ]
+    for (card, what, wanted) in sends {
+        let outs = r.picks(card, .Press { what })
+        assert outs.len() == 1 && outs[0] is .Do { command, .. } && command == wanted
+    }
+    // A second press while that is under way asks for nothing.
+    assert r.picks(22, .Press { what: .Settle }).is_empty() && r.picks(21, .Press { what: .CreateTicket }).is_empty()
+    r.ends(7, no())
+    assert r.picks(21, .Press { what: .CreateTicket }).len() == 1
+    assert r.picks(21, .Press { what: .Labels }) == [Out.Go(.Labels(one))] && r.picks(21, .Press { what: .LinkIssue }) == [Out.Go(.LinkIssue(one))] && r.picks(21, .Press { what: .Thread }) == [Out.Go(.Thread(one))]
+    assert r.picks(21, .Press { what: .CopyIssue }) == [Out.Copy { text: "HRB-1" }]
+    assert r.picks(21, .Press { what: .Issue }) == [Out.Browse { url: "https://linear.app/harbour/issue/HRB-1/x" }] && r.picks(22, .Press { what: .Issue }).is_empty()
+    assert r.picks(23, .Press { what: .CopyPull }) == [Out.Copy { text: pr(7).url }] && r.picks(23, .Press { what: .PullOnGitHub }) == [Out.Pull { url: pr(7).url, on: .GitHub }] && r.picks(22, .Press { what: .CopyPull }).is_empty()
+    // Only Rex takes an answer to its own.
+    assert r.picks(22, .Press { what: .Answer }) == [Out.Go(.App(two))]
+}
+
+test "a card goes to another board, and a column gets sessions and its usual colour, by the user's word alone" {
+    let r = rig(few())
+    let (card, away) = (id<base.of.Card>(21), id<base.of.Board>(9))
+    let outs = r.picks(21, .ToBoard { board: away.text() })
+    assert outs.len() == 1 && outs[0] is .Do { command: .Card(.MoveToBoard { card: moved, board: to, .. }), .. } && moved == card && to == away
+    // A board that is no id is nobody's.
+    assert r.picks(21, .ToBoard { board: "tulip" }).is_empty()
+    let column = id<base.of.Column>(11)
+    assert r.does(.Board(.Picked { id: column.text(), what: .Session { what: .T3 } })) == [Out.Go(.Session { column, what: .T3 })]
+    let paints = r.does(.Board(.Picked { id: column.text(), what: .Unpaint }))
+    assert paints.len() == 1 && paints[0] is .Do { .. }
+}
+
+/// The colours that were saved, for which column, and nothing else.
+priv fn colours_of(outs: Vec<Out>) -> str {
+    std.text.join([if one is .Do { command: .Board(.EditColumn { column, edit: .Color(to), .. }), .. } { "${column == id(11)} ${to ?? "none"}" } else { "something else" } for one in outs], "|")
+}
+
+test "a column gets any colour from the picker under its dot, saved at each choice, and its usual one back" {
+    let r = rig(few())
+    let todo = id<base.of.Column>(11).text()
+    r.click(r.s.board.colour_id(todo))
+    assert hands.says(r.w).contains("Color of To Do") && hands.says(r.w).contains("Hex color")
+    let edit: fn(mut Rig, kit.ColourIn) -> Vec<Out> = { mut r, what => let outs = r.does(.Colour(what.clone())); r.settle(); outs }
+    assert edit(mut r, .Hex { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "#12AB34" } }).is_empty()
+    // What is typed there is no colour yet.
+    assert r.s.board.cols[0].color.hex() != "#12AB34"
+    if r.s.paints is .Some(_) { r.s.paints = .Some(Painting { column: todo.clone(), custom: .None, picker: kit.ColourPicker.new(kit.parse_hex("#12AB34") ?? kit.white(1.0)) }) }
+    assert colours_of(edit(mut r, .Apply)) == "true #12AB34" && r.s.board.cols[0].color.hex() == "#12AB34"
+    r.settle()
+    assert hands.says(r.w).contains("Custom color")
+    // A drag shows its colour, and saves once it is let go.
+    assert edit(mut r, .Hue { h: 0.6, done: false }).is_empty() && edit(mut r, .Hue { h: 0.6, done: true }).len() == 1
+    assert colours_of(edit(mut r, .Reset)) == "true none"
+    let _ = r.does(.Shut)
+    r.settle()
+    assert !hands.says(r.w).contains("Color of To Do") && edit(mut r, .Reset).is_empty()
+}
+
+test "the picker of a column goes with the column, with the board and once the board is out of sight" {
+    let r = rig(few())
+    let open: fn(mut Rig) = { mut r =>
+        let _ = r.does(.Board(.Picked { id: id<base.of.Column>(11).text(), what: .Colours }))
+        r.settle()
+        assert r.s.paints is .Some(_) && r.s.layers.open.len() == 1
+    }
+    let shut: fn(Rig) -> bool = { r => r.s.paints is .None && r.s.layers.open.is_empty() }
+    open(mut r)
+    r.s.put_down(mut ui.Cmds.new<In>())
+    assert shut(r)
+    open(mut r)
+    r.p.board.columns[0].value.hidden = true
+    r.news()
+    assert shut(r)
+    r.p.board.columns[0].value.hidden = false
+    r.news()
+    open(mut r)
+    r.s.leave()
+    assert shut(r)
+}
+
+test "the button in a card's corner opens the menu of the columns, which moves the card" {
+    let r = rig(few())
+    let outs = r.does(.Board(.Moves { at: board.Slot { col: 0, ix: 0 } }))
+    assert outs.len() == 1 && outs[0] is .Menu { of: .Move(at), .. } && at == board.Slot { col: 0, ix: 0 }
+    assert r.s.menu<In>(.Move(board.Slot { col: 0, ix: 0 }), { move what => what }).lines().contains("Doing")
 }
