@@ -65,7 +65,7 @@ The last two columns are filled in as each step closes.
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,800 | 4,160 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 27,200 | 28,100 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 21,730 | 13,030 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 21,730 | 13,130 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
@@ -225,7 +225,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 21,730 lines, 13,030 of tests.*
+*Budget: 21,730 lines, 13,130 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
