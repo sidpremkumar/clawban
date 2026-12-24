@@ -74,6 +74,7 @@ line here is open**, that is until every line says "merged".
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
 | The card's page: starting an agent | 8 | 3c | merged | |
+| The card's page: a half-typed secret goes with the page, the window and the engine, as in the chats | 8 | 3c | not begun | with the lines above |
 | The card's sheets for labels and for its thread | 8 | 3c | merged | |
 | The card's sheet for a ticket in Linear | 8 | 3c | merged | 230 / 165 |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
@@ -111,7 +112,10 @@ line here is open**, that is until every line says "merged".
 | Import: its window | 8 | 6f | being built | |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f, once 6h's `SearchThreads` is merged | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
-| New Session: in the window, with the form for a board, skills after a slash, files and similar sessions | 8 | 6a | not begun | 350 / 150 |
+| New Session: in the window, with the form for a board beside it | 8 | 6a | in PR #685 | – |
+| New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | not begun | 80 / 50 |
+| New Session: skills after a slash, files, similar sessions and a pasted pull request | 8 | 6a, with 6e's lists | not begun | 350 / 150 for this and the line above |
+| New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |

@@ -68,3 +68,22 @@ test "a model that can't be changed here is only shown, and a long name leaves t
     r.uses("", [], .Some(pane))
     assert r.says("deep-2") && r.opens("Codex · deep-2") == "no menu" && !r.a.window.reads.contains(MODELS)
 }
+
+test "a chat and New Session wait for one list of models, and both get it or hear why not" {
+    let models: data.Source = .Models(.T3)
+    let no: Came = .Unread { it: data.Unread { read: MODELS, why: data.Refused { why: "T3 Code isn't running." } } }
+    // How the chat stands when the sheet opens: it has the list, it was refused, or it still waits.
+    for stands in 0..3 {
+        let r = if stands == 0 { chatting() } else { rig() }
+        if stands != 0 { r.page(boards(1)); r.board(1); r.uses("big") }
+        if stands == 1 { r.came(no.clone()) }
+        r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+        r.a.window.making.card = .Some(number(77))
+        r.hear(.Do { it: .NewTask })
+        assert r.a.window.making.is_open() && r.a.window.reads.contains(MODELS) && r.a.window.making.lists.contains(models) == (stands == 2)
+        if stands == 2 {
+            r.came(no.clone())
+            assert !r.a.window.making.lists.contains(models) && r.a.window.chats.models.trouble != "" && r.a.toasts.is_empty()
+        }
+    }
+}

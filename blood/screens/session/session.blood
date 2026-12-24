@@ -17,6 +17,8 @@ priv const FOLDER: str = "folder"
     Box { slot: u32, order: kit.composer.Order }
     /// Something the user should still hear while the sheet goes.
     Say { text: str }
+    /// The user would rather have a new board. The sheet stays as it is.
+    Board
     Close
 }
 
@@ -41,6 +43,7 @@ pub enum In {
     NewLabel { what: kit.FieldIn }
     Scroll { what: kit.ScrollIn }
     Shut
+    Board
     Start
     Close
 }
@@ -73,10 +76,12 @@ pub struct Session {
     branches: Map<str, str> = Map.new()
     project: Option<screens.pick.Place> = .None
     repo: Option<screens.pick.Place> = .None
-    /// A folder that the settings take as a repository first, and those they had before.
+    /// A folder that the settings take as a repository first, and those they had before. It stays while its repository, once `is_found`, may
+    /// yet be another.
     folder: Option<str> = .None
     had: Vec<str> = []
     is_kept: bool = false
+    is_found: bool = false
     cli: Option<data.RexCli> = .None
     slug: ui.TextField = ui.TextField {}
     hands_off: bool = true
@@ -108,6 +113,12 @@ pub fn Session.new(at: ui.Id, slot: u32, card: base.Id<base.of.Card>, board: dat
 /// The box again in the theme's colours and size.
 pub fn Session.dress(mut s: Session, t: kit.Theme) {
     s.draft.dress("What should the agent do?", t)
+    s.order()
+}
+
+/// Its window closes and the sheet stays: `dress` brings the box back with what was written in it.
+pub fn Session.leave(mut s: Session) {
+    s.draft.leave()
     s.order()
 }
 
@@ -153,8 +164,11 @@ pub fn Session.knows(mut s: Session, page: data.SettingsPage) {
     s.goes_on()
 }
 
-/// All boards, for which issues have a card already.
-pub fn Session.others(mut s: Session, cards: Vec<data.CardRow>) { s.taken = [(card.issue.clone() ?? "").clone() for card in cards if card.issue.is_some()] }
+/// The issue that the card would get, for the app to look whether another board has a card for it.
+pub fn Session.looks_for(s: Session) -> Option<str> { if s.is_over { .None } else { s.issue() } }
+
+/// Cards of other boards. The issues they have aren't linked a second time.
+pub fn Session.others(mut s: Session, cards: Vec<data.CardRow>) { for card in cards { if card.issue is .Some(id) && !s.taken.contains(id) { s.taken.push(id.clone()) } } }
 
 /// What came of an `Out.Ask`, or why nothing did, in words for the user.
 pub fn Session.heard(mut s: Session, what: data.Source, came: Result<Vec<data.Named>, str>) {
@@ -177,6 +191,7 @@ pub fn Session.picked(mut s: Session, folder: str) {
     s.folder = .Some(folder.clone())
     s.had = [repo.path.clone() for repo in s.repos()]
     s.is_kept = false
+    s.is_found = false
     s.outs.push(.Do { n, command: .App(.AddRepo { folder: folder.clone() }) })
 }
 
@@ -199,9 +214,12 @@ pub fn Session.went(mut s: Session, n: u64, how: data.How) -> bool {
 /// Its page may come before the answer or after it.
 priv fn Session.finds_repo(mut s: Session) {
     let .Some(folder) = s.folder.clone() else { return }
-    if !s.is_kept { return }
-    let .Some(repo) = screens.pick.repo_of(s.repos(), folder, s.had) else { return }
-    s.folder = .None
+    if !s.is_kept || s.is_starting() { return }
+    let .Some((repo, is_last)) = screens.pick.added_repo(s.repos(), folder, s.had) else { return }
+    s.is_found = true
+    if is_last { s.folder = .None }
+    let is_same = if s.repo is .Some(now) { now.folder() == repo.path } else { false }
+    if is_same { return }
     s.repo = .Some(.Repo { path: repo.path.clone() })
     s.choices.worktree = .None
 }
@@ -232,7 +250,7 @@ fn Session.trouble(s: Session) -> str {
     ""
 }
 fn Session.is_starting(s: Session) -> bool { s.sent.is_busy(START) }
-fn Session.adds_folder(s: Session) -> bool { s.sent.is_busy(FOLDER) || s.folder.is_some() }
+fn Session.adds_folder(s: Session) -> bool { s.sent.is_busy(FOLDER) || s.folder.is_some() && !s.is_found }
 
 // Where it is to work.
 
@@ -248,7 +266,7 @@ fn Session.runtime(s: Session) -> (data.Runtime, bool) {
     let asks = has_rex && s.has_t3()
     (if asks { s.choices.runtime ?? .Rex } else if has_rex { .Rex } else { .T3 }, asks)
 }
-fn Session.in_rex(s: Session) -> bool { s.runtime().0 == .Rex }
+pub fn Session.in_rex(s: Session) -> bool { s.runtime().0 == .Rex }
 
 /// All there is to pick from.
 fn Session.places(s: Session) -> Vec<screens.pick.Place> {
@@ -406,7 +424,7 @@ fn Session.entries(s: Session) -> Vec<(kit.MenuItem, Option<str>)> {
     }
 }
 
-priv fn Session.choose(mut s: Session, id: str) {
+fn Session.choose(mut s: Session, id: str) {
     let o = s.offer()
     match s.menu {
         .None => {}
@@ -414,6 +432,7 @@ priv fn Session.choose(mut s: Session, id: str) {
         .Some(.Thinking) => s.choices.think(o, id)
         .Some(.Place) => if screens.pick.spot_of(s.places(), s.place(), id) is .Some(.At(place)) {
             if place is .Project { .. } { s.project = .Some(place.clone()) } else { s.repo = .Some(place.clone()) }
+            if s.is_found { s.folder = .None }
             // How it works there is up to that place again.
             s.choices.worktree = .None
         }
@@ -496,6 +515,7 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Slug { .. } | .NewLabel { .. } => ()
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+        .Board => s.outs.push(.Board)
         .Close => return s.close()
     }
     s.goes_on()
