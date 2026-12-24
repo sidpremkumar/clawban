@@ -123,16 +123,17 @@ pub fn run(
     let (place, is_dry_run, is_quiet, at, kept): (store.Place, bool, bool, Option<base.Moment>, Since) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.is_quiet, b.server.owner.since(), since(b.server.owner))
     let is_tried = may_go_back()
     b.server.is_settled = !is_tried
+    let named: Vec<data.RexPane> = [pane.clone() for (pane, _) in panes_on(b.server.owner.boards.value)]
     scope {
         let server = fork { if with_server { engine.keep_server(place, homes.home) } }
         let watchers = fork { if !is_quiet { monitor.watch() } }
         let workers = fork { engine.work_off(homes) }
         let crew = fork { if !is_quiet { tend() } }
-        let refusals = fork { write_refusals(denials, panes, secrets, places.logs) }
+        let refusals = fork { write_refusals(denials, panes, secrets, if is_quiet { .None } else { .Some(places.logs.clone()) }) }
         let settling = fork { if is_tried && !is_quiet { settle() } }
         // The last, and nobody waits for them.
         let clearing = fork { if !is_quiet { engine.clear_unsent(place.path(), today(), is_dry_run, at) } }
-        let rex_clearing = fork { clear_rex(places, today(), is_dry_run, kept) }
+        let rex_clearing = fork { clear_rex(places, today(), is_dry_run, kept, named) }
         b.server.run(mut b.hub, b.listener, b.desk)
         denials.close()
         std.tasks.Task.join_ok(move refusals)
@@ -146,9 +147,12 @@ pub fn run(
     }
 }
 
-/// Each refused tool, until no more come. The disk may be slow, so the engine doesn't write them itself.
-fn write_refusals(denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock } {
-    loop { rex.note_denied(denials.recv() catch { std.sync.ChannelClosed { .. } => return }, panes, secrets, logs) }
+/// Each refused tool, until no more come. The disk may be slow, so the engine doesn't write them itself. Without `logs`, in a quiet engine, nobody does.
+fn write_refusals(denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: Option<files.Folder>) needs { std.sys.Fs, std.sys.Clock } {
+    loop {
+        let one: data.Denial = denials.recv() catch { std.sync.ChannelClosed { .. } => return }
+        if logs is .Some(folder) { rex.note_denied(one, panes, secrets, folder) }
+    }
 }
 
 /// Whether the older app may still come back by itself. Where nobody can tell, it may.
