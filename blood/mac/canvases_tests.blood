@@ -152,6 +152,45 @@ test "a canvas that can't be read says why in its place, and Try Again has it re
     assert r.web() == "quay $CANVAS_SLOT"
 }
 
+test "why something couldn't be read is forgotten once it was read, and with the board" {
+    let r = at_canvas()
+    let no = data.Unread { read: asks_tide(), why: data.Refused { why: "Grafana said no." } }
+    let page = data.Held { read: asks_tide(), revision: 60, page: .Query(data.Series { columns: ["time"], rows: [], timed: true }) }
+    // How it was read since: as news of the page, as the answer to a question, or not at all.
+    for (n, how) in [(1u64, "news"), (2, "answer"), (3, "never")] {
+        r.asks_grafana(n * 10)
+        r.came(.Unread { it: no.clone() })
+        r.came(.Fresh { n: r.questions()[0].0, it: .None })
+        assert r.told().contains("Grafana said no.")
+        if how == "news" { r.came(.Page { it: page.clone() }) }
+        if how == "answer" {
+            r.does_there(.Page(.Refresh))
+            r.asks_grafana(n * 10 + 1)
+            r.came(.Fresh { n: r.questions()[0].0, it: .Some(page.clone()) })
+        }
+        let _ = r.told()
+        r.does_there(.Page(.Refresh))
+        r.asks_grafana(n * 10 + 2)
+        r.came(.Fresh { n: r.questions()[0].0, it: .None })
+        assert r.told().contains("Grafana said no.") == (how == "never")
+    }
+    assert !r.a.window.canvases.refused.is_empty()
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert r.a.window.canvases.refused.is_empty()
+}
+
+test "a canvas or a query that no page here asked for is left to whoever did, and is no message over the window" {
+    let r = at_canvas()
+    for (read, is_ours) in [(canvas_read("reef"), true), (canvas_read("quay"), false), (asks_tide(), false)] {
+        let it = data.Unread { read: read.clone(), why: data.Refused { why: "No." } }
+        assert r.a.window.canvases_take(.Unread { it: it.clone() }) == is_ours
+        r.came(.Unread { it })
+        assert r.a.toasts.is_empty()
+    }
+    r.asks_grafana(7)
+    assert r.a.window.canvases_take(.Unread { it: data.Unread { read: asks_tide(), why: data.Refused { why: "No." } } })
+}
+
 test "a canvas is deleted once, and stands there until the engine has a list without it" {
     let r = at_canvas()
     r.does_there(.Delete(cv("reef")))

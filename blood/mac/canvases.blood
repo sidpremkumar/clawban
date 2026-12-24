@@ -30,6 +30,7 @@ struct Canvases {
     /// To be read now, whatever the window had of it before, and by the number of the question what was asked for.
     fresh: Vec<data.Read> = []
     asked: Vec<(u64, data.Read)> = []
+    /// Why the engine couldn't read them last, for it says the same only once.
     refused: Vec<data.Unread> = []
 }
 
@@ -126,25 +127,29 @@ fn Window.ask_canvases(mut w: Window) {
     }
 }
 
-/// Takes what the engine read. True for a page that it refused and that says so itself.
+/// Takes what the engine read. True for one that it refused and that is said in a page here. Somebody else may have asked for it, too.
 fn Window.canvases_take(mut w: Window, what: Came) -> bool {
     match what {
         .Page { it } => {
             if it.page is .Canvases(page) && it.read is .Canvases { board } { w.canvases.page = .Some((board, page.clone())) }
             if it.page is .Canvases(_) | .Board(_) { w.canvases.news += 1 }
+            w.canvases.excuse(it.read)
             w.canvases.take(it.read, .Ok(it.page.clone()))
         }
         .Unread { it } => {
             if !(it.read is .Canvas { .. } | .Query { .. }) { return false }
-            w.canvases.refused.retain { u => u.read != it.read }
+            w.canvases.excuse(it.read)
             w.canvases.refused.push(it.clone())
             w.canvases.take(it.read, .Err(it.why.clone()))
-            return true
+            return w.canvases.spots.view_of().any({ s => s.reads.contains(it.read) })
         }
         .Fresh { n, it } => {
             let .Some(i) = w.canvases.asked.view_of().find_index({ one => one.0 == n }) else { return false }
             let .Some((_, read)) = w.canvases.asked.try_remove(i) else { return false }
-            if it is .Some(held) { w.canvases.take(read, .Ok(held.page.clone())) } else {
+            if it is .Some(held) {
+                w.canvases.excuse(read)
+                w.canvases.take(read, .Ok(held.page.clone()))
+            } else {
                 let why = data.Refused { why: "Clawban's engine didn't answer." }
                 for u in w.canvases.refused { if u.read == read { why = u.why.clone() } }
                 w.canvases.take(read, .Err(why))
@@ -156,6 +161,9 @@ fn Window.canvases_take(mut w: Window, what: Came) -> bool {
     }
     false
 }
+
+/// Why it couldn't be read before counts no more.
+priv fn Canvases.excuse(mut c: Canvases, read: data.Read) { c.refused.retain { u => u.read != read } }
 
 priv fn Canvases.take(mut c: Canvases, read: data.Read, came: Result<data.Page, data.Refused>) {
     for s in mut c.spots {

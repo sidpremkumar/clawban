@@ -169,6 +169,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 return .None
             }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
+            // Whatever shows one says it in its place, and nobody waits any more for one that comes late.
+            if it.read is .Canvas { .. } | .Query { .. } { return .None }
             return .Some(refusal(it.why))
         }
         .Ended { how: .Did(answer), .. } => {
