@@ -345,10 +345,13 @@ fn may_go(path: str, why: outside.Going, is_left: bool) -> Place needs { outside
     at
 }
 
-fn remove_worktree(path: str, why: outside.Going, steps: bool) needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+/// Whether this is the very repository whose commands the user allows, by its real path. No when that can't be told.
+priv fn may_run(repo: str, allowed: Option<str>) -> bool needs { std.sys.Fs } { if allowed is .Some(one) { real(one) == .Some(repo.clone()) } else { false } }
+
+fn remove_worktree(path: str, why: outside.Going, allowed: Option<str>) needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     let at = may_go(path, why, true)?
     // The paths that were checked, with every link already followed.
-    let run = if at.kind is .Clove { clove(at.repo, if steps { ["rm"] } else { ["rm", "--no-teardown"] }) } else { git(at.repo, ["worktree", "remove"]) }
+    let run = if at.kind is .Clove { clove(at.repo, if may_run(at.repo, allowed) { ["rm"] } else { ["rm", "--no-teardown"] }) } else { git(at.repo, ["worktree", "remove"]) }
     run.args.push("--")
     run.args.push(at.path.clone())
     run.reads = false
@@ -374,7 +377,7 @@ priv fn says(ran: outside.Ran, any: Vec<str>) -> bool {
 }
 
 /// When the name is taken it tries once more with a suffix. Without Clove, git makes it.
-fn make_worktree(folder: str, home: str, kind: data.WorktreeKind, branch: str, base_branch: str, steps: bool) -> outside.Made needs { outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
+fn make_worktree(folder: str, home: str, kind: data.WorktreeKind, branch: str, base_branch: str, allowed: Option<str>) -> outside.Made needs { outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
     for name in [branch.clone(), base_branch.clone()] { if !base.is_branch_name(name) { fail refused("\"$name\" can't be the name of a branch.") } }
     let repo = real(folder) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
     let by_clove = kind is .Clove && outside.Programs.find("clove").is_some()
@@ -383,7 +386,7 @@ fn make_worktree(folder: str, home: str, kind: data.WorktreeKind, branch: str, b
         if is_second { name = suffixed(branch)? }
         let path = "$repo.worktrees/${name.replace("/", "-")}"
         let run = if by_clove {
-            clove(repo, if steps { ["new", name.clone(), "--base", base_branch.clone(), "--json"] } else { ["new", name.clone(), "--base", base_branch.clone(), "--no-setup", "--json"] })
+            clove(repo, if may_run(repo, allowed) { ["new", name.clone(), "--base", base_branch.clone(), "--json"] } else { ["new", name.clone(), "--base", base_branch.clone(), "--no-setup", "--json"] })
         } else { git(repo, ["worktree", "add", "-b", name.clone(), "--", path.clone(), base_branch.clone()]) }
         run.reads = false
         run.timeout_ms = if by_clove { CLOVE_MS } else { CHANGE_MS }

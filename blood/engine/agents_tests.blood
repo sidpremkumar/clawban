@@ -35,7 +35,7 @@ fn issue(id: str) -> data.Issue { data.Issue { link: link(id), description: "Dig
 struct Ran { asked: Vec<str>, failed: Vec<outside.Failed>, agent: Option<data.Agent>, inbox: Vec<data.InboxItem>, starting: u64, left: Vec<str> }
 
 /// The user starts an agent on the first card, on a board of T3 Code or of Rex. The card is about the issue `ENG-7`.
-fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")], place: Option<data.RexWorkspace> = .None, own: Option<data.RexWorkspace> = .None) -> Ran
+fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")], place: Option<data.RexWorkspace> = .None, own: Option<data.RexWorkspace> = .None, project: str = "/work/garden") -> Ran
     needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, files.Failed, std.json.Bad, data.Refused, data.Gone } {
     provide { rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         // Else the same change was made before.
@@ -44,12 +44,12 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
         let o: Owner = opened("one")?
         in_t3(mut o)
         o.settings.value.rex.value.enabled = true
-        let known: outside.Known = outside.Known { issues: issues.clone(), repos: [outside.Repo { path: "/work/garden", project: "/work/garden", default_branch: .None, layout: .Plain, in_clove: false }], made: [outside.Made { path: MADE, branch: "pond", kind: .Git }] }
+        let known: outside.Known = outside.Known { issues: issues.clone(), repos: [outside.Repo { path: "/work/garden", project: "/work/garden", default_branch: .None, layout: .Plain, in_clove: false }], made: [outside.Made { path: MADE, branch: "pond", kind: .Git }], links: [(MADE.clone(), MADE.clone(), project.clone())] }
         if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
             let new: data.Agent = agent.value.clone()
             new.thread_id = text_id(if in_rex { "rex:block:b" } else { "new" })
             known.started = [new]
-            if in_rex { o.boards.value.boards[0].value.rex = if place is .Some(there) { .Some(json.keep(there.clone())) } else { boards.boards[0].value.rex.clone() } }
+            if place is .Some(there) { o.boards.value.boards[0].value.rex = .Some(json.keep(there.clone())) } else if in_rex { o.boards.value.boards[0].value.rex = boards.boards[0].value.rex.clone() }
         }
         o.boards.value.cards[0].value.linear = .Some(json.keep(link("7")))
         if own is .Some(there) { o.boards.value.cards[0].value.rex = .Some(json.keep(there.clone())) }
@@ -108,6 +108,15 @@ test "the user allows a repository's commands on each board: on one without the 
             assert came.failed.is_empty() && came.agent is .Some(agent) && agent.runs_in() == .Rex && came.starting == 0 && came.inbox.is_empty()
             assert came.asked[0] == "repos.make /work/garden clawban/eng-7-water main$runs"
         }
+        // The card is gone by the time the agent runs, so its worktree goes: with the commands only where it is that repository's.
+        for (project, runs) in [("/work/garden", " with steps"), ("/work/patch", ""), ("", "")] {
+            let late: Ran = starts_on(true, how(), [], .None, .Deleted, [issue("7")], .Some(allowed.clone()), .None, project)?
+            assert late.asked[late.asked.len() - 1] == "repos.remove $MADE given up$runs"
+        }
+        // One in T3 Code, which looks after its own worktrees.
+        let there: data.Start = data.Start { runtime: .Some(.T3), ..how() }
+        let in_t3: Ran = starts_on(false, there, [], .None, .Deleted, [issue("7")], .Some(allowed))?
+        assert in_t3.asked.len() == 2 && in_t3.asked[1].starts_with("agents.act new ") && !in_t3.asked.any({ line => line.starts_with("repos.") })
     }
 }
 

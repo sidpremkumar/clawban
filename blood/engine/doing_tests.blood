@@ -169,6 +169,22 @@ test "only the user's own hand gives the work in a worktree up, and lets the rep
     assert unknown.asked.len() == 1 && unknown.failed.len() == 1 && unknown.told.is_empty()
 }
 
+test "the user allows a repository's commands on each board: settling a card runs them only where its worktree is that repository's" {
+    // The project that git names for the worktree. The second is of an agent from before the board got its repository of today, and
+    // for the third git doesn't say.
+    for (project, runs) in [("/work/garden", " with steps"), ("/work/patch", ""), ("", "")] {
+        let known: outside.Known = outside.Known { links: [(TREE.clone(), TREE.clone(), project.clone())] }
+        let came: Seen = does_on(with_agent(true, .Clove, .Some(true))?, [settling(true)], known)?
+        assert came.failed.is_empty() && came.asked[came.asked.len() - 1] == "repos.remove $TREE given up$runs"
+    }
+    // T3 Code looks after the worktrees of its own agents, so none of them goes, whatever the board allows in Rex.
+    for project in ["/work/garden", "/work/patch"] {
+        let known: outside.Known = outside.Known { links: [(TREE.clone(), TREE.clone(), project.clone())] }
+        let came: Seen = does_on(with_agent(false, .Git, .Some(true))?, [settling(true)], known)?
+        assert came.failed.is_empty() && came.told.len() == 1 && !came.asked.any({ line => line.starts_with("repos.") })
+    }
+}
+
 test "a card that is settled, by hand or by itself, leaves its worktree to anybody else at work in it, and when it can't be told" {
     let others: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
     let second: data.Card = others.cards[0].value.clone()
