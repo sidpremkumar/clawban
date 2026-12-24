@@ -553,6 +553,8 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
         let slots: Vec<SlotAt> = [slot_at(p.scene, i) for i in 0..p.scene.surfaces().len]
         let out = Native.frame_out(p.shell.host_handle()) == 1
         Native.slots_place(p.shell.host_handle(), slots)
+        // What moves in it begins at once, and `look_around` only tells of a change.
+        if !p.seen { Native.moving_run(p.shell.host_handle(), 0) }
         p.misses = misses_after(p.misses, p.shell.present(mut p.scene, kind, moving), out)
         p.ticking = moving
         if p.misses == 0 && !(kind is .Idle) { App.shown(mut seat.app, p.win, ui.WindowHost.now_ns()) }

@@ -214,7 +214,7 @@ test "the sidebar has the cards of all boards whose agent has a group at some mo
     let agents: Vec<data.Agent> = [if card.value.agent is .Some(agent) { agent.value.clone() } else { an_agent("", .Idle) } for card in w.cards]
     agents[0].pull_requests = [a_pull(7, .Some(.Open))]
     for quiet in [3u64, 5] { agents[quiet].settled = .Some(true) }
-    agents[5].last_finished_at = .Some(NOW.plus(base.Span.days(-9)))
+    agents[5].last_finished_at = .Some(now().seen.at.plus(base.Span { ms: 1 - data.UNREAD_FINISH_MS }))
     agents[6].background_work = .Some("Watching checks")
     for i in 0..9u64 { w.cards[i].value.agent = .Some(json.keep(agents[i].clone())) }
     w.cards[1].value.sort_order = json.Order { value: 9.0 }
@@ -232,6 +232,10 @@ test "the sidebar has the cards of all boards whose agent has a group at some mo
     let .Some(.Board(garden)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), seen) else { assert false; return }
     for row in page.agents { assert row.board != n<base.of.Board>(GARDEN) || garden.cards.contains(row) }
     assert page.agents[4].hands_off && page.agents[4].thread == .Some(text_of("t-2")) && page.agents[4].agent_since == .Some(NOW) && page.agents[5].pulls[0].title == "Water it"
+    // Its finish is no news any more a moment later, and never will be again.
+    seen.at = now().seen.at.plus(base.Span { ms: 1 })
+    let .Some(.Boards(later)) = page_for(w, .Boards, seen) else { assert false; return }
+    assert std.text.join([row.title.clone() for row in later.agents], ",") == "Asks,First,In the back,Second,Reviewed"
 }
 
 test "a card's row has the loop its agent is stuck in, what kind of answer it waits for, and whether it is filed away" {
@@ -486,7 +490,7 @@ test "a card is in the first group that fits, and in one that asks only while it
         if step == 6 { row.agent = .Some(.Completed) }
         if step == 7 { row.background = false }
         if step == 8 { row.finished_at = .None }
-        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3) && row.has_group() == wanted.is_some()
+        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3) && row.has_group(at) == wanted.is_some()
     }
     // One that a coordinator has goes to the user when its time is over.
     row.needs = .Some(.Look)
@@ -494,9 +498,9 @@ test "a card is in the first group that fits, and in one that asks only while it
     assert row.group(at) == .Some(.WithCaptain) && row.group(NOW.plus(base.Span { ms: until + 1 })) == .Some(.YourTurn)
     // Held alone is a group too.
     row.needs = .None
-    assert row.group(at) == .Some(.WithCaptain) && row.has_group()
+    assert row.group(at) == .Some(.WithCaptain) && row.has_group(at)
     row.agent = .None
-    assert row.group(at).is_none() && !row.has_group()
+    assert row.group(at).is_none() && !row.has_group(at)
 }
 
 test "the sidebar hears which review board it is, and why the last sync failed" {

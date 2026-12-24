@@ -330,10 +330,10 @@ pub fn CardRow.group(row: CardRow, at: base.Moment) -> Option<AgentGroup> {
     if row.has_news(at) { .Some(.RecentlyFinished) } else { .None }
 }
 
-/// Whether `group` has one for it at any moment.
-pub fn CardRow.has_group(row: CardRow) -> bool {
+/// Whether `group` has one for it at `at` or any moment after it.
+pub fn CardRow.has_group(row: CardRow, at: base.Moment) -> bool {
     let Some(status) = row.agent else { return false }
-    status.is_active() || row.background || row.needs.is_some() || row.to_review || row.held_until.is_some() || row.finished_at.is_some()
+    status.is_active() || row.background || row.needs.is_some() || row.to_review || row.held_until.is_some() || row.has_news(at)
 }
 
 /// Its thread or pane is still there.
