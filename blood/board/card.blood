@@ -10,12 +10,12 @@ priv fn washed(tone: kit.Tone, by: Option<(kit.Srgb, f64)>, t: kit.Theme) -> ui.
 }
 
 @derive(Copy)
-/// With `lit` a light runs round on its edge.
-struct FaceLook { selected: bool = false, floats: bool = false, tint: bool = false, lit: bool = false }
+/// With `lit` a light runs round on its edge, and with `loud` a card at work is colored all over.
+struct FaceLook { selected: bool = false, floats: bool = false, tint: bool = false, lit: bool = false, loud: bool = false }
 
 priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit.Theme) -> ui.Style {
     let works = card.agent.works()
-    let wash: Option<(kit.Srgb, f64)> = if works { .Some((t.shade(.Purple), 0.06)) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
+    let wash: Option<(kit.Srgb, f64)> = if works { .Some((t.shade(.Purple), if look.loud { 0.22 } else { 0.06 })) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
     let (edge, hover, wide): (ui.Color, ui.Color, f32) = match card.agent {
         .Waiting { .. } => (t.laid(t.shade(.Amber), 0.8), t.laid(t.shade(.Amber), 0.8), 1.5)
         .Failed { .. } => (t.laid(t.shade(.Red), 0.8), t.laid(t.shade(.Red), 0.8), 1.5)

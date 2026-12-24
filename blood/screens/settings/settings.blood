@@ -46,6 +46,8 @@ const COLOUR_OF: str = "color of "
     /// None for a build that doesn't update itself.
     pub updates: Option<Updates> = .None
     pub alerts: Alerts = .Unknown
+    /// The apps that links could open in, by their names in the menus, and that aren't on this Mac.
+    pub lacks: Vec<str> = []
     /// The test notification went out.
     pub sent: bool = false
     /// Files of Clawban's that need the user.
@@ -187,9 +189,12 @@ fn Screen.menu_of(s: Screen) -> Menu {
     if s.menu == ARGS { return Menu { title: "CLI", choices: arg_choices(), now: s.agents.cli.word() } }
     if s.menu.starts_with(MODEL_OF) { return s.models_menu(s.menu[MODEL_OF.len()..]) }
     let one = setting(s.menu)
-    if s.menu == THEME { for tile in s.tiles { choices.push((std.json.encode<str>(tile.offer.id), tile.offer.name.clone())) } } else { choices = one.choices.clone() }
+    if s.menu == THEME { for tile in s.tiles { choices.push((std.json.encode<str>(tile.offer.id), tile.offer.name.clone())) } } else { choices = s.choices(one) }
     Menu { title: one.title.clone(), choices, now: s.value(s.menu) }
 }
+
+/// What there is to choose from, with a word at each app that isn't on this Mac. It can be chosen all the same: the link then opens elsewhere.
+fn Screen.choices(s: Screen, row: tables.Setting) -> Vec<(str, str)> { [(value.clone(), if s.around.lacks.contains(words) { "$words (not installed)" } else { words.clone() }) for (value, words) in row.choices] }
 
 /// The value of a setting as JSON. One that nobody set is `null`.
 fn Screen.value(s: Screen, key: str) -> str { s.now.get_cloned_str(key) ?? "null" }
@@ -254,6 +259,7 @@ pub fn Screen.answered(mut s: Screen, key: str, why: str) {
 
 fn Screen.set(mut s: Screen, key: str, value: str) {
     let _ = s.refused.remove(key)
+    s.asked.leads = false
     if s.value(key) == value { return }
     s.now.insert(key.clone(), value.clone())
     s.waits.insert(key.clone(), (s.waits.get_cloned_str(key) ?? 0) + 1)
@@ -287,6 +293,7 @@ priv const GUESS: f32 = 60.0
 
 /// Shows a page, with `section` at its top.
 fn Screen.open(mut s: Screen, page: str, section: str) {
+    s.asked.leads = false
     let kept: Option<u64> = if page == s.page { s.list.kept } else { .None }
     s.page = page.clone()
     let sections = s.sections_of(page)
@@ -305,7 +312,7 @@ pub fn Screen.close(mut s: Screen) {
     s.outs.push(.Close)
 }
 
-priv fn Screen.jump(mut s: Screen, section: str, mut cmds: ui.Cmds<In>) {
+fn Screen.jump(mut s: Screen, section: str, mut cmds: ui.Cmds<In>) {
     for one in s.sections() {
         if one.id == section {
             s.save()
@@ -342,6 +349,8 @@ fn Screen.box_id(s: Screen, at: u64) -> ui.Id { kit.composer.stop_id(s.section_i
 pub fn Screen.search_id(s: Screen) -> ui.Id { s.at.child("rail").child("find").child("line").child("search").child("text") }
 
 pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    // A page isn't to go away under someone who writes there.
+    if input is .Entry { .. } | .Template { .. } | .Typed { .. } | .Act(_) { s.asked.leads = false }
     match move input {
         .Page { id } => {
             s.save()
@@ -371,7 +380,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Ask => s.ask_claude()
         .Search { what: .Submit } => {
             let best = found(s.sections(), s.query.value)
-            if best.len() > 0 { s.jump(best[0].id, mut cmds) }
+            if best.len() > 0 { s.jump(best[0].id, mut cmds) } else if s.asked.found.len() > 0 { s.jump(s.asked.found[0].clone(), mut cmds) } else { s.ask_claude() }
         }
         .Search { .. } => ()
         .ClearSearch => {

@@ -5,7 +5,7 @@
 #include <sys/stat.h>
 
 void shell_open_media(const uint8_t *, size_t), shell_open_web(const uint8_t *, size_t);
-uint64_t shell_open_app(const uint8_t *, size_t);
+uint64_t shell_open_app(const uint8_t *, size_t), shell_takes(const uint8_t *, size_t);
 
 static NSString *g_did;
 static int g_failed;
@@ -57,6 +57,8 @@ int main(void) { @autoreleasepool {
         g_did = nil, fails = failing;
         uint64_t came = shell_open_app((const uint8_t *)url.UTF8String, strlen(url.UTF8String));
         bool wanted = [url hasPrefix:@"linear:"] || [url hasPrefix:@"https:"], ok = came == (wanted ? 1u + (unsigned)failing : 0u) && (wanted ? [g_did isEqual:@"opened as it is"] : !g_did);
+        // Whether one takes it is found out without opening anything.
+        g_did = nil, ok = ok && shell_takes((const uint8_t *)url.UTF8String, strlen(url.UTF8String)) == wanted && !g_did;
         g_failed += !ok, printf("%s in an app%s: %s\n", ok ? "ok  " : "FAIL", failing ? " that fails" : "", url.UTF8String);
     }
     fails = false;

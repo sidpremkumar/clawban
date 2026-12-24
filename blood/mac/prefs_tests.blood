@@ -28,6 +28,7 @@ priv fn Rig.asked_shell(mut r: Rig) -> Vec<str> {
             .Box { .. } | .Say { .. } => ()
             .PickFolder { win: .Main } => out.push("pick a folder")
             .Copy { text } => out.push("copy $text")
+            .Lacks { url, .. } => out.push("lacks $url")
             _ => out.push("something else")
         }
     }
@@ -50,6 +51,20 @@ test "Settings open once they are read, from the menu bar, the sidebar, a servic
         assert r.a.window.looked is .None | .Some(.Look { at: .None, .. })
         r.press("Close Settings")
         assert !r.says("Close Settings")
+    }
+}
+
+test "Settings hear which apps for links aren't on this Mac each time they open, and nothing is opened for it" {
+    let r = at_settings()
+    let _ = r.asked_shell()
+    for _ in 0..2 {
+        r.sets(.Close)
+        r.hear(.Lacks { app: "Donzo" })
+        r.hear(.Do { it: .Settings })
+        assert r.asked_shell() == ["lacks linear://linear.app", "lacks donzo://task/x", "lacks donzo-code://pr/a/b/1"]
+        for s in r.a.window.prefs.open { assert s.around.lacks == [] }
+        r.hear(.Lacks { app: "Donzo" })
+        for s in r.a.window.prefs.open { assert s.around.lacks == ["Donzo"] }
     }
 }
 
