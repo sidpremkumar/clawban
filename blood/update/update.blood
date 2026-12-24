@@ -105,7 +105,7 @@ priv fn Updates.go(mut u: Updates) -> Option<Do> {
 pub fn Updates.ask(mut u: Updates) -> Option<Do> {
     if u.state is .Ready { .. } { return u.go() }
     if u.state is .Installing { .. } { return .None }
-    let was = std.mem.replace(mut u.is_asked, true)
+    u.is_asked = true
     match u.state { .Found { .. } => .Some(.Fetch), .Idle | .UpToDate | .Refused { .. } => .Some(.Look), _ => .None }
 }
 

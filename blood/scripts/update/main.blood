@@ -22,10 +22,11 @@ priv fn beside(program: str) -> str {
 }
 
 priv fn say(line: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
-    std.sys.Stdio.write_out("$line\n") catch { _ => () }
+    // The script compares what came: a line that couldn't be told is missing there.
+    let _ = (try std.sys.Stdio.write_out("$line\n")).is_ok()
     let at = "${beside(std.sys.Process.self_path() ?? "")}/log"
-    let all = std.sys.Fs.read_text(at) catch { _ => "" }
-    std.sys.Fs.write(at, std.bytes.of_str("$all$line\n")) catch { _ => () }
+    let all = (try std.sys.Fs.read_text(at)).ok() ?? ""
+    let _ = (try std.sys.Fs.write(at, std.bytes.of_str("$all$line\n"))).is_ok()
 }
 
 priv fn run() -> u8 needs { Needs } {
