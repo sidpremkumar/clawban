@@ -205,6 +205,32 @@ test "review opens the only one, or lets the user choose among those that are op
     assert r.a.s.over is .Nothing && r.outs() == "" && r.w.focused() == r.a.s.review_id()
 }
 
+test "a right click on one that is offered for a review has the same menu, and the choice stays under it" {
+    let r = open()
+    r.press("Review")
+    r.type_in("trip")
+    let row = r.a.s.opener(address(38))
+    r.input(.Focus { id: row })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    // A screen reader hears what lies on top alone.
+    assert r.outs() == "" && r.says("Open in Linear") && !r.says("Review which PR?") && r.w.rect_of(r.a.s.panel_id()).is_some() && r.a.s.over == .Menu(address(38)) && r.a.s.picked != address(38)
+    // Escape closes the menu alone, and what was searched for stays.
+    r.key(.Escape)
+    assert !r.says("Open in Linear") && r.a.s.over is .Review && r.a.s.found.len() == 2 && r.w.focused() == row
+    for (at, wish, stays) in [(3u64, "copy ${address(38)}", true), (5, "", true), (0, "pull ${address(38)}", false)] {
+        r.a.s.on(.Menu { url: address(38) }, mut ui.Cmds.new<ListIn>())
+        r.a.s.on(.Chosen { what: .Pick { ix: at } }, mut ui.Cmds.new<ListIn>())
+        r.settle()
+        std.test.assert_eq("wishes", r.outs(), wish)
+        if at == 5 {
+            assert r.a.s.over == .Labels(address(38)) && r.says("Labels of #38")
+            r.key(.Escape)
+        }
+        std.test.assert_eq("the choice is there", r.says("Review which PR?") && r.a.s.over is .Review, stays)
+    }
+    assert r.a.s.layers.open.is_empty() && r.a.s.find.value == ""
+}
+
 test "one the pointer rests on says all there is to say" {
     let r = open()
     let q = hands.rect(r.w, r.a.s.row_id(address(37)))

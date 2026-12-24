@@ -177,7 +177,12 @@ fn List.list_id(s: List) -> ui.Id { s.at.child("body").child("list") }
 fn List.row_id(s: List, url: str) -> ui.Id { s.list_id().child("rows").child("strip").child(url).child("row").child("press") }
 fn List.review_id(s: List) -> ui.Id { s.at.child("header").child("review").child("press") }
 fn List.search_id(s: List) -> ui.Id { s.at.child("filters").child("search").child("text") }
-fn List.panel_id(s: List) -> ui.Id { kit.panel_id(s.above).child("body") }
+fn List.panel_id(s: List) -> ui.Id { kit.panel_id(s.above.child("review")).child("body") }
+fn List.labels_id(s: List) -> ui.Id { kit.panel_id(s.above.child("one")).child("body").child("rows").child("found") }
+/// The user chooses which to review, maybe with the menu or the labels of one over that.
+fn List.is_choosing(s: List) -> bool { s.over is .Review || s.layers.open.len() > 1 }
+/// What the menu or the labels of one belong to: its row there, or in the list.
+fn List.opener(s: List, url: str) -> ui.Id { if s.is_choosing() { s.panel_id().child("rows").child("found").child("rows").child("strip").child(url).child("press") } else { s.row_id(url) } }
 
 /// Puts the keyboard on the picked row. The window calls it when it shows the list.
 pub fn List.to_rows(mut s: List, mut cmds: ui.Cmds<ListIn>) {
@@ -202,9 +207,11 @@ priv fn List.copies(mut s: List, url: str, mut cmds: ui.Cmds<ListIn>) {
     s.copied.shows(url.clone(), mut cmds, { turn => ListIn.Copied { turn } })
 }
 
+/// Closes what lies on top. Under the menu of one that is offered for a review, that choice is still there.
 priv fn List.leave(mut s: List, mut cmds: ui.Cmds<ListIn>) {
     s.layers.on(.Close, mut cmds)
-    s.over = .Nothing
+    s.over = if s.layers.open.is_empty() { .Nothing } else { .Review }
+    if s.over is .Review { return }
     if s.find.value != "" {
         s.find = ui.TextField {}
         s.refind()
@@ -258,9 +265,11 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             s.outs.push(.Anew(.AllPulls))
         }
         .Menu { url } => {
-            s.layers.on(.Open { from: s.row_id(url) }, mut cmds)
-            s.picked = url.clone()
-            s.list.kept = s.line_of(s.picked)
+            s.layers.on(.Open { from: s.opener(url) }, mut cmds)
+            if s.over is .Nothing {
+                s.picked = url.clone()
+                s.list.kept = s.line_of(s.picked)
+            }
             s.over = .Menu(url)
         }
         .Chosen { what: .Layer { what: .Close } } => s.leave(mut cmds)
@@ -268,7 +277,11 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
         .Chosen { what: .Pick { ix } } => {
             if s.over.clone() is .Menu(url) && s.row(url) is .Some(row) {
                 let all = choices(row.pull)
-                if ix < all.len() { if all[ix].1 == .Copy(url.clone()) { s.copies(url, mut cmds) } else { s.outs.push(all[ix].1.clone()) } } else {
+                if ix < all.len() {
+                    if all[ix].1 == .Copy(url.clone()) { s.copies(url, mut cmds) } else { s.outs.push(all[ix].1.clone()) }
+                    // It went somewhere else, so there is nothing to choose any more.
+                    if !(all[ix].1 is .Copy(_)) && s.layers.open.len() > 1 { s.leave(mut cmds) }
+                } else {
                     s.leave(mut cmds)
                     return s.opens_labels(url, mut cmds)
                 }
@@ -305,8 +318,8 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
 /// After a layout. True when it has to be laid out again.
 pub fn List.measured<Msg>(mut s: List, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let again = s.list.measured(w, s.list_id())
-    if s.over is .Review && s.offered.measured(w, s.panel_id().child("rows").child("found")) { again = true }
-    if s.over is .Labels(_) && s.labels.list.measured(w, s.panel_id().child("rows").child("found")) { again = true }
+    if s.is_choosing() && s.offered.measured(w, s.panel_id().child("rows").child("found")) { again = true }
+    if s.over is .Labels(_) && s.labels.list.measured(w, s.labels_id()) { again = true }
     s.layers.measured(w, now_ns) || again
 }
 
