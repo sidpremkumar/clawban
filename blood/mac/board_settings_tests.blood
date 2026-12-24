@@ -138,6 +138,12 @@ test "the app's settings open over a board's and leave them as they were, and a 
     r.a.window.making.card = .Some(number(77))
     r.hear(.Do { it: .NewTask })
     assert r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
+    // One sheet at a time: they don't open over New Session, nor by themselves once that has closed.
+    r.hear(.Do { it: .BoardSettings })
+    assert r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
+    r.press("Cancel")
+    r.hear(.Minute)
+    assert !r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
     // Files that come while it is open go nowhere.
     r.hear(.Do { it: .BoardSettings })
     let had = r.a.window.orders.len()
@@ -162,8 +168,8 @@ test "the search and the import take the place of a board's settings unless some
         r.renames("Pond")
         r.hear(.Do { it: other })
         assert !r.a.window.finds.is_open() && r.a.window.board_prefs.is_open() && r.says("Save or cancel the board's settings first.")
-        let cmds = ui.Cmds.new<Msg>()
-        r.a.leads(.Board(number(2)), mut cmds)
+        r.hear(.Leads { at: .Board(number(2)) })
+        r.hear(.Led)
         assert r.a.window.led.to == .Some(.Board(number(2))) && r.a.window.board_prefs.is_open()
         // Without a change they go, and what was asked for opens.
         r.on_own(.Close)

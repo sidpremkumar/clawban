@@ -69,6 +69,15 @@ pub fn Loop.open<A: App<Win, Msg>, Win, Msg>(move app: A, live: std.ffi.CFn<ui.L
     Loop { live, bar: Menu.new<Msg>(), seat: Seat { app: move app, win: .None } }
 }
 
+/// For an app's own tests: one window that is on no screen, and counts as seen. `beat` is all of a turn that it can do.
+pub fn Loop.unseen<A: App<Win, Msg>, Win: std.Copy, Msg>(move app: A, win: Win, size: ui.Size) -> Loop<A, Win, Msg> needs { ui.WindowHost } {
+    let pane = Pane { win, title: "", seen: true, shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Msg>(4096, size.w, size.h) }
+    Loop { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Msg>(), seat: Seat { app: move app, win: .None }, panes: [move pane] }
+}
+
+/// The app itself, also for its tests.
+pub fn Loop.look<A, Win, Msg>(mut l: Loop<A, Win, Msg>, at: |mut A|) { at(mut l.seat.app) }
+
 /// The app as Blood's own functions take it: they know nothing of windows, so it says which one is being drawn.
 @derive(Copy)
 priv struct Seat<A, Win> { app: A, win: Option<Win>, changed: bool = true }
@@ -512,16 +521,9 @@ priv fn covered<Msg>(w: ui.Scene<Msg>, node: u64, part: ui.Rect) -> (ui.Rect, f3
     (if left < right && top < bottom { ui.Rect { x: left, y: top, w: right - left, h: bottom - top } } else { ui.Rect.zero() }, light)
 }
 
-/// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
-pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } { l.turn_keeping({ mut _ => }) }
-
-/// A turn that also shows the app to `keep`, to save what the user would miss after a fault: once what was typed is in it and
-/// before any press is answered, and again when all is. What `keep` takes out of the app then draws nothing anew.
-pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |mut A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
-    l.refresh()
-    if l.ends() { return false }
-    l.look_around()
-    let now = ui.WindowHost.now_ns()
+/// Runs the timers that are due and draws what changed: how often the newest frame missed the screen, whether something moves, and when the
+/// next timer is due. Every message has all windows laid out anew, also when nothing in them looks different, so `laid_out` always follows.
+pub fn Loop.beat<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) -> (u64, bool, Option<u64>) needs { ui.WindowHost, Native } {
     l.run_timers(now)
     l.look_again(now)
     l.refresh()
@@ -547,6 +549,19 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
     // Only now, as `laid_out` may have just set it.
     let own = App.due(l.seat.app)
     if own != l.looked && own is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+    (misses, moving, due)
+}
+
+/// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } { l.turn_keeping({ mut _ => }) }
+
+/// A turn that also shows the app to `keep`, to save what the user would miss after a fault: once what was typed is in it and
+/// before any press is answered, and again when all is. What `keep` takes out of the app then draws nothing anew.
+pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |mut A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
+    l.refresh()
+    if l.ends() { return false }
+    l.look_around()
+    let (misses, moving, due) = l.beat(ui.WindowHost.now_ns())
     l.sync_bar()
     l.do_asks()
     l.close_gone()

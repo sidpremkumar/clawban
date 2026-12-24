@@ -15,7 +15,7 @@ pub shareable service Passes {
     fn clean(text: str) -> str;
 }
 
-pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>): Passes needs { std.sys.Fs, std.sys.Random, std.sys.Clock, outside.Hashes } {
+pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>): Passes needs { std.sys.Fs, std.sys.Random, std.sys.Clock, outside.Hashes, files.Notes } {
     fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } {
         Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.issue(board, seat, today(), mut r)? } }
     }

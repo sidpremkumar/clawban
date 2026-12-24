@@ -91,7 +91,7 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 | `clawban-integrations/src/linear/mcp_tests.rs` `milestone_arguments` | `linear/mcp_tests.blood` "by the tools: a change says only what changes, and is read back when the answer leaves something out" |
 | `clawban-integrations/src/linear/mcp_tests.rs` `an_assignee_is_a_name_or_an_object` | `linear/mcp_tests.blood` "by the tools: who has an issue and its milestone are read in every way they come" |
 | `clawban-integrations/src/linear/dates.rs` `a_day_is_the_users_in_any_zone` | `linear/sync_tests.blood` "a day is the one on this Mac, and taking it away is sent too" |
-| `clawban-integrations/src/linear/dates.rs` `noon_uses_the_offset_of_that_noon` | `linear` "a due day stays that day when the clocks change before it": `data.Seen` has one offset, that of now, for both ways, so noon is an hour off then and still the same day |
+| `clawban-integrations/src/linear/dates.rs` `noon_uses_the_offset_of_that_noon` | `linear/sync_tests.blood` "a due day stays that day when the clocks change before it": `data.Seen` has one offset, that of now, for both ways, so noon is an hour off then and still the same day |
 | `clawban-integrations/src/linear/dates.rs` `only_real_days_are_read` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
 
 ## The sign-in

@@ -49,8 +49,8 @@ fn BoardPrefs.reads(p: BoardPrefs) -> Vec<data.Read> {
 /// Opens the settings of the board that they are to open for, as soon as its page is there.
 fn Mac.open_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let .Some(id) = a.window.board_prefs.to else { return }
-    // Under the search and the import they don't open.
-    if a.window.board_prefs.is_open() || a.window.finds.is_open() { a.window.board_prefs.to = .None; return }
+    // Under another sheet they don't open.
+    if a.window.board_prefs.is_open() || a.window.finds.is_open() || a.window.making.is_open() { a.window.board_prefs.to = .None; return }
     let page: Option<(data.BoardPage, u64)> = if a.window.board_prefs.page is .Some(it) && it.0.board.id == id { .Some(it.clone()) } else if a.window.page is .Some(it) && it.0.board.id == id { .Some(it.clone()) } else { .None }
     let .Some((page, revision)) = page else { return }
     a.window.board_prefs.to = .None

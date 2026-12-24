@@ -123,10 +123,10 @@ test "a mission's mate that isn't seated is stopped and loses its token, also wh
     assert sits_down(.MissionMate(MISSION), true, "", [])?.0.is_empty()
 }
 
-fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } { Shared.with_mutex(state) { mut t => t.whose(hash_of(token), data.Workspace {}) } }
+fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } fails { std.json.Bad } { Shared.with_mutex(state) { mut t => t.whose(hash_of(token), seated_all(t)?) } }
 
 test "the real tokens begin with the pane and end with it" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let redactor: keys.Redactor = keys.Redactor.new()
         let tokens: Tokens = Tokens.open(files.Folder.open("/boards/tokens")?, mut redactor)
         let words: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(move redactor)
@@ -136,11 +136,11 @@ test "the real tokens begin with the pane and end with it" {
         provide { InTokens(state, words) } {
             let (agent, path) = Passes.issue(HOME, .Card(FIRST))?
             let token: str = std.sys.Fs.read_text(path)?
-            assert whose_now(state, token) == .NotYet && !Shared.with_mutex(words) { mut r => r.clean("a $token b") }.contains(token)
+            assert whose_now(state, token)? == .NotYet && !Shared.with_mutex(words) { mut r => r.clean("a $token b") }.contains(token)
             Passes.activate(agent, block("b"))?
-            assert whose_now(state, token) is .Pane { seat: .Card(card), .. } && card == FIRST
+            assert whose_now(state, token)? is .Pane { seat: .Card(card), .. } && card == FIRST
             Passes.revoke(agent)
-            assert whose_now(state, token) == .Nobody
+            assert whose_now(state, token)? == .Nobody
         }
     }
 }

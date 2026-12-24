@@ -85,6 +85,8 @@ pub enum Msg {
     Clicked { at: Opens }
     /// An agent opens a place.
     Leads { at: data.Place }
+    /// The window may be laid out since then.
+    Led
     Quit
 }
 
@@ -289,6 +291,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
+        let was_laid = std.mem.replace(mut a.window.is_laid, false)
         let (rests, on, had_prefs) = (a.window.rests, a.window.side.on, a.window.prefs.is_open())
         match msg {
             .Do { it } => a.run(it, mut cmds)
@@ -313,7 +316,10 @@ impl shell.App<Win, Msg> for Mac {
             // Under Settings no chat is in sight, so files that are picked or dropped then go nowhere.
             .Files { .. } | .Chat { it: .Typed { heard: .Files { .. }, .. } } if a.window.prefs.is_open() || a.window.board_prefs.is_open() => ()
             .Chat { it } => {
-                if it is .Seen { seen } { a.window.is_seen = seen }
+                if it is .Seen { seen } {
+                    a.window.is_seen = seen
+                    if seen { cmds.after(LAID, .Led) }
+                }
                 if a.window.chats.is_left_by(it) { if a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
                 let asked = ui.Cmds.new<chat.In>()
                 a.window.chats.screen.update(it.clone(), mut asked)
@@ -425,6 +431,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.go(at)
             }
             .Leads { at } => a.leads(at, mut cmds)
+            .Led => a.led(was_laid, mut cmds)
             .Quit => {
                 a.leave_prefs(mut cmds)
                 if a.window.pulls.has_draft() { a.asks_leave(.Quit, mut cmds) } else { a.quits(mut cmds) }
@@ -512,6 +519,8 @@ impl shell.App<Win, Msg> for Mac {
             return false
         }
         if kit.types_secret(scene) { a.window.led.has_secret = true }
+        a.window.sheets = kit.sheets(scene)
+        a.window.is_laid = true
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
         // Those that can have a secret in a field hear of a window without them, too.
@@ -646,7 +655,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     let (prefs, trouble): (Option<store.Prefs<Left>>, str) = try { (.Some(held.prefs<Left>("ui-state", base.Moment.at(std.sys.Clock.wall()))?), "") } catch { e => (.None, e.text()) }
     let own = Shared.new_mutex<Own>(Own {})
     defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
-    let starts = Shared.new_mutex<Starts>(Starts {})
+    let starts = Shared.new_mutex<Starts>(Starts.open(held.folder))
     defer Shared.release_mutex<Starts>(move starts)
     let (socket, folder) = ("${place.path()}/${engine.SOCKET}", std.path.parent(std.sys.Process.self_path() ?? "") ?? "")
     let link = Link.new()
@@ -661,7 +670,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     shell.Links.start()
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}), InFolder(try held.inner(.Attachments), shell.pasted_folder()), OnMain } {
+    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, held.folder.clone(), Waits {}), InFolder(try held.inner(.Attachments), shell.pasted_folder()), OnMain } {
         run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.going, link.came, link.tries, logs, times)
     }
 }
@@ -679,7 +688,7 @@ priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Nati
 }
 
 /// With what was typed when it ended the last time.
-priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host } {
+priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host, files.Notes } {
     let kept = recover.watched()
     let a = Mac { theme: kit.Theme.new(.Dark) }
     let back = kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped")

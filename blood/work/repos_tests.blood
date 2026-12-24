@@ -842,7 +842,7 @@ test "in a dry run no worktree is made or removed, and no t3.json is changed" {
                 made(y, "feat/x")?
             }
             let _ = y.changes()
-            provide { outside.DryRun } { provide { Checkouts(y.home.path) } {
+            provide { outside.DryRun(.Dry) } { provide { Checkouts(y.home.path) } {
                 assert outside.Repos.names(.Branches { folder: y.app.clone() })?.len() == 2 && stays(path, .GivenUp).is_empty()
                 assert failure(try outside.Repos.remove(path, .GivenUp, .Some(y.app.clone()))).fault is .DryRun
                 for kind in [data.WorktreeKind.Git, .Clove] { assert failure(try outside.Repos.make(y.app, "feat/y", "main", kind, .Some(y.app.clone()))).fault is .DryRun }
