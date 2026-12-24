@@ -30,3 +30,12 @@ test "a / lists what the agent of the open chat has where it works, read once fo
     r.came(.Unread { it: data.Unread { read: there.clone(), why: data.Refused { why: "Not now." } } })
     assert !r.a.window.reads.contains(there) && !r.says("Not now.")
 }
+
+test "a long list over the box scrolls to the skill that is lit" {
+    let r = crewed()
+    r.a.window.chats.screen.take_skills([kit.composer.Offer { kind: "/skill-$i", title: "", link: "/skill-$i", is_command: .Some(false) } for i in 0..40])
+    r.writes("/")
+    assert r.says("/skill-0") && !r.says("/skill-39")
+    r.box(.Up)
+    assert r.says("/skill-39")
+}

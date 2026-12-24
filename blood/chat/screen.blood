@@ -211,10 +211,13 @@ priv fn Screen.want_pictures(mut s: Screen) {
     }
 }
 
+/// The view with the box and the list over it. A window may draw them elsewhere than the conversation.
+priv fn Screen.writing(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("write").child("middle") }
+
 /// After a layout; for true the loop lays out again.
 pub fn Screen.laid_out<Msg>(mut s: Screen, scene: ui.Scene<Msg>) -> bool {
     let id = s.list_id()
-    let listed = s.offers.measured(scene, s.id.child("chat").child("write").child("middle").child("offers"))
+    let listed = s.offers.measured(scene, s.writing().child("offers"))
     let .Some(node) = scene.slab.v.decl.find(id) else { return listed }
     s.view = scene.slab.laid.target[node.to_u64()]
     let changed = s.talks[s.now].scroll.measured(scene, id)
@@ -312,7 +315,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Typed { slot, heard } => {
             let ix = slot.to_u64() - 1
             if ix >= s.talks.len() { return }
-            if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id((s.foot ?? s.id).child("chat").child("write").child("middle"), "box")) }
+            if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.writing(), "box")) }
             if heard is .PictureComing { s.talks[ix].unread = false }
             let sendable = s.talks[ix].sendable()
             match s.talks[ix].draft.hear(move heard, sendable) {
