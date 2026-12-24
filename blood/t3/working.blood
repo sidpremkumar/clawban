@@ -1,0 +1,52 @@
+/// Who is at work, for whoever takes a worktree away. T3's own list leaves threads out and a card says less, so this asks by itself.
+namespace t3
+
+/// Every thread that isn't deleted, with something unfinished: a run in any state that isn't an end, also one this version doesn't know;
+/// a request that nobody answered, which needn't have a run that waits; a subagent that hasn't ended; or a task that goes on behind the thread. In doubt it
+/// is in here.
+const AT_WORK: str = "SELECT t.payload_json, p.workspace_root FROM orchestration_v2_projection_threads t
+LEFT JOIN projection_projects p ON p.project_id = t.project_id
+WHERE t.deleted_at IS NULL AND (
+  EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = t.thread_id
+          AND COALESCE(r.status, '') NOT IN ('completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'))
+  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = t.thread_id AND q.status = 'pending')
+  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i WHERE i.thread_id = t.thread_id AND i.status IN ('waiting', 'pending')
+             AND i.type IN ('user_input_request', 'approval_request', 'secret_request', 'link_request')
+             AND COALESCE(json_extract(i.payload_json, '$.secretStatus'), json_extract(i.payload_json, '$.linkStatus'), 'pending') = 'pending')
+  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents s WHERE s.thread_id = t.thread_id AND COALESCE(s.status, '') NOT IN ('completed', 'failed', 'interrupted', 'cancelled'))
+  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads v WHERE v.thread_id = t.thread_id
+             AND (t.active_provider_thread_id IS NULL OR v.provider_thread_id = t.active_provider_thread_id)
+             AND json_array_length(v.payload_json, '$.pendingBackgroundTasks') > 0))"
+
+/// Also of one that is deleted, whose subagent may go on.
+const RECORD: str = "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ?1"
+
+/// A subagent of a subagent, and so on. T3 doesn't go nearly as deep.
+const DEEPEST: u64 = 16
+
+pub fn Db.at_work(mut db: Db) -> Vec<outside.AtWork> needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    let out: Vec<outside.AtWork> = []
+    for row in db.rows(AT_WORK, [])? {
+        let thread = json.parsed(row.text(0) ?? "")
+        if !thread.is_object() { fail failed(.Unreadable, "T3's record of a thread can't be read.") }
+        out.push(outside.AtWork { folder: db.folder_of(thread, row.text(1) ?? "")?, title: title_today(json.filled(thread, "title") ?? "Untitled") })
+    }
+    out
+}
+
+/// Its own worktree, else its project's folder. A subagent without one works where the thread that started it does.
+priv fn Db.folder_of(mut db: Db, thread: std.json.Value, project: str) -> str needs { Sqlite } fails { outside.Failed } {
+    let at = thread.clone()
+    for _ in 0..DEEPEST {
+        if json.filled(at, "worktreePath") is .Some(path) { return path }
+        let .Some(line) = at.get_view("lineage") else { return project.clone() }
+        if json.text_in(line, "relationshipToParent") != .Some("subagent") { return project.clone() }
+        let .Some(parent) = json.text_in(line, "parentThreadId") else { return "" }
+        let rows = db.rows(RECORD, [parent])?
+        if rows.is_empty() { return "" }
+        at = json.parsed(rows[0].text(0) ?? "")
+        if !at.is_object() { return "" }
+    }
+    ""
+}

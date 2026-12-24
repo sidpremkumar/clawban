@@ -12,8 +12,9 @@ const REVIEWS_FOR: base.Span = base.Span { ms: 45_000 }
 /// A search gives no more.
 const MOST_FOUND: u64 = 500
 
-/// What a list is made of: folders or searches, and the addresses of pull requests that it has in any case. For issues `from` is today.
-@derive(Eq) pub struct Needed { pub from: Vec<str> = [], pub named: Vec<str> = [] }
+/// What a list is made of: folders or searches, and the addresses of pull requests that it has in any case. For issues `from` is today. `cards` is only for worktrees: whose
+/// agents work, and where.
+@derive(Eq) pub struct Needed { pub from: Vec<str> = [], pub named: Vec<str> = [], pub cards: Vec<outside.AtWork> = [] }
 /// Where the user keeps the skills of the agents' command lines. `claude` is `$CLAUDE_CONFIG_DIR`.
 pub struct Homes { pub home: str, pub claude: Option<str> = .None }
 /// `later` asked when it had begun. What they get is read after that, for they may have changed something in between.
@@ -30,6 +31,10 @@ fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     match what {
         .Pull(_) | .SearchIssues(_) | .Query { .. } => return .Some(out)
         .Sources(source) => {
+            if source is .Worktrees { board } {
+                for b in o.boards.value.boards { if b.value.id == board { out.from = places(b.value) } }
+                out.cards = on_cards(o.boards.value)
+            }
             if source is .DueIssues { .. } { out.from.push(at.plus(base.Span.minutes(o.seen.zone_minutes)).day()) }
             return .Some(out)
         }
@@ -55,9 +60,16 @@ fn folders(boards: data.Workspace) -> Vec<str> {
     let out: Vec<str> = []
     for b in boards.boards {
         if b.value.completed_at.is_some() { continue }
-        for folder in [if b.value.t3 is .Some(t3) { t3.value.workspace_root.clone() } else { "" }, if b.value.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }] {
-            if !folder.is_empty() && !out.contains(folder) { out.push(folder.clone()) }
-        }
+        for folder in places(b.value) { if !out.contains(folder) { out.push(folder.clone()) } }
+    }
+    out
+}
+
+/// Where a board has its repository. T3 Code and Rex may each have their own.
+fn places(board: data.Board) -> Vec<str> {
+    let out: Vec<str> = []
+    for folder in [if board.t3 is .Some(t3) { t3.value.workspace_root.clone() } else { "" }, if board.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }] {
+        if !folder.is_empty() && !out.contains(folder) { out.push(folder.clone()) }
     }
     out
 }
@@ -145,6 +157,7 @@ fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, 
 /// Keeps it if it is a list, and gives the page for whoever asked.
 priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) -> data.Page needs { Serves } fails { data.Refused } {
     let page: data.Page = came.clone()?
+    if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     let .AllPulls(list) = page.clone() else { return page }
     // A board's rows have no place for it.
     let nothing: bool = what is .Pulls(_) && list.rest.is_empty()
@@ -169,6 +182,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
             .Repos | .Files { .. } | .Branches { .. } => .Named(outside.Repos.names(source)?)
             .Labels { .. } | .PullLabels { .. } | .Reviewers { .. } => .Named(outside.GitHub.names(source)?)
             .LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } => .Named(outside.Linear.names(source)?)
+            .Worktrees { .. } => .Own(.Worktrees(worktrees(wants.from, wants.cards)?))
             .GrafanaSources => .Named(outside.Grafana.names(source)?)
             .Skills { folder, runtime } => {
                 let claude: str = skills.claude_folder("${homes.home}/.t3", homes.claude, homes.home)
