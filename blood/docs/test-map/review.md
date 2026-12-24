@@ -90,15 +90,15 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests.rs` `the_choices_of_a_review_fit_a_narrow_pane` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `a_button_of_the_users_shows_the_dry_run_notice` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `merging_takes_two_presses` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `every_act_is_sent_once_with_leave` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `every_act_goes_through_the_gate` | later: step 8: what the user does with a pull request |
+| `mac/src/screens/pr_review/tests.rs` `every_act_is_sent_once_with_leave` | `rules/guard_tests.blood` "whatever is done to a pull request is the user's alone, but for the labels that Clawban adds", `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
+| `mac/src/screens/pr_review/tests.rs` `every_act_goes_through_the_gate` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `mac/src/screens/pr_review/tests.rs` `without_the_services_nothing_is_sent` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `a_failed_review_keeps_the_comments_and_a_sent_one_clears_them` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `how_a_command_ended_is_shown` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `a_command_gets_the_pull_requests_values_as_variables` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `this_screen_sends_and_runs_nothing_itself` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `command_return_sends_the_review_from_its_choices_too` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `command_return_sends_each_comment_from_its_buttons_too` | later: step 8: what the user does with a pull request |
+| `mac/src/screens/pr_review/tests.rs` `command_return_sends_each_comment_from_its_buttons_too` | `screens/review/acts_tests.blood` "⌘Return sends from the form's buttons too, and from nowhere else on the page", for a comment and a reply. The one on a line comes with its form |
 | `mac/src/screens/pr_review/tests.rs` `a_buddy_is_named_and_started_as_a_dry_run` | later: step 8: the chat beside a pull request |
 | `mac/src/screens/pr_review/tests.rs` `a_command_that_feeds_a_second_shell_is_pointed_out` | later: step 8: the settings of a review board |
 | `mac/src/screens/pr_review/tests.rs` `a_bot_added_by_hand_can_be_taken_out` | later: step 8: what the user does with a pull request |

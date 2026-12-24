@@ -5,7 +5,7 @@
 #import "../../shell/native/shell.h"
 #import <objc/runtime.h>
 
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT };
 void shell_start(void), shell_watch(uint64_t), shell_lights(uint64_t, float, float), shell_listen(void);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_close(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
@@ -54,17 +54,17 @@ static bool g_to_box;
 - (void)keyDown:(NSEvent *)e { g_to_box |= [e.characters isEqual:@" "]; }
 @end
 
-static void post(NSString *key, unsigned short code, NSEventModifierFlags held, NSWindow *to) {
+static void post(NSString *key, unsigned short code, NSEventModifierFlags held, NSWindow *to, bool repeats) {
     [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:held timestamp:0
-        windowNumber:to.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:code] atStart:NO];
+        windowNumber:to.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:repeats keyCode:code] atStart:NO];
 }
 
-// "⏎" Return, "⇧" Shift-Return, "⌘" Command-Shift-Return, "⇥" Tab, "V" Command-V, "C" other text on the pasteboard; anything else is that letter.
+// "⏎" Return, "⇧" Shift-Return, "⌘" Command-Shift-Return, "↩" Command-Return, "↻" the same still held, "⇥" Tab, "V" Command-V, "C" other text on the pasteboard; anything else is that letter.
 static void press(NSString *key) {
     NSDictionary<NSString *, NSArray<NSNumber *> *> *codes = @{ @"⏎": @[@36, @0], @"⇧": @[@36, @(NSEventModifierFlagShift)],
-        @"⌘": @[@36, @(NSEventModifierFlagShift | NSEventModifierFlagCommand)], @"⇥": @[@48, @0], @"V": @[@9, @(NSEventModifierFlagCommand)] };
+        @"⌘": @[@36, @(NSEventModifierFlagShift | NSEventModifierFlagCommand)], @"↩": @[@36, @(NSEventModifierFlagCommand)], @"↻": @[@36, @(NSEventModifierFlagCommand)], @"⇥": @[@48, @0], @"V": @[@9, @(NSEventModifierFlagCommand)] };
     NSArray<NSNumber *> *is = codes[key] ?: @[@0, @0];
-    post(key, is[0].unsignedShortValue, is[1].unsignedIntegerValue, g_win);
+    post(key, is[0].unsignedShortValue, is[1].unsignedIntegerValue, g_win, [key isEqual:@"↻"]);
 }
 
 static void deliver(NSEvent *e) {
@@ -111,6 +111,7 @@ static void turn(bool sendable) {
         if (what == RETURN && coming) waits = true;
         else if (what == RETURN && sendable) [g_sent appendFormat:@"[%@]", text], order(@"", 0, end);
         if (what == STEER) [g_sent appendFormat:@"<%@>", text], order(@"", 0, end);
+        if (what == SUBMIT) [g_sent appendFormat:@"{%@}", text], order(@"", 0, end);
         if (what == LINE) order(@"\n", from, to);
         if (what == PASTE) order(told(shell_composer_pasted), from, to);
         if (what == PICTURE && waits && !coming) waits = false, [g_sent appendFormat:@"[%@]", text], order(@"", 0, [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
@@ -148,6 +149,7 @@ int main(void) {
         struct { const char *name; NSString *keys, *sent, *text; bool from_button, list, nobody; } cases[] = {
             { "Return sends what was typed before it, and not what came after", @"a⏎b", @"[a]", @"b", 0, 0, 0 },
             { "so does steering", @"a⌘b⏎c", @"<a>[b]", @"c", 0, 0, 0 },
+            { "Command-Return is told apart from Return, and holding it says it once", @"a↩↻↻b⏎c", @"{a}[b]", @"c", 0, 0, 0 },
             { "with nobody to send to, Return holds nothing up", @"a⏎b⏎c", @"", @"abc", 0, 0, 1 },
             { "Shift-Return, a letter and a paste stay in their order", @"⇧xV", @"", @"\nxPaste", 0, 0, 0 },
             { "two pastes and what is between them", @"VxVy", @"", @"PastexPastey", 0, 0, 0 },
@@ -168,6 +170,14 @@ int main(void) {
             check(cases[i].name, [NSString stringWithFormat:@"%@ %@", g_sent, g_box.string], [NSString stringWithFormat:@"%@ %@", cases[i].sent, cases[i].text]);
         }
 
+        // The word of an input method isn't finished yet, so the key is the method's.
+        [g_win makeFirstResponder:g_box];
+        g_box.string = @"", [g_box didChangeText], [g_sent setString:@""], turn(true);
+        [g_box setMarkedText:@"ni" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        press(@"↩"), turn(true), turn(true);
+        check("Command-Return in the midst of an input method's word sends nothing", g_sent, @"");
+        [g_box unmarkText], turn(true);
+
         // Keys that wait when the window loses the keyboard still go into the box they were typed in.
         [g_win makeFirstResponder:g_box];
         g_box.string = @"", [g_box didChangeText];
@@ -180,7 +190,7 @@ int main(void) {
         @autoreleasepool {
             NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
             other.releasedWhenClosed = NO;
-            press(@"⏎"), post(@"x", 0, 0, other), press(@"y"), turn(false);
+            press(@"⏎"), post(@"x", 0, 0, other, false), press(@"y"), turn(false);
             [other close];
         }
         turn(false), turn(false);

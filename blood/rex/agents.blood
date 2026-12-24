@@ -303,7 +303,8 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
 fn at_work(secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<outside.AtWork> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let until = std.sys.Clock.now() + LOOK_MS * MS
     let out: Vec<outside.AtWork> = []
-    for (session, name) in sessions(read_rex(secrets, ["ls", "--json"], until)?, true)? {
+    let listed = read_rex(secrets, ["ls", "--json"], until) catch { e => fail if e.fault == .Unreachable { outside.Failed { fault: .Unreachable, why: "Rex doesn't answer. Open Rex.app.", quoted: e.quoted.clone() } } else { e } }
+    for (session, name) in sessions(listed, true)? {
         for window in windows(read_rex(secrets, ["session", "inspect", session.clone(), "--json"], until)?, true)? {
             for block in window.blocks {
                 let program = program_of(secrets, session, block.id, until)?

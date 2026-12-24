@@ -8,7 +8,7 @@ priv fn on_line(id: str, path: str, line: Option<u32>, text: str, resolved: bool
     data.PullComment { path: .Some(path.clone()), line, outdated: line.is_none(), ..comment("linus", text, .None, id, resolved) }
 }
 /// Four files, with a thread on a line, one on a line that is gone, and a resolved one.
-priv fn with_files() -> data.PullPage {
+fn with_files() -> data.PullPage {
     data.PullPage {
         files: [
             a_file("src/ui/water.rs", .Some(PATCH)), a_file("README.md", .Some("@@ -1 +1,2 @@\n one\n+two")), data.PullFile { change: .Added, ..a_file("src/ui/tap.png") }
@@ -21,7 +21,7 @@ priv fn with_files() -> data.PullPage {
         ..a_page()
     }
 }
-priv fn on_files(page: data.PullPage) -> Desk needs { std.test.Asserts } {
+fn on_files(page: data.PullPage) -> Desk needs { std.test.Asserts } {
     let d = desk()
     d.a.s.take(.Pull(page.clone()))
     d.settle()
