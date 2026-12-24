@@ -49,7 +49,7 @@ priv fn Bridge.answer(mut b: Bridge, message: std.json.Value) -> Option<str> nee
     .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$result}")
 }
 
-priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> str needs { World } fails { Refusal } {
+priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> str needs { World, files.Notes } fails { Refusal } {
     match method {
         "initialize" => {
             let asked: str = json.text_in(params, "protocolVersion") ?? ""
@@ -70,7 +70,7 @@ priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> str ne
 }
 
 /// What went wrong is a tool's error, so that the agent gets to read it and can tell the user what to do.
-priv fn Bridge.call(mut b: Bridge, name: str, args: std.json.Value) -> str needs { World } {
+priv fn Bridge.call(mut b: Bridge, name: str, args: std.json.Value) -> str needs { World, files.Notes } {
     let body: str = "{\"name\":${quoted(name)},\"arguments\":${args.encode()},\"context\":${b.context.encode()}}"
     let answer: str = b.app.ask("/call", .Some(body), b.app.patience.call) catch {
         Trouble { why, goes_on } => {

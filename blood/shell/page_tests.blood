@@ -494,7 +494,13 @@ test "a page connects to nothing ahead of a click" {
         // It does hear who connects.
         let own = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
         defer std.sys.Net.close_quiet(move own)
-        assert heard(listener) == 1
+        // Its own connection may take a moment to arrive on a busy Mac.
+        let (came, until): (u64, u64) = (0, std.sys.Clock.now() + 5_000_000_000)
+        while came == 0 && std.sys.Clock.now() < until {
+            came = heard(listener)
+            if came == 0 { let _ = RunLoop.run(mode, 0.01, 1) }
+        }
+        assert came == 1
         // WebKit still has both by these names, and they are off.
         let preferences = Objects.ask(Objects.ask(open("x"), Objects.selector(c"configuration")), Objects.selector(c"preferences"))
         let features = Objects.ask(Objects.class(c"WKPreferences"), Objects.selector(c"_features"))

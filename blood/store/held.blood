@@ -21,8 +21,8 @@ pub linear struct Held {
     /// Everything with it fails with `Gone` once the data folder was moved or replaced. The engine gives it to `keys.Stored` too.
     pub folder: files.Folder
     boards: Boards
-    /// What the file that `open` read looked like.
-    seen: Option<std.sys.Stat>
+    /// The hash of what `open` read.
+    opened: Option<Vec<u8>>
     /// The boards from before this process were copied, or it was tried.
     is_backed_up: bool
     /// Whether the disk keeps a note on a file. `.None` before anything showed it.
@@ -157,7 +157,7 @@ pub fn Held.take(place: Place, who: Who) -> Held needs { std.sys.Fs, files.Notes
     folder = folder.known_by(lock.0, lock.1)
     // The lock holds without the note.
     let _ = has_left_note(fd)
-    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, seen: .None, is_backed_up: false }
+    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, opened: .None, is_backed_up: false }
 }
 
 pub fn Held.release(move h: Held) needs { std.sys.Fs } {
