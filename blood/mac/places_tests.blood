@@ -211,13 +211,12 @@ test "what says GitHub opens in the browser whatever the settings say, and what 
     ]
     for i in 0..ways.len() {
         let (msg, asks) = ways[i].clone()
-        let r = rig()
-        r.page(boards(1))
+        // The board's own screen hears nothing before its page is there.
+        let r = on_board()
         let _ = r.questions()
         r.hear(msg.clone())
         let asked = [one.1.clone() for one in r.questions() if one.1 is .Sources(.Opens { .. })]
-        let left = r.leaves()
-        std.test.assert_eq("way $i", (asked, left), if asks == "" { ([], [pull.clone()]) } else { ([data.Read.Sources(.Opens { url: asks.clone() })], []) })
+        std.test.assert_eq("way $i", (asked, r.leaves()), if asks == "" { ([], [pull.clone()]) } else { ([data.Read.Sources(.Opens { url: asks.clone() })], []) })
     }
 }
 
