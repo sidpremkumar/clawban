@@ -11,6 +11,8 @@ pub struct Follower {
     priv had: Vec<str> = []
     priv page: data.ThemePage = data.ThemePage {}
     priv own: Option<str> = .None
+    /// What was read of the database's tables.
+    priv tables: Map<str, Records> = Map.new()
 }
 
 pub fn Follower.new(at: ThemePlaces) -> Follower { Follower { at: at.clone() } }
@@ -20,7 +22,7 @@ pub fn Follower.page(f: Follower) -> data.ThemePage { f.page.clone() }
 
 /// Looks for a change, unless `picked` in Clawban's settings is one of Clawban's own. With another id it reads once, to know whether the
 /// user made that theme; such a one is remembered. True when it is another theme now, and when the first look finds none.
-/// Call it every few seconds at most: T3's storage changes with nearly every click there, and each change reads all of its files again.
+/// Call it every few seconds at most: T3's storage changes with nearly every click there, and each change reads its logs and its new tables.
 pub fn Follower.look(mut f: Follower, picked: str) -> bool needs { outside.Others } {
     if picked == CLAWBANS { return false }
     if f.page.t3 is .Some(theme) {
@@ -40,7 +42,9 @@ pub fn Follower.refresh(mut f: Follower, picked: str) -> bool needs { outside.Ot
     for place in there { if !f.had.contains(place) { f.had.push(place.clone()) } }
     let last = f.page.clone()
     if is_less && last.t3.is_some() { return false }
-    let found = read_theme(f.at)
+    let found = read_theme(f.at, mut f.tables)
+    // The app was at its files, so the next look reads them again, also when nothing changes until then.
+    if !found.is_whole { f.seen = .Some([]) }
     if last.t3 is .Some(old) {
         let .Some(theme) = found.theme.clone() else { return false }
         if !found.is_whole { return false }

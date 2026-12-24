@@ -286,28 +286,28 @@ test "a backup that iCloud takes away before the first save gets no other in its
     }
 }
 
-test "a file that was spoiled after it was opened never takes the backup's place, and is kept" {
+test "a file that was spoiled after it was opened never takes the backup's place, and is kept, as are boards that somebody else changed" {
     provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let changed_boards = FILE.replace("Garden", "Elsewhere")
-        for (name, now, backup) in [("spoiled", "{ not json", FILE), ("changed", changed_boards.clone(), changed_boards)] {
+        // Whether the backup is so old that this run replaces it, and what the copy beside it is called.
+        for (name, now, backup, is_old, copy) in [("spoiled", "{ not json", FILE, true, "workspace.unreadable-"), ("changed", changed_boards.clone(), changed_boards.clone(), true, ""), ("changed-today", changed_boards, FILE, false, "workspace.changed-"), ("same", FILE, FILE, false, "")] {
             let place = Place.new(dir.join(name)?)?
             let folder = place.path()
             std.sys.Fs.make_dir_all(folder)?
             std.sys.write_text("$folder/workspace.json", FILE)?
             std.sys.write_text("$folder/workspace.backup.json", FILE)?
-            // So old that this run replaces it.
-            std.sys.Fs.set_times("$folder/workspace.backup.json", .Omit, .At(std.time.Timestamp { ns: 1_000_000_000 }))?
+            if is_old { std.sys.Fs.set_times("$folder/workspace.backup.json", .Omit, .At(std.time.Timestamp { ns: 1_000_000_000 }))? }
             let held = Held.take(place, .Engine)?
             defer held.release()
             assert case_of(held.open()) == "boards"
             std.sys.write_text("$folder/workspace.json", now)?
             held.save(json.keep(data.Workspace {}))?
             assert std.sys.Fs.read_text("$folder/workspace.backup.json")? == backup && case_of(held.open()) == "boards"
-            let kept = [n.clone() for n in left_in(folder)? if n.starts_with("workspace.unreadable-")]
-            assert kept.len() == (if name == "spoiled" { 1 } else { 0 })
-            if name == "spoiled" { assert std.sys.Fs.read_text("$folder/${kept[0]}")? == now }
+            let kept = [n.clone() for n in left_in(folder)? if n.starts_with("workspace.unreadable-") || n.starts_with("workspace.changed-")]
+            assert kept.len() == (if copy.is_empty() { 0 } else { 1 })
+            if !copy.is_empty() { assert kept[0].starts_with(copy) && std.sys.Fs.read_text("$folder/${kept[0]}")? == now }
         }
     }
 }

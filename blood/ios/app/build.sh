@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export PATH="$HOME/.blood/bin:$PATH"
 scripts/facts.py busy
-# PublicWaits.c is written for exactly this Blood. After an update, read what waits.py says before changing it.
+# PublicWaits.c is written for exactly this Blood. After an update, read what waits.sh says before changing it.
 want="blood 0.0.20 (#9858feae, store vintage #c0ae8ad1)"
 [ "$(blood --version)" = "$want" ] || { echo "error: this needs $want" >&2; exit 1; }
 
@@ -22,7 +22,7 @@ hash=$(awk '/name: "ui"$/ { ours = 1 } ours && /hash:/ { gsub(/.*blake3:|"/, "")
 mkdir -p "$out"
 ln -sfn "$HOME/.cache/blood/pkgs/$hash" "$out/blood-ui"
 nice blood --db build/db/ios build ios.host --emit staticlib --target $target --emit-header "$out/BloodApp.h" -o "$out/libblood.a"
-ios/app/waits.py "$out/libblood.a"
+ios/app/waits.sh "$out/libblood.a"
 xcrun clang -target $triple -isysroot "$sdk" -std=c23 -fobjc-arc -O2 -I "$out/blood-ui" -I "$out/blood-ui/mac" \
     -c "$out/blood-ui/mac/metal_mac.m" -o "$out/metal.o"
 xcrun libtool -static -o "$out/libphone.a" "$out/libblood.a" "$out/metal.o"

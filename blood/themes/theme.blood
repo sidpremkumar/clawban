@@ -32,9 +32,9 @@ struct Found {
 }
 
 /// Reads the theme. A place that can't be read counts as empty here, and [[Follower]] then keeps what it had.
-fn read_theme(at: ThemePlaces) -> Found needs { outside.Others } {
+fn read_theme(at: ThemePlaces, mut tables: Map<str, Records>) -> Found needs { outside.Others } {
     let (kept, is_whole): (Map<str, str>, bool) = (Map.new(), true)
-    for folder in at.databases { if kept.is_empty() { if stored(folder, ORIGIN, THEME) is .Some(all) { kept = all.clone() } else { is_whole = false } } }
+    for folder in at.databases { if kept.is_empty() { if stored(folder, ORIGIN, THEME, mut tables) is .Some(all) { kept = all.clone() } else { is_whole = false } } }
     let written = text_at("${at.userdata}/settings.json", at.userdata)
     let settings = json.parsed(written ?? "")
     if written != .Some("") && !settings.is_object() { is_whole = false }

@@ -68,8 +68,12 @@ pub extern service Native {
     fn tray(lines: [u8], count: [u8], label: [u8]) = "shell_tray";
     fn tray_picked() -> i64 = "shell_tray_picked";
     fn to_front() = "shell_to_front";
+    /// Blood brings the app to the front with each window that it shows. Not between 1 and 0: the window comes up behind the app that is there.
+    fn stay_back(on: u64) = "shell_stay_back";
     /// The same when the user did nothing for it: once the window has the keyboard, what they type and click doesn't count for a moment.
     fn lead() = "shell_lead";
+    /// The app doesn't quit after all, and whoever asked for that hears it. Without this they wait until the program ends.
+    fn stays() = "shell_stays";
     /// Shows a window under the item, with the keyboard. It is asked to close once it loses that.
     fn under_tray(host: u64) = "shell_under_tray";
     /// It is about to close by itself, so nothing is to ask it any more.

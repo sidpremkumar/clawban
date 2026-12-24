@@ -3,7 +3,7 @@ namespace rex
 
 /// By the end of its program, or else by what its hook said last. `.None` where neither is known.
 fn run_of(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, thread: base.TextId<base.of.Thread>)
-    -> Option<data.Run> needs { std.sys.Fs } {
+    -> Option<data.Run> needs { std.sys.Fs, files.Notes } {
     let pane = pane_of(state, thread)?
     if end_of(state, pane.block_id.text) is .Some(end) { return .Some(.Over { at: .Some(end.at), cleanly: end.code == 0 }) }
     let last = said(states, secrets, pane.agent_id.text, pane.block_id.text)?
@@ -15,7 +15,7 @@ fn run_of(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: S
 
 /// Claude Code counts its tokens in its transcript. The other command lines write no counts, so for them it is `.None`.
 fn filled_of(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, thread: base.TextId<base.of.Thread>)
-    -> Option<data.Filled> needs { outside.Others, std.sys.Fs } {
+    -> Option<data.Filled> needs { outside.Others, std.sys.Fs, files.Notes } {
     let pane = pane_of(state, thread)?
     let (folder, old) = Shared.with_mutex(state) { mut known => (known.folders.lookup(thread.text) ?? "", known.counts.remove(thread.text) ?? Tail { only_counts: true }) }
     let (path, under) = transcript_of(places.home, pane, folder, said(places.states, secrets, pane.agent_id.text, pane.block_id.text))?

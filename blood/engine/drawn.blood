@@ -20,16 +20,16 @@ pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker, user_home
     }
 }
 
-priv fn page_of(home: str, canvas: base.TextId<base.of.Canvas>) -> str needs { Keeper, std.sys.Fs } fails { outside.Failed } {
-    let page: Option<Vec<u8>> = try { Keeper.folder(home, .Canvases)?.load("${canvas.text}.html", MOST_BYTES)? } catch {
+priv fn page_of(home: str, canvas: base.TextId<base.of.Canvas>) -> str needs { Keeper } fails { outside.Failed } {
+    let page: Option<Vec<u8>> = try { Keeper.read(Keeper.folder(home, .Canvases)?, "${canvas.text}.html", MOST_BYTES)? } catch {
         data.Refused { why, .. } => fail undrawn(why)
-        files.Failed { .. } => fail undrawn("The canvas's page can't be read.")
+        files.Failed { why, .. } => fail undrawn(if why is .Away { "The canvas's page is only in iCloud. Download it in Finder, and try again." } else { "The canvas's page can't be read." })
     }
     std.text.from_utf8_lossy(page ?? fail undrawn("The canvas's page isn't there any more."))
 }
 
 /// A canvas's page comes from its file, which the rules don't see.
-fn with_html(home: str, move page: data.Page) -> data.Page needs { Keeper, std.sys.Fs } fails { data.Refused } {
+fn with_html(home: str, move page: data.Page) -> data.Page needs { Keeper } fails { data.Refused } {
     let .Canvas(it) = page else { return page }
     let html: str = page_of(home, it.canvas.id) catch { outside.Failed { why, .. } => fail data.Refused { why } }
     .Canvas(data.CanvasPage { html, ..it.clone() })

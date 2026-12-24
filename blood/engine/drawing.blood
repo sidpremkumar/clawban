@@ -26,7 +26,7 @@ pub fn draw(home: str, user_home: str, canvas: data.Canvas, what: data.CanvasCom
     } catch { data.Refused { why, .. } => fail undrawn(why), files.Failed { .. } => fail undrawn("Clawban's folder for pictures can't be used.") }
     let drawn: Result<(data.Drawn, Vec<u8>), outside.Failed> = try {
         if !outside.Desktop.grant(.Draw { board, canvas: canvas.id.clone(), path: file.clone(), width, scale, theme, part: part.clone() })? { fail undrawn("The canvas couldn't be drawn.") }
-        let png: Vec<u8> = folder.load(name, MOST_PNG) catch { files.Failed { .. } => fail undrawn("The picture can't be read.") } ?? fail undrawn("The canvas couldn't be drawn.")
+        let png: Vec<u8> = Keeper.read(folder, name, MOST_PNG) catch { files.Failed { .. } => fail undrawn("The picture can't be read.") } ?? fail undrawn("The canvas couldn't be drawn.")
         if !is_png(png) || png.len() < 24 { fail undrawn("What was drawn is no picture.") }
         // What was there before may be something else by now.
         if path is .Some(to) {

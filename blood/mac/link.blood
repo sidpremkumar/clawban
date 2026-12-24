@@ -73,6 +73,9 @@ priv const NEWS_MS: u64 = 60_000
 /// How long to wait before looking again whether another engine is done with the boards, in nanoseconds.
 priv const HELD_NS: u64 = 1_000_000_000
 
+/// How long the last orders have when the app quits.
+const LAST_MS: u64 = 5_000
+
 /// In a quiet engine nothing happens by itself, and the user's "Start Normally" waits for no longer than this.
 priv const QUIET_MS: u64 = 500
 
@@ -115,6 +118,7 @@ pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) nee
         return
     } }
     let ask = data.Ask { change, by: .User, command: command.clone() }
+    if typed_in(command, hides) is .Some(typed) { Shared.with_mutex(l.going) { mut g => g.orders.push(OnItsWay { n, is_long: command.takes_long(), typed }) } }
     let order = Order.Ask { n, ask, hides: hides || command is .App(.SetSecret { .. }) }
     let _ = if command is .Agent(.Send { .. } | .Unsend { .. } | .Push { .. } | .SetModel { .. } | .Rename { .. }) { l.said.send(move order) }
         else if command is .Agent(.Stop { .. } | .Answer { .. } | .Show { .. }) { l.quick.send(move order) } else if command is .App(.SetSecret { .. } | .ConnectT3 | .ConfirmGrafana { .. }) { l.keys.send(move order) } else if command is .Pull(.Act { act, .. }) && !(act is .Run { .. }) { l.pulls.send(move order) } else if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
@@ -134,7 +138,59 @@ fn Link.start_normally(l: Link) { let _ = l.tries.send(false) }
 pub fn Link.take(l: Link) -> Vec<Came> {
     let all: Vec<Came> = []
     let _ = l.came.drain(mut all)
+    Shared.with_mutex(l.going) { mut g =>
+        for it in all {
+            let .Ended { n, how } = it else { continue }
+            let is_kept = g.quits && !(how is .Did(_))
+            for o in mut g.orders { if o.n == n { o.is_over = true } }
+            g.orders.retain { o => o.n != n || is_kept }
+        }
+    }
     all
+}
+
+/// An order on its way to the engine or in it. `typed`: the name or title in it, "" when there is none to say. `is_over`: it is answered.
+struct OnItsWay { n: u64, is_long: bool, typed: str, is_over: bool = false }
+
+/// `.None` for what the user wouldn't miss, and for a message, which its chat brings back.
+fn typed_in(command: data.Command, hides: bool) -> Option<str> {
+    let typed = match command {
+        .Agent(.Send { .. } | .Unsend { .. } | .Show { .. } | .LookAgain { .. }) | .App(.Look { .. } | .Open { .. } | .Reread { .. } | .Recheck { .. } | .FindSetting { .. }) | .Card(.MarkRead { .. }) | .Noticed(_) => return .None
+        .Board(.EditColumn { edit: .Name(name), .. }) => name.clone()
+        .Board(.RenameSection { name, .. }) => name.clone()
+        .Board(.AddSection { name }) => name.clone()
+        .Board(.Create { name, .. }) => name.clone()
+        .Board(.Edit { edits, .. }) => std.text.join([name.clone() for e in edits if e is .Name(name)], ", ")
+        .Card(.Edit { edits, .. }) => std.text.join([title.clone() for e in edits if e is .Title(title)], ", ")
+        .Card(.Add { cards, .. }) => std.text.join([c.title.clone() for c in cards], ", ")
+        .Agent(.Rename { title: .Some(title), .. }) => title.clone()
+        _ => ""
+    }
+    .Some(if hides { "" } else { base.noted(typed) })
+}
+
+/// The app quits: waits up to `most_ms` until the engine has done all it was given, such as a name that was typed until now, but for what takes
+/// long. `hears` gets what comes meanwhile, and may give the engine more.
+fn Link.finish(l: Link, most_ms: u64, hears: |Vec<Came>|) needs { std.sys.Clock } {
+    let end = std.sys.Clock.now() + most_ms * MS
+    Shared.with_mutex(l.going) { mut g => g.quits = true }
+    loop {
+        let came = l.take()
+        let is_quiet = came.is_empty()
+        hears(came)
+        if !(Shared.with_mutex(l.going) { mut g => g.orders.any({ o => !o.is_long && !o.is_over }) }) || std.sys.Clock.now() >= end { return }
+        if is_quiet { std.sys.Clock.sleep(std.time.millis(10)) }
+    }
+}
+
+/// What the next start says of all that the engine wasn't heard to have done. Empty when there is nothing.
+fn Link.left(l: Link) -> str {
+    let all: Vec<OnItsWay> = Shared.with_mutex(l.going) { mut g => g.orders.clone() }
+    if all.is_empty() { return "" }
+    let named: Vec<str> = ["“${o.typed}”" for o in all if !o.typed.is_empty()]
+    let more = all.len() - named.len()
+    if more > 0 { named.push(kit.counted(more, if named.is_empty() { "change" } else { "other change" })) }
+    "Clawban closed before it heard whether this was saved: ${std.text.join(named, ", ")}. Look whether it is there."
 }
 
 /// The app quits: every thread ends as soon as it stops waiting for the engine. With `ForApp.quit` none starts another.

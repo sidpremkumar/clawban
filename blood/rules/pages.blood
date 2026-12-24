@@ -334,11 +334,28 @@ priv fn inbox_rows(boards: data.Workspace, only: Option<base.Id<base.of.Board>>)
 
 priv fn settled_ms(row: data.InboxRow) -> i64 { if row.item.resolved_at is .Some(at) { at.ms } else { 0 } }
 
+/// The places of the cards whose agent may wait for somebody, by their column's id and in its order. On a full Mac these are few, and the
+/// Bridge is made after every change, so it looks no closer at the others.
+priv fn waiting_by_column(boards: data.Workspace) -> Map<str, Vec<u64>> {
+    let (out, places): (Map<str, Vec<u64>>, Vec<u64>) = (Map.new(), [])
+    for i in 0..boards.cards.len() {
+        let card: view data.Card = boards.cards[i].value
+        if !card.pending_archive && card.agent is .Some(agent) && may_wait(agent.value) { places.push(i) }
+    }
+    places.sort_by { a, b => boards.cards[a].value.sort_order.value.cmp(boards.cards[b].value.sort_order.value) }
+    for i in places {
+        let column: str = boards.cards[i].value.column_id.text()
+        let _ = out.ensure(column.clone(), [])
+        let _ = out.modify(column, { mut there => there.push(i) })
+    }
+    out
+}
+
 /// All that waits on the user, in the order to take it. A card a coordinator has is in it with its `held_until`, as only the
 /// clock says when it is the user's. What a mission waits for Continue with is `missions`' to say, and the engine puts it in.
 priv fn bridge_rows(boards: data.Workspace, seen: data.Seen) -> Vec<data.BridgeRow> {
     let ranked: Vec<(u32, data.BridgeRow)> = []
-    let (cards, known): (Map<str, Vec<u64>>, Map<str, data.Pull>) = (cards_by_board(boards), known_pulls(seen))
+    let (waiting, known): (Map<str, Vec<u64>>, Map<str, data.Pull>) = (waiting_by_column(boards), known_pulls(seen))
     for kept in boards.boards {
         let board: view data.Board = kept.value
         if board.completed_at.is_some() { continue }
@@ -351,13 +368,18 @@ priv fn bridge_rows(boards: data.Workspace, seen: data.Seen) -> Vec<data.BridgeR
         for item in board.inbox {
             if asks_user(board, item.value) { ranked.push((2, waits(board, true, .Some(item.value.created_at), .Inbox(item.value.clone())))) }
         }
-        let family: Family = family_of(boards, board, cards.lookup(board.id.text()) ?? [])
+        let (family, is_known): (Family, bool) = (nobody(), false)
         for column in board.columns {
-            for i in in_column(boards, column.value.id) {
-                let row: data.CardRow = card_row(boards, board, i, family, known)
-                let Some(needs) = row.needs else { continue }
+            for i in waiting.lookup(column.value.id.text()) ?? [] {
+                let card: view data.Card = boards.cards[i].value
+                let turn: Turn = turn_of(boards, board, card)
+                let Some(needs) = turn.needs else { continue }
                 // An ask about the card says it already, and leads to the agent.
-                if needs != .Answer && board.inbox.any({ item => asks_user(board, item.value) && card_of(item.value) == .Some(row.id) }) { continue }
+                if needs != .Answer && board.inbox.any({ item => asks_user(board, item.value) && card_of(item.value) == .Some(card.id) }) { continue }
+                // What a card is part of is looked up only on a board that has one to show.
+                if !is_known { family = family_of(boards, board, data.cards_on(boards, board.id)) }
+                is_known = true
+                let row: data.CardRow = row_of(boards, board, i, turn, family, known)
                 let rank: u32 = match needs { .Answer => 0, .Failed => 3, _ => 4 }
                 let since: Option<base.Moment> = row.waiting_since
                 ranked.push((rank, waits(board, needs == .Answer, since, .Card { row, requests: [] })))

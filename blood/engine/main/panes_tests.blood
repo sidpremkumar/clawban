@@ -46,7 +46,7 @@ priv fn answers_of(count: u64) -> Vec<outside.Ran> {
 priv fn reads(b: Both) -> u64 { Shared.with_mutex(b.boards) { mut p => p.reads.len() } }
 
 test "an engine that starts on boards with panes sees each at the first look, and one that comes with a card later" {
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         let b = Both.new(outside.Known {}, outside.System { ran: answers_of(5) }, [(.Everything, .Everything(a_house()))])?
         defer Both.close(move b)
         provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
@@ -67,7 +67,7 @@ test "an engine that starts on boards with panes sees each at the first look, an
 }
 
 test "a list of all panes that comes first takes no pane from its card, and one from the list is filled in when a card has it" {
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         let b = Both.new(outside.Known {}, outside.System { ran: listing() }, [(.Everything, .Everything(a_house()))])?
         defer Both.close(move b)
         provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
@@ -88,7 +88,7 @@ test "a list of all panes that comes first takes no pane from its card, and one 
 }
 
 test "whatever is asked first of a pane from before, it is known by then, and boards that can't be read are asked again" {
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         for first in 0..4 {
             let b = Both.new(outside.Known {}, outside.System {}, [])?
             defer Both.close(move b)

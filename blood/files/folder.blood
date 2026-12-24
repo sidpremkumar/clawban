@@ -109,9 +109,11 @@ pub fn Folder.has_note(f: Folder, name: str, hash: [u8]) -> bool needs { std.sys
 /// Adds `entry` to the file `name`, a log, as it is, and a line break if it doesn't end with one: a log with a line for each needs
 /// the breaks taken out first. Before the file would be bigger than `most`, it becomes `<name>.1` in place of the last one, so no
 /// entry is split over two. What a crash left of a line stays on one of its own.
-/// One caller at a time for each file. It doesn't wait for the drive: a power cut may cost the last lines.
-pub fn Folder.append(f: Folder, name: str, entry: str, most: u64) needs { std.sys.Fs } fails { Failed } {
+/// One caller at a time for each file. It doesn't wait for the drive: a power cut may cost the last lines. Nor does it for iCloud: a log
+/// that only it has isn't written to, and gets no other in its place.
+pub fn Folder.append(f: Folder, name: str, entry: str, most: u64) needs { std.sys.Fs, Notes } fails { Failed } {
     let path = f.file(.Save, name)?
+    if f.is_away(name)? { fail Failed { doing: .Save, name: name.clone(), why: .Away } }
     let is_full = try {
         let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, FILE_MODE)?
         defer std.sys.Fs.close_quiet(move fd)
@@ -135,11 +137,13 @@ pub fn Folder.load(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs { s
     f.loaded(name, f.file(.Load, name)?, most)?
 }
 
-/// [[Folder.load]], also of a file whose name begins with a dot, as another program may have left one.
-pub fn Folder.load_any(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Failed } {
-    if !name.starts_with(".") || name == "." || name == ".." || name.contains("/") || name.contains("\0") { return f.load(name, most)? }
+/// [[Folder.load_here]], also of a file whose name begins with a dot, as another program may have left one.
+pub fn Folder.load_any(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs, Notes } fails { Failed } {
+    if !name.starts_with(".") || name == "." || name == ".." || name.contains("/") || name.contains("\0") { return f.load_here(name, most)? }
     f.check() catch { e => fail failed(.Load, name, e.kind) }
-    f.loaded(name, std.path.join(f.path, name), most)?
+    let path = std.path.join(f.path, name)
+    if f.is_only_named(name, path) { fail Failed { doing: .Load, name: name.clone(), why: .Away } }
+    f.loaded(name, path, most)?
 }
 
 /// [[Folder.load]], and `Away` for a file whose content isn't on this Mac, where reading it would wait for iCloud. Then it isn't as if there
@@ -151,10 +155,9 @@ pub fn Folder.load_here(f: Folder, name: str, most: u64) -> Option<Vec<u8>> need
 
 /// Whether iCloud has the file and this Mac only its name, or a name for it. Nothing is read, and nothing waits.
 pub fn Folder.is_away(f: Folder, name: str) -> bool needs { std.sys.Fs, Notes } fails { Failed } {
-    let path = f.file(.Load, name)?
-    if !Notes.is_here(f.path) || !Notes.is_here(path) { return true }
-    !is_there(path) && is_there("${f.path}/.$name.icloud")
+    f.is_only_named(name, f.file(.Load, name)?)
 }
+priv fn Folder.is_only_named(f: Folder, name: str, path: str) -> bool needs { std.sys.Fs, Notes } { !Notes.is_here(f.path) || !Notes.is_here(path) || !is_there(path) && is_there("${f.path}/.$name.icloud") }
 priv fn is_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.lstat(path)?; true } catch { std.sys.IoError { .. } => false } }
 
 priv fn Folder.loaded(f: Folder, name: str, path: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Failed } {

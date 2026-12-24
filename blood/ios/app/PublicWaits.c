@@ -1,6 +1,6 @@
 // Blood's runtime sleeps and wakes threads with __ulock_wait and __ulock_wake, which Apple doesn't publish. The app has
 // its own functions with those names, so the linker takes these and imports only Apple's public ones (iOS 17.4 and later).
-// waits.py fails the build when Blood asks for an operation that isn't handled here.
+// waits.sh fails the build when Blood asks for an operation that isn't handled here.
 #include <errno.h>
 #include <os/os_sync_wait_on_address.h>
 #include <stdint.h>

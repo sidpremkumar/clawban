@@ -47,7 +47,7 @@ priv fn did(house: Shared<std.sync.Mutex<House>>, who: Sitter, what: str, more: 
 }
 
 /// Carries out the two reports as `rules` does, sleeps, and lets things happen.
-layer FakeEngine(house: Shared<std.sync.Mutex<House>>, known: Shared<std.sync.Mutex<outside.Known>>): data.Engine needs { std.sys.Clock } {
+layer FakeEngine(house: Shared<std.sync.Mutex<House>>, known: Shared<std.sync.Mutex<outside.Known>>): data.Engine, data.Boards needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         let now: i64 = moment().ms / 1000
         Shared.with_mutex(house) { mut h =>
@@ -66,7 +66,11 @@ layer FakeEngine(house: Shared<std.sync.Mutex<House>>, known: Shared<std.sync.Mu
         data.Answer { made: [], notes: [] }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
-        Shared.with_mutex(house) { mut h => h.reads += 1; data.Page.Everything(h.boards.clone()) }
+        fail data.Refused { why: "It looks at them where all do." }
+    }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(house) { mut h => h.reads += 1; h.boards.clone() }
+        .Some(Shared.new(all))
     }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         let now: i64 = moment().ms

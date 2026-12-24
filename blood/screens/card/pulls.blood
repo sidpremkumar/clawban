@@ -8,7 +8,7 @@ priv const ROW: f32 = 42.0
 priv const MOST: f32 = 228.0
 priv const MOST_WIDE: f32 = 400.0
 
-pub enum PullsIn { Open { url: str }, Copy { url: str }, Widen, Query { what: kit.FieldIn }, Filter { to: screens.pick.Filter, focus: Option<ui.Id> }, Reset, List { what: kit.ScrollIn } }
+pub enum PullsIn { Open { url: str }, Copy { url: str }, Copied { turn: u64 }, Widen, Query { what: kit.FieldIn }, Filter { to: screens.pick.Filter, focus: Option<ui.Id> }, Reset, List { what: kit.ScrollIn } }
 
 struct Pulls {
     all: Vec<data.Pull> = []
@@ -18,6 +18,7 @@ struct Pulls {
     query: ui.TextField = ui.TextField {}
     wide: bool = false
     list: kit.Scroll
+    copied: kit.Copied<str> = kit.Copied.new<str>()
     /// How wide the layout made it.
     room: f32 = 300.0
 }
@@ -59,7 +60,11 @@ fn Screen.on_pulls(mut s: Screen, move what: PullsIn, mut cmds: ui.Cmds<In>) {
     let field = s.part("pulls").child("search").child("field").child("text")
     match move what {
         .Open { url } => if base.is_web(url) { s.outs.push(.Pull { url }) }
-        .Copy { url } => s.outs.push(.Copy { text: url })
+        .Copy { url } => {
+            s.outs.push(.Copy { text: url.clone() })
+            s.pulls.copied.shows(url.clone(), mut cmds, { turn => In.Pulls { what: .Copied { turn } } })
+        }
+        .Copied { turn } => s.pulls.copied.ends(turn)
         .Widen => s.pulls.wide = !s.pulls.wide
         .Query { what: .Change { change } } => {
             let was = s.pulls.query.value.clone()
@@ -131,11 +136,11 @@ fn draw_pulls(mut v: ui.View<In>, p: Pulls, now: base.Moment, t: kit.Theme) {
     let several = p.all.any({ one => data.pull_repo(one.url) != data.pull_repo(p.all[0].url) })
     let tall = std.num.min(p.list.total(), t.scaled(if p.wide { MOST_WIDE } else { MOST }))
     v.stack("place", ui.Box { h: kit.pt(tall) }) { mut v =>
-        kit.scroll(mut v, "list", "Pull requests", p.list, kit.ScrollLook { inside: p.list.can_move() }, t, { what => In.Pulls { what: .List { what } } }) { mut v, i => draw_pull(mut v, p.found[i], several, now, t) }
+        kit.scroll(mut v, "list", "Pull requests", p.list, kit.ScrollLook { inside: p.list.can_move() }, t, { what => In.Pulls { what: .List { what } } }) { mut v, i => draw_pull(mut v, p.found[i], p.copied.is_on(p.found[i].url), several, now, t) }
     }
 }
 
-priv fn draw_pull(mut v: ui.View<In>, p: data.Pull, several: bool, now: base.Moment, t: kit.Theme) {
+priv fn draw_pull(mut v: ui.View<In>, p: data.Pull, is_copied: bool, several: bool, now: base.Moment, t: kit.Theme) {
     let open = screens.pulls.is_live(p)
     let (icon, tone, state) = screens.pulls.state_of(p)
     let title = screens.pulls.title_of(p)
@@ -167,7 +172,7 @@ priv fn draw_pull(mut v: ui.View<In>, p: data.Pull, several: bool, now: base.Mom
                     }
                 } }
             }
-            kit.icon_button(mut v, "copy", "Copy PR link", "link", kit.ButtonLook {}, t, .Pulls { what: .Copy { url: p.url.clone() } })
+            kit.copy_button(mut v, "Copy PR link", is_copied, t, .Pulls { what: .Copy { url: p.url.clone() } })
         }
     }
 }

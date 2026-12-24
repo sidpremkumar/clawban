@@ -63,8 +63,7 @@ priv fn draw_bar(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
         if s.tray_open { v.describe(ui.EXPANDED, "") }
         kit.row_face(mut v, 12.0, 6.0) { mut v =>
             if text == "" { kit.symbol(mut v, "arrow", if s.tray_open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), ink) } else { kit.symbol(mut v, "icon", if s.agents.is_empty() { "tray" } else { "hand.raised" }, t.icon(.Micro), ink) }
-            v.text("words", if text == "" { says } else { text }, if blocks { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, .TextDim) })
-            v.space()
+            kit.one_line(mut v, "words", if text == "" { says } else { text }, if blocks { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, .TextDim) })
             if text != "" { kit.symbol(mut v, "arrow", if s.tray_open { "chevron.down" } else { "chevron.up" }, t.icon(.Micro), ink) }
         }
     }

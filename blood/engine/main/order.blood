@@ -146,7 +146,7 @@ pub fn run(
 }
 
 /// Each refused tool, until no more come. The disk may be slow, so the engine doesn't write them itself. Without `logs`, in a quiet engine, nobody does.
-fn write_refusals(denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: Option<files.Folder>) needs { std.sys.Fs, std.sys.Clock } {
+fn write_refusals(denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: Option<files.Folder>) needs { std.sys.Fs, std.sys.Clock, files.Notes } {
     loop {
         let one: data.Denial = denials.recv() catch { std.sync.ChannelClosed { .. } => return }
         if logs is .Some(folder) { rex.note_denied(one, panes, secrets, folder) }

@@ -61,7 +61,7 @@ fn World.log(w: World) -> str needs { std.sys.Fs } {
 }
 
 test "an agent starts in its board's session, with a full path and no shell" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let card = id<base.of.Card>(2)
@@ -86,7 +86,7 @@ test "an agent starts in its board's session, with a full path and no shell" {
 }
 
 test "what can't be started is refused before anything is made" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         w.answers([])
@@ -100,7 +100,7 @@ test "what can't be started is refused before anything is made" {
 }
 
 test "a long prompt goes in a private file, which goes when nothing was started" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let (long, file) = ("A".repeat(LONGEST_PROMPT + 1), "$AGENT.md")
@@ -122,7 +122,7 @@ test "a long prompt goes in a private file, which goes when nothing was started"
 }
 
 test "a message goes in clean on the input, once, and only to the command line it is for" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let seen = Shared.new_mutex<Vec<outside.Run>>([])
@@ -150,7 +150,7 @@ test "a message goes in clean on the input, once, and only to the command line i
 fn told(text: str) -> outside.AgentAct { .Send { text: text.clone(), deliver: .Steer } }
 
 test "only the user's own words reach an agent that waits" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
@@ -184,7 +184,7 @@ test "only the user's own words reach an agent that waits" {
 }
 
 test "a pane is closed only when it is alone, and is gone when that comes back" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let there = session([BLOCK])
         let w = World.new([])?
         defer World.close(move w)
@@ -233,7 +233,7 @@ test "a pane is closed only when it is alone, and is gone when that comes back" 
 }
 
 test "a Rex that doesn't run hasn't said that a pane is gone, and is asked again" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let down = no("could not connect")
@@ -255,7 +255,7 @@ test "a Rex that doesn't run hasn't said that a pane is gone, and is asked again
 }
 
 test "what Rex can't do is refused" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let acts: Vec<outside.AgentAct> = [
@@ -270,7 +270,7 @@ test "what Rex can't do is refused" {
 }
 
 test "showing a pane names it by position, and says when Rex doesn't let Clawban switch" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let app = ok(r#"{"clients":[{"client_id":"client:01","info":{"kind":"app"},"connection_state":"connected"}]}"#)
@@ -290,7 +290,7 @@ test "showing a pane names it by position, and says when Rex doesn't let Clawban
 }
 
 test "all panes are listed in order, without starting Rex" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         w.answers([
@@ -324,7 +324,7 @@ test "all panes are listed in order, without starting Rex" {
 }
 
 test "who is at work in Rex is all of it or a failure: one session, window or pane that doesn't answer beside one that does" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let two = ok(r#"{"sessions":[{"session_id":"session:b","label":"b"},{"session_id":"session:a","label":"a"}]}"#)
@@ -366,7 +366,7 @@ test "a title says something, and so do the names around a pane of its command l
 }
 
 test "a dry run opens, tells and closes nothing, and forgets nothing" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         provide { outside.FakeSystem(w.system) } { provide { outside.DryRun(.Dry) } { provide { Rex(w.known, w.secrets, w.places) } {

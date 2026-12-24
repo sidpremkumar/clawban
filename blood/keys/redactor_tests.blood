@@ -30,6 +30,27 @@ test "secrets, keys, logins and terminal codes go, and the name of a value stays
     assert is_forgotten
 }
 
+/// A joined emoji, a flag, one that is made of tags, and several lines.
+const WORDS: str = "👩\u{200D}🚀 says\n\n\t❤\u{FE0F} to 🇳🇿 and 🏳\u{FE0F}\u{200D}🌈 and 🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}\n"
+
+test "a secret goes whole, whatever stands in it that nobody sees, and the words around it stay as they were" {
+    let redactor = Redactor {}
+    redactor.register("made-up-secret-of-the-user")
+    redactor.register("first-half-of-a-key\r\nsecond-half-of-it")
+    assert redactor.clean(WORDS) == WORDS && redactor.clean("${WORDS}made-up-secret-of-the-user$WORDS") == "$WORDS[REDACTED]$WORDS"
+    let wrong: Vec<str> = []
+    for hidden in ["\u{1b}[31m", "\u{1b}\u{200B}[31m", "\u{200B}", "\u{202E}", "\u{206A}", "\u{FE0F}", "\u{E0041}", "\u{1b}", "\u{7}", "\u{200D}\u{200D}"] {
+        for (start, end) in [("made-up-secret-", "of-the-user"), ("xoxb-12345", "67890-ab"), ("first-half-", "of-a-key\r\nsecond-half-of-it"), ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI", "/K7MDENG/bPxRfiCYEXAMPLEKEY")] {
+            let gone = if start.starts_with("AWS") { "AWS_SECRET_ACCESS_KEY=[REDACTED]" } else { "[REDACTED]" }
+            let (text, wanted) = ("${WORDS}Is $start$hidden$end right?\n$start$end $WORDS", "${WORDS}Is $gone right?\n$gone $WORDS")
+            if redactor.clean(text) != wanted { wrong.push("$start ${std.json.encode<str>(hidden)}") }
+            if redactor.line(text) != base.in_a_line(base.seen(wanted)) { wrong.push("$start ${std.json.encode<str>(hidden)} on a line") }
+        }
+    }
+    std.test.assert_eq(std.text.join(wrong, ", "), wrong.is_empty(), true)
+    assert redactor.line(WORDS) == "👩🚀 says ❤ to 🇳🇿 and 🏳🌈 and 🏴"
+}
+
 test "what only looks like a secret stays" {
     let redactor = Redactor {}
     redactor.register("short")

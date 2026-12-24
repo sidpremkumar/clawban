@@ -3,7 +3,7 @@ namespace mac
 
 priv fn updates_page() -> data.Page { .Settings(data.SettingsPage { settings: data.Settings {} }) }
 /// Settings at the updates, in a copy that can update itself and looks by itself.
-priv fn with_updates() -> Rig {
+fn with_updates() -> Rig {
     let r = on_board()
     r.brings(.Settings, updates_page())
     r.hear(.Update { it: .Began(update.Updates { is_on: true, looks: true }) })
@@ -11,7 +11,7 @@ priv fn with_updates() -> Rig {
     r.hear(.Do { it: .CheckForUpdates })
     r
 }
-priv fn Rig.todo(mut r: Rig) -> Vec<update.Do> { std.mem.replace(mut r.a.window.updating.todo, []) }
+fn Rig.todo(mut r: Rig) -> Vec<update.Do> { std.mem.replace(mut r.a.window.updating.todo, []) }
 
 test "a new version waits in Settings until the user presses for it" {
     let r = with_updates()

@@ -21,7 +21,7 @@ fn List.has_label(s: List, url: str, name: str) -> bool { if s.row(url) is .Some
 
 /// Shows them over the list, in the place of the menu.
 fn List.opens_labels(mut s: List, url: str, mut cmds: ui.Cmds<ListIn>) {
-    s.layers.on(.Open { from: s.row_id(url) }, mut cmds)
+    s.layers.on(.Open { from: s.opener(url) }, mut cmds)
     s.over = .Labels(url.clone())
     s.labels.all = .None
     s.labels.why = ""
@@ -76,7 +76,7 @@ priv fn relabel(mut row: data.PullRow, url: str, name: str, on: bool) {
 }
 
 fn draw_label_choice(mut v: ui.View<ListIn>, key: str, s: List, p: data.Pull, t: kit.Theme) {
-    kit.popover(mut v, key, "Labels of #${p.number}", s.layers.open[0], t.scaled(280.0), t, .Close) { mut v =>
+    kit.popover(mut v, key, "Labels of #${p.number}", s.layers.open[s.layers.open.len() - 1], t.scaled(280.0), t, .Close) { mut v =>
         v.col("body", ui.Box { gap: SIDE, pad: ui.Insets.all(10.0) }) { mut v =>
             v.text("title", "Labels of #${p.number}", t.words(mut v, .Title, .Text))
             let known: Option<Result<Vec<data.Named>, str>> = s.labels.all.clone()
