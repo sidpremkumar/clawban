@@ -31,6 +31,9 @@ priv fn Rig.boxes(mut r: Rig, slot: u32, text: str) {
     if shell.App.typed(r.a, Win.Main, slot, .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
 }
 priv fn Rig.reads_card(r: Rig) -> Vec<data.Read> { [one.clone() for one in r.a.window.reads if one is .Card(_)] }
+/// What the page draws its columns' dots with, and what the board does.
+priv fn Rig.page_colors(r: Rig) -> Vec<kit.Srgb> { [color for (_, color) in r.a.window.card.screen.colors] }
+priv fn Rig.board_colors(r: Rig) -> Vec<kit.Srgb> { [c.color for c in r.a.window.cards.screen.board.cols] }
 priv fn asked(kind: data.RequestKind) -> Vec<data.Request> { [data.Request { id: "k", kind, text: "The key?" }] }
 priv fn Rig.answers_page(mut r: Rig, text: str) {
     r.does_page(.Form { ask: "k", what: if text == "" { .Send } else { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } } })
@@ -65,6 +68,18 @@ test "a click opens a card in the panel's place, another takes it over, and a cl
     r.press("group, Paint the pier, To Do, 2 of 2")
     r.press("Close panel")
     assert !r.says("Card panel") && r.says("Captain panel")
+}
+
+test "a card's page takes the columns' colors of the look that is on, also when it changes under the page" {
+    let r = with_card()
+    r.hear(.System { is: shell.System { dark: true } })
+    let dark = r.page_colors()
+    assert !dark.is_empty() && dark == r.board_colors()
+    r.hear(.System { is: shell.System { dark: false } })
+    assert r.says("Card: Paint the pier")
+    assert r.page_colors() == r.board_colors() && r.page_colors() != dark
+    r.hear(.System { is: shell.System { dark: true } })
+    assert r.page_colors() == dark
 }
 
 test "what is typed for a card is saved when another one opens, before a command from the board, and is there again when the app opens" {
