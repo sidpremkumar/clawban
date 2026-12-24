@@ -1,0 +1,28 @@
+/// What the list over the chat's box can offer: the skills of the open chat's agent.
+namespace mac
+
+/// Where the open chat's agent works. What it can be told with a "/" is read once for each place.
+fn Chats.works(mut c: Chats, at: Option<(Option<str>, data.Runtime)>) {
+    let read: Option<data.Read> = if at is .Some((folder, runtime)) { .Some(.Sources(.Skills { folder: folder.clone(), runtime })) } else { .None }
+    if c.skills == read { return }
+    c.skills = move read
+    c.has_skills = false
+    c.screen.take_skills([])
+}
+
+/// Without an answer there is nothing to pick from, and a "/" is still sent as it was typed.
+fn Chats.skills_came(mut c: Chats, read: data.Read, rows: [data.Named]) {
+    if c.skills != .Some(read.clone()) { return }
+    c.has_skills = true
+    c.screen.take_skills(screens.pick.skill_offers(rows))
+}
+
+fn runtime_of(who: Option<json.Kept<data.Coordinator>>) -> data.Runtime { if who is .Some(them) { them.value.runs_in() } else { .T3 } }
+
+/// The folder of the board's project, for skills that only this project has.
+fn folder_of(board: data.Board, runs_in: data.Runtime, is_card: bool) -> Option<str> {
+    let t3: Option<str> = if board.t3 is .Some(it) { .Some(it.value.workspace_root.clone()) } else { .None }
+    let rex: Option<str> = if board.rex is .Some(it) { .Some(it.value.repo_path.clone()) } else { .None }
+    // A card's agent works in the repository, also one in T3 Code.
+    if is_card || runs_in == .Rex { if rex.is_some() { rex } else { t3 } } else if t3.is_some() { t3 } else { rex }
+}

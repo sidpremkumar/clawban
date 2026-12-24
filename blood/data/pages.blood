@@ -35,6 +35,8 @@ namespace data
     Settings
     /// One of Grafana's sources, asked once.
     Query { query: CanvasQuery, minutes: u32 }
+    /// The page an agent drew in its chat, by the `path` of its [[ChatDrawn]].
+    Drawn { path: str }
     Health
     /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
@@ -85,6 +87,8 @@ namespace data
 
 @derive(std.Json, Eq) pub enum Own {
     Worktrees(Vec<WorktreeRow>)
+    /// The HTML of a page that an agent drew.
+    Drawn(str)
     IssueAt(IssueAt)
 }
 
@@ -166,6 +170,8 @@ namespace data
     pub says: Option<str> = .None
     /// Its agent's thread is filed away.
     pub settled: bool = false
+    /// While its agent is at work: why the card stays in its column, and where it goes when the agent is done.
+    pub stays: Option<str> = .None
     /// The loop its agent is stuck in: one that is paused, or that trying again can't end. Without the attempts that were counted.
     pub stuck: Option<LoopGuard> = .None
     /// How many of its subtasks are done, and how many there are.

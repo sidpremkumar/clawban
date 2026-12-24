@@ -140,7 +140,7 @@ priv fn Bridge.show_pages(mut s: Bridge) {
         let .Item { at } = s.lines[i] else { continue }
         if !is_drawn(s.rows[at]) { continue }
         let key = key_of(s.rows[at])
-        if s.is_open(i, key) { wanted.push(screens.page.Wanted { key, title: title_of(s.rows[at]) }) }
+        if s.is_open(i, key) { wanted.push(screens.page.Wanted { key, kind: .Item, title: title_of(s.rows[at]) }) }
     }
     s.pages.shows(wanted)
     for key in s.pages.missing() { if drawn_for(s.rows, key) is .Some(html) { s.pages.came(key, .Page(screens.page.Source.of_item(html))) } }
@@ -325,7 +325,7 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
         }
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
-        .Drawn(what) => s.pages.on(move what)
+        .Drawn(what) => s.pages.on(what)
     }
 }
 
@@ -336,8 +336,7 @@ pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
         if s.list.line(s.picked) is .Some(line) { s.list.list.go_to(line) }
         return true
     }
-    let decl: view ui.engine.Decl = w.slab.v.decl
-    s.has_keys = if decl.find(s.at) is .Some(all) && decl.find(w.focused()) is .Some(at) { at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64() } else { false }
+    s.has_keys = kit.has_focus_in(w, s.at)
     let again = s.list.list.measured(w, s.list_id())
     if s.is_wide() && s.pane.measured(w, s.pane_id()) { again = true }
     s.show_pages()
