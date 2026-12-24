@@ -108,7 +108,9 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
 
 - **Check**: `blood/scripts/check.sh --all`, with a Blood that the run fetches into a folder of its own and removes again.
 - **What counts as a change of the app**: what is built from in `blood/`, the switch itself, and another version of Blood (`blood/pack/toolchain.sh`).
-- **Publish beta**: `blood/pack/publish.sh` packs and signs the app from the commit, zips it, unpacks that and checks it again, and uploads last of all.
+- **Before the beta** the job starts an engine signed as for a release, with the certificate that the beta gets, and tries it with `blood/scripts/pack/signed.sh`.
+  Unless it takes its own app and MCP server and refuses all others, nothing is uploaded.
+- **Publish beta**: the job empties `blood/build/pack`. Then `blood/pack/publish.sh` packs and signs the app from the commit, zips it, unpacks that and checks it again, and uploads last of all.
   The body of its prerelease says `App: blood`. `appcast.xml` is the feed it reads itself, on both tracks; `beta.json` and `stable.json`
   offer the same build to copies of the app in `rust/`.
 - **Release to everyone**: `blood/pack/promote.sh`. Nothing is built again, but `appcast.xml` is signed as a whole, so with its new notes it is

@@ -124,7 +124,7 @@ jobs:
       && (needs.check.outputs.plan == 'release' || needs.check.outputs.promote == 'promote')
     runs-on: [self-hosted, clawban-build-mac]
     # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 85
+    timeout-minutes: 100
     # One run at a time writes to the releases.
     concurrency:
       group: clawban-release
@@ -161,10 +161,30 @@ jobs:
           blood/pack/toolchain.sh "$folder/blood"
           echo "$folder/blood/bin" >> "$GITHUB_PATH"
 
+      # As in the dry run, with the certificate that the beta gets: an engine signed for a release takes its own app and nobody else's. If it doesn't,
+      # nothing after this step runs. The log says neither the certificate nor the team, and nothing here sees the job's token.
+      - name: Whom the engine listens to
+        if: needs.check.outputs.plan == 'release' && needs.check.outputs.app == 'blood'
+        timeout-minutes: 20
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+          GH_TOKEN: ""
+        run: |
+          set -euo pipefail
+          export NAME TEAM SHA1
+          NAME=$(sed -n 's/^ *CODE_SIGN_IDENTITY: *//p' project.yml | head -1 | sed 's/^"\(.*\)"$/\1/')
+          TEAM=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml | head -1)
+          [ -n "$NAME" ] && [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::project.yml doesn't name them"; exit 1; }
+          SHA1=$(rust/scripts/signing-identity.sh find "$NAME" "$TEAM" 2>/dev/null) && [[ "$SHA1" =~ ^[0-9A-F]{40}$ ]] || { echo "::error::No certificate that project.yml names can be used"; exit 1; }
+          SIGNED_IN="$FOLDER" blood/scripts/pack/signed.sh "$SHA1" "$TEAM" 2>&1 |
+            perl -pe 'BEGIN { $| = 1 } s/\Q$ENV{SHA1}\E|Apple Development: .*?\([A-Z0-9]{10}\)|\Q$ENV{NAME}\E/(the certificate)/gi; s/\Q$ENV{TEAM}\E/(the team)/g'
+
       - name: Publish Blood's beta
         if: needs.check.outputs.plan == 'release' && needs.check.outputs.app == 'blood'
         timeout-minutes: 45
         run: |
+          # What an earlier run built isn't used.
+          rm -rf "${GITHUB_WORKSPACE:?}/blood/build/pack"
           BLOOD="$(command -v blood)" blood/pack/publish.sh
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=5" \
             --jq '[.[] | select(.tag_name | startswith("v"))][0] | "Published beta [\(.tag_name)](\(.html_url))"' >> "$GITHUB_STEP_SUMMARY"

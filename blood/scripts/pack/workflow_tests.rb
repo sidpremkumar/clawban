@@ -38,7 +38,7 @@ def stand_in(path, name, more = "")
 end
 
 class World
-  attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp
+  attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
   def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil)
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
     Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails) }
@@ -60,10 +60,10 @@ class World
     # Some folders of the real one can't be written, so they don't go by themselves.
     stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
     stand_in("#{@repo}/blood/scripts/check.sh", "blood-check", 'command -v blood >/dev/null || exit 9')
-    stand_in("#{@repo}/blood/pack/publish.sh", "blood-publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"')
+    stand_in("#{@repo}/blood/pack/publish.sh", "blood-publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"; [ ! -e blood/build/pack ] || echo "blood-publish found an old build"')
     stand_in("#{@repo}/blood/pack/promote.sh", "blood-promote")
     stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
-    stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed")
+    stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed", 'echo "note  an engine signed for team $2, by $1"')
     stand_in("#{at}/bin/rustup", "rustup", '[ "$1 $2" != "toolchain list" ] || case " $FAIL " in *" no-rust "*) echo stable-aarch64 ;; *) echo 1.99.0-aarch64-apple-darwin ;; esac')
     stand_in("#{at}/bin/cargo", "cargo")
     stand_in("#{at}/bin/gh", "gh", <<~'SH')
@@ -80,6 +80,8 @@ class World
     files.each { |one| FileUtils.mkdir_p("#{@repo}/#{File.dirname(one)}"); File.write("#{@repo}/#{one}", "changed\n") }
     git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message)
     @head = git("rev-parse", "HEAD")
+    # Left there by the run before.
+    %w[pack/programs sparkle].each { |one| FileUtils.mkdir_p("#{@repo}/blood/build/#{one}"); File.write("#{@repo}/blood/build/#{one}/old", "") }
     calls = "#{at}/calls"
     FileUtils.touch([calls, "#{calls}.env", "#{calls}.sign"])
     release = ->(body) { { tag_name: "v0.1.2", draft: false, html_url: "u", body: body.gsub("BASE", base) } }
@@ -97,6 +99,7 @@ class World
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
     @left = Dir.children(@temp)
+    @builds = Dir.children("#{@repo}/blood/build")
   end
   # An `if` of the workflow, or a text with ${{ }}. What it doesn't know stops the test.
   def value(text, known)
@@ -154,7 +157,7 @@ class World
 end
 
 RUST = %w[rust-check rust-publish]
-BLOOD = %w[toolchain blood-check toolchain blood-publish]
+BLOOD = %w[toolchain blood-check toolchain certificate signed blood-publish]
 def case_of(what, wants, jobs: nil, good: true, **how, &more)
   at_once { look_at(what, wants, jobs, good, World.new(**how), &more) }
 end
@@ -168,15 +171,21 @@ end
 # A push to main.
 [nil, "off\n", "", "On\n", "on off\n", "\"on\"\n"].each { |is| case_of("switch #{is.inspect}: a change in rust/ gives today's beta", RUST, switch: is) }
 case_of("off: a change in blood/ builds nothing", %w[rust-check], switch: "off\n", files: ["blood/mac/main.blood"])
-case_of("on: a change in blood/ gives Blood's", BLOOD, switch: "on\n", files: ["blood/mac/main.blood"])
+case_of("on: a change in blood/ gives Blood's", BLOOD, switch: "on\n", files: ["blood/mac/main.blood"]) do |w|
+  one = w.envs.find { |one| one[0] == "signed" }
+  ok("  before the upload the engine's rule is looked at with the certificate and team of project.yml, in the folder of the run",
+     w.calls[-2] == "signed #{SHA1} #{TEAM}" && w.notes.include?("certificate find #{NAME} #{TEAM}") && w.signs.start_with?("BLOOD=#{w.temp}/blood."), w.calls, w.signs)
+  ok("  it sees no token, and its log says neither the certificate nor the team", one && one[7] == "" && one[8] == "0" && w.log.include?("signed for team (the team), by (the certificate)") && !w.log.include?(TEAM), one, w.log)
+  ok("  what an earlier run packed is gone before, and nothing else", w.builds == ["sparkle"] && !w.log.include?("old build"), w.builds, w.log)
+end
 case_of("the merge that turns it on does, too", BLOOD, switch: "on\n", files: [])
 case_of("off, and a PR with the label: today's beta and release", RUST + %w[rust-promote], switch: "off\n", labelled: true)
 case_of("off, only the label: no beta, today's release", %w[rust-check rust-promote], switch: "off\n", files: ["README.md"], labelled: true)
 case_of("on, and a PR with the label: Blood's beta and release", BLOOD + %w[blood-promote], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true)
 case_of("off, and the newest is Blood's: nothing is released", %w[rust-check], switch: "off\n", files: ["README.md"], labelled: true, newest: "It\r\nApp: blood\r\nBuilt from `BASE`\r\n", good: false)
 case_of("  words that only look like it don't stop it", %w[rust-check rust-promote], switch: "off\n", files: ["README.md"], labelled: true, newest: "Not App: blood\nBuilt from `BASE`")
-%w[toolchain blood-check blood-publish].each_with_index do |one, i|
-  case_of("on, #{one} fails: nothing after it", [BLOOD[0, 1], BLOOD[0, 2], BLOOD][i], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, fails: one, good: false)
+{ "toolchain" => 1, "blood-check" => 2, "certificate" => 4, "signed" => 5, "blood-publish" => 6 }.each do |one, runs|
+  case_of("on, #{one} fails: nothing after it, no upload and no release", BLOOD[0, runs], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, fails: one, good: false)
 end
 
 # "Run workflow".
