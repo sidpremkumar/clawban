@@ -55,7 +55,7 @@ pub fn Inbox.prepare(mut s: Inbox, tab: f32, tray: f32, t: kit.Theme, measure: |
     s.in_tray = room_in(tray, TRAY_SIDE)
     s.lay_told(t.zoom.factor(), measure)
     s.settle(t.zoom.factor(), stops)
-    s.show_pages(t)
+    s.show_pages()
 }
 
 priv fn Inbox.lay_told(mut s: Inbox, zoom: f32, measure: |str, ui.Font| -> f32) {
@@ -116,7 +116,7 @@ priv fn Inbox.choose_none(mut s: Inbox) {
 fn Inbox.told_at(s: Inbox, key: str, in_tray: bool) -> Option<u64> { s.told.view_of().find_index({ it => it.key == key && it.in_tray == in_tray }) }
 
 /// Puts the pages of the items in the window that are open where they can be seen.
-priv fn Inbox.show_pages(mut s: Inbox, t: kit.Theme) {
+priv fn Inbox.show_pages(mut s: Inbox) {
     let wanted: Vec<screens.page.Wanted> = []
     if (s.wide > 0.0 && !s.shows_crew()) || (s.in_tray > 0.0 && s.tray_open) {
         for row in s.rows {
@@ -124,7 +124,6 @@ priv fn Inbox.show_pages(mut s: Inbox, t: kit.Theme) {
             wanted.push(screens.page.Wanted { key: item_key(row), kind: .Item, title: data.without_tag(row.item.summary) })
         }
     }
-    s.pages.dress(kit.Palette.plain(t.look), t.scaled(1.0))
     s.pages.shows(wanted)
     for key in s.pages.missing() { if drawn_for(s.rows, key) is .Some(html) { s.pages.came(key, .Page(screens.page.Source.of_item(html))) } }
 }

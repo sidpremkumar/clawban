@@ -55,8 +55,8 @@ line here is open**, that is until every line says "merged".
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
-| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
-| The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
+| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | in PR #724 | 452 / 313 |
+| The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
 | The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | not begun | after the canvases in the window |
@@ -89,7 +89,7 @@ line here is open**, that is until every line says "merged".
 | The rows to pick labels from | 8 | 3c | merged | 45 / 20 |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
-| The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged | – |
+| The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged, Settings is in PR #700 | – |
 | A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | in PR #701 | 510 / 510 |
 | Why a card stays in its column, and where it goes next | 8 | 3c | merged | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
@@ -134,7 +134,7 @@ line here is open**, that is until every line says "merged".
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
 | Quick add: what is typed is there again after a fault, as in the chats | 8 | 6a | in PR #NNN | – |
-| The missions: what is typed is there again after a fault, as in the chats | 8 | 3c | not begun | – |
+| The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | in PR #724 | in the workbench's |
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
 | An agent opens in its own app: T3 Code, or the browser without it, and Rex | 8 | 6a | in PR #NNN | – |
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun | – |
@@ -150,9 +150,9 @@ line here is open**, that is until every line says "merged".
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | 6e | merged | 748 / 165 |
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
-| No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | in PR #717 | 55 / 100 |
+| No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
-| A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
+| A list scrolls also while the pointer is over a text field in it | 2 | 3c | not begun: after the claw | 50 / 30 |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |

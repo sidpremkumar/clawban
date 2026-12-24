@@ -1,12 +1,17 @@
 /// The missions worked with a pointer, a keyboard or a screen reader, without a window and without an engine.
 namespace screens.missions
 
-priv struct Shown { s: Screen, t: kit.Theme }
-priv struct Rig { a: Shown, w: ui.Scene<In>, revision: u64 = 0, board: data.BoardPage, page: data.MissionsPage }
+struct Shown { s: Screen, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In>, revision: u64 = 0, board: data.BoardPage, page: data.MissionsPage }
 
-priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
+fn draw_shown(a: Shown, mut v: ui.View<In>) {
     v.stack("window", ui.Box.fill()) { mut v =>
-        draw(mut v, "missions", a.s, a.t)
+        if a.s.is_at_bench {
+            v.row("bench", ui.Box.fill()) { mut v =>
+                v.col("left", ui.Box.fill()) { mut v => draw_blueprint(mut v, "all", a.s, false, a.t) }
+                v.col("right", ui.Box { w: kit.pt(400.0), h: .Fill }) { mut v => draw(mut v, "missions", a.s, a.t) }
+            }
+        } else { draw(mut v, "missions", a.s, a.t) }
         draw_over(mut v, "over", a.s, a.t)
     }
 }
@@ -27,7 +32,7 @@ priv fn planned(high: f32 = 2800.0) -> Rig {
     r
 }
 
-priv fn Rig.settle(mut r: Rig) {
+fn Rig.settle(mut r: Rig) {
     let shell = ui.FakeShell {}
     r.w.invalidate()
     for _ in 0..9 {
@@ -43,14 +48,14 @@ priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     cmds
 }
 
-priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+fn Rig.input(mut r: Rig, ev: ui.Input) {
     r.w.input_with(mut r.a, ev, draw_shown, hear)
     r.settle()
 }
-priv fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { r.input(.Key { key, mods }) }
+fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { r.input(.Key { key, mods }) }
 
 /// The engine's pages as they are now.
-priv fn Rig.news(mut r: Rig) {
+fn Rig.news(mut r: Rig) {
     r.revision += 1
     r.a.s.show(r.board, r.page, r.revision)
     r.settle()
@@ -70,19 +75,19 @@ priv fn plain(words: str) -> str {
 }
 
 /// Whether a screen reader finds these words.
-priv fn Rig.shows(r: Rig, words: str) -> bool {
+fn Rig.shows(r: Rig, words: str) -> bool {
     let want = plain(words)
     r.w.a11y.curr.nodes.any({ n => r.w.a11y.speak(n.id).contains(want) })
 }
 
-priv fn Rig.find(r: Rig, name: str) -> ui.Id {
+fn Rig.find(r: Rig, name: str) -> ui.Id {
     let at = ui.Id.none()
     for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(plain(name)) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
     at
 }
 
 /// Presses what a screen reader calls `name`.
-priv fn Rig.press(mut r: Rig, name: str) {
+fn Rig.press(mut r: Rig, name: str) {
     let .Some(q) = r.w.rect_of(r.find(name)) else { assert name == "is on screen"; return }
     let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
     r.input(.Move { x, y })
@@ -91,7 +96,7 @@ priv fn Rig.press(mut r: Rig, name: str) {
 }
 
 /// Which of these, with a bar between them, Tab doesn't come to before it is round.
-priv fn Rig.misses(mut r: Rig, wanted: str) -> str {
+fn Rig.misses(mut r: Rig, wanted: str) -> str {
     let (names, first) = (" ", ui.Id.none())
     for _ in 0..60 {
         r.key(.Tab)
@@ -134,14 +139,14 @@ priv fn Rig.outs(mut r: Rig) -> str {
 }
 
 /// The plan asks two things and the build one, on the plan's own tab or on the board's.
-priv fn asking(own: bool, high: f32 = 2800.0) -> Rig {
+fn asking(own: bool, high: f32 = 2800.0) -> Rig {
     let r = rig(high)
     for (m, n, question, a, b) in [(0u64, 71u64, "What are the ropes made of?", "Hemp", "Steel"), (0, 72, "Which lamps?", "Gas", "Oil"), (1, 73, "Who pays?", "The town", "The guild")] { r.page.missions[m].mission.questions.push(json.keep(data.Question { id: made_up_id(n), question: question.clone(), options: [a.clone(), b.clone()] })) }
     r.news(); if own { let _ = r.play("Light the pier") }
     r
 }
 /// One thing after another: "+1" is a number that goes down and "-1" one that is let go, ">" types, "!" is the engine's word on the answer.
-priv fn Rig.play(mut r: Rig, all: str) -> str {
+fn Rig.play(mut r: Rig, all: str) -> str {
     for one in all.split("; ") {
         let rest = one[1..].clone()
         if one[..1] == "+" || one[..1] == "-" { r.a.s.key(.Char { ch: if rest.contains("1") { 49 } else { 50 } }, ui.Mods { cmd: rest.contains("cmd") }, one[..1] == "+") }
