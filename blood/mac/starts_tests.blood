@@ -61,11 +61,19 @@ test "a count that can't be read or written makes the start quiet, and what the 
             assert Starts.open(folder).count.calm == .Some(.Unread)
         }
         let folder = files.Folder.open("/data")?
-        folder.save(COUNT, std.json.encode<Count>(Count {}))?
+        folder.save(COUNT, std.json.encode<Count>(Count { deaths: 1 }))?
         // One that only iCloud has isn't waited for.
         let is_away = Shared.new_mutex<bool>(true)
         defer Shared.release_mutex<bool>(move is_away)
-        provide { files.InCloud(COUNT, is_away) } { assert Starts.open(folder).count.calm == .Some(.Unread) }
+        provide { files.InCloud(COUNT, is_away) } {
+            let s = Starts.open(folder)
+            assert s.count.calm == .Some(.Unread)
+            s.save(folder)
+            // Nor is it written over, until the user wants an ordinary start.
+            assert std.sys.Fs.read_text("/data/$COUNT")? == std.json.encode<Count>(Count { deaths: 1 })
+            s.leaves_quiet(folder)
+            assert s.count == Count {} && std.sys.Fs.read_text("/data/$COUNT")? == std.json.encode<Count>(Count {})
+        }
         let s = Starts.open(folder)
         std.sys.Fs.remove_tree("/data")?
         s.save(folder)
