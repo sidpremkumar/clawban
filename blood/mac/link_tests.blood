@@ -227,7 +227,7 @@ test "a slow look outside holds up no other page, and neither does one that fail
         for words in ["pier", "no"] {
             let held = with_link(Far {}) { l, state =>
                 let ok: Vec<bool> = []
-                let threads = data.Read.SearchThreads(words)
+                let threads = data.Read.SearchThreads(words.clone())
                 settles(l, [threads.clone(), .Boards])
                 begins(state, 1)
                 ok.push(updates(l, state, "Orchard") && updates(l, state, "Grove"))
