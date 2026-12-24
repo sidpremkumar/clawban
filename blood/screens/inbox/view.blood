@@ -124,7 +124,7 @@ priv fn draw_form(mut v: ui.View<In>, s: Inbox, key: str, it: screens.sent.Ask, 
     let look = s.sent.look(key, it)
     look.room = s.inside(in_tray)
     let words: ui.TextField = if s.sent.draft(key, it.id) is .Some(typed) { typed.words } else { ui.TextField {} }
-    kit.form(mut v, "form", label, words, look, t, { move what => In.Form { key: key.clone(), ask: it.id.clone(), what: move what } })
+    kit.form(mut v, "ask-${it.id}", label, words, look, t, { move what => In.Form { key: key.clone(), ask: it.id.clone(), what: move what } })
 }
 
 fn draw_trouble(mut v: ui.View<In>, s: Inbox, key: str, t: kit.Theme) { if s.sent.trouble_of(key) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) } }
