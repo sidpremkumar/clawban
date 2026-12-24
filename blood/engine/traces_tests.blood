@@ -133,10 +133,10 @@ test "no secret gets into the log, whole or cut off, and none makes a second lin
         let long: str = "to x ${std.text.repeat("y", 40)} made-up-secret-of-the-user"
         let _ = o.act(asking("a", long), AT)?
         let _ = o.act(asking("b", "to -----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"), AT)?
-        // One of two lines is known only as long as its line break is there.
+        // One of two lines is known on one line, too.
         let key: str = "first-half-of-a-key\nsecond-half-of-it"
         o.redactor.register(key)
-        assert o.redactor.clean(key.replace("\n", " ")).contains("second-half")
+        assert !o.redactor.clean(key.replace("\n", " ")).contains("half")
         let _ = o.act(asking("c", "to $key"), AT)?
         let log: str = std.sys.Fs.read_text("/boards/logs/moves.log")?
         assert !log.contains("made-up") && !log.contains("abc") && !log.contains("half") && log.split("\n").len() == 4

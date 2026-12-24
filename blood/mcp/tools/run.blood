@@ -1,8 +1,36 @@
 /// Which function does which tool. Whether the caller may use it at all, the server asked before.
 namespace mcp.tools
 
-/// `call.tool` is one of `tables.tools()`, by its name of today: `mcp.Request` has the old ones replaced.
+/// The engine, with a note once it has changed something or may have. A dry run changes nothing.
+priv layer Noting(acted: Shared<std.sync.Mutex<bool>>): data.Engine needs { data.Engine } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let answer: data.Answer = data.Engine.act(ask) catch {
+            data.Refused { why, quoted, may_have_happened } => { note(acted, may_have_happened); fail data.Refused { why, quoted, may_have_happened } }
+            data.Gone { may_have_acted } => { note(acted, may_have_acted); fail data.Gone { may_have_acted } }
+        }
+        note(acted, answer.dry_run != .Some(true))
+        answer
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { data.Engine.read(what)? }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { data.Engine.news(engine, after, wait_ms)? }
+}
+
+priv fn note(acted: Shared<std.sync.Mutex<bool>>, is: bool) { if is { Shared.with_mutex(acted) { mut did => did = true } } }
+
+/// `call.tool` is one of `tables.tools()`, by its name of today: `mcp.Request` has the old ones replaced. What goes wrong after a change
+/// says that it may have happened, or the agent would do it a second time.
 pub fn run(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
+    let acted: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move acted)
+    provide { Noting(acted) } {
+        do(call) catch {
+            data.Refused { why, quoted, may_have_happened } => fail data.Refused { why, quoted, may_have_happened: may_have_happened || Shared.with_mutex(acted) { mut did => did } }
+            data.Gone { may_have_acted } => fail data.Gone { may_have_acted: may_have_acted || Shared.with_mutex(acted) { mut did => did } }
+        }
+    }
+}
+
+priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
     match call.tool {
         "list_boards" => list_boards(call)?
         "get_board" => get_board(call)?

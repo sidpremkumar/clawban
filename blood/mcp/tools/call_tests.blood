@@ -75,3 +75,22 @@ test "a change is asked for once, under a name that is the same when the call is
     let made: base.Id<base.of.Stage> = base.Id<base.of.Stage> { uuid: call.made_id("stage-1") }
     assert made.text()[14..15] == "8" && base.Id.parse<base.of.Stage>(made.text()) == .Some(made)
 }
+
+test "what goes wrong after a change never reads as if nothing was done" {
+    let args: str = r#"{"board":"Garden","cards":[{"title":"Water the roses"}]}"#
+    let call: Call = a_call("add_cards", args, .Agent, false)
+    let before: u64 = with_engine(world(), call, data.Pretend { refuses: .Some(data.Refused { why: "No." }) }).reads.len()
+    // The engine takes the cards and is gone when the tool looks at them.
+    let lost: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before) })
+    assert lost.asks.len() == 1 && lost.gone == .Some(data.Gone { may_have_acted: true })
+    // Gone before that, refused, or only tried: nothing was done.
+    let early: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before - 1) })
+    assert early.asks.is_empty() && early.gone == .Some(data.Gone { may_have_acted: false })
+    let no: Did = with_engine(world(), call, data.Pretend { refuses: .Some(data.Refused { why: "No." }) })
+    assert no.why == "No." && !no.unsure
+    let dry: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before), answers: [data.Answer { made: [], notes: [], dry_run: .Some(true) }] })
+    assert dry.gone != .Some(data.Gone { may_have_acted: true })
+    // The app was asked to come to the front, and nobody knows whether it did.
+    let open: Did = with_engine(world(), a_call("open", r#"{"board":"Garden"}"#, .Agent, false), data.Pretend { refuses: .Some(data.Refused { why: "No answer in time.", may_have_happened: true }) })
+    assert open.why.starts_with("No answer in time.") && open.unsure
+}

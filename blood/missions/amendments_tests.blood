@@ -47,6 +47,19 @@ test "a new brief goes on the card, and lets a stage start whose notes had drift
     assert w.last.next.contains(.Card(.Edit { card: w.card_id(0), edits: [.Notes(brief)] }))
 }
 
+test "approving an amendment leaves the notes of the stages alone that it says nothing of" {
+    let w: World = two()?
+    for (stage, brief) in [("S1", "Version one"), ("S2", "Names too")] {
+        let one: data.AmendmentDraft = change([stage.clone()])
+        one.updated_briefs = [(data.StageBrief { brief: brief.clone(), stage_tag: stage.clone() })]
+        assert w.does(mate(), amending(one)) == ""
+    }
+    assert w.does(.User, deciding(1, true)) == "" && w.last.next.contains(.Card(.Edit { card: w.card_id(0), edits: [.Notes("Version one")] }))
+    // The user goes on writing on the first card.
+    assert w.does(.User, deciding(2, true)) == "" && w.last.next.contains(.Card(.Edit { card: w.card_id(1), edits: [.Notes("Names too")] }))
+    assert !w.last.next.any({ c => c is .Card(.Edit { card, .. }) && card == w.card_id(0) }) && w.m().stages[0].value.brief == "Version one"
+}
+
 test "amendments apply in the order of their numbers, however they were approved" {
     let w: World = two()?
     let one: data.AmendmentDraft = change(["S1"])

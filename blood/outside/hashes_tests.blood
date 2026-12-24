@@ -17,7 +17,10 @@ test "a hash is Apple's SHA-256 of exactly these bytes" {
         ]
         for (hex, hash) in bytes { assert std.enc.hex_str(Hashes.sha256(std.enc.hex_decode_vec(hex)?)) == hash }
         // A zero byte is a byte like any other, and one more changes everything.
-        let zeros: Vec<Vec<u8>> = Vec.from_fn(130, { n => Hashes.sha256(Vec.from_fn(n, { _ => 0 })) })
+        let zeros: Vec<Vec<u8>> = Vec.from_fn(130, { n =>
+            let bytes: Vec<u8> = Vec.from_fn(n, { _ => 0 })
+            Hashes.sha256(bytes[..])
+        })
         for n in 1..130 { assert zeros[n].len() == 32 && zeros[n] != zeros[n - 1] }
         assert std.enc.hex_str(zeros[1]) == "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
     }

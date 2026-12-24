@@ -83,13 +83,16 @@ const OWN: u64 = 32
 priv fn is_file(name: str) -> bool { name.contains("/") }
 
 /// Where the copy is, and how large. Its folder may have nothing but that one file and the mark, and neither may be a link.
-priv fn file_in(all: files.Folder, name: str) -> (str, u64) needs { std.sys.Fs } fails { data.Refused } {
+priv fn file_in(all: files.Folder, name: str) -> (str, u64) needs { std.sys.Fs, Keeper } fails { data.Refused } {
     let parts: Vec<str> = name.split("/")
     if parts.len() != 2 || !is_name(parts[0]) || file_name(parts[1]) != parts[1] { fail data.Refused { why: "That is no file of a message." } }
     let unread = data.Refused { why: "An attached file can't be read." }
     let own: str = all.path_of(parts[0]) catch { files.Failed { .. } => fail unread }
     let gone = data.Refused { why: "An attached file isn't there any more." }
+    let away = data.Refused { why: "An attached file is only in iCloud." }
+    if Keeper.is_away(all, parts[0]) catch { files.Failed { .. } => fail unread } { fail away }
     if !((std.sys.Fs.lstat(own) ?? fail gone).kind is .Dir) { fail gone }
+    if try { Keeper.is_away(files.Folder.open(own)?.unlinked()?, parts[1])? } catch { files.Failed { .. } => fail unread } { fail away }
     let size: Option<u64> = .None
     let all_in: Vec<std.sys.DirEntry> = std.sys.Fs.list(own) ?? fail unread
     for entry in all_in {
@@ -106,6 +109,7 @@ priv fn file_in(all: files.Folder, name: str) -> (str, u64) needs { std.sys.Fs }
 priv fn path_in(all: files.Folder, name: str) -> str needs { std.sys.Fs, Keeper } fails { data.Refused } {
     if !is_name(name) { fail data.Refused { why: "That is no file of a message." } }
     let own: str = all.path_of(name) catch { files.Failed { .. } => fail data.Refused { why: "The picture can't be read." } }
+    if Keeper.is_away(all, name) catch { files.Failed { .. } => fail data.Refused { why: "The picture can't be read." } } { fail data.Refused { why: "The picture is only in iCloud." } }
     // `Folder.open` would make one that is missing.
     let is_there: bool = try { std.sys.Fs.lstat(own)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
     let picture: Option<Vec<u8>> = if !is_there { .None } else {

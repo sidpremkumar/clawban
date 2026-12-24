@@ -27,6 +27,7 @@ test "odd fields cost no more than themselves, and a secret in a message is mask
         for (text, wanted) in [
             (state("Waiting", r#","message":5,"updated_at_epoch":"x","updated_at":"2026-12-15T12:00:00Z""#), Said { state: .Waiting, at: base.Moment { ms: 1_797_336_000_000 } })
             (state("failed", ",\"message\":\"Use $told or AKIAIOSFODNN7EXAMPLE\",\"updated_at_epoch\":1.5"), Said { state: .Failed, at: base.Moment { ms: 1_500 }, message: .Some("Use [REDACTED] or [REDACTED]") })
+            (state("failed", ",\"message\":\"Use a-registered-\\u200bsecret\",\"tool_name\":\"$told\",\"updated_at_epoch\":1.5"), Said { state: .Failed, at: base.Moment { ms: 1_500 }, message: .Some("Use [REDACTED]"), tool: .Some("[REDACTED]") })
         ] {
             w.states.save(base.state_file(AGENT, BLOCK), text)?
             std.test.assert_eq(text, said(w.states, w.secrets, AGENT, BLOCK) == .Some(wanted.clone()), true)

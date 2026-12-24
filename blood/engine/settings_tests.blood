@@ -131,6 +131,52 @@ test "only the user has Clawban set up outside, no rule is asked, and what nobod
     }
 }
 
+test "T3 Code counts as closed at the first look or after two in a row, and only where agents run in it" {
+    provide { files.Fake, Titles } {
+        // `r` it runs, `c` it is closed.
+        for (looks, wants) in [("c", data.T3Stand.Closed), ("r", .Fine), ("rc", .Missed), ("rcr", .Fine), ("rcc", .Closed), ("rcrc", .Missed), ("ccr", .Fine)] {
+            for (rex, linked, is_dry, counts) in [(false, false, false, true), (true, false, false, true), (true, true, false, false), (false, false, true, false)] {
+                let o: Owner = opened("one")?
+                o.is_dry_run = is_dry
+                let _ = o.act_all([setting("rex.enabled", "$rex")], AT)
+                for b in mut o.boards.value.boards { if linked { b.value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/w/a", repo_title: "a" })) } }
+                for i in 0..looks.len() {
+                    let row: data.ServiceRow = data.ServiceRow { service: .T3, state: .Refused, is_closed: looks[i..i + 1] == "c" }
+                    o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, services: [row] }, AT)?
+                }
+                assert o.connections().t3 == if counts { wants } else { .Fine }
+            }
+        }
+    }
+}
+
+priv fn Owner.finds_t3(mut o: Owner, is_closed: bool) needs { data.BoardRules, Keeper } fails { data.Refused } {
+    o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, services: [data.ServiceRow { service: .T3, state: .Refused, is_closed }] }, AT)?
+}
+
+test "that T3 Code is closed counts as soon as agents run in it again, and nobody looks for it before" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let in_rex: json.Kept<data.RexWorkspace> = json.keep(data.RexWorkspace { repo_path: "/w/a", repo_title: "a" })
+        for b in mut o.boards.value.boards { b.value.rex = .Some(in_rex.clone()) }
+        let _ = o.act_all([setting("rex.enabled", "true")], AT)
+        // Who only uses Rex hears nothing of it, neither that a look missed it, which would bring the next one soon, nor that it is closed.
+        for is_closed in [false, true, true] {
+            o.finds_t3(is_closed)?
+            assert o.connections().t3 is .Fine
+        }
+        let _ = o.act_all([setting("rex.enabled", "false")], AT)
+        assert o.connections().t3 is .Closed
+        // The same with a board that goes over to T3 Code, which the next look tells, once.
+        let _ = o.act_all([setting("rex.enabled", "true")], AT)
+        o.finds_t3(true)?
+        o.boards.value.boards[0].value.rex = .None
+        let before: u64 = o.last()
+        for _ in 0..2 { o.finds_t3(true)? }
+        assert o.connections().t3 is .Closed && o.last() == before + 1
+    }
+}
+
 test "what a service said stands until another setting of it, and is told once" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?

@@ -70,6 +70,7 @@ layer Saves(is_full: bool): engine.Keeper {
     fn put(home: str, which: engine.Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { fail files.Failed { doing: .Load, name: name.clone(), why: .Gone } }
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { fail files.Failed { doing: .Save, name: name.clone(), why: .Gone } }
+    fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { fail files.Failed { doing: .Load, name: name.clone(), why: .Gone } }
 }
 
 test "Grafana's token goes to the saved address and only if it was entered for that server, also while another isn't saved" {

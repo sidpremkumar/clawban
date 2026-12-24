@@ -72,16 +72,20 @@ priv fn Held.where_is(h: Held, name: str) -> Option<(files.Folder, str)> needs {
 }
 
 /// The names of all there are, at any depth. Only ordinary files: a link isn't written through.
-priv fn Held.older_names(h: Held) -> Vec<(str, bool)> needs { std.sys.Fs } fails { files.Failed } {
+priv fn Held.older_names(h: Held) -> Vec<(str, bool)> needs { std.sys.Fs, files.Notes } fails { files.Failed } {
     let out: Vec<(str, bool)> = []
     let folders: Vec<(str, bool)> = [("", true)]
     for one in OLDER_IN { folders.push(one.clone()) }
     loop {
         let (folder, tells) = folders.pop() ?? break
         if !folder.is_empty() && h.where_is("$folder/x")?.is_none() { continue }
+        // As in [[away]], once more, since iCloud may have taken it meanwhile: a file with another name for it would be missing in the copy.
+        if !files.Notes.is_here("${h.place.path()}/$folder") { fail files.Failed { doing: .Load, name: folder, why: .Away } }
         for entry in std.sys.Fs.list("${h.place.path()}/$folder") catch { _ => fail files.Failed { doing: .Open, name: folder.clone(), why: .Other { code: 0 } } } {
-            let is_one: bool = if folder.is_empty() { OLDER.any({ name => name == entry.name }) } else { is_copied(entry.name) }
-            let whole: str = if folder.is_empty() { entry.name.clone() } else { "$folder/${entry.name}" }
+            let real = name_here(entry.name)
+            let is_one: bool = if folder.is_empty() { OLDER.any({ name => name == real }) } else { is_copied(real) }
+            let whole: str = if folder.is_empty() { real.clone() } else { "$folder/$real" }
+            if is_one && real != entry.name { fail files.Failed { doing: .Load, name: whole, why: .Away } }
             if is_one && entry.kind is .File { out.push((whole, tells)) } else if is_one && entry.kind is .Dir && !folder.is_empty() { folders.push((whole, tells)) }
         }
     }

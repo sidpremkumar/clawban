@@ -28,6 +28,11 @@ fn Entry.of(event: str, pane: data.RexPane) -> Entry {
 fn Entry.note(move entry: Entry, state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder)
     needs { std.sys.Fs, std.sys.Clock, files.Notes } {
     entry.ts = base.Moment.at(std.sys.Clock.wall()).text()
+    entry.agent_id = short(entry.agent_id, secrets)
+    entry.block_id = short(entry.block_id, secrets)
+    entry.reason = short(entry.reason, secrets)
+    entry.session_id = short(entry.session_id, secrets)
+    entry.tool = short(entry.tool, secrets)
     let line = cleaned(secrets, .Some(std.json.encode<Entry>(entry))) ?? ""
     Shared.with_mutex(state) { mut _known => let _ = try { logs.unlinked()?.append(LOG, line, MOST_LOG)?; true } catch { files.Failed { .. } => false } }
 }
@@ -42,12 +47,13 @@ pub fn note_denied(what: data.Denial, state: Shared<std.sync.Mutex<Known>>, secr
         .CardAgent { board, card } => ("card", .Some(board), .Some(card))
     }
     Entry {
-        agent_id: if what.agent is .Some(id) { short(id.text, secrets) } else { .None }, block_id: if what.block is .Some(id) { short(id.text, secrets) } else { .None }
-        board_id: board.map({ move id => id.text() }), card_id: card.map({ move id => id.text() }), event: "auth_deny", reason: short(what.reason, secrets), role: .Some(role), tool: short(what.tool, secrets)
+        agent_id: if what.agent is .Some(id) { .Some(id.text.clone()) } else { .None }, block_id: if what.block is .Some(id) { .Some(id.text.clone()) } else { .None }
+        board_id: board.map({ move id => id.text() }), card_id: card.map({ move id => id.text() }), event: "auth_deny", reason: .Some(what.reason.clone()), role: .Some(role), tool: .Some(what.tool.clone())
     }.note(state, secrets, logs)
 }
 
-/// Cleaned before it is cut, or the first half of a secret would stay.
-priv fn short(text: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Option<str> {
-    .Some(base.first_chars(cleaned(secrets, .Some(text.clone())) ?? "", MOST_SAID))
+/// What somebody else wrote, on one line without secrets, and cut after that.
+priv fn short(text: Option<str>, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Option<str> {
+    let words = text.clone()?
+    .Some(base.first_chars(Shared.with_mutex(secrets) { mut redactor => redactor.line(words) }, MOST_SAID))
 }
