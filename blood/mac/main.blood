@@ -51,6 +51,8 @@ pub enum Msg {
     Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 } }
     Front { is: bool }
     Minute
+    /// The last look at T3 Code's theme is a while ago.
+    Theme
     /// What was changed as change number `n` has rested a moment.
     Rested { n: u64 }
     /// How the window is left can't be saved.
@@ -106,7 +108,7 @@ priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
     let _ = a.toasts.show(kit.Toast { mood: .Warning, title, key: "recover", stays: true }, mut cmds, { what => .Toasts { what } })
 }
 
-priv fn Mac.set_theme(mut a: Mac) {
+fn Mac.set_theme(mut a: Mac) {
     a.theme = screens.theme.chosen(a.window.cards.look, a.window.prefs.known, a.system.dark, .Mac, a.menu.zoom, a.system.contrast)
     a.window.cards.set_theme(a.theme)
     if a.open {
@@ -305,6 +307,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.bridge_reads(it, mut cmds)
                 a.cards_came(it, mut cmds)
                 a.card_came(it, mut cmds)
+                a.theme_came(it)
             }
             .Again => {
                 a.window.stand = .Starting
@@ -327,6 +330,7 @@ impl shell.App<Win, Msg> for Mac {
             }
             // It only wakes the loop: `main` reads the clock.
             .Minute => cmds.after(std.time.millis(60_000), .Minute)
+            .Theme => a.window.themes.rests = false
             .Rested { n } => a.window.is_due = n == a.window.rests
             .NotLeft { why } => a.show(kit.Toast { mood: .Warning, title: "How the window is left can't be saved.", detail: why.clone(), key: "left" }, mut cmds)
             .Unsaved => a.tell("What you type can't be saved right now.", mut cmds)
@@ -386,6 +390,7 @@ impl shell.App<Win, Msg> for Mac {
         // What the page closed or opened.
         a.window.read()
         a.window.look(a.open)
+        a.window.follow_theme(mut cmds)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }
 
@@ -564,7 +569,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     shell.Links.start()
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}), InFolder(try held.inner(.Attachments)), OnMain } {
+    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}), InFolder(try held.inner(.Attachments), shell.pasted_folder()), OnMain } {
         run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.going, link.came, link.tries, logs, times)
     }
 }

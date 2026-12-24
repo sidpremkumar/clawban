@@ -42,6 +42,7 @@ pub struct Window {
     canvases: Canvases
     yard: screens.yard.Yard
     bench: Bench = Bench {}
+    themes: Looks = Looks {}
     making: Making = Making {}
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
@@ -134,6 +135,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.shows_new(was)
         if is_back { w.missions.screen.shows_chat() }
         w.chats.model_ended(n, how is .Did(_))
+        // How it went is said as for any other command.
+        if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
         // The screen says it where the user pressed.
         if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) { return .None }
     }

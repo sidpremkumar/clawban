@@ -58,7 +58,7 @@ fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused
     if board.minion.is_none() { out.push("minion: none") }
     out.push(if board.handoff_digest is .Some(left) { "handoff: from ${left.value.session_id.text}, written ${ago(.Some(left.value.written_at))}" } else { "handoff: none" })
     for row in o.services() { out.push("${std.json.encode(row.service).replace("\"", "")}: ${std.json.encode(row.state).replace("\"", "")}${if row.says.is_empty() { "" } else { " · ${short(row.says, 140)}" }}") }
-    for trouble in o.troubles() { out.push("trouble since ${ago(.Some(trouble.since))}: ${short(trouble.text, 220)}") }
+    for trouble in o.troubles(.Some(id)) { out.push("trouble since ${ago(.Some(trouble.since))}: ${short(trouble.text, 220)}") }
 
     let open: u64 = board.inbox.filter({ item => item.value.resolved_at.is_none() }).len()
     out.push("\ninbox ($open open, ${board.inbox.len() - open} settled):")
@@ -75,7 +75,8 @@ fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused
     out.push("\nmessages that aren't there yet (${letters.len()}):")
     for l in letters.slice(letters.len().saturating_sub(MOST_SHOWN), letters.len()) {
         let state: str = if l.value.given_up is .Some(why) { "given up: ${short(why, 140)}" } else if o.on_way.contains_str(l.value.id) { "being sent" } else { "waits" }
-        let text: str = std.text.join(l.value.lines.map({ line => line.value.text.clone() }), " ")
+        // What the user wrote stays theirs until it is sent: it may be an answer.
+        let text: str = std.text.join(l.value.lines.map({ line => if line.value.by_user == .Some(true) { "(the user's own words)" } else { line.value.text.clone() } }), " ")
         out.push("- to the ${l.value.seat.name()} · since ${ago(.Some(l.value.since))} · ${l.value.tries} tries · $state · ${short(text, 140)}")
     }
 

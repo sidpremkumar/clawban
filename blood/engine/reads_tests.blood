@@ -10,8 +10,9 @@ layer Far(asked: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
     fn read(what: data.Read, wants: Needed) { Shared.with_mutex(asked) { mut all => all.push("${std.json.encode<data.Read>(what)} ${std.text.join(wants.from, ",")} ${std.text.join(wants.named, ",")}") } }
 }
-/// For who starts the workers, which look for skills in files.
-layer NoFiles: outside.Others {
+/// For who starts the workers, which look for skills and T3's theme in files.
+layer NoFiles: outside.Others, Looks {
+    fn look(picked: str, picks: bool) -> data.ThemePage { data.ThemePage {} }
     fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { .None }
     fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
     fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
@@ -146,9 +147,27 @@ fn far(what: data.Read, wants: Needed, move known: outside.Known, pages: Vec<(st
     for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend"), ("/me/w/.claude", "mend")] { folders.insert("$folder/commands", [outside.Found { name: "$name.md", is_folder: false, bytes: 9, changed_at: AT }]) }
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files, folders, links: links.clone() })
     defer Shared.release_mutex<outside.System>(move system)
-    provide { outside.FakeSystem(system), outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
+    let follower: Shared<std.sync.Mutex<themes.Follower>> = Shared.new_mutex<themes.Follower>(themes.Follower.new(themes.theme_places("/me")))
+    defer Shared.release_mutex<themes.Follower>(move follower)
+    provide { outside.FakeSystem(system) } { provide { InT3(follower), outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
         let came: Result<data.Page, outside.Failed> = try read_far(what, wants, Homes { home: "/me", claude: .Some("~/.other") })
         (came, Shared.with_mutex(state) { mut k => k.asked.clone() })
+    } }
+}
+
+test "T3 Code's theme is read only while it can be on show" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        let there: Vec<(str, Vec<u8>)> = [("/me/.t3/userdata/settings.json", std.bytes.of_str("{\"defaultTheme\":\"iris\",\"key\":\"made-up-secret\"}"))]
+        for (theme, picks, is_read) in [("sync", false, true), ("sync", true, true), ("clawban-classic", false, false), ("clawban-classic", true, true)] {
+            o.settings.value.appearance.value.theme = theme.clone()
+            let what: data.Read = .Theme { picks }
+            let wants: Needed = o.wants(what, AT) ?? Needed {}
+            assert wants == Needed { from: [theme.clone()] } && is_far(what)
+            let page: data.Page = far(what, wants, outside.Known {}, there).0?
+            let want: Option<data.T3Theme> = if is_read { .Some(data.T3Theme { id: .Some("iris"), mode: .System }) } else { .None }
+            assert page == .Own(.Theme(data.ThemePage { t3: want })) && !std.json.encode<data.Page>(page).contains("made-up")
+        }
     }
 }
 

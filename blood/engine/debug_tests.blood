@@ -30,7 +30,8 @@ test "the log says of each event about a pull request how its message stands, an
         assert put_down(mut o.boards.value.outbox, "w", HOME, .Captain, .None, "look", [watched.clone()], AT) == .Some("w")
         o.pull_log.add(news_in("w", HOME, .Captain, "look", [watched.clone()], [], AT))
         let _ = fail_all(mut o, "w")
-        assert events(o)?[0] == "- $PULL open · checks failing · no conflicts → captain · 0s" || o.debug(HOME)?.contains("no conflicts → captain") && o.debug(HOME)?.contains("· watch · failed")
+        let newest: str = o.debug(HOME)?.lines().filter({ line => line.starts_with("- $PULL") })[0].clone()
+        assert newest.starts_with("- $PULL open · checks failing · no conflicts → captain · ") && newest.ends_with(" · watch · failed")
         assert put_down(mut o.boards.value.outbox, "x", HOME, .Captain, .None, "look", [watched.clone()], AT) == .None
     }
 }
@@ -52,10 +53,16 @@ test "a debug text has the coordinators, the inbox and what waits, and no secret
         o.boards.value.boards[0].value.inbox = [json.keep(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: .Action, summary: "Paste made-up-secret-1234 there" })]
         // Cut in the middle, it would be half a secret.
         let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "${"x".repeat(130)} made-up-secret-1234", [], AT)
+        // An answer that waits is the user's, and nobody else reads it here.
+        let _ = put_down(mut o.boards.value.outbox, "u", HOME, .Captain, .Some(FIRST), "Take the blue rope", [], AT, .User)
         let text: str = o.debug(HOME)?
+        // Nor is another board in it.
+        o.undone.push(data.Trouble { since: AT, text: "The lamp couldn't be lit." })
+        assert o.troubles().any({ one => one.text.contains("lamp") }) && !o.debug(HOME)?.contains("lamp")
+        assert !text.contains("blue rope") && text.contains("(the user's own words)")
         assert !text.contains("made-up-sec") && text.contains("Garden ") && text.contains("captain: captain · T3 Code") && text.contains("minion: none")
         assert text.contains("inbox (1 open, 0 settled)") && text.contains("- ib-1 [action] Paste ") && text.contains("open, the captain wasn't told")
-        assert text.contains("messages that aren't there yet (1)") && text.contains("to the captain")
+        assert text.contains("messages that aren't there yet (${o.boards.value.outbox.len()})") && text.contains("to the captain")
         assert (try o.debug(base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 9 } })).is_err()
         assert o.read(.Debug(HOME))? == .Own(.Debug(text))
     }

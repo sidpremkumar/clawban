@@ -21,11 +21,11 @@ line here is open**, that is until every line says "merged".
 | A notification is taken back once it no longer holds | 6 | 6c | merged | – |
 | A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | merged | – |
 | Pasted pictures in the chat of an agent in Rex, and not the lines with their paths or Clawban's notes | 6 | 6c | merged | – |
-| Who wrote a message in the chat of an agent in Rex, when it wasn't the user | 6 | 6c | in PR #B | – |
+| Who wrote a message in the chat of an agent in Rex, when it wasn't the user | 6 | 6e | in review | – |
 | The first board's name, the line, name and size of a pasted picture, and whether a service needs the user: written down once, in `data` | 6 | 6c | merged | – |
-| A fresh look at a card's agent when the user asks for one | 6 | 6c | in PR #B | – |
+| A fresh look at a card's agent when the user asks for one | 6 | 6e | in review | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
-| Filing an agent's thread away while its forks stay | 6 | 6c, 6d | in PR #B | – |
+| Filing an agent's thread away while its forks stay | 6 | 6e | in review | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
 | An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
@@ -48,10 +48,11 @@ line here is open**, that is until every line says "merged".
 | Skills after a slash in a chat | 8 | 6e | merged | – |
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | merged | – |
 | Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | merged | 300 / 150 |
-| Files that another app only promises when they are dropped, such as a mail or a photo. Now the chat says to save them first | 8 | 6e | not begun | – |
-| Notes for a coordinator that go with a message | 8 | 6e | not begun | 100 / 60 |
+| Files that another app only promises when they are dropped, such as a mail or a photo | 8 | 6e | in review | – |
+| QA with real windows: a mail and a photo dropped on a chat from their own apps, and one that its app only writes after the two minutes | 12 | Open | not begun | – |
+| Notes for a coordinator that go with a message | 8 | 6e | in review | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
-| The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | not begun | the reader is there: `themes` |
+| The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | in review | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
@@ -61,7 +62,7 @@ line here is open**, that is until every line says "merged".
 | The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
-| The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | not begun | after the canvases in the window |
+| The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | in review | – |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
@@ -145,8 +146,8 @@ line here is open**, that is until every line says "merged".
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
-| The texts for a bug report and for a chat's debug text | 8 | 6c | in PR #B | 100 / 30 |
-| The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | in PR #B | 60 / 20 |
+| The texts for a bug report and for a chat's debug text | 8 | 6e | in review | 100 / 30 |
+| The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6e | in review | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | 6e | merged | 748 / 165 |
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
