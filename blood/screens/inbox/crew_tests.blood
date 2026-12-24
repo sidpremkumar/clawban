@@ -150,8 +150,8 @@ test "Tab reaches the message board, and its box and menu can be left by the key
 }
 
 test "the message board stays in its page, however narrow that is and large the text is" {
-    for (wide, text) in [(760.0f32, 1.0f32), (375.0, 1.0), (375.0, 1.8), (320.0, 1.8)] {
-        let r = on_board([message(n, "mission mate: Light the pier", .Some("board captain"), .Some(20)) for n in 1..201])
+    for (wide, text) in [(760.0f32, 1.0f32), (375.0, 1.0), (375.0, 1.8), (320.0, 1.8), (320.0, 2.4)] {
+        let r = on_board([message(n, "mission mate: Light the pier", .Some("board captain"), .Some(20)) for n in 1..2001])
         r.a.tab = wide
         r.a.tray = wide
         r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
@@ -160,7 +160,10 @@ test "the message board stays in its page, however narrow that is and large the 
         r.a.s.crew.scroll.to(0.0)
         r.settle()
         r.is_inside(wide)
-        for name in ["Needs you", "Message board · 200", "Show earlier messages", "Send"] { std.test.assert_eq("$name at $wide, $text", r.says().contains(hands.spoken(name)), true) }
+        for name in ["Needs you", "Message board · 2000", "Show earlier messages", "Send"] { std.test.assert_eq("$name at $wide, $text", r.says().contains(hands.spoken(name)), true) }
+        // Its words go over several lines before any of them is cut.
+        let more = r.w.rect_of(r.a.s.at.child("messages").child("rows").child("strip").child("head").child("line").child("earlier").child("more").child("press"))
+        assert more is .Some(at) && (text < 2.0 || at.h > r.a.t.control() * 1.5)
         // The menu and Send, under each other or beside each other.
         r.writes("Light it")
         assert r.w.a11y.speak(r.a.s.at.child("foot").child("page").child("tools").child("whom").child("to").child("press")).starts_with("To")
