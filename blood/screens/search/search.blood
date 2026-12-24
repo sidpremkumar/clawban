@@ -18,8 +18,8 @@ priv const GUESS: f32 = 40.0
     Card(base.Id<base.of.Card>)
     /// The chat of the card's agent.
     Chat(base.Id<base.of.Card>)
-    /// The app the card's agent runs in, T3 Code or Rex.
-    App { card: base.Id<base.of.Card>, is_rex: bool }
+    /// The app the card's agent runs in, T3 Code or Rex. `is_news`: its run is over and the user hasn't seen that.
+    App { card: base.Id<base.of.Card>, thread: Option<base.TextId<base.of.Thread>>, is_news: bool, is_rex: bool }
     /// One that no card has, in the app it runs in: only that has its chat.
     Thread { thread: base.TextId<base.of.Thread>, link: Option<str>, is_rex: bool }
 }
@@ -150,7 +150,7 @@ fn place_of(hit: Hit, way: Way) -> Option<Place> {
         .Agent(card) => match way {
             .Open => .Some(if card.can_chat { .Chat(card.id) } else { .Card(card.id) })
             .OnBoard => .Some(.Card(card.id))
-            .InApp => if card.runtime is .Some(runtime) && !(card.agent is .Some(.Missing)) { .Some(.App { card: card.id, is_rex: runtime is .Rex }) } else { .None }
+            .InApp => if card.runtime is .Some(runtime) && !(card.agent is .Some(.Missing)) { .Some(.App { card: card.id, thread: card.thread.clone(), is_news: card.finished_at.is_some(), is_rex: runtime is .Rex }) } else { .None }
         }
     }
 }

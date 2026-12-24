@@ -386,7 +386,7 @@ fn Screen.choice(s: Screen, at: u64, t: kit.Theme) -> kit.ColourChoice {
 /// What a column is called while its name is empty.
 fn Draft.called(d: Draft, at: u64) -> str {
     let name = d.columns[at].name.value.trim().clone()
-    if name == "" { role_name(d.columns[at].role) } else { name }
+    if name == "" { screens.theme.role_name(d.columns[at].role) } else { name }
 }
 
 priv fn Screen.shut(mut s: Screen, mut cmds: ui.Cmds<In>) {
@@ -455,7 +455,7 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         }
         .Role { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
         .Role { what: .Pick { ix } } => {
-            if s.open_column() is .Some(at) { s.draft.columns[at].role = ROLES[ix] }
+            if s.open_column() is .Some(at) { s.draft.columns[at].role = screens.theme.ROLES[ix] }
             s.shut(mut cmds)
         }
         .Colour { what } => if s.open_column() is .Some(at) {

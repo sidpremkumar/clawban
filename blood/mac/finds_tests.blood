@@ -102,6 +102,21 @@ test "a thread and an agent open in their own app by a press, through the engine
     for ask in shell.App.asks(mut r.a) { assert !(ask is .OpenWeb { .. }) }
 }
 
+test "an agent on another board that is at rest opens in its app from the search, and its finished run is seen" {
+    for (finished, count) in [(Option<base.Moment>.None, 1u64), (.Some(base.Moment { ms: 5 }), 2)] {
+        let r = on_board()
+        r.commands_it(.FindAgent)
+        r.keys_in("buoy")
+        let far = data.CardRow { agent: .Some(.Completed), thread: .Some(base.TextId { text: "far" }), finished_at: finished, ..agent_on(9, "Rotate the lamps", 2) }
+        r.brings(.Search("buoy"), .Search(data.SearchPage { cards: [far] }))
+        r.hear(.Finds { what: .Search { what: .Find { what: .Step { by: .First } } } })
+        r.press("Open the agent in the app it runs in")
+        let sent = r.commands()
+        assert sent.len() == count && sent[count - 1].1 == .Agent(.Show { thread: base.TextId { text: "far" } }) && r.a.window.goal is .None
+        assert count == 1 || sent[0].1 == .Card(.MarkRead { card: .Some(number(9)) })
+    }
+}
+
 test "a thread is imported once onto the board the import was opened for, and what went wrong is said there" {
     let r = on_board()
     r.commands_it(.ImportSession)

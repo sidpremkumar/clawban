@@ -85,6 +85,9 @@ fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<
 /// Brings an agent up in the app it runs in, and then its finished run is seen. One with nowhere to open shows its card.
 fn Window.show_app(mut w: Window, card: base.Id<base.of.Card>) {
     let .Some((thread, is_news)) = w.app_of(card) else { return w.heads(.Some(.Card(card))) }
+    w.brings_app(card, thread, is_news)
+}
+fn Window.brings_app(mut w: Window, card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, is_news: bool) {
     if is_news { w.act(.Card(.MarkRead { card: .Some(card) })) }
     w.show_thread(thread)
 }

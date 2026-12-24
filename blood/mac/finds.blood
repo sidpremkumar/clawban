@@ -158,7 +158,8 @@ priv fn Window.goes_to(mut w: Window, place: screens.search.Place) {
         .Board(id) => w.heads(.Some(.Board(id)))
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-        .App { card, .. } => w.show_app(card)
+        // The search knows the thread of an agent on any board, which the window doesn't.
+        .App { card, thread, is_news, .. } => if thread is .Some(it) { w.brings_app(card, it, is_news) } else { w.show_app(card) }
         // Its link comes from outside, so it isn't opened: the engine makes the address from the thread's id.
         .Thread { thread, .. } => w.show_thread(thread)
     }
