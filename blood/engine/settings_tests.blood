@@ -51,6 +51,8 @@ test "what is no setting, no value for it or not from the user is refused, and n
             assert came is .Err(refused) && refused.quoted == key
         }
         for by in agents() { assert why(try o.act(setting("rex.enabled", "true", by), AT)) == "Only the user changes a setting." }
+        // Among them the address that a press on a pull request opens in any app.
+        for by in agents() { for (key, value) in [("links.pullRequestTemplate", "\"review://open/{number}\""), ("links.pullRequests", "\"custom\"")] { assert why(try o.act(setting(key, value, by), AT)) == "Only the user changes a setting." } }
         assert o.settings.value == data.Settings {} && o.last() == 0 && !std.sys.Fs.exists(SAVED)?
     }
 }

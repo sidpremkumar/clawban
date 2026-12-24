@@ -92,6 +92,19 @@ test "a page that is refused holds up no other, and is asked for again only at n
     }
 }
 
+test "a page that left the screen for a moment is read anew, and the others are kept" {
+    let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Board(board()), row("Garden")), (.Boards, row("Garden"))] })
+    defer Shared.release_mutex<Pretend>(move state)
+    provide { FakeEngine(state) } {
+        let (pages, both): (Pages, Vec<Read>) = (Pages.new(), [.Board(board()), .Boards])
+        pages.refresh(both)?
+        pages.keep([.Boards])
+        assert pages.held.len() == 1 && pages.held[0].read == .Boards
+        pages.refresh(both)?
+        assert asked(state) == 3 && pages.held.len() == 2
+    }
+}
+
 test "only a folder without any sign of boards may start with an empty one" {
     assert Opened.New.refusal("/boards").is_none()
     let bad: Vec<Opened> = [.Missing, .OldSwift, .Unreadable { why: "line 3" }]

@@ -56,7 +56,7 @@ fn Server.by_tool(mut s: Server, url: str, key: str, body: str) -> (u32, str) {
     (200, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":${quote(text[from..])}}],\"isError\":$is_error}}\n\n")
 }
 
-layer Made(state: Shared<std.sync.Mutex<Server>>): outside.Web, outside.Secrets {
+layer Made(state: Shared<std.sync.Mutex<Server>>): outside.Web, outside.Secrets, outside.Programs {
     fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } {
         Shared.with_mutex(state) { mut s =>
             let body: str = std.text.from_utf8_lossy(request.body)
@@ -79,6 +79,12 @@ layer Made(state: Shared<std.sync.Mutex<Server>>): outside.Web, outside.Secrets 
         Shared.with_mutex(state) { mut s => if s.secrets.lookup(name) is .Some(text) { .Some(outside.Secret.new(text)) } else { .None } }
     }
     fn may_set() fails { outside.Failed } {}
+    // Nothing here starts a program.
+    fn find(tool: str) -> Option<str> { .None }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } { fail failed(.NotFound, "No program here.") }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail failed(.NotFound, "No program here.") }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
         Shared.with_mutex(state) { mut s =>
             if !s.keeps { fail failed(.Refused, "The disk is full.") }

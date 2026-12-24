@@ -82,6 +82,10 @@ pub enum Ask<Win, Msg> {
     OpenMedia { path: str }
     /// Opens an `http` or `https` address in the user's browser. For any other there is only a beep.
     OpenWeb { url: str }
+    /// Opens the first of these addresses that an app on this Mac takes, and `url` as `OpenWeb` when none does, or when that app doesn't
+    /// open it. Only for something the user pressed, and only with addresses that `data.Opening.checked` let through: a file is refused
+    /// here too, but any other may start an app.
+    OpenFirst { apps: Vec<str>, url: str }
     /// Has the user pick a folder in macOS's own panel, over that window. A second one while a panel is open does nothing.
     PickFolder { win: Win }
     /// The same for one or more files.

@@ -300,6 +300,19 @@ test "the threads to search in are read once in half a minute, whatever the word
     }
 }
 
+test "where a link opens goes by the settings of this moment, and nothing outside is asked for it" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        let what: data.Read = .Sources(.Opens { url: SEVEN.clone() })
+        assert is_far(what) && o.wants(what, AT) == .Some(Needed {})
+        o.settings.value.links.value.pull_requests = .Some(.Browser)
+        let .Some(wants) = o.wants(what, AT) else { assert false; return }
+        assert wants.links == data.SettingsLinks { pull_requests: .Some(.Browser) }
+        let (came, asked) = far(what, wants, outside.Known {})
+        assert came is .Ok(.Own(.Opens(it))) && it.apps == ["app:/me:${std.json.encode<data.SettingsLinks>(wants.links)}:$SEVEN"] && asked.is_empty()
+    }
+}
+
 test "the list of all pull requests is good for two minutes, keeps what can't be read again, and says when one changed" {
     provide { Lists } {
         let o: Owner = opened("one")?

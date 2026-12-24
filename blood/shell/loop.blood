@@ -316,6 +316,13 @@ priv fn Loop.win_of<A, Win: std.Copy, Msg>(l: Loop<A, Win, Msg>, host: u64) -> O
     .Some(l.panes[i].win)
 }
 
+/// Whether one of these addresses got open. `open` answers as `Native.open_app` does. An app that takes one but doesn't open it ends the
+/// search: a second app would be a guess.
+priv fn opens_first(apps: Vec<str>, open: |str| -> u64) -> bool {
+    for app in apps { match open(app) { 0 => {}, came => return came == 1 } }
+    false
+}
+
 /// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
 fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let asks = App.asks(mut l.seat.app)
@@ -339,6 +346,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .ToFront => Native.to_front()
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
+            .OpenFirst { apps, url } => if !opens_first(apps, { app => Native.open_app(std.bytes.of_str(app)) }) { Native.open_web(std.bytes.of_str(url)) }
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
             .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
             // Any window will do for these.

@@ -81,6 +81,8 @@ pub struct Window {
     saved: u64 = 0
     is_due: bool = false
     quick: Quick = Quick {}
+    /// Links on their way, each with the number of its question.
+    leads: Vec<(u64, str)> = []
     timings: Timings = Timings {}
     prefs: Prefs = Prefs {}
 }
@@ -133,17 +135,18 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     if w.quick.came(what) { return .None }
     if what is .Page { it } {
         w.inbox_takes(it)
-        w.making.takes(it)
+        w.making.takes(it, w.boards.boards.clone())
         w.board_prefs.takes(it)
     }
     if what is .Labelled { board, went } { w.labelled(.Some((board, went.clone()))) }
     if what is .Missed | .Apart { .. } { w.labelled(.None) }
-    if w.canvases_take(what) { return .None }
+    if w.leads_take(what) || w.canvases_take(what) { return .None }
     if what is .Unread { it } {
         let is_mine = w.board_prefs.misses(it)
         if w.making.misses(it) || is_mine {
             // A chat may wait for the same list.
             if it.read == MODELS { w.chats.lists(.Err(it.why.why.clone())) }
+            if it.read is .Sources(.Skills { .. }) { w.chats.skills_came(it.read, .None) }
             return .None
         }
     }
@@ -389,8 +392,7 @@ fn Window.heed(mut w: Window) -> str {
             .OfferRex => w.prefs.to = .Some("rex")
             .Settings(id) => w.board_prefs.to = .Some(id)
             // The app opens its form.
-            .NewBoard => ()
-            .NewBoardFor { .. } => later = "Making a board for a project"
+            .NewBoard | .NewBoardFor { .. } => ()
             .Browse { url } => w.open_web(url)
         }
     }

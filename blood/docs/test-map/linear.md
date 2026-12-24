@@ -173,9 +173,9 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
 | --- | --- |
 | `clawban-integrations/src/linear/urls.rs` `identifier_from_issue_url` | `linear/links_tests.blood` "an issue is known by its address, and Linear's app opens what it can show" |
 | `clawban-integrations/src/linear/urls.rs` `app_url_mapping` | `linear/links_tests.blood` "an issue is known by its address, and Linear's app opens what it can show" |
-| `clawban-integrations/src/linear/urls.rs` `donzo_target_opens_the_task` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
-| `clawban-integrations/src/linear/urls.rs` `linear_app_target_and_fallbacks` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
-| `clawban-integrations/src/linear/urls.rs` `default_target_prefers_installed_app` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
+| `clawban-integrations/src/linear/urls.rs` `donzo_target_opens_the_task` | `linear/links_tests.blood` "a link opens in the apps that the settings name, the best one first" |
+| `clawban-integrations/src/linear/urls.rs` `linear_app_target_and_fallbacks` | `linear/links_tests.blood` "a link opens in the apps that the settings name, the best one first" |
+| `clawban-integrations/src/linear/urls.rs` `default_target_prefers_installed_app` | `linear/links_tests.blood` "a link opens in the apps that the settings name, the best one first" |
 | `clawban-integrations/src/linear/donzo.rs` `a_ticket_is_looked_up_in_donzos_database` | `linear/links_tests.blood` "Donzo's task is looked up without changing anything, and no answer is none". Donzo's database is read with macOS's `sqlite3 -readonly`; a missing file or a table it doesn't know ends that with an error, as a locked one does |
 | `clawban-integrations/src/linear/donzo.rs` `a_database_donzo_is_writing_to_has_no_answer` | `linear/links_tests.blood` "Donzo's task is looked up without changing anything, and no answer is none" |
 | `clawban-integrations/src/linear/status.rs` `linear` | later: step 8: `screens.settings`: what the Settings window says of Linear |
