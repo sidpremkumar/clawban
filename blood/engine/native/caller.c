@@ -53,20 +53,56 @@ static int32_t is_hardened(SecCodeRef code) {
     return (status & kSecCodeSignatureRuntime) != 0;
 }
 
-// Of the process with this token. 0 when it is gone, or is another program by now, or its code isn't what was signed, or it runs
-// without the hardened runtime.
-int32_t engine_caller_code(const uint8_t *token, size_t size, uint8_t *out, size_t room) {
-    if (size != TOKEN || room != HASH) { return 0; }
+enum { AD_HOC = 1, LOADS_ANY = 2, IS_OPEN = 4, IS_REAL = 8 };
+
+static bool has(CFDictionaryRef entitlements, CFStringRef key) { return entitlements != NULL && CFDictionaryContainsKey(entitlements, key); }
+
+// How it is signed, as `Signs` in caller.blood has it. An entitlement counts whatever its value is. -1 when that can't be read.
+static int32_t signs_of(SecStaticCodeRef code, const uint8_t *real, size_t length) {
+    CFDictionaryRef about = NULL;
+    int32_t signs = -1;
+    uint32_t flags = 0;
+    CFStringRef installed = CFStringCreateWithBytes(NULL, real, (CFIndex)length, kCFStringEncodingUTF8, false);
+    if (installed != NULL && SecCodeCopySigningInformation(code, kSecCSSigningInformation | kSecCSRequirementInformation, &about) == errSecSuccess) {
+        CFNumberRef number = CFDictionaryGetValue(about, kSecCodeInfoFlags);
+        CFStringRef id = CFDictionaryGetValue(about, kSecCodeInfoIdentifier);
+        CFDictionaryRef own = CFDictionaryGetValue(about, kSecCodeInfoEntitlementsDict);
+        bool is_read = own != NULL ? CFGetTypeID(own) == CFDictionaryGetTypeID() : !CFDictionaryContainsKey(about, kSecCodeInfoEntitlements);
+        if (is_read && id != NULL && number != NULL && CFNumberGetValue(number, kCFNumberSInt32Type, &flags)) {
+            signs = (flags & kSecCodeSignatureAdhoc ? AD_HOC : 0)
+                | (has(own, CFSTR("com.apple.security.cs.disable-library-validation")) ? LOADS_ANY : 0)
+                | (has(own, CFSTR("com.apple.security.get-task-allow")) || has(own, CFSTR("com.apple.security.cs.allow-dyld-environment-variables")) ? IS_OPEN : 0)
+                | (CFStringHasPrefix(id, installed) ? IS_REAL : 0);
+        }
+    }
+    if (about != NULL) { CFRelease(about); }
+    if (installed != NULL) { CFRelease(installed); }
+    return signs;
+}
+
+// Of this process. -1 when it can't be read.
+int32_t engine_own_signs(const uint8_t *real, size_t length) {
+    SecCodeRef code = NULL;
+    int32_t signs = SecCodeCopySelf(kSecCSDefaultFlags, &code) == errSecSuccess ? signs_of(code, real, length) : -1;
+    if (code != NULL) { CFRelease(code); }
+    return signs;
+}
+
+// Of the process with this token: its code in `out`, and how it is signed. -1 when it is gone, or is another program by now, or its code
+// isn't what was signed, or it runs without the hardened runtime, or any of it can't be read.
+int32_t engine_caller_code(const uint8_t *token, size_t size, const uint8_t *real, size_t length, uint8_t *out, size_t room) {
+    if (size != TOKEN || room != HASH) { return -1; }
     CFDataRef data = CFDataCreate(NULL, token, TOKEN);
     const void *key = kSecGuestAttributeAudit, *value = data;
     CFDictionaryRef which = CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     SecCodeRef code = NULL;
-    int32_t found = SecCodeCopyGuestWithAttributes(NULL, which, kSecCSDefaultFlags, &code) == errSecSuccess
+    bool found = SecCodeCopyGuestWithAttributes(NULL, which, kSecCSDefaultFlags, &code) == errSecSuccess
         && SecCodeCheckValidity(code, kSecCSDefaultFlags, NULL) == errSecSuccess && is_hardened(code) && hash_of(code, out);
+    int32_t signs = found ? signs_of(code, real, length) : -1;
     if (code != NULL) { CFRelease(code); }
     CFRelease(which);
     CFRelease(data);
-    return found;
+    return signs;
 }
 
 // Of a program on the disk.

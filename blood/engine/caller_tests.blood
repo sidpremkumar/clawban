@@ -117,3 +117,31 @@ test "what isn't there or isn't a program has no code" {
         assert Own.at("/bin/cat", "").app != Own.at("/bin/sleep", "").app
     }
 }
+
+test "a release engine listens only to programs with a certificate that nobody else gets into" {
+    // In the order of `Signs`. An engine that can't be read is one for release too.
+    let release = [Option<Signs>.None, .Some(Signs {}), .Some(Signs { is_real: true }), .Some(Signs { ad_hoc: true, is_real: true })]
+    for engine in release { for who in [data.Program.App, .Server] { for bits in 0..16i32 {
+        let it = Signs.of(bits)?
+        assert lets_in(engine, who, it) == (bits == 0 || bits == 8)
+    } } }
+}
+
+test "an engine for development also takes an app without a certificate that loads any library, and nothing more" {
+    let own: Option<Signs> = .Some(Signs { ad_hoc: true })
+    for bits in 0..16i32 {
+        let it = Signs.of(bits)?
+        assert lets_in(own, .App, it) == (bits == 0 || bits == 1 || bits == 3)
+        assert lets_in(own, .Server, it) == (bits == 0 || bits == 1)
+    }
+    assert Signs.of(-1) is .None
+}
+
+test "macOS says how a program is signed" {
+    provide { Codes } {
+        // The program of these tests has no certificate, and macOS's own have one.
+        let own = Signs.of(Codes.own_signs(std.bytes.of_str(store.INSTALLED)))?
+        assert own.ad_hoc && !own.is_real && !own.is_open && !own.loads_any
+        assert Signs.of(Codes.own_signs(std.bytes.of_str("")))?.is_real
+    }
+}
