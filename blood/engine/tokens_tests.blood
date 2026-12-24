@@ -7,9 +7,9 @@ const SWIFTS: str = r#"[{"agentID":"cb_captain","blockID":"block-1","boardID":"0
 fn listed_home() -> base.Id<base.of.Board> { base.Id.parse<base.of.Board>("0a000000-0000-4000-8000-0000000000ab") ?? HOME }
 
 /// Two boards, `board` and one more, with `agent` in the pane "block-1" of the first or, for `.None`, nobody.
-fn seated_at(board: base.Id<base.of.Board>, seat: Option<data.Seat>, pane: str = "block-1", agent: str = "cb_captain") -> data.Workspace fails { std.json.Bad } {
+fn seated_at(board: base.Id<base.of.Board>, seat: Option<data.Seat>, pane: str = "block-1", agent: str = "cb_captain", settled: Option<bool> = .None) -> data.Workspace fails { std.json.Bad } {
     let boards: data.Workspace = std.json.decode<data.Workspace>(START)?
-    let who: json.Kept<data.Coordinator> = json.keep(data.Coordinator { rex: pane_of(agent, pane), settled: .None, ..sits_at("rex:s", pane) })
+    let who: json.Kept<data.Coordinator> = json.keep(data.Coordinator { rex: pane_of(agent, pane), settled, ..sits_at("rex:s", pane) })
     boards.boards[0].value.id = board
     match seat {
         .Some(.Captain) => { boards.boards[0].value.captain = .Some(who) }
@@ -169,6 +169,19 @@ test "a captain who is just starting gets in once it is seated" {
         assert t.whose(hash, seated) == .NotYet
         t.activate(agent, block("block-1"))?
         assert t.whose(hash, empty) == .NotYet && seat_in(t.whose(hash, seated)) == .Some(.Seat(.Captain))
+    }
+}
+
+test "a captain or a minion that an older Clawban marked as settled gets in as long as it has its seat, and a mission's mate doesn't" {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
+        for seat in [data.Seat.Captain, .Minion, .MissionMate(MISSION)] {
+            let redactor: keys.Redactor = keys.Redactor.new()
+            let t: Tokens = Tokens.open(files.Folder.open("/boards/tokens")?, mut redactor)
+            let (agent, path) = t.issue(HOME, .Seat(seat), AT, mut redactor)?
+            t.activate(agent, block("block-1"))?
+            let found: Bearer = t.whose(hash_of(std.sys.Fs.read_text(path)?), seated_at(HOME, .Some(seat), "block-1", agent.text, .Some(true))?)
+            if seat is .MissionMate(_) { assert found == .Nobody } else { assert seat_in(found) == .Some(.Seat(seat)) }
+        }
     }
 }
 
