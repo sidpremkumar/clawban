@@ -6,14 +6,16 @@ namespace screens.sent
 struct Asked { n: u64, key: str, ask: str, words: str, secret: bool, is_over: bool = false, had_news: bool = false }
 
 /// Why something about a row couldn't be done, where its button is. `quoted` comes from outside.
-@derive(Eq) pub struct Trouble { pub key: str, pub why: str, pub quoted: str = "" }
+/// `unsure` is the draft that may have been sent all the same.
+@derive(Eq) pub struct Trouble { pub key: str, pub why: str, pub quoted: str = "", pub unsure: str = "" }
 
 /// What the user has put into the form of a row and not sent. `ask` is what the row asked then: the words are for nothing else.
-/// `marks` are the choices picked of many, and with `more` all of a long text shows.
-pub struct Typed { pub key: str, pub ask: str, pub secret: bool = false, pub words: ui.TextField = ui.TextField {}, pub marks: Vec<u64> = [], pub more: bool = false }
+/// `marks` are the choices picked of many, and with `more` all of a long text shows. `who` is the thread that asks, if one does. Only words for a plain
+/// question are kept: all others count as `secret`.
+pub struct Typed { pub key: str, pub ask: str, pub who: str = "", pub secret: bool = false, pub words: ui.TextField = ui.TextField {}, pub marks: Vec<u64> = [], pub more: bool = false }
 
-/// Such words between two runs of the app.
-@derive(std.Json, Eq) pub struct Kept { pub key: str, pub ask: str, pub words: str }
+/// Such words between two runs of the app. `unsure`: they were on their way, so they may have arrived.
+@derive(std.Json, Eq) pub struct Kept { pub key: str, pub ask: str, pub words: str, @std.Json(omit_empty: true) pub who: str = "", pub unsure: bool = false }
 
 pub struct Sent {
     /// One for each row at most.
@@ -58,14 +60,14 @@ pub fn Sent.went(mut s: Sent, n: u64, how: data.How) -> Option<Trouble> {
         .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted)
     }
     let one = s.asked.try_remove(i)?
-    s.fails(one.key, if unsure { "$why It may have been done all the same." } else { why }, quoted)
+    s.fails(one.key, if unsure { "$why It may have been done all the same." } else { why }, quoted, if unsure { one.ask } else { "" })
     s.trouble_of(one.key)
 }
 
 /// For what the screen itself finds, such as a question that isn't asked any more.
-pub fn Sent.fails(mut s: Sent, key: str, why: str, quoted: str = "") {
+pub fn Sent.fails(mut s: Sent, key: str, why: str, quoted: str = "", unsure: str = "") {
     s.troubles.retain({ it => it.key != key })
-    s.troubles.push(Trouble { key: key.clone(), why: why.clone(), quoted: quoted.clone() })
+    s.troubles.push(Trouble { key: key.clone(), why: why.clone(), quoted: quoted.clone(), unsure: unsure.clone() })
 }
 
 pub fn Sent.trouble_of(s: Sent, key: str) -> Option<Trouble> { s.troubles.find({ it => it.key == key }) }
@@ -86,9 +88,9 @@ pub fn Sent.keep(mut s: Sent, picked: str, is_asked: |str, str, bool| -> bool) {
 pub fn Sent.draft(s: Sent, key: str, ask: str) -> Option<Typed> { s.typed.find({ t => t.key == key && t.ask == ask }) }
 
 /// Where that draft is in `typed`. It is there from now on.
-pub fn Sent.typing(mut s: Sent, key: str, ask: str, secret: bool = false) -> u64 {
+pub fn Sent.typing(mut s: Sent, key: str, ask: str, secret: bool = false, who: str = "") -> u64 {
     if s.typed.view_of().find_index({ t => t.key == key && t.ask == ask }) is .Some(i) { return i }
-    s.typed.push(Typed { key: key.clone(), ask: ask.clone(), secret })
+    s.typed.push(Typed { key: key.clone(), ask: ask.clone(), who: who.clone(), secret })
     s.typed.len() - 1
 }
 
@@ -100,7 +102,10 @@ pub fn Sent.write(mut s: Sent, key: str, ask: str, words: str) {
 }
 
 /// The words to have again when the app opens next. No secret is among them.
-pub fn Sent.unsent(s: Sent) -> Vec<Kept> { [Kept { key: t.key.clone(), ask: t.ask.clone(), words: t.words.value.clone() } for t in s.typed if !t.secret && t.words.value.trim() != ""] }
+pub fn Sent.unsent(s: Sent) -> Vec<Kept> { [Kept { key: t.key.clone(), ask: t.ask.clone(), words: t.words.value.clone(), who: t.who.clone(), unsure: s.may_be_there(t) } for t in s.typed if !t.secret && t.words.value.trim() != ""] }
+priv fn Sent.may_be_there(s: Sent, t: Typed) -> bool {
+    t.ask != "" && (s.asked.any({ one => !one.is_over && one.key == t.key && one.ask == t.ask }) || s.trouble_of(t.key) is .Some(it) && it.unsure == t.ask)
+}
 
 /// Forgets every secret.
 pub fn Sent.leave(mut s: Sent) { s.typed.retain({ t => !t.secret }) }
@@ -119,4 +124,11 @@ pub fn Sent.written(s: Sent) -> str {
 pub fn Sent.read_back(mut s: Sent, written: str) { s.bring_back(std.json.decode<Vec<Kept>>(written) ?? []) }
 
 /// Before anything is typed.
-pub fn Sent.bring_back(mut s: Sent, all: Vec<Kept>) { for one in all { s.write(one.key, one.ask, one.words) } }
+pub fn Sent.bring_back(mut s: Sent, all: Vec<Kept>) {
+    for one in all {
+        s.write(one.key, one.ask, one.words)
+        let i = s.typing(one.key, one.ask)
+        s.typed[i].who = one.who.clone()
+        if one.unsure { s.fails(one.key, "Clawban closed before that was answered. It may have been done all the same.", "", one.ask) }
+    }
+}
