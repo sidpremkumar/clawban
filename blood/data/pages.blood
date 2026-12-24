@@ -305,9 +305,13 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     /// card. Which one, and whether still, the screen asks for its own moment.
     pub agents: Vec<CardRow> = []
     pub boards: Vec<BoardRow> = [], pub sections: Vec<Section> = []
-    /// Linear projects the user might want a captain for.
-    pub suggested: Vec<Named> = []
+    /// Linear projects the user might want a captain for, and for each what a new board of it starts with.
+    pub suggested: Vec<Named> = [], pub starts: Vec<BoardStart> = []
 }
+
+/// What a new board of a Linear project starts with: the team and the workspace of the newest board on one of the project's teams, or its first
+/// team alone. The workspace is one that agents can use now. The user's yes to a repository's own commands isn't in it, as that was for one board.
+@derive(std.Json, Eq) pub struct BoardStart { pub project: str, pub rex: Option<RexWorkspace> = .None, pub t3: Option<T3Workspace> = .None, pub team: str }
 
 /// The seat of a captain, a minion or a mission's mate that somebody has or is being started for. The engine alone makes the rows a
 /// screen gets: the captain's, the minion's, then the mates' in the order of their missions.
