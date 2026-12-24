@@ -89,6 +89,76 @@ test "after a look that failed, as without a network, and after a long sleep the
     }
 }
 
+/// The user goes to another app and comes back.
+priv fn Rig.is_back(mut r: Rig) {
+    r.hear(.Front { is: false })
+    r.hear(.Front { is: true })
+}
+/// The one look there is by now, which ends like that.
+priv fn Rig.finds(mut r: Rig, state: data.ServiceState) needs { std.test.Asserts } {
+    let asked = r.asks()
+    assert asked.len() == 1
+    r.stands(state)
+    r.answers(asked[0])
+}
+
+test "after a look that failed the services are asked again when the window comes to the front, at most once a minute" {
+    let r = rig()
+    r.minutes(100)
+    r.hear(.Front { is: true })
+    r.came(.Joined)
+    r.finds(.Works)
+    r.minutes(102)
+    r.is_back()
+    // Nothing is wrong, so it has its time.
+    assert r.asks().is_empty() && !r.says("has a problem")
+    r.minutes(105)
+    r.finds(.Refused)
+    assert r.says("Rex has a problem")
+    for n in [106i64, 107, 108] {
+        r.minutes(n)
+        r.is_back()
+        r.finds(.Unreadable)
+        // However often the user comes and goes within that minute.
+        for _ in 0..3 { r.is_back() }
+        assert r.asks().is_empty()
+    }
+    // The last time counts still, once the minute is over. After that nobody came back.
+    r.minutes(109)
+    r.finds(.Refused)
+    for n in [110i64, 111, 113] {
+        r.minutes(n)
+        assert r.asks().is_empty()
+    }
+    r.is_back()
+    r.finds(.Works)
+    assert !r.says("has a problem")
+    r.minutes(115)
+    r.is_back()
+    assert r.asks().is_empty()
+}
+
+test "when the Mac wakes before its network is back, the services are asked once more a minute later" {
+    let r = rig()
+    r.minutes(100)
+    r.hear(.Front { is: true })
+    r.came(.Joined)
+    r.finds(.Works)
+    r.hear(.Now { at: base.Moment { ms: 200 * 60_000 }, is_dark: true })
+    assert r.asks().is_empty()
+    r.minutes(300)
+    r.finds(.Refused)
+    assert r.asks().is_empty()
+    r.minutes(301)
+    r.finds(.Refused)
+    for n in [302i64, 303, 305] {
+        r.minutes(n)
+        assert r.asks().is_empty()
+    }
+    r.minutes(306)
+    r.finds(.Works)
+}
+
 test "a quiet engine is asked nothing by itself, and the one after it is" {
     let r = rig()
     r.came(.Quiet { why: "It ended three times in a row." })
