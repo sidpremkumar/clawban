@@ -211,55 +211,122 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
     }
 }
 
-/// Reads what is on screen when it is new there or says something else, and tells of what changed.
-fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock } {
-    let (pages, shown, told): (data.Pages, Vec<data.Read>, u64) = (data.Pages.new(), [], 0)
-    let refused: Vec<data.Unread> = []
-    // Until an old page may be read again that rests.
-    let due: Option<u64> = .None
+/// The pages that one thread reads, one after another. Each page belongs to one of the two threads, so its answers come in order.
+priv struct Reader {
+    pages: data.Pages
+    shown: Vec<data.Read> = []
+    refused: Vec<data.Unread> = []
+    told: u64 = 0
+    /// Until an old page may be read again that rests.
+    due: Option<u64> = .None
+    fresh: Vec<(u64, data.Read)> = []
+}
+
+priv fn Reader.hears(mut r: Reader, need: Need) {
+    match need {
+        .News(news) => r.pages.heard(news)
+        .Shown(reads) => {
+            // What left the screen is read anew when it is back, also if both came while another page was read.
+            r.pages.held.retain { h => reads.contains(h.read) }
+            r.pages.unread.retain { u => reads.contains(u.read) }
+            r.refused.retain { u => reads.contains(u.read) }
+            r.shown = reads.clone()
+        }
+        .Fresh(n, what) => {
+            r.pages.again(what)
+            r.fresh.push((n, what.clone()))
+        }
+    }
+}
+
+/// The next to hear, once there is one or an old page has rested.
+priv fn Reader.waits(r: Reader, from: std.sync.Channel<Need>) -> Option<Need> { if r.due is .Some(wait) { from.recv_timeout(wait).ok() } else { (try from.recv()).ok() } }
+
+/// Without an engine all stays old, and the next one's first news has it read again.
+priv fn Reader.reads(mut r: Reader) -> bool needs { data.Engine, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let is_read = (try r.pages.refresh(r.shown, .Some(now))).is_ok()
+    r.due = r.pages.due(now)
+    is_read
+}
+
+/// `fresh` was asked for before the pages were read.
+priv fn Reader.tells(mut r: Reader, came: std.sync.Channel<Came>, is_read: bool, fresh: Vec<(u64, data.Read)>) needs { shell.Waker } {
+    let last = r.told
+    for h in r.pages.held {
+        if h.revision <= r.told { continue }
+        last = std.num.max(last, h.revision)
+        tell(came, .Page { it: h.clone() })
+    }
+    r.told = last
+    for u in r.pages.unread { if !r.refused.contains(u) { tell(came, .Unread { it: u.clone() }) } }
+    r.refused = r.pages.unread.clone()
+    for (n, what) in fresh {
+        let it: Result<data.Held, data.Refused> = .Err(data.Refused { why: "Clawban's engine didn't answer." })
+        if is_read {
+            if r.pages.find(what) is .Some(i) { it = .Ok(r.pages.held[i].clone()) }
+            for u in r.refused { if u.read == what { it = .Err(u.why.clone()) } }
+        }
+        tell(came, .Fresh { n, it })
+    }
+}
+
+/// Reads what is on screen when it is new there or says something else, and tells of what changed. What the engine has to look for outside
+/// is read beside the rest, which doesn't wait for it.
+fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock, std.tasks.Tasks } {
+    let far = std.sync.Channel.unbounded<Need>()
+    scope {
+        let beside = fork { read_far(far, came) }
+        read_near(wants, far, came)
+        far.close()
+        std.tasks.Task.join_ok(move beside)
+    }
+    far.release()
+}
+
+priv fn read_near(wants: std.sync.Channel<Need>, far: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock } {
+    let r = Reader { pages: data.Pages.new() }
     loop {
-        let next: Option<Need> = if due is .Some(wait) { wants.recv_timeout(wait).ok() } else { (try wants.recv()).ok() }
+        let next = r.waits(wants)
         if next is .None && wants.is_closed() { return }
-        let fresh: Vec<(u64, data.Read)> = []
         // All that waits, so that ten events read a page once.
         while move next is .Some(need) {
             match need {
-                .News(news) => pages.heard(news)
+                .News(news) => {
+                    let _ = far.send(.News(news.clone()))
+                    r.hears(need)
+                }
                 .Shown(reads) => {
-                    // What left the screen is read anew when it is back, also if both came while another page was read.
-                    pages.held.retain { h => reads.contains(h.read) }
-                    pages.unread.retain { u => reads.contains(u.read) }
-                    refused.retain { u => reads.contains(u.read) }
-                    shown = reads.clone()
+                    let _ = far.send(.Shown([one.clone() for one in reads if engine.is_far(one)]))
+                    r.hears(.Shown([one.clone() for one in reads if !engine.is_far(one)]))
                 }
-                .Fresh(n, what) => {
-                    pages.again(what)
-                    fresh.push((n, what.clone()))
-                }
+                .Fresh(n, what) => if engine.is_far(what) { let _ = far.send(.Fresh(n, what.clone())) } else { r.hears(need) }
             }
             next = wants.try_recv().ok()
         }
-        // Without an engine it stays old, and the next one's first news has all of it read again.
-        let now = std.sys.Clock.now()
-        let is_read = (try pages.refresh(shown, .Some(now))).is_ok()
-        due = pages.due(now)
-        let last = told
-        for h in pages.held {
-            if h.revision <= told { continue }
-            last = std.num.max(last, h.revision)
-            tell(came, .Page { it: h.clone() })
+        let fresh = std.mem.replace(mut r.fresh, [])
+        r.tells(came, r.reads(), fresh)
+    }
+}
+
+priv fn read_far(far: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock } {
+    let r = Reader { pages: data.Pages.new() }
+    loop {
+        let next = r.waits(far)
+        if next is .None && far.is_closed() { return }
+        while move next is .Some(need) {
+            r.hears(need)
+            next = far.try_recv().ok()
         }
-        told = last
-        for u in pages.unread { if !refused.contains(u) { tell(came, .Unread { it: u.clone() }) } }
-        refused = pages.unread.clone()
-        for (n, what) in fresh {
-            let it: Result<data.Held, data.Refused> = .Err(data.Refused { why: "Clawban's engine didn't answer." })
-            if is_read {
-                if pages.find(what) is .Some(i) { it = .Ok(pages.held[i].clone()) }
-                for u in refused { if u.read == what { it = .Err(u.why.clone()) } }
-            }
-            tell(came, .Fresh { n, it })
+        let fresh = std.mem.replace(mut r.fresh, [])
+        let is_read = r.reads()
+        // That took a while. What left the screen meanwhile isn't told any more, and what is new there is read right after this.
+        while move (far.try_recv()).ok() is .Some(need) {
+            r.hears(need)
+            r.due = .Some(0)
         }
+        if far.is_closed() { return }
+        r.tells(came, is_read, fresh)
     }
 }
 

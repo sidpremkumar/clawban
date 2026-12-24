@@ -227,3 +227,30 @@ test "a turn is dismissed and taken back, and a finish is read" {
     let .Some(agent) = w.cards[i].value.agent.clone() else { assert false; return }
     assert agent.value.finish_acked_at == .Some(now().seen.at)
 }
+
+test "the user allows a repository's commands on each board: a card's own place never has the yes, whoever sets it" {
+    let yes: data.RexWorkspace = data.RexWorkspace { approve_clove_steps: .Some(true), auto_remove_clean_worktree: .Some(true), base_branch: "lid", ..a_rex_folder("shed", false) }
+    let place: data.CardEdit = .Rex(.Some(yes.clone()))
+    let settings: data.Settings = data.Settings {}
+    settings.rex.value.enabled = true
+    // A new session, a new card and an edit, on a board that has the yes and keeps it.
+    for way in 0..3 {
+        let w: data.Workspace = world()
+        w.boards[0].value.rex = .Some(json.keep(yes.clone()))
+        let i: u64 = if way == 2 { with_card(mut w, 1, GARDEN, 0, "Water") } else { 0 }
+        let asks: data.Command = if way == 0 { a_task([place.clone()], .Some(.Rex), .None) }
+            else if way == 1 { .Card(.Add { board: n<base.of.Board>(GARDEN), cards: [data.CardDraft { title: "New", column: .None, local_only: false, edits: [place.clone()] }] }) }
+            else { .Card(.Edit { card: c(1), edits: [place.clone()] }) }
+        let _ = with_issues(mut w, asks, saw([]), settings)?
+        let (.Some(at), .Some(own)) = (w.cards[i].value.rex.clone(), w.boards[0].value.rex.clone()) else { assert false; return }
+        assert w.cards.len() == 1 && at.value == yes.for_another_board() && at.value.approve_clove_steps.is_none() && own.value == yes
+    }
+    // A card that has it from before loses it when its place is set the next time.
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
+    w.cards[i].value.rex = .Some(json.Kept<data.RexWorkspace> { value: yes.clone(), extras: [json.Extra { key: "later", raw: "1" }] })
+    assert does(mut w, .Edit { card: c(1), edits: [place] }) == ""
+    let .Some(at) = w.cards[i].value.rex.clone() else { assert false; return }
+    assert at.value == yes.for_another_board() && at.extras.len() == 1
+    assert does(mut w, .Edit { card: c(1), edits: [.Rex(.None)] }) == "" && w.cards[i].value.rex.is_none()
+}
