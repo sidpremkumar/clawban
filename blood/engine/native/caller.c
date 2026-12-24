@@ -1,5 +1,6 @@
 // Which program is at the other end of a socket, by its code and not by its path or number: both can be another's by now.
 #include <Security/Security.h>
+#include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <pwd.h>
@@ -53,12 +54,36 @@ static int32_t is_hardened(SecCodeRef code) {
     return (status & kSecCodeSignatureRuntime) != 0;
 }
 
-enum { AD_HOC = 1, LOADS_ANY = 2, IS_OPEN = 4, IS_REAL = 8 };
+enum { AD_HOC = 1, LOADS_ANY = 2, IS_OPEN = 4, IS_REAL = 8, IS_OURS = 16 };
+
+// What a program has to be signed like to have our certificate: by a certificate of Apple's for the team of this process, as that was
+// when it was first asked. The team in the signature alone says nothing, for anybody can write one there. NULL without a team.
+static SecRequirementRef our_certificate(void) {
+    static SecRequirementRef ours = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SecCodeRef code = NULL;
+        CFDictionaryRef about = NULL;
+        char team[11] = "";
+        if (SecCodeCopySelf(kSecCSDefaultFlags, &code) == errSecSuccess && SecCodeCopySigningInformation(code, kSecCSSigningInformation, &about) == errSecSuccess) {
+            CFStringRef name = CFDictionaryGetValue(about, kSecCodeInfoTeamIdentifier);
+            if (name != NULL && !CFStringGetCString(name, team, sizeof(team), kCFStringEncodingASCII)) { team[0] = 0; }
+        }
+        if (strlen(team) == 10 && strspn(team, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == 10) {
+            CFStringRef rule = CFStringCreateWithFormat(NULL, NULL, CFSTR("anchor apple generic and certificate leaf[subject.OU] = \"%s\""), team);
+            if (SecRequirementCreateWithString(rule, kSecCSDefaultFlags, &ours) != errSecSuccess) { ours = NULL; }
+            CFRelease(rule);
+        }
+        if (about != NULL) { CFRelease(about); }
+        if (code != NULL) { CFRelease(code); }
+    });
+    return ours;
+}
 
 static bool has(CFDictionaryRef entitlements, CFStringRef key) { return entitlements != NULL && CFDictionaryContainsKey(entitlements, key); }
 
 // How it is signed, as `Signs` in caller.blood has it. An entitlement counts whatever its value is. -1 when that can't be read.
-static int32_t signs_of(SecStaticCodeRef code, const uint8_t *real, size_t length) {
+static int32_t signs_of(SecCodeRef code, const uint8_t *real, size_t length) {
     CFDictionaryRef about = NULL;
     int32_t signs = -1;
     uint32_t flags = 0;
@@ -72,7 +97,8 @@ static int32_t signs_of(SecStaticCodeRef code, const uint8_t *real, size_t lengt
             signs = (flags & kSecCodeSignatureAdhoc ? AD_HOC : 0)
                 | (has(own, CFSTR("com.apple.security.cs.disable-library-validation")) ? LOADS_ANY : 0)
                 | (has(own, CFSTR("com.apple.security.get-task-allow")) || has(own, CFSTR("com.apple.security.cs.allow-dyld-environment-variables")) ? IS_OPEN : 0)
-                | (CFStringHasPrefix(id, installed) ? IS_REAL : 0);
+                | (CFStringHasPrefix(id, installed) ? IS_REAL : 0)
+                | (our_certificate() != NULL && SecCodeCheckValidity(code, kSecCSDefaultFlags, our_certificate()) == errSecSuccess ? IS_OURS : 0);
         }
     }
     if (about != NULL) { CFRelease(about); }

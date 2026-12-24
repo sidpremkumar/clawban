@@ -16,10 +16,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 app="${1:-}" built=""
 [ "${2:-}" != --built ] || built="$(cd "${3:?--built needs a folder}" && pwd)"
 case "$app" in *.app) ;; *) die "usage: pack.sh APP [--built FOLDER], and APP ends in .app" ;; esac
-mkdir -p "$(dirname "$app")"
-app="$(cd "$(dirname "$app")" && pwd -P)/$(basename "$app")"
+# Where it really goes, before anything is written: also a folder that isn't there yet, behind a link.
+app="$(/usr/bin/python3 -I -c 'import os, sys; print(os.path.join(os.path.realpath(os.path.dirname(sys.argv[1])), os.path.basename(sys.argv[1])))' "$app")"
 [ ! -L "$app" ] || die "$app is a link"
-case "$(tr '[:upper:]' '[:lower:]' <<< "$app")" in /applications/*|*/users/*/applications/*) die "not into a folder of installed apps" ;; esac
+case "$(tr '[:upper:]' '[:lower:]' <<< "$app")" in */applications/*) die "not into a folder of installed apps" ;; esac
 id="${PACK_ID:-dev.clawban.blood.pack}" sign="${PACK_SIGN:--}"
 # Only what this script made goes.
 [ ! -e "$app" ] || [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" == dev.clawban.blood.* ]] || die "$app is there and isn't one of these"
@@ -54,17 +54,9 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 plist="$app/Contents/Info.plist"
 cp "$root/pack/AppIcon.icns" "$app/Contents/Resources/"
-# As text: the engine and the bridge read their app's id there (`store.bundle_of`).
-plutil -create xml1 "$plist"
-for pair in CFBundleDevelopmentRegion=en CFBundleExecutable=Clawban CFBundleIconFile=AppIcon "CFBundleIdentifier=$id" CFBundleInfoDictionaryVersion=6.0 \
-    "CFBundleDisplayName=Clawban Blood" CFBundleName=Clawban CFBundlePackageType=APPL "CFBundleShortVersionString=$version" "CFBundleVersion=$build" \
-    LSApplicationCategoryType=public.app-category.productivity LSMinimumSystemVersion=15.0 NSPrincipalClass=NSApplication; do
-    plutil -insert "${pair%%=*}" -string "${pair#*=}" "$plist"
-done
-for key in NSHighResolutionCapable NSSupportsAutomaticGraphicsSwitching; do plutil -insert $key -bool true "$plist"; done
-plutil -insert CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$id\",\"CFBundleURLSchemes\":[\"clawban-${id##*.}\"]}]" "$plist"
+"$root/pack/info.sh" "$plist" "$id" "$version" "$build"
 
-seal() { codesign --force --timestamp=none --options runtime --sign "$sign" "$@" 2>/dev/null || die "codesign refused ${*: -1}"; }
+seal() { local said; said="$(codesign --force --timestamp=none --options runtime --sign "$sign" "$@" 2>&1)" || die "codesign refused ${*: -1}: $said"; }
 # The app itself is last, for its signature holds those of all the others.
 for one in "${programs[@]:1}"; do
     cp "$built/${one%%:*}" "$app/Contents/MacOS/"

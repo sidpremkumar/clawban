@@ -554,7 +554,8 @@ Three things have to hold before any app starts the engine:
    certificate: `codesign --force --options runtime --sign - <program>`. The engine has no switch, setting or debug build that lets
    others in. Whatever packs the app signs it so (`pack/pack.sh`). A program with an entitlement that opens it again is told no, and so is one
    that can't be read: `allow-dyld-environment-variables` and `get-task-allow` always, `disable-library-validation` too, except on the app of
-   an engine that is itself signed without a certificate and isn't the installed Clawban's. An engine with a certificate takes no program without one.
+   an engine that is itself signed without a certificate and isn't the installed Clawban's. An engine with a certificate takes only programs that Apple's
+   certificate for its own team signed: macOS checks the certificate itself, not only the team that the signature names.
 2. **The app and the MCP server call `engine.begins_clean()` first in `main`** and end at once when it says false. It closes all they
    were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
 3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp-server`, and only macOS says where that is

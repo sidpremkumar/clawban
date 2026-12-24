@@ -43,22 +43,24 @@ pub shareable extern service Codes {
     is_open: bool = false
     /// It has the installed app's id, or one below it.
     is_real: bool = false
+    /// Apple's certificate for the team of this very process signed it. Never so in a process without a team.
+    is_ours: bool = false
 }
 
 /// `.None` for a program that can't be read.
 fn Signs.of(bits: i32) -> Option<Signs> {
     if bits < 0 { return .None }
-    .Some(Signs { ad_hoc: bits & 1 != 0, loads_any: bits & 2 != 0, is_open: bits & 4 != 0, is_real: bits & 8 != 0 })
+    .Some(Signs { ad_hoc: bits & 1 != 0, loads_any: bits & 2 != 0, is_open: bits & 4 != 0, is_real: bits & 8 != 0, is_ours: bits & 16 != 0 })
 }
 
 /// Whether an engine that is signed as `engine` listens to the program `who` of its own, which is signed as `it`. An engine is made for
-/// development only when it says so itself: without a certificate, and not under the installed app's id. Any other takes no program without
-/// a certificate, and none that a stranger's code can get into. One for development takes just this: an app without a certificate that may
+/// development only when it says so itself: without a certificate, and not under the installed app's id. Any other takes only what our
+/// certificate signed, and of that nothing that a stranger's code can get into. One for development takes just this: an app without a certificate that may
 /// load any library, for Sparkle doesn't load into it otherwise. An engine that can't read itself is no development engine.
 fn lets_in(engine: Option<Signs>, who: data.Program, it: Signs) -> bool {
     if it.is_open { return false }
     if engine is .Some(own) && own.ad_hoc && !own.is_real { return !it.is_real && (!it.loads_any || who is .App && it.ad_hoc) }
-    !it.ad_hoc && !it.loads_any
+    it.is_ours && !it.ad_hoc && !it.loads_any
 }
 
 /// The code of the app's programs. It is read once at the start, so one that is put in their place later isn't taken for them.
