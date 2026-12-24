@@ -145,6 +145,16 @@ priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.
     .Some(.Card(data.CardPage { card: boards.cards[i].value.clone(), children, row: card_row(boards, board, i, family, known), capsule: card_capsule(boards, boards.cards[i].value, known) }))
 }
 
+priv fn capsule_stale_diff(verdict: Option<data.CapsuleVerdict>, head: Option<str>) -> str {
+    let .Some(v) = verdict else { return "" }
+    let .Some(b) = head else { return "" }
+    let (a, bb) = (v.head_sha.trim(), b.trim())
+    if a.is_empty() || bb.is_empty() { return "" }
+    let (la, lb) = (std.text.lower(a), std.text.lower(bb))
+    let same = la == lb || (la.len() >= 7 && lb.starts_with(la)) || (lb.len() >= 7 && la.starts_with(lb))
+    if same { "" } else { "${base.first_chars(a, 7)} → ${base.first_chars(bb, 7)}" }
+}
+
 priv fn card_capsule(boards: data.Workspace, card: data.Card, known: Map<str, data.Pull>) -> Option<data.CardCapsuleSummary> {
     let head: Option<str> = if card.agent is .Some(a) && a.value.shown_pull() is .Some(p) && known.lookup(data.pull_key(p.url)) is .Some(pr) && pr.state == .Open { pr.head.clone() } else { .None }
     for kept in boards.missions.lookup(card.board_id.text()) ?? [] {
@@ -154,12 +164,12 @@ priv fn card_capsule(boards: data.Workspace, card: data.Card, known: Map<str, da
             let stag = "S${si + 1}"
             for ac in kept.value.acceptance {
                 if ac.value.status != .Superseded && std.text.eq_ignore_ascii_case(ac.value.stage_tag, stag) && (ac.value.capsule_id.is_some() || ac.value.capsule_verdict.is_some()) {
-                    let stale = match (ac.value.proof_head_sha, head) { (.Some(a), .Some(b)) if !a.is_empty() && !b.is_empty() && !std.text.lower(b).starts_with(std.text.lower(base.first_chars(a, 7))) => "${base.first_chars(a, 7)} → ${base.first_chars(b, 7)}", _ => "" }
+                    let stale = capsule_stale_diff(ac.value.capsule_verdict, head)
                     return .Some(data.CardCapsuleSummary { capsule_id: (ac.value.capsule_id.clone() ?? st.capsule_id.clone() ?? "capsule"), check_digest: (ac.value.capsule_check_digest.clone() ?? st.capsule_check_digest.clone() ?? ""), verdict: ac.value.capsule_verdict.clone(), ac_id: ac.value.id.clone(), stale_diff: stale })
                 }
             }
             if st.capsule_id.is_some() || st.capsule_verdict.is_some() {
-                let stale = match (st.proof_head_sha, head) { (.Some(a), .Some(b)) if !a.is_empty() && !b.is_empty() && !std.text.lower(b).starts_with(std.text.lower(base.first_chars(a, 7))) => "${base.first_chars(a, 7)} → ${base.first_chars(b, 7)}", _ => "" }
+                let stale = capsule_stale_diff(st.capsule_verdict, head)
                 return .Some(data.CardCapsuleSummary { capsule_id: (st.capsule_id.clone() ?? "capsule"), check_digest: (st.capsule_check_digest.clone() ?? ""), verdict: st.capsule_verdict.clone(), stale_diff: stale })
             }
         }
