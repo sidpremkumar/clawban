@@ -144,7 +144,8 @@ priv fn Held.back_up(h: Held) needs { std.sys.Fs, std.sys.Random, files.Notes } 
     let is_good = !is_changed || boards_in(was) is .Boards(_)
     let (modified, is_fresh) = try {
         let modified = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?.modified
-        (modified, try { modified.ns - std.sys.Fs.lstat("${h.place.path()}/$BACKUP")?.modified.ns < DAY_NS } catch { std.sys.IoError { .. } => false })
+        // One far ahead of them is from a time when the clock was wrong.
+        (modified, try { (modified.ns - std.sys.Fs.lstat("${h.place.path()}/$BACKUP")?.modified.ns).abs() < DAY_NS } catch { std.sys.IoError { .. } => false })
     } catch { std.sys.IoError { .. } => return }
     // Another one would take the place of one that only iCloud has, unseen.
     if !is_good || is_fresh || (h.folder.is_away(BACKUP) ?? true) {
