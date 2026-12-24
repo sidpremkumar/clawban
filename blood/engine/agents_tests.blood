@@ -11,7 +11,7 @@ layer Its(owner: Shared<std.sync.Mutex<Owner>>): data.Engine needs { Rules, Save
 /// `RexOff` is so from the beginning.
 /// With `Unreviewed` the board stops being a review board while a chat for it starts.
 enum Meanwhile { Nothing, RexOff, Linked(Option<data.IssueLink>), Deleted, Unreviewed }
-layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Chairs needs { Rules, Saves } {
+layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Chairs needs { Rules, Saves, files.Notes } {
     fn chair(command: data.Command) -> Chair fails { outside.Failed } {
         let came: Granted = Shared.with_mutex(owner) { mut o =>
             let it: Granted = o.grant(.Chair(command.clone()), AT)
@@ -46,7 +46,7 @@ struct Ran { asked: Vec<str>, failed: Vec<outside.Failed>, agent: Option<data.Ag
 /// The user starts an agent on the first card, on a board of T3 Code or of Rex. The card is about the issue `ENG-7`.
 fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")], place: Option<data.RexWorkspace> = .None, own: Option<data.RexWorkspace> = .None, project: str = "/work/garden") -> Ran
     needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, files.Failed, std.json.Bad, data.Refused, data.Gone } {
-    provide { rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+    provide { rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
         // Else the same change was made before.
         std.sys.Fs.make_dir_all(FOLDER)?
         std.sys.Fs.remove_tree(FOLDER)?

@@ -36,7 +36,7 @@ fn talks(move o: Owner, after: Vec<Errand>, move known: outside.Known, meanwhile
     defer Shared.release_mutex<outside.Known>(move state)
     let owner: Shared<std.sync.Mutex<Owner>> = Shared.new_mutex<Owner>(move o)
     defer Shared.release_mutex<Owner>(move owner)
-    provide { Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, Ends(state), Notes(state) } {
+    provide { files.NoNotes, Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, Ends(state), Notes(state) } {
         let went: Vec<(u64, outside.Failed)> = carry_out(after)?
         Shared.with_mutex(owner) { mut now => Talked { asked: Shared.with_mutex(state) { mut k => k.asked.clone() }, failed: went.map({ f => f.1.clone() }), review: review(now), chats: now.chats.len(), underway: underway(now.boards).len() } }
     }

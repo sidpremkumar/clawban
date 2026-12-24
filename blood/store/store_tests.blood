@@ -260,6 +260,32 @@ test "the backup holds the boards from before the first save, and stays for a da
     }
 }
 
+test "a backup that iCloud takes away before the first save gets no other in its place, and the boards are saved" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move is_away)
+    provide { std.sys.Host, files.InCloud("/workspace.backup.json", is_away) } {
+        // Its name is there and nothing in it, or another name is there in its place.
+        for is_renamed in [false, true] {
+            let dir = std.r#test.TempDir.with_prefix("store")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            std.sys.Fs.make_dir_all(place.path())?
+            let (backup, placeholder) = ("${place.path()}/workspace.backup.json", "${place.path()}/.workspace.backup.json.icloud")
+            std.sys.write_text("${place.path()}/workspace.json", FILE)?
+            std.sys.write_text(backup, "the good one")?
+            std.sys.Fs.set_times(backup, .Omit, .At(std.time.Timestamp { ns: 1_000_000_000 }))?
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            assert case_of(held.open()) == "boards"
+            if is_renamed { std.sys.Fs.rename(backup, placeholder)? } else { Shared.with_mutex(is_away) { mut a => a = true } }
+            for _ in 0..2u64 { held.save(json.keep(data.Workspace {}))? }
+            assert std.sys.Fs.read_text(if is_renamed { placeholder } else { backup })? == "the good one" && std.sys.Fs.exists(backup)? != is_renamed
+            assert std.sys.Fs.read_text("${place.path()}/workspace.json")? != FILE
+            Shared.with_mutex(is_away) { mut a => a = false }
+        }
+    }
+}
+
 test "a file that was spoiled after it was opened never takes the backup's place, and is kept" {
     provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
@@ -422,6 +448,12 @@ test "boards that turn up after none were found are never written over" {
             assert std.sys.Fs.read_text(path)? == text && left_in(place.path())? == ["store.lock", "workspace.json"]
         }
         std.sys.Fs.remove(path)?
+        // Boards that iCloud knows of and this Mac hasn't got. A save beside them would take their place there.
+        let placeholder = "${place.path()}/.workspace.json.icloud"
+        std.sys.write_text(placeholder, FILE)?
+        for _ in 0..2u64 { assert why(try held.save(json.keep(data.Workspace {}))).contains("turned up") }
+        assert std.sys.Fs.read_text(placeholder)? == FILE && left_in(place.path())? == [".workspace.json.icloud", "store.lock"]
+        std.sys.Fs.remove(placeholder)?
         std.sys.Fs.symlink(dir.join("elsewhere")?, path)?
         assert why(try held.save(json.keep(data.Workspace {}))).contains("turned up") && std.sys.Fs.lstat(path)?.kind is .Symlink
         assert !std.sys.Fs.exists("${place.path()}.had-boards")?
