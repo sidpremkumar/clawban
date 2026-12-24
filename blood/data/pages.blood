@@ -68,6 +68,8 @@ namespace data
     LinearTeams, LinearProjects { team: Option<str> }, LinearStates { team: str }, LinearMilestones { project: str }, GrafanaSources
     /// These three have pages of their own kind.
     Threads { project: Option<base.TextId<base.of.Project>> }, Panes, DueIssues { overdue: bool }
+    /// Those of the board's repository, as `Own.Worktrees`.
+    Worktrees { board: base.Id<base.of.Board> }
 }
 
 @derive(std.Json, Eq) pub enum Page {
@@ -77,15 +79,30 @@ namespace data
     Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
-    /// 26 of these carry something, and Blood 0.0.19 refuses the tests with one more. So what comes next goes into one that is there.
+    /// A page of one screen alone. `Page` itself has room for no more kinds.
     Own(Own)
 }
 
-/// What goes through all boards, for the user's own windows.
 @derive(std.Json, Eq) pub enum Own {
+    Worktrees(Vec<WorktreeRow>)
     /// The HTML of a page that an agent drew.
     Drawn(str)
 }
+
+/// A worktree of a board's repository. It may go when `why_not` is empty, and only by a `Sweep` that names its `ignored`.
+@derive(std.Json, Eq) pub struct WorktreeRow {
+    /// `pull` is the address of its branch's one pull request, and `head` the commit it is at.
+    pub path: str, pub branch: Option<str> = .None, pub head: Option<str> = .None, pub pull: Option<str> = .None, pub kind: WorktreeKind = .Git, pub bytes: Option<u64> = .None
+    /// The card of this board whose agent has it or had it.
+    pub card: Option<base.Id<base.of.Card>> = .None, pub title: str = ""
+    /// Why it has to stay, a few words each.
+    pub why_not: Vec<str> = []
+    /// Every file that git ignores and that would be lost with it.
+    pub ignored: Vec<str> = []
+    /// The folders that a tool or a build fills again, and that go with it.
+    pub made_again: Vec<MadeAgain> = []
+}
+@derive(std.Json, Eq) pub struct MadeAgain { pub path: str, pub bytes: Option<u64> = .None }
 
 /// What a board's pass still waits for, and what it came to so far: since Linear's issues were taken for it last.
 @derive(std.Json, Eq) pub struct Pushing {

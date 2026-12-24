@@ -52,7 +52,7 @@ priv fn server_says(secrets: Shared<std.sync.Mutex<keys.Redactor>>, until: u64) 
     let listed = ask_app(secrets, ["ls", "--json"], until) catch { why =>
         return (.Warning, if why.fault == .TimedOut { SLOW.clone() } else { "Rex server not running — open Rex.app or start a Rex agent to launch it." })
     }
-    let count = (sessions(listed) catch { why => return (.Warning, "${why.why} Update Rex.") }).len()
+    let count = (sessions(listed, false) catch { why => return (.Warning, "${why.why} Update Rex.") }).len()
     let found = "$count ${if count == 1 { "session" } else { "sessions" }}"
     let clients = (try ask_app(secrets, ["client", "ls", "--json"], until))
     if clients is .Err(why) && why.fault == .TimedOut { return (.Warning, SLOW.clone()) }
