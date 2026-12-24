@@ -1,0 +1,123 @@
+/// Live `capsules.CapsuleWorldRuntime` backed by `outside.Worlds` (FD_CLOEXEC + PGID reaping),
+/// `worlds.ProxyService` (S4 authenticated front door + S2 Schedule), and bounded loopback HTTP/1.1.
+namespace workshop.main
+
+priv fn resolve_step_cwd(step: data.BootStep, worktree: str) -> str {
+    if step.cwd.is_empty() { worktree.clone() } else if step.cwd.starts_with("/") { step.cwd.clone() } else { std.path.join(worktree, step.cwd) }
+}
+
+priv fn decode_chunked_body(raw: str) -> str {
+    let (out, rem) = (std.bytes.Bytes.new(), raw.clone())
+    loop {
+        let .Some(crlf) = (try rem.find("\r\n")).ok() else { break }
+        let (chunk_len, line): (u64, str) = (0, rem[..crlf].clone())
+        let hex_hdr = line.split(";")[0].trim().clone()
+        for b in std.bytes.of_str(hex_hdr) {
+            let d: u64 = if b >= '0' && b <= '9' { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a' + 10).to_u64() } else if b >= 'A' && b <= 'F' { (b - 'A' + 10).to_u64() } else { break }
+            chunk_len = chunk_len * 16 + d
+        }
+        if chunk_len == 0 || crlf + 2 + chunk_len > rem.len() { break }
+        out.push_str(rem[crlf + 2..crlf + 2 + chunk_len])
+        let next = crlf + 2 + chunk_len
+        if next + 2 <= rem.len() && rem[next..next + 2] == "\r\n" { rem = rem[next + 2..].clone() } else { break }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn parse_http_exchange(raw: str) -> capsules.HttpExchangeRes {
+    let sep = (try raw.find("\r\n\r\n")).ok() ?? raw.len()
+    let hdrs = raw[..sep].clone(); let lines = hdrs.split("\r\n")
+    if lines.is_empty() { return capsules.HttpExchangeRes { error: "empty HTTP response" } }
+    let parts = lines[0].split(" ")
+    let status = if parts.len() >= 2 { (try std.text.parse_u64(parts[1].trim())).ok().map({ move n => n.to_u16() }) ?? 0 } else { 0 }
+    let (headers, chunked): (Vec<(str, str)>, bool) = ([], false)
+    for i in 1..lines.len() {
+        let .Some(c) = (try lines[i].find(":")).ok() else { continue }
+        let (k, v) = (lines[i][..c].trim().clone(), lines[i][c + 1..].trim().clone())
+        if std.text.eq_ignore_ascii_case(k, "transfer-encoding") && std.text.lower(v).contains("chunked") { chunked = true }
+        headers.push((k, v))
+    }
+    let body = if sep + 4 <= raw.len() { raw[sep + 4..].clone() } else { "" }
+    capsules.HttpExchangeRes { status, headers, body: if chunked { decode_chunked_body(body) } else { body } }
+}
+
+priv fn drain_world_err(handle: u64, wait_ms: u64, mut last_err: str) -> Option<i32> needs { outside.Worlds } {
+    for pass in 0..8u64 {
+        let .Ok(.Polled(p)) = (try outside.Worlds.step(.Poll { handle, wait_ms: if pass == 0 { wait_ms } else { 0 } })) else { break }
+        for (stream, line) in p.lines { if stream == "stderr" && !line.trim().is_empty() { last_err = base.first_chars(line.trim(), 160) } }
+        if p.exited is .Some(code) { return .Some(code) }
+        if p.lines.is_empty() { break }
+    }
+    .None
+}
+
+/// Bounded loopback HTTP/1.1 exchange through an authenticated S4 front door (shared by `GraphOwner` & `LiveWorldRuntime`).
+pub fn front_door_exchange(world: capsules.BootedWorld, req: capsules.HttpExchangeReq, cookie: str, timeout_ms: u64) -> capsules.HttpExchangeRes
+    needs { outside.Worlds, std.sys.Net, std.sys.Clock, engine.Codes } {
+    if !outside.is_allocated_loopback_port(world.front_door_port, true) { return capsules.HttpExchangeRes { error: "invalid front-door loopback port" } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(world.front_door_port), .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch { e => return capsules.HttpExchangeRes { error: e.kind.message() } }
+    defer std.sys.Net.close_quiet(move fd)
+    let _ = engine.Codes.socket_timeout(fd.borrow().raw_fd(), if world.world_handle != 0 { 80 } else { timeout_ms })
+    let (deadline, wire) = (std.sys.Clock.now() + timeout_ms * 1_000_000, std.bytes.Bytes.new())
+    wire.push_str("${req.method} ${req.path} HTTP/1.1\r\nHost: 127.0.0.1:${world.front_door_port}\r\nX-Clawban-World-Token: ${world.auth_token}\r\n")
+    if !cookie.is_empty() { wire.push_str("Cookie: $cookie\r\n") }
+    for (hk, hv) in req.headers { wire.push_str("$hk: $hv\r\n") }
+    if !req.body.is_empty() { wire.push_str("Content-Type: application/json\r\nContent-Length: ${req.body.len()}\r\n") } else if req.method == "POST" || req.method == "PUT" { wire.push_str("Content-Length: 0\r\n") }
+    wire.push_str("Connection: close\r\n\r\n")
+    if !req.body.is_empty() { wire.push_str(req.body) }
+    if (try std.sys.Net.send(fd, wire.view_of())).is_err() { return capsules.HttpExchangeRes { error: "front-door send failed" } }
+    let (buf, ignored_err) = (std.bytes.Bytes.new(), "")
+    while buf.len() < 65_536 {
+        if world.world_handle != 0 { let _ = drain_world_err(world.world_handle, 0, mut ignored_err) }
+        match (try std.sys.Net.recv_upto(fd, mut buf, 4096)) {
+            .Ok(n) if n > 0 => ()
+            .Ok(_) => break
+            .Err(e) => if world.world_handle == 0 || std.sys.Clock.now() >= deadline { return capsules.HttpExchangeRes { error: "ERR_TIMEOUT: ${e.kind.message()}" } }
+        }
+    }
+    parse_http_exchange(std.text.from_utf8_lossy(buf))
+}
+
+/// Production `capsules.CapsuleWorldRuntime` using `outside.Worlds` + `worlds.ProxyService` + `std.sys.Net`.
+pub layer LiveWorldRuntime: capsules.CapsuleWorldRuntime needs { outside.Worlds, worlds.ProxyService, std.sys.Net, std.sys.Clock, std.sys.Process, engine.Codes } {
+    fn boot(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, schedule_json: str, timeout_ms: u64) -> Result<capsules.BootedWorld, str> {
+        let port = outside.Worlds.allocate_port() catch { e => return .Err("port allocation failed: ${e.why}") }
+        let (deadline, pid_self) = (std.sys.Clock.now() + timeout_ms * 1_000_000, std.sys.Process.pid())
+        for i in 0..steps.len() {
+            let (step, is_srv) = (steps[i].clone(), !steps[i].ready_path.is_empty() || i + 1 == steps.len())
+            let spec = outside.WorldSpawn { world_id: data.WorldId.new("cap-$pid_self-$i"), repo: repo.clone(), cwd: resolve_step_cwd(step, worktree), worktree_root: worktree_root.clone(), clawban_worktree: true, program: step.command.clone(), args: step.args.clone(), env: [(e.key.clone(), e.value.clone()) for e in step.env], host: "127.0.0.1", port, port_allocated: true, approved: true }
+            let proc = outside.Worlds.spawn(spec) catch { e => return .Err("spawn '${step.name}' failed: ${e.why}") }
+            let last_err = ""
+            if !is_srv {
+                let done = false
+                while std.sys.Clock.now() < deadline {
+                    if drain_world_err(proc.handle, 20, mut last_err) is .Some(code) {
+                        let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 100 })).is_ok()
+                        if code == 0 { done = true; break } else { return .Err("build step '${step.name}' failed (exit $code): $last_err") }
+                    }
+                }
+                if !done { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok(); return .Err("build step '${step.name}' timed out") }
+                continue
+            }
+            let ready_path = if step.ready_path.is_empty() { "/" } else { step.ready_path.clone() }
+            while std.sys.Clock.now() < deadline {
+                if drain_world_err(proc.handle, 15, mut last_err) is .Some(code) { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 100 })).is_ok(); return .Err("server failed to boot (exit $code): $last_err") }
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port, port_allocated: true, path: ready_path.clone(), pid: proc.pid, timeout_ms: 200 })) is .Ok(.Probed(pr)) {
+                    if pr.ready && pr.pid_alive {
+                        let proxy = worlds.ProxyService.start(port) catch { e => { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok(); return .Err("S4 front door failed: ${e.why}") } }
+                        if !schedule_json.is_empty() { worlds.ProxyService.set_schedule(proxy.handle, schedule_json) }
+                        return .Ok(capsules.BootedWorld { world_handle: proc.handle, proxy_handle: proxy.handle, front_door_port: proxy.front_door_port, auth_token: proxy.token })
+                    } else if !pr.pid_alive { let _ = drain_world_err(proc.handle, 20, mut last_err); let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 100 })).is_ok(); return .Err("server exited before ready: $last_err") }
+                }
+            }
+            let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok()
+            return .Err("server boot timed out (${timeout_ms}ms)")
+        }
+        .Err("unapproved or missing boot recipe: no server step")
+    }
+    fn request(world: capsules.BootedWorld, req: capsules.HttpExchangeReq, cookie: str, timeout_ms: u64) -> capsules.HttpExchangeRes { front_door_exchange(world, req, cookie, timeout_ms) }
+    fn stop(world: capsules.BootedWorld) {
+        if world.proxy_handle != 0 { worlds.ProxyService.stop(world.proxy_handle) }
+        if world.world_handle != 0 { let _ = (try outside.Worlds.step(.Stop { handle: world.world_handle, grace_ms: 500 })).is_ok() }
+    }
+}
