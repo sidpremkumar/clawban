@@ -46,6 +46,9 @@ def look_at_info(app, told):
         same(key, info.get(key), wants)
     if len({bool(info.get(key)) for key in UPDATES}) != 1:
         bad.append(f"it has only some of {', '.join(UPDATES)}")
+    # Without this, a release would turn away every update that is signed as it is.
+    if info.get("ClawbanUpdateRequirement"):
+        same("whether it meets its own ClawbanUpdateRequirement", subprocess.run(["codesign", "--verify", f"-R={info['ClawbanUpdateRequirement']}", str(app)], capture_output=True, check=False).returncode, 0)
     if not (app / f"Contents/Resources/{info.get('CFBundleIconFile')}.icns").is_file():
         bad.append("the app has no icon")
 

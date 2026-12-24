@@ -26,7 +26,7 @@ test "a new version waits in Settings until the user presses for it" {
     r.hear(.Update { it: .Said("downloading 50") })
     assert r.says("Downloading 0.1.8: 50%, then restarting")
     r.hear(.Update { it: .Said("ready ") })
-    assert r.todo() == [.Install] && r.says("Restarting into 0.1.8")
+    assert r.todo() == [.Install] && r.says("0.1.8 goes in when Clawban quits")
     r.hear(.Update { it: .Said("refused it is another app") })
     assert r.says("Update refused: it is another app") && r.todo().is_empty()
 }
@@ -62,6 +62,7 @@ test "the updater follows the track that the settings have, but not while one is
     beta.app.value.beta_updates = true
     r.a.window.takes_settings(data.SettingsPage { settings: beta }, 9)
     assert r.todo() == [.Look, .Fetch]
-    r.hear(.Update { it: .Said("refused the disk is full") })
-    assert r.todo() == [.Follow { beta: true }]
+    // What the track before had on its way is let go, and the other one followed.
+    r.hear(.Update { it: .Said("ready ") })
+    assert r.todo() == [.Skip, .Follow { beta: true }]
 }

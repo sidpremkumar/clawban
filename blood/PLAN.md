@@ -60,17 +60,17 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,280 | | |
-| [2 Window](#2-window) | 14,830 | 11,500 | | |
+| [2 Window](#2-window) | 14,830 | 11,520 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,630 | 4,620 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,420 | 4,520 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,210 | 30,230 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,080 | 4,920 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 28,720 | 21,540 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 28,780 | 21,560 | | |
 | [9 iPhone](#9-iphone) | 3,990 | 1,830 | | |
-| [10 Updates and signing](#10-updates-and-signing) | 1,790 | 550 | | |
+| [10 Updates and signing](#10-updates-and-signing) | 1,640 | 600 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **100,330** | **80,990** | | |
+| **Total** | **100,240** | **81,080** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -82,7 +82,7 @@ too low, and no feature was added for it. **Product code, counted without the pr
 the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** It is
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 100,330. Below that, lines may move between steps when the pull request names it.
+test or check is cut for it. The rows add up to 100,240. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
@@ -249,7 +249,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 1,790 lines, 550 of tests.*
+*Budget: 1,640 lines, 600 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 

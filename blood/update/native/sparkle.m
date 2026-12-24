@@ -76,11 +76,14 @@ static NSString *wrong_app(NSURL *app, NSString *wanted, NSString *id, NSString 
 
 @interface ClawbanDriver : NSObject // SPUUserDriver, and SPUUpdaterDelegate
 @property NSString *feed;
-// The build that is on its way, and what waits for a word: to fetch it, and to install it.
+// The build that is on its way, and what waits for a word: to fetch it, and to install it. The word to install can be taken back until the app quits.
 @property NSString *build;
 @property (copy) void (^fetch)(Choice), (^install)(Choice);
 @property uint64_t expects, has;
+// The feed is another one since the last look began: what that finds is of the old one. And somebody asked while Sparkle was busy: one look follows.
+@property bool moved, wanted;
 @end
+static void look(id<Updater> updater);
 @implementation ClawbanDriver
 - (NSString *)feedURLStringForUpdater:(id)updater { (void)updater; return self.feed; }
 - (void)showUpdatePermissionRequest:(id)request reply:(void (^)(id))reply {
@@ -91,6 +94,8 @@ static NSString *wrong_app(NSURL *app, NSString *wanted, NSString *id, NSString 
 }
 - (void)showUserInitiatedUpdateCheckWithCancellation:(void (^)(void))cancel { (void)cancel; tell(@"checking", @""); }
 - (void)showUpdateFoundWithAppcastItem:(id<Item>)item state:(id<State>)state reply:(void (^)(Choice))reply {
+    if (self.moved) return reply(ChoiceDismiss);
+    self.wanted = false;
     self.build = item.versionString;
     // One that waits already, from before this app was started: it is looked at like any other.
     if (state.stage == StageInstalling) return [self showReadyToInstallAndRelaunch:reply];
@@ -119,6 +124,23 @@ static NSString *wrong_app(NSURL *app, NSString *wanted, NSString *id, NSString 
 - (void)showInstallingUpdateWithApplicationTerminated:(BOOL)ended retryTerminatingApplication:(void (^)(void))again { (void)ended, (void)again; }
 - (void)showUpdateInstalledAndRelaunched:(BOOL)relaunched acknowledgement:(void (^)(void))done { (void)relaunched; done(); }
 - (void)dismissUpdateInstallation { self.fetch = self.install = nil; }
+- (BOOL)updater:(id)updater mayPerformUpdateCheck:(NSInteger)check error:(NSError **)error { (void)updater, (void)check, (void)error; self.moved = false; return YES; }
+// Every look ends here, also one of Sparkle's own that found nothing or failed: only this delegate hears of those.
+- (void)updater:(id<Updater>)updater didFinishUpdateCycleForUpdateCheck:(NSInteger)check error:(NSError *)error {
+    (void)check, (void)error;
+    self.fetch = self.install = nil;
+    // Sparkle writes down a leftover that is let go as skipped by the user, and never names it by itself again. Nobody can skip one here.
+    for (NSString *key in @[@"SUSkippedVersion", @"SUSkippedMajorVersion", @"SUSkippedMajorSubreleaseVersion"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    if (self.wanted) look(updater); else tell(@"ended", @"");
+}
+// Sparkle is busy, too, while it only finds out when to look the next time. No look ends then, but this comes.
+- (void)updater:(id<Updater>)updater willScheduleUpdateCheckAfterDelay:(NSTimeInterval)delay {
+    (void)delay;
+    if (self.wanted) return look(updater);
+    if (!self.moved) return;
+    self.moved = false; // Once: this comes again after it.
+    dispatch_async(dispatch_get_main_queue(), ^{ [updater resetUpdateCycle]; });
+}
 @end
 
 static ClawbanDriver *g_driver;
@@ -154,22 +176,29 @@ uint64_t update_start(void) {
     g_updater = updater;
     return RUNS | (updater.automaticallyChecksForUpdates ? LOOKS : 0) | (beta ? IS_BETA : 0);
 }
-void update_look(void) { if (g_updater && !g_updater.sessionInProgress) [g_updater checkForUpdates]; }
+// While Sparkle is busy by itself, it starts no other look, and says nothing of it.
+static void look(id<Updater> updater) {
+    g_driver.wanted = updater.sessionInProgress;
+    if (g_driver.wanted) tell(@"busy", @""); else [updater checkForUpdates];
+}
+void update_look(void) { look(g_updater); }
 void update_by_itself(uint64_t on) { g_updater.automaticallyChecksForUpdates = on != 0; }
-// Another track. What was found on the one before is let go.
+void update_fetch(void) { void (^go)(Choice) = g_driver.fetch; g_driver.fetch = nil; if (go) go(ChoiceInstall); else tell(@"gone", @""); }
+// Ends the app, puts the new one in its place and opens that.
+void update_install(void) { if (g_driver.install) g_driver.install(ChoiceInstall); }
+// Not that one after all: also when it only waits for the app to quit.
+void update_skip(void) { void (^go)(Choice) = g_driver.install; g_driver.install = nil; if (go) go(ChoiceSkip); }
+// Another track. What was found on the one before is let go, whether it is unpacked already or not.
 void update_follow(uint64_t beta) {
     [NSUserDefaults.standardUserDefaults setBool:beta != 0 forKey:BETA];
     g_driver.feed = [NSBundle.mainBundle objectForInfoDictionaryKey:feed_key(beta)];
+    g_driver.moved = true;
+    update_skip();
     void (^fetch)(Choice) = g_driver.fetch;
     g_driver.fetch = nil;
     if (fetch) fetch(ChoiceDismiss);
     [g_updater resetUpdateCycle];
 }
-void update_fetch(void) { void (^go)(Choice) = g_driver.fetch; g_driver.fetch = nil; if (go) go(ChoiceInstall); }
-// Ends the app, puts the new one in its place and opens that.
-void update_install(void) { void (^go)(Choice) = g_driver.install; g_driver.install = nil; if (go) go(ChoiceInstall); }
-// It is ready, but nobody asked for it.
-void update_skip(void) { void (^go)(Choice) = g_driver.install; g_driver.install = nil; if (go) go(ChoiceSkip); }
 
 uint64_t update_next(void) { return g_news.firstObject.length; }
 void update_take(uint8_t *text, size_t n) { [g_news.firstObject getBytes:text length:n]; if (g_news.count) [g_news removeObjectAtIndex:0]; }

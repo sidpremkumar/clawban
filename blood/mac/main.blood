@@ -539,8 +539,8 @@ impl shell.App<Win, Msg> for Mac {
             .PictureFile { path, .. } => .Some(.PictureFile { path: path.clone() })
             .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
-            .Picture { id, image, w, h, ms, .. } => { if a.window.icons.hears(id, .Some(image), w, h) is .Some(msg) { return .Some(msg) }; a.window.chats.pictured(id, .Some(image), w, h, ms) }
-            .NoPicture { id, .. } => { if a.window.icons.hears(id, .None, 0, 0) is .Some(msg) { return .Some(msg) }; a.window.chats.pictured(id, .None, 0, 0, 0) }
+            .Picture { id, image, w, h, ms, .. } => { if a.window.icons.hears(id, .Some(image), w, h) is .Some(msg) { return .Some(msg) }; if a.window.making.pictured(id, .Some(image), w, h) is .Some(msg) { return .Some(msg) }; a.window.chats.pictured(id, .Some(image), w, h, ms) }
+            .NoPicture { id, .. } => { if a.window.icons.hears(id, .None, 0, 0) is .Some(msg) { return .Some(msg) }; if a.window.making.pictured(id, .None, 0, 0) is .Some(msg) { return .Some(msg) }; a.window.chats.pictured(id, .None, 0, 0, 0) }
         }
     }
 

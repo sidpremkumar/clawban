@@ -118,7 +118,7 @@ priv fn draw_agent(mut v: ui.View<In>, title: str, who: Sitter, has_captain: boo
     if has_captain { kit.icon_button(mut v, "back", "Back to the captain", "chevron.left", kit.ButtonLook {}, t, .Back) }
     draw_state(mut v, "state", title, who.is, false, t)
     // It takes what the buttons leave, and is cut off there.
-    v.row("title", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("name", title, t.words(mut v, .Title, .Text)) }
+    kit.one_line(mut v, "title", title, t.words(mut v, .Title, .Text))
     if has_more { kit.icon_button(mut v, "switch", "Switch to the captain or an agent's chat", "chevron.down", kit.ButtonLook {}, t, .Menu { which: .Chats }) }
     kit.icon_button(mut v, "app", "Open in ${short_name(who.app)}", "arrow.up.right.square", kit.ButtonLook {}, t, .ShowAgent)
     kit.icon_button(mut v, "card", "Show the card", "square.stack", kit.ButtonLook {}, t, .ShowCard)

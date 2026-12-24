@@ -21,7 +21,7 @@ test "an update that is asked for is looked for, fetched and put in, however bus
     let u = Updates {}
     assert u.ask() == .Some(.Look) && u.ask() == .Some(.Look)
     assert hears(mut u, ["checking "]).is_empty() && u.ask() is .None && u.says() == "Checking for updates, then restarting"
-    assert hears(mut u, COMES.to_vec()) == [.Fetch, .Install] && u.says() == "Restarting into 0.1.8" && u.ask() is .None
+    assert hears(mut u, COMES.to_vec()) == [.Fetch, .Install] && u.says() == "0.1.8 goes in when Clawban quits" && u.ask() is .None
     // Sparkle couldn't, after all.
     assert hears(mut u, ["refused the disk is full"]).is_empty() && u.says() == "Update refused: the disk is full"
     // One that was found already isn't looked for again.
@@ -36,9 +36,38 @@ test "an update that is asked for is looked for, fetched and put in, however bus
     }
 }
 
+test "a wish is over with the look that it was for, and one made while Sparkle looks by itself gets a look of its own" {
+    let u = Updates {}
+    // That one follows by itself (native/sparkle.m), so nothing asks for a second.
+    assert u.ask() == .Some(.Look) && hears(mut u, ["busy "]).is_empty() && u.says() == "Checking for updates, then restarting" && u.ask() is .None
+    assert hears(mut u, ["checking ", "none ", "ended "]).is_empty() && !u.is_asked && u.state is .UpToDate
+    assert hears(mut u, ["found 0.1.8"]).is_empty() && u.state is .Found { .. }
+    // Also when it ends in an error.
+    let u = Updates { state: .Refused { why: "no network" } }
+    assert u.ask() == .Some(.Look) && hears(mut u, ["busy ", "checking ", "refused no network", "ended ", "ended "]).is_empty() && !u.is_asked && u.says() == "Update refused: no network"
+    // The user's own look ends without a word, wherever it was.
+    for at in 0..COMES.len() + 1 {
+        let u = Updates {}
+        let _ = u.ask()
+        let _ = hears(mut u, ["checking "])
+        for line in COMES[..at] { let _ = u.hear(line) }
+        assert hears(mut u, ["ended "]).is_empty() && !u.is_asked && u.state is .Idle
+        assert hears(mut u, ["found 0.1.8"]).is_empty()
+    }
+    // What was found is let go again: a press looks anew, whether the end was heard before it or not.
+    let u = Updates {}
+    assert hears(mut u, ["found 0.1.8", "ended "]).is_empty() && u.state is .Idle && u.ask() == .Some(.Look)
+    let u = Updates {}
+    assert hears(mut u, ["found 0.1.8"]).is_empty() && u.ask() == .Some(.Fetch)
+    assert hears(mut u, ["gone "]) == [.Look] && hears(mut u, ["checking ", "none ", "ended "]).is_empty() && !u.is_asked
+    // A look by itself that does find one is as good as the user's.
+    let u = Updates {}
+    assert u.ask() == .Some(.Look) && hears(mut u, ["busy ", "found 0.1.8"]) == [.Fetch] && hears(mut u, ["refused the disk is full", "ended "]).is_empty()
+}
+
 test "why an update was refused stays until somebody looks again" {
     let u = Updates { is_asked: true }
-    assert hears(mut u, ["found 0.1.8", "downloading 9", "refused it isn't signed by the maker of this app"]) == [.Fetch]
+    assert hears(mut u, ["found 0.1.8", "downloading 9", "refused it isn't signed by the maker of this app", "ended "]) == [.Fetch]
     assert u.says() == "Update refused: it isn't signed by the maker of this app" && u.look() == .Some(.Look)
 }
 
@@ -84,12 +113,21 @@ test "another track forgets what the last one offered" {
     assert u.follow(true) == .Some(.Follow { beta: true }) && u.state is .Idle
     // Not while one is on its way: it would go in on a wish for the other track.
     let asked = Updates { is_on: true }
-    assert asked.ask() == .Some(.Look) && asked.follow(true) is .None
+    assert asked.ask() == .Some(.Look)
     for (line, says) in [("checking ", "Checking for updates"), ("found 0.1.8", "0.1.8 is there"), ("downloading 50", "Downloading 0.1.8: 50%"), ("unpacking ", "Checking 0.1.8")] {
         let _ = asked.hear(line)
-        assert asked.says() == "$says, then restarting" && asked.follow(true) is .None && !asked.beta
+        assert asked.says() == "$says, then restarting" && asked.follow(true) is .None && !asked.beta && asked.follow(false) is .None
     }
-    assert hears(mut asked, ["refused it is another app"]).is_empty() && asked.follow(true) == .Some(.Follow { beta: true })
+    // So it doesn't go in once it is unpacked, and the track is followed then. One who comes back in time gets it.
+    let back = asked.clone()
+    assert asked.follow(true) is .None && back.follow(true) is .None
+    assert hears(mut asked, ["ready "]) == [.Skip] && !asked.is_asked && asked.follow(true) == .Some(.Follow { beta: true })
+    assert back.follow(false) is .None && hears(mut back, ["ready "]) == [.Install]
+    // It is ready and waits for the app to quit, as the user stayed: it is let go all the same.
+    assert back.state is .Installing { .. } && back.follow(true) == .Some(.Follow { beta: true }) && back.state is .Idle
+    // Nor is one fetched that a look finds which was under way.
+    let early = Updates { is_on: true, is_asked: true }
+    assert hears(mut early, ["checking "]).is_empty() && early.follow(true) is .None && hears(mut early, ["found 0.1.8"]).is_empty() && early.follow(true) == .Some(.Follow { beta: true })
     let none = Updates {}
     assert none.follow(true) is .None
 }

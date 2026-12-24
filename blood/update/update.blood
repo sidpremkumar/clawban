@@ -40,8 +40,10 @@ pub shareable extern service Sparkle {
     pub looks: bool = false
     pub beta: bool = false
     pub state: State = .Idle
-    /// The user asked to restart into it. Nothing else sets this.
+    /// The user asked to restart into it. Nothing else sets this, and it is over when the look ends that it was for.
     pub is_asked: bool = false
+    /// The user went to the other track while this one was on its way. It may not go in any more.
+    is_left: bool = false
 }
 
 pub fn State.version(s: State) -> Option<str> {
@@ -53,7 +55,7 @@ pub fn Updates.says(u: Updates) -> str {
     let line = match u.state {
         .Idle => "Not checked yet", .Checking => "Checking for updates", .UpToDate => "Up to date", .Found { version } => "$version is there"
         .Fetching { version, percent } => "Downloading $version: $percent%", .Unpacking { version } => "Checking $version"
-        .Installing { version } => "Restarting into $version", .Refused { why } => "Update refused: $why"
+        .Installing { version } => "$version goes in when Clawban quits", .Refused { why } => "Update refused: $why"
     }
     if u.is_asked { "$line, then restarting" } else { line }
 }
@@ -64,21 +66,34 @@ pub fn Updates.hear(mut u: Updates, line: str) -> Option<Do> {
     let more = line.strip_prefix("$what ") ?? ""
     let version = u.state.version() ?? ""
     match what {
-        "checking" => u.state = .Checking
+        // Busy: Sparkle does something by itself, and looks for the user after that.
+        "checking" | "busy" => u.state = .Checking
+        // Sparkle has let go of what it found.
+        "gone" => {
+            u.state = .Idle
+            return .Some(.Look)
+        }
+        // A look is over, and nothing waits for a word any more.
+        "ended" => {
+            u.is_asked = false
+            if !(u.state is .UpToDate | .Refused { .. }) { u.state = .Idle }
+        }
         "none" => {
             u.state = .UpToDate
             u.is_asked = false
         }
         "found" => {
             u.state = .Found { version: more }
+            u.is_asked = u.is_asked && !u.is_left
             if u.is_asked { return .Some(.Fetch) }
         }
         "downloading" => u.state = .Fetching { version, percent: std.num.parse_u64(more) ?? 0 }
         "unpacking" => u.state = .Unpacking { version }
         "ready" => {
-            // It waits from before the app was started, and nobody asked this one for it.
-            if !u.is_asked {
+            // It waits from before the app was started, and nobody asked this one for it. Or it is of the track that the user left.
+            if !u.is_asked || u.is_left {
                 u.state = .Idle
+                u.is_asked = false
                 return .Some(.Skip)
             }
             u.is_asked = false
@@ -104,10 +119,12 @@ pub fn Updates.ask(mut u: Updates) -> Option<Do> {
 /// The user looks for one. Nothing goes in by that.
 pub fn Updates.look(u: Updates) -> Option<Do> { match u.state { .Idle | .UpToDate | .Refused { .. } => .Some(.Look), _ => .None } }
 
-/// Another track. What the last one had to offer is forgotten. While something is on its way nothing changes, and it is asked again later: Sparkle
-/// can't be told to drop that, and it would go in with a wish that was meant for the other track.
+/// Another track. What the last one had to offer is forgotten, also when it only waits for the app to quit. While something is on its way it is
+/// asked again later, as Sparkle can't be told to drop that, and what is on its way doesn't go in.
 pub fn Updates.follow(mut u: Updates, beta: bool) -> Option<Do> {
-    if !u.is_on || beta == u.beta || u.is_asked || u.state is .Checking | .Fetching { .. } | .Unpacking { .. } | .Installing { .. } { return .None }
+    u.is_left = u.is_on && beta != u.beta
+    if !u.is_left || u.is_asked || u.state is .Checking | .Fetching { .. } | .Unpacking { .. } { return .None }
+    u.is_left = false
     u.beta = beta
     u.state = .Idle
     .Some(.Follow { beta })

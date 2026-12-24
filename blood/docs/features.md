@@ -252,9 +252,9 @@ line here is open**, that is until every line says "merged".
 | A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | not begun | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
-| New Session shows small pictures of its images and videos, and opens them on a press, as a chat does | 8 | 3b | not begun | – |
-| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,790 / 550 |
+| New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | being built | – |
+| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,640 / 600 |
 | Updates: the app looks for a new version, says so, and gets it when the user presses for it, after our own look at who signed it. No setting, stored value or feed puts one in without that press | 10 | 3b | being built | – |
-| Updates: the whole trial of `scripts/update/check.sh`, the kill between the unpacking and our look included. It needs an unlocked Mac that nobody touches. Automatic installs stay off until it has passed | 10 | Open | not begun | – |
+| Updates: the whole trial of `scripts/update/check.sh`, the kill between the unpacking and our look included, and a build that is taken back while it waits for the app to quit. It needs an unlocked Mac that nobody touches. Automatic installs stay off until it has passed | 10 | Open | not begun | – |
 | No Blood release build, and no update offered to anybody, before the full run has passed: an install that the user presses for takes the same path | 10 | Open | not begun | – |
 | The packed app looks at macOS's input monitoring when it starts, and asks for nothing. That macOS itself does this, and nothing of ours, isn't proved: look at the packed app again | 12 | 3b | not begun | – |

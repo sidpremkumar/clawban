@@ -1,6 +1,7 @@
 /// `update` in an app that has only that in it: takes each step as the user would, and prints what Sparkle told and what the app then says.
 /// `look` ends once it is known whether there is a new build, `fetch` once that is ready or refused, and `install` puts it in: the app ends by that.
 /// `wait` asks for nothing: it is what comes of Sparkle's own look, and it ends when that found a new build and nothing more came for a while.
+/// `press` is the user's press while Sparkle looks by itself, and `early` one as soon as the app is there.
 /// `hold` is `fetch`, but stays, for whoever kills it. Without any of these, as macOS opens the new build, it says who it is and ends.
 /// Each line goes to the file `log` beside the bundle, too: nobody sees what an app prints that macOS opened.
 namespace update.trial
@@ -35,7 +36,7 @@ priv fn say(line: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
 priv fn run() -> u8 needs { Needs } {
     let args = std.os.args()
     let what = if args.is_empty() { "" } else { args[0].clone() }
-    if !["look", "wait", "fetch", "hold", "install"].any({ one => one == what }) {
+    if !["look", "wait", "press", "early", "fetch", "hold", "install"].any({ one => one == what }) {
         say("opened")
         return 0
     }
@@ -48,6 +49,10 @@ priv fn run() -> u8 needs { Needs } {
     }
     let next: Option<update.Do> = if what == "install" { u.ask() } else if what == "wait" { .None } else { u.look() }
     let quiet: u64 = 0
+    if what == "press" || what == "early" {
+        Turns.turn(if what == "press" { 300 } else { 1 })
+        next = u.ask()
+    }
     for _ in 0..MOST {
         if next is .Some(it) { update.act(it) }
         next = .None
@@ -60,7 +65,7 @@ priv fn run() -> u8 needs { Needs } {
             say("  ${u.says()}")
         }
         match u.state {
-            .Found { .. } => if what == "look" || (what == "wait" && quiet > QUIET) { return 0 } else if what != "wait" && what != "install" && next is .None { next = .Some(.Fetch) }
+            .Found { .. } => if what == "look" || (what == "wait" && quiet > QUIET) { return 0 } else if what != "wait" && what != "press" && what != "early" && what != "install" && next is .None { next = .Some(.Fetch) }
             .UpToDate | .Refused { .. } => return 2
             _ => ()
         }

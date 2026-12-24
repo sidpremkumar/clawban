@@ -65,9 +65,13 @@ swift -e 'import CryptoKit
 let key = Curve25519.Signing.PrivateKey()
 print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentation.base64EncodedString())' >"$T/keys" || exit 1
 read -r secret public <"$T/keys" && echo "$secret" >"$T/key"
-/usr/bin/python3 -I -u -c 'import functools, http.server as h, sys
+/usr/bin/python3 -I -u -c 'import functools, http.server as h, os, sys, time
 class Quiet(h.SimpleHTTPRequestHandler):
-    def log_message(self, *_): print(self.path, file=sys.stderr, flush=True)
+    def log_message(self, *_): pass
+    def do_GET(self):
+        print(self.path, file=sys.stderr, flush=True)
+        if os.path.exists(sys.argv[1] + "/slow"): time.sleep(1.5)
+        super().do_GET()
 s = h.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=sys.argv[1])); print(s.server_port, flush=True); s.serve_forever()' "$T/www" >"$T/port" 2>"$T/asked" &
 server=$!
 for _ in {1..50}; do [ -s "$T/port" ] && break; sleep 0.1; done
@@ -118,6 +122,22 @@ old; "$T/run/It.app/Contents/MacOS/it" wait >/dev/null; is $? 0 "^found 0.1.2"
 [ "$(grep -v "^ " "$T/run/log" | paste -sd ' ' -)" = "started found 0.1.2" ] && ! grep -q "zip" "$T/asked" || { failed=1; echo "FAIL  $what:"; cat "$T/run/log" "$T/asked"; }
 [ "$(defaults read "$id" SUAutomaticallyUpdate)" = 1 ] || { failed=1; echo "FAIL  $what: the stored yes wasn't there"; }
 defaults delete "$id" >/dev/null
+# Sparkle says nothing of a look of its own that finds nothing. Its end is heard all the same, and nothing stays written down as skipped.
+# pressed MODE CODE LINES LOOKS: what Sparkle told, and how often the feed was asked for.
+pressed() {
+    local before; before="$(grep -c "feed.xml" "$T/asked")"
+    old; "$T/run/It.app/Contents/MacOS/it" "$1" >/dev/null; is $? "$2" "^started"
+    before="$(grep -v "^ " "$T/run/log" | sed 's/^refused.*/refused/' | tr -d '\n' | tr -s ' ')$(($(grep -c "feed.xml" "$T/asked") - before))"
+    [[ "$before" =~ ^$3$4$ ]] || { failed=1; echo "FAIL  $what: $before"; }
+}
+what="a press while Sparkle looks by itself gets one look of its own"
+offer new 1; touch "$T/www/slow"; defaults write "$id" SUSkippedVersion 9
+pressed press 2 "started ?busy checking none " 2
+! defaults read "$id" SUSkippedVersion >/dev/null 2>&1 || { failed=1; echo "FAIL  $what: a version is still skipped"; }
+what="and one while it only finds out when to look the next time"; pressed early 2 "started ?(busy )?checking none " 1
+what="and one, too, when Sparkle's own ends in an error"
+mv "$T/www/feed.xml" "$T/www/away.xml"; defaults delete "$id" >/dev/null; pressed press 2 "started ?busy checking refused ?" 2
+mv "$T/www/away.xml" "$T/www/feed.xml"; rm "$T/www/slow"; defaults delete "$id" >/dev/null
 [ "${1:-}" != --reads ] || exit $failed
 
 # From here on Sparkle's installer runs. All of it ends when somebody touches the Mac, when macOS asks something, or when nothing moves any more.
