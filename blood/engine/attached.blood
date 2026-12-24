@@ -16,13 +16,14 @@ priv const LONGEST_NAME: u64 = 120
 priv const LONGEST_ENDING: u64 = 16
 
 /// What the copy of a file is called: its own name on one line, with nothing hidden in it, no `]`, which ends the line with its path, no dot
-/// in front and not the name of the mark. One that comes out as it went in is a name that a copy may have.
+/// in front, and not the name of the mark or of a picture's copy. One that comes out as it went in is a name that a copy may have.
 pub fn file_name(given: str) -> str {
     let plain: str = base.one_line(base.printable(given)).replace("/", "-").replace("[", "(").replace("]", ")")
     let start: u64 = 0
     while start < plain.len() && (plain[start..].starts_with(".") || plain[start..].starts_with(" ")) { start += 1 }
     let name: str = plain[start..].clone()
     if name.is_empty() || std.text.eq_ignore_ascii_case(name, UNSENT) { return "file" }
+    if std.text.eq_ignore_ascii_case(name, data.PICTURE_FILE) { return "picture.png" }
     if name.len() <= LONGEST_NAME { return name }
     let dot: u64 = name.rfind(".") ?? name.len()
     let ending: str = if name.len() - dot <= LONGEST_ENDING { name[dot..].clone() } else { "" }
@@ -113,17 +114,14 @@ fn is_name(name: str) -> bool {
     bytes.len() == 32 && bytes.all({ b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' })
 }
 
-/// The line that sends a file to an agent as a path, with a `]` behind it.
-const FILE_PATH: str = "[Attached file, sent as a file path. Open it to read it: "
-
 /// What the agent gets: the user's words, and a line for each picture and each file. Without words it is asked to look at them.
 fn with_lines(text: str, paths: Vec<str>) -> str {
     if paths.is_empty() { return text.clone() }
     let pictures: u64 = paths.count { path => is_picture(path) }
     let what: str = if pictures == paths.len() { "image" } else { "file" }
     let words: str = if !text.trim().is_empty() { text.clone() } else { "Please look at the attached $what${if paths.len() == 1 { "" } else { "s" }}." }
-    "$words\n\n${std.text.join(paths.map({ path => "${if is_picture(path) { data.IMAGE_PATH } else { FILE_PATH }}$path]" }), "\n")}"
+    "$words\n\n${std.text.join(paths.map({ path => "${if is_picture(path) { data.IMAGE_PATH } else { data.FILE_PATH }}$path]" }), "\n")}"
 }
 
-/// A file of that name is a picture for the agent, too, whoever called it so.
+/// Only a pasted picture's copy is called so: see [[file_name]].
 priv fn is_picture(path: str) -> bool { path.ends_with("/${data.PICTURE_FILE}") }

@@ -24,7 +24,7 @@ pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool) needs { Keeper
 }
 
 /// What the copy in it is called, if all that lies in it is what the app puts there, the mark too, and all of it from before `before`. That is
-/// one plain file under a name that [[file_name]] gives. Empty when no copy is there any more.
+/// one plain file: a pasted picture, or under a name that [[file_name]] gives. Empty when no copy is there any more.
 priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp) -> Option<str> needs { std.sys.Fs } {
     let path: str = all.path_of(name) catch { files.Failed { .. } => return .None }
     if !((std.sys.Fs.lstat(path) ?? return .None).kind is .Dir) { return .None }
@@ -34,7 +34,7 @@ priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp) -> O
         let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(path, entry.name)) ?? return .None
         if !(stat.kind is .File) || stat.modified.ns >= before.ns { return .None }
         if entry.name == UNSENT { is_marked = true } else if !(entry.name.starts_with(".") && entry.name.ends_with(LEFTOVER)) {
-            if !file.is_empty() || file_name(entry.name) != entry.name { return .None }
+            if !file.is_empty() || entry.name != data.PICTURE_FILE && file_name(entry.name) != entry.name { return .None }
             file = entry.name.clone()
         }
     }

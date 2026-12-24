@@ -7,13 +7,23 @@ priv const LEAST_FREE: u64 = 2_000_000_000
 priv const PART: u64 = 1_048_576
 priv const ONLY_USER: u32 = 384 // 0600
 
-/// A copy. `name` is "folder/name", as the engine takes it.
-@derive(Eq, Show) struct Copied { name: str, size: u64 }
+/// A copy, and how large it is.
+@derive(Eq, Show) pub struct Copied { pub path: str, pub size: u64 }
+
+/// For the thread that copies them, one after another.
+@derive(Eq) enum FileNeed {
+    Copy { id: u64, path: str }
+    /// The user took it out of the box, wherever it is on its way.
+    Stop { id: u64 }
+    /// The same for one that was copied already. It goes only while no message has it.
+    Drop { path: str }
+}
 
 /// Copies the file at `path`, which the user picked, dropped or pasted. A link is followed here, once, and the copy has the name of the file
-/// that was read. It may take long, for a file that iCloud has to bring first, so no window waits for it. Once `is_wanted` says no, or
-/// when anything goes wrong, nothing stays. No refusal says the path. `room` is how much the disk with a folder has left.
-fn copy_file(all: Option<files.Folder>, path: str, room: |str| -> u64, is_wanted: || -> bool) -> Copied needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+/// that was read. It may take long, for a file that iCloud has to bring first, so no window waits for it. When `asks` says that the user took
+/// file `id` out, the app quits or anything goes wrong, nothing stays. No refusal says the path. `room` is how much the disk with a folder has
+/// left. What else is to be copied goes into `waits`.
+fn copy_file(all: Option<files.Folder>, id: u64, path: str, room: |str| -> u64, asks: std.sync.Channel<FileNeed>, mut waits: Vec<(u64, str)>) -> Copied needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
     let .Some(folder) = all else { fail data.Refused { why: "Clawban can't use its folder for files." } }
     let unread = data.Refused { why: "The file can't be read." }
     if !path.starts_with("/") || path.contains("\0") { fail unread }
@@ -30,15 +40,15 @@ fn copy_file(all: Option<files.Folder>, path: str, room: |str| -> u64, is_wanted
     try {
         let place: str = folder.path_of(own) catch { files.Failed { .. } => fail data.Refused { why: "Clawban can't use its folder for files." } }
         if room(std.path.parent(place) ?? "") < LEAST_FREE + was.len { fail data.Refused { why: "The disk has less than 2 GB left with this file." } }
-        fill(place, file, from, was, is_wanted)?
+        fill(all, id, place, file, from, was, asks, mut waits)?
+        Copied { path: std.path.join(place, file), size: was.len }
     } catch { data.Refused { why, .. } => {
         drop_file(folder, own, file)
         fail data.Refused { why }
     } }
-    Copied { name: "$own/$file", size: was.len }
 }
 
-priv fn fill(place: str, file: str, from: std.os.Fd, was: std.sys.Stat, is_wanted: || -> bool) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+priv fn fill(all: Option<files.Folder>, id: u64, place: str, file: str, from: std.os.Fd, was: std.sys.Stat, asks: std.sync.Channel<FileNeed>, mut waits: Vec<(u64, str)>) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
     let changed = data.Refused { why: "The file changed while it was copied." }
     try {
         // The mark comes first, so that whatever a crash leaves is cleared a week later.
@@ -47,7 +57,7 @@ priv fn fill(place: str, file: str, from: std.os.Fd, was: std.sys.Stat, is_wante
         defer std.sys.Fs.close_quiet(move to)
         let at: u64 = 0
         loop {
-            if !is_wanted() { fail data.Refused { why: "It was taken out." } }
+            if !goes_on(all, id, asks, mut waits) { fail data.Refused { why: "It was taken out." } }
             let part = std.bytes.Bytes.new()
             let n: u64 = std.sys.Fs.read_at(from, at, PART, mut part)?
             if n == 0 { break }
@@ -66,12 +76,55 @@ priv fn fill(place: str, file: str, from: std.os.Fd, was: std.sys.Stat, is_wante
     }
 }
 
+/// Does what came meanwhile, and says whether file `id` is still wanted.
+priv fn goes_on(all: Option<files.Folder>, id: u64, asks: std.sync.Channel<FileNeed>, mut waits: Vec<(u64, str)>) -> bool needs { std.sys.Fs } {
+    let is_wanted = !asks.is_closed()
+    while asks.try_recv().ok() is .Some(need) {
+        if need is .Stop { id: one } && one == id { is_wanted = false }
+        heed_file(all, need, mut waits)
+    }
+    is_wanted
+}
+
+fn heed_file(all: Option<files.Folder>, need: FileNeed, mut waits: Vec<(u64, str)>) needs { std.sys.Fs } {
+    match need {
+        .Copy { id, path } => waits.push((id, path.clone()))
+        .Stop { id } => waits.retain { one => one.0 != id }
+        .Drop { path } => drop_copy(all, path)
+    }
+}
+
+/// The thread for them, until `Link.close`.
+fn copy_files(asks: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>) needs { Copies, shell.Waker } {
+    let waits: Vec<(u64, str)> = []
+    loop {
+        let .Some((id, path)) = waits.try_remove(0) else {
+            let need: FileNeed = asks.recv() catch { std.sync.ChannelClosed { .. } => return }
+            Copies.heed(need, mut waits)
+            continue
+        }
+        let how: Result<Copied, str> = try { .Ok(Copies.take(id, path, asks, mut waits)?) } catch { data.Refused { why, .. } => .Err(why) }
+        tell(came, .Copied { id, how })
+    }
+}
+
+/// How the engine calls the copy of an attached file, "folder/name", if `path` is one. A pasted picture's copy is none: it is copied anew.
+fn name_of_copy(all: files.Folder, path: str) -> Option<str> needs { std.sys.Fs } {
+    let parts: Vec<str> = path.split("/")
+    if parts.len() < 3 { return .None }
+    let (own, file) = (parts[parts.len() - 2].clone(), parts[parts.len() - 1].clone())
+    if !engine.is_copy(own) || engine.file_name(file) != file { return .None }
+    let place: str = all.path_of(own) catch { files.Failed { .. } => return .None }
+    if std.path.join(place, file) == path { .Some("$own/$file") } else { .None }
+}
+
 /// Takes a copy away that no message has: one that was cut short, or that the user took out of the box. Nothing else goes, and without the
 /// mark, so once the engine has taken it, nothing does.
-fn drop_copy(all: Option<files.Folder>, name: str) needs { std.sys.Fs } {
+fn drop_copy(all: Option<files.Folder>, path: str) needs { std.sys.Fs } {
     let .Some(folder) = all else { return }
+    let .Some(name) = name_of_copy(folder, path) else { return }
     let parts: Vec<str> = name.split("/")
-    if parts.len() == 2 && engine.file_name(parts[1]) == parts[1] { drop_file(folder, parts[0], parts[1]) }
+    drop_file(folder, parts[0], parts[1])
 }
 
 priv fn drop_file(folder: files.Folder, own: str, file: str) needs { std.sys.Fs } {

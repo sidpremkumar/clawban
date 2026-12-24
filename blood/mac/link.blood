@@ -15,6 +15,8 @@ pub enum Came {
     Unread { it: data.Unread }
     /// How the command `n` ended. Nothing asks for it a second time after this.
     Ended { n: u64, how: Ended }
+    /// The attached file `id` is copied, or why it isn't.
+    Copied { id: u64, how: Result<Copied, str> }
     /// For `carry_out`.
     Wished { wish: data.Wish }
 }
@@ -39,6 +41,8 @@ pub linear struct Link {
     priv pulls: std.sync.Channel<Order>
     /// All else that is answered only when something outside is done. They hold up nobody.
     priv long: std.sync.Channel<Order>
+    /// Files that the user attaches.
+    priv copies: std.sync.Channel<FileNeed>
     priv came: std.sync.Channel<Came>
     /// One for each "Try Again".
     priv tries: std.sync.Channel<bool>
@@ -67,7 +71,7 @@ pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker
 pub fn Link.new() -> Link {
     Link {
         wants: std.sync.Channel.unbounded<Need>(), orders: std.sync.Channel.unbounded<Order>(), said: std.sync.Channel.unbounded<Order>(), keys: std.sync.Channel.unbounded<Order>(), pulls: std.sync.Channel.unbounded<Order>(), long: std.sync.Channel.unbounded<Order>()
-        came: std.sync.Channel.unbounded<Came>(), tries: std.sync.Channel.unbounded<bool>()
+        copies: std.sync.Channel.unbounded<FileNeed>(), came: std.sync.Channel.unbounded<Came>(), tries: std.sync.Channel.unbounded<bool>()
     }
 }
 
@@ -91,6 +95,8 @@ pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) nee
     let _ = if command is .Agent(.Send { .. }) { l.said.send(move order) } else if command is .App(.SetSecret { .. } | .ConnectT3) { l.keys.send(move order) } else if command is .Pull(.Act { .. }) { l.pulls.send(move order) } else if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
 }
 
+fn Link.file(l: Link, move need: FileNeed) { let _ = l.copies.send(move need) }
+
 pub fn Link.again(l: Link) { let _ = l.tries.send(true) }
 
 pub fn Link.take(l: Link) -> Vec<Came> {
@@ -107,18 +113,20 @@ pub fn Link.close(l: Link) {
     l.keys.close()
     l.pulls.close()
     l.long.close()
+    l.copies.close()
     l.tries.close()
 }
 
 /// Once the threads are over.
 pub fn Link.release(move l: Link) {
-    let Link { wants, orders, said, keys, pulls, long, came, tries } = move l
+    let Link { wants, orders, said, keys, pulls, long, copies, came, tries } = move l
     wants.release()
     orders.release()
     said.release()
     keys.release()
     pulls.release()
     long.release()
+    copies.release()
     came.release()
     tries.release()
 }
@@ -133,7 +141,7 @@ priv fn tell(came: std.sync.Channel<Came>, move what: Came) needs { shell.Waker 
 /// All of them, each with the channels of a `Link` that it needs, until `Link.close`. Blood lets a thread borrow a channel, but nothing
 /// that has one in it. The window forks this and goes on beside it.
 fn run_link(
-    build: str, wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    build: str, wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
 ) needs { Threads, std.tasks.Tasks } {
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -143,6 +151,7 @@ fn run_link(
         all.push(fork { pass_on(said, came) })
         all.push(fork { pass_on(keys, came) })
         all.push(fork { pass_on(pulls, came) })
+        all.push(fork { copy_files(copies, came) })
         for _ in 0..LONG { all.push(fork { pass_on(long, came) }) }
         for one in move all { std.tasks.Task.join_ok(move one) }
     }

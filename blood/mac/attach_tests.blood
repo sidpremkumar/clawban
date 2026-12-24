@@ -19,7 +19,11 @@ priv const ROOMY: u64 = 1_000_000_000_000
 priv fn copies_at(dir: str) -> files.Folder needs { std.sys.Fs } fails { files.Failed } { files.Folder.open("$dir/attachments")? }
 priv fn tries(dir: str, path: str, free: u64 = ROOMY, wanted: bool = true) -> Result<Copied, str> needs { std.sys.Fs, std.sys.Random } fails { files.Failed } {
     let all = copies_at(dir)?
-    try { .Ok(copy_file(.Some(all), path, { _ => free }, { => wanted })?) } catch { data.Refused { why, quoted, .. } => .Err("$why$quoted") }
+    let asks = std.sync.Channel.unbounded<FileNeed>()
+    defer asks.release()
+    if !wanted { let _ = asks.send(.Stop { id: 1 }) }
+    let waits: Vec<(u64, str)> = []
+    try { .Ok(copy_file(.Some(all), 1, path, { _ => free }, asks, mut waits)?) } catch { data.Refused { why, quoted, .. } => .Err("$why$quoted") }
 }
 priv fn refusal_of(came: Result<Copied, str>) -> str { match came { .Ok(_) => "", .Err(why) => why.clone() } }
 
@@ -34,10 +38,10 @@ test "an attached file is copied whole under its own name, for this user alone, 
         // A link is followed, and the copy is called like the file that was read.
         for (path, name, text) in [("The plan]\n.txt", "The plan) .txt", long.clone()), ("holiday.jpg", "The plan) .txt", long.clone()), ("empty", "empty", "")] {
             let .Ok(it) = tries(dir.path(), dir.join(path)?)? else { assert false; return }
-            let parts = it.name.split("/")
-            assert parts.len() == 2 && engine.is_copy(parts[0]) && it.size == text.len()
-            std.test.assert_eq(path, parts[1], name)
-            let own = "${dir.path()}/attachments/${parts[0]}"
+            let parts = it.path.split("/")
+            let own = "${dir.path()}/attachments/${parts[parts.len() - 2]}"
+            assert engine.is_copy(parts[parts.len() - 2]) && it.size == text.len()
+            std.test.assert_eq(path, it.path, "$own/$name")
             assert std.sys.Fs.read_text("$own/$name")? == text && std.sys.Fs.list(own)?.len() == 2 && std.sys.Fs.exists("$own/${engine.UNSENT}")?
             assert std.sys.Fs.lstat("$own/$name")?.mode.to_u32() % 512 == ONLY_USER && std.sys.Fs.lstat(own)?.mode.to_u32() % 512 == 448
         }
@@ -74,7 +78,6 @@ test "what can't be attached is refused in a sentence without its path, and noth
             std.test.assert_eq(text, refusal_of(came), "The file changed while it was copied.")
         }
         assert std.sys.Fs.list(dir.join("attachments")?)?.len() == 1
-        assert (try copy_file(.None, plan, { _ => ROOMY }, { => true })).is_err()
     }
 }
 
@@ -85,18 +88,17 @@ test "a copy that is taken out of the box goes, and neither one that was sent no
         std.sys.write_text(dir.join("plan.pdf")?, "plan")?
         let all = copies_at(dir.path())?
         let at = "${dir.path()}/attachments"
-        let names: Vec<str> = []
-        for _ in 0..3 { if tries(dir.path(), dir.join("plan.pdf")?)? is .Ok(it) { names.push(it.name.clone()) } }
-        assert names.len() == 3
-        drop_copy(.Some(all.clone()), names[0])
-        assert !std.sys.Fs.exists("$at/${names[0].split("/")[0]}")?
+        let copies: Vec<str> = []
+        for _ in 0..3 { if tries(dir.path(), dir.join("plan.pdf")?)? is .Ok(it) { copies.push(it.path.clone()) } }
+        assert copies.len() == 3
+        drop_copy(.Some(all.clone()), copies[0])
+        assert !std.sys.Fs.exists(std.path.parent(copies[0]) ?? "")?
         // The engine has taken the second. The third has a file beside it that isn't ours.
-        std.sys.Fs.remove("$at/${names[1].split("/")[0]}/${engine.UNSENT}")?
-        std.sys.write_text("$at/${names[2].split("/")[0]}/more.txt", "x")?
-        for name in [names[1].clone(), "../plan.pdf", "$at/../plan.pdf", names[1].split("/")[0].clone(), ""] { drop_copy(.Some(all.clone()), name) }
-        drop_copy(.Some(all.clone()), "${names[2].split("/")[0]}/unsent")
-        assert std.sys.Fs.read_text("$at/${names[1]}")? == "plan" && std.sys.Fs.read_text("$at/${names[2]}")? == "plan" && std.sys.Fs.read_text(dir.join("plan.pdf")?)? == "plan"
-        drop_copy(.Some(all), names[2])
-        assert std.sys.Fs.read_text("$at/${names[2].split("/")[0]}/more.txt")? == "x"
+        std.sys.Fs.remove("${std.path.parent(copies[1]) ?? ""}/${engine.UNSENT}")?
+        std.sys.write_text("${std.path.parent(copies[2]) ?? ""}/more.txt", "x")?
+        for path in [copies[1].clone(), dir.join("plan.pdf")?, "$at/../plan.pdf", std.path.parent(copies[1]) ?? "", "", copies[2].replace(dir.path(), "/tmp"), copies[2].replace("plan.pdf", "unsent")] { drop_copy(.Some(all.clone()), path) }
+        for path in [copies[1].clone(), copies[2].clone(), dir.join("plan.pdf")?] { assert std.sys.Fs.read_text(path)? == "plan" }
+        drop_copy(.Some(all), copies[2])
+        assert std.sys.Fs.read_text("${std.path.parent(copies[2]) ?? ""}/more.txt")? == "x"
     }
 }

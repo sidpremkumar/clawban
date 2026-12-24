@@ -4,7 +4,7 @@
 #import "shell.h"
 
 // What happened in a box, numbered as composer.blood reads it, and the looks of kit/composer.
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT, FILES, PROMISED, OVER, AWAY };
 enum { MARKER, CODE, BLOCK, FENCE, BOX };
 // Room round a code block's own box, which the view has more than the text on both sides: `BLOCK_ROOM` in kit/composer.
 static CGFloat const ROOM = 6;
@@ -69,6 +69,9 @@ bool shell_keys_to_blood(NSWindow *window) {
 // Pasted ones that Blood doesn't have yet, and the last that it was told is there.
 @property NSMutableArray<Pasted *> *pictures;
 @property NSData *picture;
+// The paths of files that were pasted or dropped, with a NUL behind each, and whether some are over it.
+@property NSMutableData *files;
+@property bool over;
 @property bool listOpen;
 // The last edit it was given.
 @property uint64_t edit;
@@ -76,6 +79,11 @@ bool shell_keys_to_blood(NSWindow *window) {
 @property NSArray<NSValue *> *blocks;
 @property NSUndoManager *undoes;
 @end
+
+static NSDictionary *files_only(void) { return @{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }; }
+static bool has_files(NSPasteboard *board) { return [board canReadObjectForClasses:@[NSURL.class] options:files_only()]; }
+// Another app will only write them once somebody says where. Nothing here does.
+static bool has_promised(NSPasteboard *board) { return [board canReadObjectForClasses:@[NSFilePromiseReceiver.class] options:nil]; }
 
 @implementation Composer
 // Its own, not the window's, which a box beside it would share.
@@ -86,7 +94,7 @@ bool shell_keys_to_blood(NSWindow *window) {
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
     if (item.action == @selector(undo:)) return self.undoes.canUndo;
     if (item.action == @selector(redo:)) return self.undoes.canRedo;
-    if (item.action == @selector(paste:)) return [NSPasteboard.generalPasteboard availableTypeFromArray:@[NSPasteboardTypeString, NSPasteboardTypePNG, NSPasteboardTypeTIFF]] != nil;
+    if (item.action == @selector(paste:)) return has_files(NSPasteboard.generalPasteboard) || [NSPasteboard.generalPasteboard availableTypeFromArray:@[NSPasteboardTypeString, NSPasteboardTypePNG, NSPasteboardTypeTIFF]] != nil;
     return [super validateUserInterfaceItem:item];
 }
 // Blood answers a key that isn't text with an edit, or sends what is there. What was typed behind it has to come after that.
@@ -141,6 +149,8 @@ bool shell_keys_to_blood(NSWindow *window) {
 - (void)paste:(id)sender {
     (void)sender;
     NSPasteboard *board = NSPasteboard.generalPasteboard;
+    // The Finder brings their names along as text.
+    if ([self takeFiles:board]) return;
     NSString *text = [board stringForType:NSPasteboardTypeString];
     // A cell of a table or a part of a web page brings a picture of itself along with its text.
     if (text.length) {
@@ -160,6 +170,41 @@ bool shell_keys_to_blood(NSWindow *window) {
         shell_wake();
     });
 }
+- (bool)takeFiles:(NSPasteboard *)board {
+    if (!has_files(board)) return false;
+    [self.files appendData:shell_paths([board readObjectsForClasses:@[NSURL.class] options:files_only()])];
+    [self tell:FILES];
+    return true;
+}
+
+// Files that are dropped on it go to Blood, and never as text into the message.
+- (NSArray<NSPasteboardType> *)acceptableDragTypes {
+    return [[super.acceptableDragTypes arrayByAddingObject:NSPasteboardTypeFileURL] arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes];
+}
+- (void)over:(bool)is {
+    if (self.over == is) return;
+    self.over = is;
+    [self tell:is ? OVER : AWAY];
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
+    if (!has_files(drag.draggingPasteboard) && !has_promised(drag.draggingPasteboard)) return [super draggingEntered:drag];
+    [self over:true];
+    return NSDragOperationCopy;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag { return self.over ? NSDragOperationCopy : [super draggingUpdated:drag]; }
+- (void)draggingExited:(id<NSDraggingInfo>)drag { self.over ? [self over:false] : [super draggingExited:drag]; }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return self.over || [super prepareForDragOperation:drag]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
+    if (!self.over) return [super performDragOperation:drag];
+    [self over:false];
+    if ([self takeFiles:drag.draggingPasteboard]) return YES;
+    [self tell:PROMISED];
+    return NO;
+}
+- (void)concludeDragOperation:(id<NSDraggingInfo>)drag {
+    if (!has_files(drag.draggingPasteboard)) [super concludeDragOperation:drag];
+}
+
 // What is dropped, dictated or typed. Signs that mean something to Blood (`cleaned` in kit/composer) aren't for a message.
 - (void)insertText:(id)text replacementRange:(NSRange)r {
     static NSCharacterSet *signs;
@@ -293,6 +338,7 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     c.frame = scroll.bounds;
     c.events = [NSMutableArray new];
     c.pictures = [NSMutableArray new];
+    c.files = [NSMutableData new];
     c.undoes = [NSUndoManager new];
     c.verticallyResizable = YES;
     c.autoresizingMask = NSViewWidthSizable;
@@ -420,6 +466,13 @@ void shell_composer_looks(uint64_t host, uint32_t slot, const uint32_t *looks, s
 // Each of these copies text to `out` if it fits, and answers how long it is.
 uint64_t shell_composer_text(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).string ?: @"", out, cap); }
 uint64_t shell_composer_pasted(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).pasted ?: @"", out, cap); }
+
+uint64_t shell_composer_files(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
+    Composer *c = box(host, slot);
+    uint64_t n = copy_data(c.files, out, cap);
+    if (n <= cap) c.files.length = 0;
+    return n;
+}
 
 // The PNG that was pasted last, let go of once it is copied; and the folder for such files, which is this app's alone.
 uint64_t shell_composer_picture(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {

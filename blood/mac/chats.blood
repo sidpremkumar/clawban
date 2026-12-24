@@ -30,6 +30,9 @@ pub struct Chats {
     /// The pictures that the shell reads or has read for the chat, each under a number of its own, and the last such number.
     priv pictures: Vec<(u64, str)> = []
     priv last_picture: u64 = 0
+    /// The chat that files are being picked for, and how large those are that were attached since the app opened.
+    picks_for: str = ""
+    priv sizes: Map<str, u64> = Map.new()
     asks: Vec<shell.Ask<Win, Msg>> = []
     models: Models = Models {}
 }
@@ -69,7 +72,7 @@ fn Chats.bring_back(mut c: Chats, unsent: str) { c.screen.bring_back(read_unsent
 
 priv fn read_unsent(text: str) -> Vec<chat.Unsent> { std.json.decode<Vec<chat.Unsent>>(text) ?? [] }
 
-/// macOS clears pasted pictures away after some days. What is gone is said, and isn't sent.
+/// macOS clears pasted pictures away after some days, and the engine an attached file that nothing names. What is gone is said, and isn't sent.
 fn without_gone(move back: recover.Start) -> recover.Start needs { std.sys.Fs } {
     let (all, gone) = (read_unsent(back.work.chats), 0u64)
     for one in mut all {
@@ -78,7 +81,7 @@ fn without_gone(move back: recover.Start) -> recover.Start needs { std.sys.Fs } 
     }
     if gone == 0 { return back }
     back.work.chats = std.json.encode(all)
-    back.notice = "${back.notice} ${kit.counted(gone, "pasted picture")} of a message that wasn't sent can't be found any more.".trim()
+    back.notice = "${back.notice} ${kit.counted(gone, "attachment")} of a message that wasn't sent can't be found any more.".trim()
     back
 }
 
@@ -184,6 +187,22 @@ fn Chats.pictured(c: Chats, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) 
     .Some(.Chat { it: .Picture { path: c.pictures[at].1.clone(), image, w: w.to_f32(), h: h.to_f32() } })
 }
 
+/// File `id` is copied, or why it isn't. What is too large with the others goes again.
+fn Window.copied(mut w: Window, id: u64, how: Result<Copied, str>) {
+    let is: Result<str, str> = match how { .Ok(it) => if w.chats.weight(id) + it.size > engine.MOST_FILES { .Err("The files are over 1 GB together.") } else { .Ok(it.path.clone()) }, .Err(why) => .Err(why.clone()) }
+    let is_kept = w.chats.screen.copied(id, is) && is.is_ok()
+    if how is .Ok(it) { if is_kept { let _ = w.chats.sizes.insert(it.path.clone(), it.size) } else { w.orders.push(.File(.Drop { path: it.path.clone() })) } }
+    w.heed_chat(w.chats.screen.take())
+}
+
+/// How large the files are together that go with the message that file `id` is for.
+priv fn Chats.weight(c: Chats, id: u64) -> u64 {
+    let .Some(ix) = c.screen.waits_for(id) else { return 0 }
+    let all: u64 = 0
+    for path in c.screen.talks[ix].draft.pictures { all += c.sizes.get_cloned(path) ?? 0 }
+    all
+}
+
 /// The window closes, or is there again. Its box and its pictures go with it; what is written stays, and the next window has all of it.
 fn Window.shows_chat(mut w: Window, is_open: bool) {
     let outs: Vec<chat.Out> = if is_open { [] } else { w.chats.screen.leave() }
@@ -221,9 +240,19 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
             }
             .Open { url } => w.press_link(url)
             .File { path } => w.chats.asks.push(.OpenMedia { path })
+            .PickFiles { chat: key } => {
+                w.chats.picks_for = key
+                w.chats.asks.push(.PickFiles { win: .Main })
+            }
+            .CopyFile { id, path } => w.orders.push(.File(.Copy { id, path }))
+            .LeaveFile { id } => w.orders.push(.File(.Stop { id }))
             .Copy { text } => w.chats.asks.push(.Copy { text })
             .Say { text, urgent } => w.chats.asks.push(.Say { text, urgent })
-            .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: move order })
+            .Box { slot, order } => {
+                // The shell removes what was pasted, and this an attached file's copy. One that a message has stays.
+                if order is .Forget { path } && chat.is_attached(path) { w.orders.push(.File(.Drop { path: path.clone() })) }
+                w.chats.asks.push(.Box { win: .Main, slot, order: move order })
+            }
             .Menu { x, y, selected, link, seq } => {
                 let (open, copy): (Option<Msg>, Option<Msg>) = if link is .Some(url) { (.Some(.Chat { it: .Open { url: url.clone() } }), .Some(.Chat { it: .CopyLink { url } })) } else { (.None, .None) }
                 w.chats.asks.push(.Menu { win: .Main, x, y, menu: shell.text_menu<Msg>(selected, .Chat { it: .CopySelected }, .Chat { it: .CopyMessage { seq } }, move open, move copy) })

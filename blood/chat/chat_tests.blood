@@ -832,6 +832,69 @@ test "Send pressed right behind a paste waits for the picture, and none is left 
     assert a.sent() == 2 && a.outs.any({ o => o is .Send { text, pictures, .. } && text == "And this" && pictures.is_empty() })
 }
 
+/// Where a copy of an attached file lies.
+priv fn copy_of(name: str) -> str { "/lab/attachments/0123456789abcdef0123456789abcdef/$name" }
+
+/// The files that were asked to be copied: their numbers and paths.
+priv fn Stage.copies(a: Stage) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for o in a.outs { if o is .CopyFile { id, path } { out.push((id, path.clone())) } }
+    out
+}
+
+test "attached files show by name while they are copied and after, and go with the message once all are there" {
+    let (a, w) = staged([harbour()])
+    typed(mut a, mut w, "Look")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Files { paths: ["/home/The plan.pdf", "/home/tide\nä.csv"] } })
+    let asked = a.copies()
+    assert asked.len() == 2 && asked[0].1 == "/home/The plan.pdf" && read_out(w).contains("The plan.pdf") && read_out(w).contains("tide ä.csv") && read_out(w).contains("Adding the files")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    // The copy has the name of what a link led to.
+    assert a.s.copied(asked[0].0, .Ok(copy_of("Real plan.pdf")))
+    a.frame(mut w)
+    assert a.sent() == 0 && read_out(w).contains("Real plan.pdf") && read_out(w).contains("Sends once the file is ready")
+    assert a.s.copied(asked[1].0, .Ok(copy_of("tide.csv")))
+    a.frame(mut w)
+    assert a.sent() == 1 && a.outs.any({ o => o is .Send { text, pictures, .. } && text == "Look" && pictures == [copy_of("Real plan.pdf"), copy_of("tide.csv")] })
+    // The message has them by name, and nothing opens them.
+    assert read_out(w).contains("File: tide.csv") && !a.forgot(copy_of("tide.csv"))
+    heard(mut a, mut w, .OpenShot { path: copy_of("tide.csv") })
+    assert !a.outs.any({ o => o is .File { .. } | .Open { .. } })
+}
+
+test "a file that is taken out isn't sent, one that can't be copied is said, and there are ten at most" {
+    let (a, w) = staged([harbour(), talk([words("z", .Agent, "Hello")])])
+    heard(mut a, mut w, .Attach)
+    assert a.outs.any({ o => o is .PickFiles { .. } })
+    a.s.talks[1].key = "other"
+    let (first, second) = (a.s.talks[0].key.clone(), a.s.talks[1].key.clone())
+    a.s.attach(first, ["/home/one.pdf", "/home/two.pdf", "/home/three.pdf"])
+    a.s.attach("nobody", ["/home/four.pdf"])
+    a.frame(mut w)
+    let asked = a.copies()
+    assert asked.len() == 3
+    typed(mut a, mut w, "Look")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    heard(mut a, mut w, .Uncopy { id: asked[0].0 })
+    assert a.outs.any({ o => o is .LeaveFile { id } && id == asked[0].0 }) && !a.s.copied(asked[0].0, .Ok(copy_of("one.pdf")))
+    assert a.s.copied(asked[1].0, .Err("The file is over 200 MB.")) && a.s.copied(asked[2].0, .Ok(copy_of("three.pdf")))
+    a.frame(mut w)
+    let why = "two.pdf isn't attached. The file is over 200 MB."
+    assert a.sent() == 0 && read_out(w).contains(why) && a.outs.any({ o => o is .Say { text, urgent } && text == why && urgent }) && a.s.talks[0].draft.pictures == [copy_of("three.pdf")]
+    heard(mut a, mut w, .Detach { ix: 0 })
+    assert a.forgot(copy_of("three.pdf")) && a.s.talks[0].draft.pictures.is_empty() && a.s.unsent()[0].pictures.is_empty()
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Promised })
+    assert read_out(w).contains("Save it first")
+    // Those of another chat are its own.
+    a.outs.clear()
+    let many: Vec<str> = ["/home/$n.pdf" for n in 0..12u64]
+    a.s.attach(second, many)
+    a.frame(mut w)
+    assert a.copies().len() == 10 && a.s.talks[1].trouble == TOO_MANY && a.s.talks[0].draft.copying.is_empty()
+    a.outs = a.s.close()
+    assert [1u64 for o in a.outs if o is .LeaveFile { .. }].len() == 10
+}
+
 test "Return waits for its picture, and both go to their own chat wherever the user is by then" {
     let (a, w) = staged([harbour(), talk([words("z", .Agent, "Hello")])])
     typed(mut a, mut w, "Look")
