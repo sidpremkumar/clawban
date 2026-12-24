@@ -34,7 +34,11 @@
 @end
 
 static ShellSlot *slot_in(NSView *view) { return [view isKindOfClass:ShellSlot.class] ? (ShellSlot *)view : nil; }
-bool shell_slot_covered(NSView *view) { return slot_in(view.superview).under; }
+// Whether the slot that the view lies in, however deep, is covered.
+bool shell_slot_covered(NSView *view) {
+    while (view && !slot_in(view)) view = view.superview;
+    return slot_in(view).under;
+}
 
 // Holds the slots in dialogs, popovers and the like. Blood draws those in a view of its own, which a frame puts above all others
 // in the window; this one is drawn above that by its layer's place, and `shell_slots_raise` has it asked first for clicks.

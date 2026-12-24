@@ -18,10 +18,10 @@ pub fn head<Msg>(mut v: ui.View<Msg>, key: str, h: HeadLook, t: Theme, body: |mu
     let least = if t.touch() > 0.0 { t.touch() + SPACE_MD } else { 0.0 }
     v.row(key, ui.Box { w: .Fill, min_h: std.num.max(t.bar(.Header), least), gap: SPACE_MD, align: .Center, pad: ui.Insets { left: h.left, right: SPACE_LG, top: 2.0, bottom: 2.0 }, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
         if h.icon != "" { symbol(mut v, "icon", h.icon, t.icon(.Body), t.color(.TextDim)) }
-        if h.title != "" || h.says != "" { v.row("about", ui.Box { w: .Fill, h: pt(t.icon_button()), align: .Center, gap: SPACE_MD, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if h.title != "" || h.says != "" { v.row("about", ui.Box { w: .Fill, h: pt(t.icon_button()), align: .Center, gap: SPACE_MD, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.row("line", ui.Box { w: .Hug, min_w: 100_000.0, align: .Center, gap: SPACE_MD }) { mut v =>
             if h.title != "" { v.text("title", h.title, t.words(mut v, .Title, .Text)) }
             if h.says != "" { v.text("says", h.says, t.words(mut v, .Meta, .TextFaint)) }
-        } }
+        } } }
         body(mut v)
     }
     rule(mut v, "under-$key", t, .ToolbarBorder)

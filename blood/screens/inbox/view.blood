@@ -163,7 +163,7 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, in_tray: bo
 priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: bool, t: kit.Theme) {
     let (key, item) = (item_key(row), row.item.clone())
     let .Some(ask) = s.ask(key) else { return }
-    let (icon, kind) = match item.kind { .Decision => ("arrow.triangle.branch", "Decision"), .Action => ("hand.raised", "Action"), .Fyi => ("info.circle", "FYI") }
+    let (icon, kind) = (match item.kind { .Decision => "arrow.triangle.branch", .Action => "hand.raised", .Fyi => "info.circle" }, item.kind.name())
     let summary: str = data.without_tag(item.summary)
     let (has_more, is_open) = (has_more(row), s.is_open(row))
     let card: Option<data.CardRow> = if row.card is .Some(id) { s.cards.find { one => one.id == id } } else { .None }
@@ -208,7 +208,7 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
 priv fn draw_settled(mut v: ui.View<In>, item: data.InboxItem, t: kit.Theme) {
     v.row("row", ui.Box { align: .Center, gap: GAP }) { mut v =>
         kit.symbol(mut v, "icon", "checkmark", t.icon(.Micro), t.color(.Green))
-        v.row("summary", ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", data.without_tag(item.summary), t.words(mut v, .Meta, .TextDim)) }
+        kit.one_line(mut v, "summary", data.without_tag(item.summary), t.words(mut v, .Meta, .TextDim))
         if item.resolution is .Some(answer) { v.row("answer", ui.Box { w: .Hug, max_w: 180.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", answer, t.words(mut v, .Meta, .TextFaint)) } }
     }
 }

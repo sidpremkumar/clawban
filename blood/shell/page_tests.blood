@@ -342,6 +342,7 @@ extern service Objects {
     fn mouse(class: u64, selector: u64, kind: u64, x: f64, y: f64, keys: u64, at: f64, window: i64, none: u64, number: i64, clicks: i64, pressure: f32) -> u64 = "objc_msgSend";
     fn fill(content: u64, slot: u32, view: u64) = "shell_slot_fill";
     fn lay(content: u64, slots: [SlotAt]) = "shell_slots_lay";
+    fn covered(view: u64) -> u8 = "shell_slot_covered";
     fn pool() -> u64 = "objc_autoreleasePoolPush";
     fn drain(pool: u64) = "objc_autoreleasePoolPop";
     fn key(object: u64, selector: u64, kind: u64, x: f64, y: f64, flags: u64, at: f64, window: i64, context: u64, text: u64, plain: u64, repeats: u8, code: u16) -> u64 = "objc_msgSend";
@@ -581,11 +582,14 @@ test "a page that has the keyboard gets no keys under a popover, and gets them b
         let at = SlotAt { id: 1, is: 1, x: 0.0, y: 0.0, w: 90.0, h: 90.0, clip_x: 0.0, clip_y: 0.0, clip_w: 0.0, clip_h: 0.0, radius: 0.0, cut_x: 0.0, cut_y: 0.0, cut_w: 0.0, cut_h: 0.0, light: 1.0 }
         Objects.lay(content, [at])
         Objects.give(window, Objects.selector(c"makeFirstResponder:"), page)
+        let deep = Objects.ask(Objects.class(c"NSView"), Objects.selector(c"new"))
+        Objects.give(page, Objects.selector(c"addSubview:"), deep)
         // Shown, under something, and shown again.
         for (is, has) in [(1u32, page), (5, blood), (1, page)] {
             at.is = is
             Objects.lay(content, [at])
             assert Objects.ask(window, Objects.selector(c"firstResponder")) == has
+            assert (Objects.covered(deep) == 1) == (is == 5) && Objects.covered(content) == 0
         }
         press_return(Objects.ask(window, Objects.selector(c"firstResponder")))
         assert saw(said("Enter"))

@@ -26,12 +26,12 @@ fn Owner.chat_chair(o: Owner, board: base.Id<base.of.Board>, with: data.ReviewCh
 
 /// Whether the board has pull requests of its repository: in the list that was read last, or pinned.
 priv fn Owner.has_repo(o: Owner, board: base.Id<base.of.Board>, review: data.ReviewConfig, pull: str) -> bool {
-    let .Some((name, _)) = data.pull_parts(pull) else { return false }
-    let repo: str = std.text.lower(name)
+    let repo = data.pull_repo(pull)
+    if repo.is_empty() { return false }
     if review.pinned.any({ p => std.text.lower(p.value.repo) == repo }) { return true }
     for list in o.lists {
         if list.what != .Pulls(board) { continue }
-        for row in list.page.rest { if data.pull_parts(row.pull.url) is .Some((one, _)) && std.text.lower(one) == repo { return true } }
+        for row in list.page.rest { if data.pull_repo(row.pull.url) == repo { return true } }
     }
     false
 }

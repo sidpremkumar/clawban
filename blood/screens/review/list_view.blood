@@ -80,7 +80,7 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
                 if s.width > 900.0 && row.card_title != "" { v.row("of", ui.Box { w: kit.pt(t.scaled(150.0)) }) { mut v => v.decorative(); kit.one_line(mut v, "card", row.card_title, t.words(mut v, .Micro, .TextFaint)) } }
                 kit.icon_button(mut v, "card", "Show the card of #${p.number}", "rectangle.on.rectangle", kit.ButtonLook { tip }, t, .Do(.Card(card)))
             }
-            draw_copy(mut v, "Copy the link of #${p.number}", s.copied.is_on(p.url), t, .Copy { url: p.url.clone() })
+            kit.copy_button(mut v, "Copy the link of #${p.number}", s.copied.is_on(p.url), t, .Copy { url: p.url.clone() })
         }
     }
 }
@@ -90,38 +90,46 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
 pub fn draw_over(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
     kit.tooltip(mut v, s.layers, t)
     if s.layers.open.len() == 0 { return }
-    match s.over {
-        .Nothing => {}
-        .Menu(url) => if s.row(url) is .Some(row) {
-            let items: Vec<kit.MenuItem> = [kit.MenuItem { label: one.0.clone(), group: one.0 == "Copy Link" } for one in choices(row.pull)]
-            if data.pull_parts(url).is_some() { items.push(kit.MenuItem { label: "Labels…", group: true }) }
-            kit.menu(mut v, key, "Pull request #${row.pull.number}", s.layers.open[0], items, t.scaled(190.0), t, { what => ListIn.Chosen { what } })
+    v.stack(key, ui.Box.fill()) { mut v =>
+        if s.is_choosing() { draw_review(mut v, s, t) }
+        match s.over {
+            .Menu(url) => if s.row(url) is .Some(row) {
+                let items: Vec<kit.MenuItem> = [kit.MenuItem { label: one.0.clone(), group: one.0 == "Copy Link" } for one in choices(row.pull)]
+                if data.pull_parts(url).is_some() { items.push(kit.MenuItem { label: "Labels…", group: true }) }
+                kit.menu(mut v, "one", "Pull request #${row.pull.number}", s.layers.open[s.layers.open.len() - 1], items, t.scaled(190.0), t, { what => ListIn.Chosen { what } })
+            }
+            .Labels(url) => if s.row(url) is .Some(row) { draw_label_choice(mut v, "one", s, row.pull, t) }
+            .Nothing | .Review => {}
         }
-        .Labels(url) => if s.row(url) is .Some(row) { draw_label_choice(mut v, key, s, row.pull, t) }
-        .Review => kit.popover(mut v, key, "Review which PR?", s.layers.open[0], t.scaled(380.0), t, .Close) { mut v =>
-            v.col("body", ui.Box { gap: SIDE, pad: ui.Insets.all(10.0) }) { mut v =>
-                v.text("title", "Review which PR?", t.words(mut v, .Title, .Text))
-                if s.offers() > FEW { kit.field(mut v, "find", "Search the open ones", s.find, kit.FieldLook { hint: "Search the open ones" }, t, { move what => ListIn.Find { what: move what } }) }
-                if s.found.is_empty() { v.text("none", "No matching pull requests", t.words(mut v, .Meta, .TextDim)) }
-                v.col("rows", ui.Box { h: kit.pt(std.num.min(s.found.len(), 8).to_f32() * t.scaled(ROW)) }) { mut v =>
-                    kit.scroll(mut v, "found", "Open pull requests", s.offered, kit.ScrollLook {}, t, { what => ListIn.Found { what } }) { mut v, i =>
-                        let p: view data.Pull = s.all[s.found[i]].pull
-                        v.stack(p.url, ui.Box { h: kit.pt(t.scaled(ROW)) }) { mut v =>
-                            let review = screens.pulls.review_of(p)
-                            kit.pressable(mut v, "${named(p)}, ${screens.pulls.repo_of(p)}${if review is .Some(one) { ", ${one.0}" } else { "" }}", kit.RowLook {}, t, .Choose { url: p.url.clone() })
-                            kit.row_face(mut v, 8.0, 7.0) { mut v =>
-                                kit.symbol(mut v, "state", screens.pulls.state_of(p).0, t.icon(.Meta), t.color(screens.pulls.state_of(p).1))
-                                v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
-                                kit.row_name(mut v, screens.pulls.title_of(p), 1.0, t.words(mut v, .Body, .Text))
-                                v.text("repo", screens.pulls.repo_of(p), t.words(mut v, .Micro, .TextFaint))
-                                if review is .Some((_, icon, tone)) { kit.symbol(mut v, "review", icon, t.icon(.Micro), t.color(tone)) }
-                                kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0))
-                            }
+    }
+}
+
+priv fn draw_review(mut v: ui.View<ListIn>, s: List, t: kit.Theme) {
+    kit.popover(mut v, "review", "Review which PR?", s.layers.open[0], t.scaled(380.0), t, .Close) { mut v =>
+        v.col("body", ui.Box { gap: SIDE, pad: ui.Insets.all(10.0) }) { mut v =>
+            v.text("title", "Review which PR?", t.words(mut v, .Title, .Text))
+            if s.offers() > FEW { kit.field(mut v, "find", "Search the open ones", s.find, kit.FieldLook { hint: "Search the open ones" }, t, { move what => ListIn.Find { what: move what } }) }
+            if s.found.is_empty() { v.text("none", "No matching pull requests", t.words(mut v, .Meta, .TextDim)) }
+            v.col("rows", ui.Box { h: kit.pt(std.num.min(s.found.len(), 8).to_f32() * t.scaled(ROW)) }) { mut v =>
+                kit.scroll(mut v, "found", "Open pull requests", s.offered, kit.ScrollLook {}, t, { what => ListIn.Found { what } }) { mut v, i =>
+                    let p: view data.Pull = s.all[s.found[i]].pull
+                    v.stack(p.url, ui.Box { h: kit.pt(t.scaled(ROW)) }) { mut v =>
+                        let review = screens.pulls.review_of(p)
+                        kit.pressable(mut v, "${named(p)}, ${screens.pulls.repo_of(p)}${if review is .Some(one) { ", ${one.0}" } else { "" }}", kit.RowLook {}, t, .Choose { url: p.url.clone() })
+                        let url = p.url.clone()
+                        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { url: url.clone() }) } else { .Pass } }
+                        kit.row_face(mut v, 8.0, 7.0) { mut v =>
+                            kit.symbol(mut v, "state", screens.pulls.state_of(p).0, t.icon(.Meta), t.color(screens.pulls.state_of(p).1))
+                            v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
+                            kit.row_name(mut v, screens.pulls.title_of(p), 1.0, t.words(mut v, .Body, .Text))
+                            v.text("repo", screens.pulls.repo_of(p), t.words(mut v, .Micro, .TextFaint))
+                            if review is .Some((_, icon, tone)) { kit.symbol(mut v, "review", icon, t.icon(.Micro), t.color(tone)) }
+                            kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0))
                         }
                     }
                 }
-                if s.found.len() > 1 && s.found.len() <= MANY { kit.button(mut v, "all", "Open all ${s.found.len()}", kit.ButtonLook {}, t, .OpenAll) }
             }
+            if s.found.len() > 1 && s.found.len() <= MANY { kit.button(mut v, "all", "Open all ${s.found.len()}", kit.ButtonLook {}, t, .OpenAll) }
         }
     }
 }

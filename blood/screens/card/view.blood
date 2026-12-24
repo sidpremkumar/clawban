@@ -85,7 +85,7 @@ fn state_of(agent: data.Agent, needs: Option<data.Needs>) -> (str, kit.Tone, str
     let says = agent.state()
     if needs is .Some(.Review | .Look) { return ("Your turn", .AmberText, "arrowshape.turn.up.left.fill") }
     if agent.status.is_active() { return (says, .Blue, "") }
-    if agent.status is .Failed | .Interrupted | .Cancelled | .RolledBack | .Missing { return (says, .RedText, "xmark.octagon.fill") }
+    if agent.status.ended_badly() { return (says, .RedText, "xmark.octagon.fill") }
     if agent.is_working() { return (says, .Blue, "hourglass") }
     if agent.is_all_merged() { return (says, .Purple, "arrow.triangle.merge") }
     if agent.has_open_pull() { return (says, .Green, "arrow.triangle.pull") }

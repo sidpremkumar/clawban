@@ -100,6 +100,16 @@ test "an agent's chat that is opened reads its finish, and the closed panel come
     assert r.a.window.chats.thread == .Some(chat_of("captain-1"))
 }
 
+test "the chat of an agent on another board, opened from elsewhere, reads its finish before that board is here" {
+    let r = rig()
+    let done = data.CardRow { thread: .Some(chat_of("th-31")), finished_at: .Some(base.Moment { ms: 1 }), ..row(31, "Runs", .Idle) }
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Trailhead", symbol: "map" }], agents: [done] }))
+    let _ = r.commands()
+    r.a.window.panel.outs.push(.Opened(number(31)))
+    let _ = r.a.window.heed_panel()
+    assert r.a.window.page is .None && r.commands().map({ c => c.1.clone() }) == [data.Command.Card(.MarkRead { card: .Some(number(31)) })]
+}
+
 test "a card that is clicked with Command is named in the message, also from another tab, and opens when there is none" {
     let r = crewed()
     let page = board_page(1, true)
