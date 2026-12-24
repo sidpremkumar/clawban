@@ -28,12 +28,14 @@ test "the made-up pull requests of the window cases are ones that the app reads"
             let .Pull(one) = data.Engine.read(.Pull(url))? else { assert false; return }
             assert one.pull == all.repos[0].pulls[0].pull && one.files.len() == 4 && one.files[3].patch.is_none() && one.comments[0].verdict == .Some(.Approved)
             // One that can't be read, and one that GitHub would merge.
-            assert (try data.Engine.read(.Pull(all.repos[1].pulls[0].pull.url))) is .Err(_)
+            let late: Option<data.Page> = try data.Engine.read(.Pull(all.repos[1].pulls[0].pull.url))
+            assert late.is_none()
             assert data.Engine.read(.Pull(all.repos[0].pulls[1].pull.url))? is .Pull(ready) && ready.merge == .Clean
             assert data.Engine.read(.Sources(.Reviewers { pull: url }))? is .Named(people) && people.len() == 4 && data.Engine.read(.Sources(.PullLabels { pull: url }))? is .Named(_)
             assert data.Engine.read(.Settings)? is .Settings(settings) && (settings.settings.review.value.actions ?? []).len() == 2
             // It takes nothing for GitHub, a button of the user's answers, and Refresh finds that GitHub is away.
-            assert (try data.Engine.act(data.Ask { change: "a", by: .User, command: .Pull(.Act { pull: url, act: .Comment { text: "Fine" } }) })) is .Err(_)
+            let posted: Option<data.Answer> = try data.Engine.act(data.Ask { change: "a", by: .User, command: .Pull(.Act { pull: url, act: .Comment { text: "Fine" } }) }))
+            assert posted.is_none()
             assert data.Engine.act(data.Ask { change: "b", by: .User, command: .Pull(.Act { pull: url, act: .Run { action: "stage" } }) })?.notes.len() == 1
             let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.Reread {}) })?
             assert data.Engine.read(.AllPulls)? is .AllPulls(later) && later.trouble.is_some() && later.repos.len() == 3
