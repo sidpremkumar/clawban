@@ -3,11 +3,82 @@ namespace base
 
 /// `text` without anything a terminal acts on or that hides text: control characters except line breaks and tabs, line separators,
 /// and marks that change the direction of writing.
-pub fn printable(text: str) -> str {
+pub fn printable(text: str) -> str { without_any(text) { c => is_hidden(c) } }
+
+/// `text` for a log, a notification or a debug text: [[printable]], and without the characters of no width that emoji and some scripts are
+/// joined with. What people read as somebody's own words keeps those.
+pub fn seen(text: str) -> str { without_any(text) { c => is_unseen(c) } }
+
+/// Whether nobody sees `c`: it is hidden, or has no width.
+pub fn is_unseen(c: u32) -> bool {
+    is_hidden(c) || c == 0xad || c == 0x34f || c == 0x180e || c >= 0x200b && c <= 0x200d || c >= 0x2060 && c <= 0x206f || c >= 0xfe00 && c <= 0xfe0f || c == 0xfeff || c >= 0xe0000 && c <= 0xe0fff
+}
+
+priv fn is_hidden(c: u32) -> bool {
+    c < 32 && c != '\n' && c != '\t' || c >= 0x7f && c <= 0x9f || c == 0x61c || c == 0x200e || c == 0x200f || c >= 0x2028 && c <= 0x202e || c >= 0x2066 && c <= 0x2069
+}
+
+priv fn without_any(text: str, what: |u32| -> bool) -> str {
     let out = ""
-    for c in text.chars() {
-        let is_hidden = c < 32 && c != '\n' && c != '\t' || c >= 0x7f && c <= 0x9f || c == 0x61c || c == 0x200e || c == 0x200f || c >= 0x2028 && c <= 0x202e || c >= 0x2066 && c <= 0x2069
-        if !is_hidden { std.text.push_char(mut out, c) }
-    }
+    for c in text.chars() { if !what(c) { std.text.push_char(mut out, c) } }
     out
+}
+
+/// `text` without colours, cursor movements and window titles, which could split a word in two. A code is one also with characters in it
+/// that nobody sees.
+pub fn without_codes(text: str) -> str {
+    if !text.contains("\u{1b}") { return text.clone() }
+    taken_out(taken_out(text) { t, at => control(t, at) }) { t, at => command(t, at) }
+}
+
+/// Without what `ends` finds at an escape sign, up to the byte it gives.
+priv fn taken_out(text: str, ends: |str, u64| -> Option<u64>) -> str {
+    let b: [u8] = text
+    let (out, at, kept): (str, u64, u64) = ("", 0, 0)
+    while at < b.len() {
+        if b[at] == 27 && ends(text, at) is .Some(end) {
+            out.push(text[kept..at])
+            at = end
+            kept = end
+        } else { at += 1 }
+    }
+    out.push(text[kept..])
+    out
+}
+
+/// The end of `ESC [`, parameters, then the letter that says what it does.
+priv fn control(text: str, esc: u64) -> Option<u64> {
+    let at = after_unseen(text, esc + 1)
+    if byte_at(text, at) != '[' { return .None }
+    at = after_unseen(text, at + 1)
+    while byte_at(text, at) >= '0' && byte_at(text, at) <= '?' { at = after_unseen(text, at + 1) }
+    while byte_at(text, at) >= ' ' && byte_at(text, at) <= '/' { at = after_unseen(text, at + 1) }
+    if byte_at(text, at) >= '@' && byte_at(text, at) <= '~' { .Some(at + 1) } else { .None }
+}
+
+/// The end of `ESC ]`, text, then a bell or `ESC \`.
+priv fn command(text: str, esc: u64) -> Option<u64> {
+    let at = after_unseen(text, esc + 1)
+    if byte_at(text, at) != ']' { return .None }
+    let end = text.skip_bytes(at + 1) { c => c != 7 && c != 27 }
+    if byte_at(text, end) == 7 { return .Some(end + 1) }
+    let last = after_unseen(text, end + 1)
+    if byte_at(text, end) == 27 && byte_at(text, last) == '\\' { .Some(last + 1) } else { .None }
+}
+
+/// Zero after the end.
+priv fn byte_at(text: str, at: u64) -> u8 {
+    let b: [u8] = text
+    if at < b.len() { b[at] } else { 0 }
+}
+
+/// Where the next character is that somebody sees, or that begins a code or ends one.
+priv fn after_unseen(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        if !is_unseen(c.c) || c.c == 27 || c.c == 7 { break }
+        at += c.len
+    }
+    at
 }

@@ -21,7 +21,7 @@ test "the service reads and lists what T3 has with one database, and no secret i
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
         let folder = home.path().clone()
-        let (files, play) = made_up(folder, "", [ran("", "no: old-photos"), ran("", "")])?
+        let (files, play) = made_up(folder, "", [ran("", "no: old-photos,\n\n👩\u{200D}🚀 ❤\u{FE0F} 🇳🇿 old-\u{200B}photos"), ran("", "")])?
         let system = Shared.new_mutex<outside.System>(files)
         defer Shared.release_mutex<outside.System>(move system)
         let world = Shared.new_mutex<World>(play)
@@ -57,7 +57,7 @@ test "the service reads and lists what T3 has with one database, and no secret i
             assert !std.json.encode(outside.Agents.said([thread("thread-cleanup")])?).contains("old-photos")
             assert failure(try outside.Agents.names(.Repos)).fault == .Refused && failure(try outside.Agents.chat(thread("gone"), 1, .None)).fault == .NotFound
             let hi: outside.AgentAct = .Send { text: "Hi", deliver: .AfterTurn }
-            std.test.assert_eq("a failure", failure(try outside.Agents.act(thread("thread-maps"), hi, true)).quoted, "no: [REDACTED]")
+            std.test.assert_eq("a failure", failure(try outside.Agents.act(thread("thread-maps"), hi, true)).quoted, "no: [REDACTED],\n\n👩\u{200D}🚀 ❤\u{FE0F} 🇳🇿 [REDACTED]")
             assert Shared.with_mutex(state) { mut known => known.stale }
             outside.Agents.act(thread("thread-maps"), hi, false)?
             assert status_now("thread-maps")? == .Waiting && !Shared.with_mutex(state) { mut known => known.stale }
