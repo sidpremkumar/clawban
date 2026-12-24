@@ -33,6 +33,7 @@ layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Cha
     fn acted(on: data.Topic) {}
     fn sent(turn: u64) {}
     fn left(why: str) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.Failed(why.clone()), AT) } }
+    fn noted(line: str) {}
     fn card_ended(card: base.Id<base.of.Card>) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.CardEnded(card), AT) } }
 }
 
