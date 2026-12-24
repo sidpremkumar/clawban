@@ -31,12 +31,7 @@ pub fn draw_setup(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
 pub fn Screen.has_field(s: Screen, section: str) -> bool { section == "linear" && s.is_open(BY_KEY) }
 
 /// Something that needs no more setting up.
-priv fn draw_done(mut v: ui.View<In>, key: str, words: str, t: kit.Theme) {
-    v.row(key, ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-        kit.symbol(mut v, "icon", "checkmark.circle.fill", t.icon(.Meta), t.color(.Green))
-        v.text("words", words, t.words(mut v, .Meta, .Green))
-    }
-}
+priv fn draw_done(mut v: ui.View<In>, key: str, words: str, t: kit.Theme) { draw_mark(mut v, key, "checkmark.circle.fill", words, .Green, t) }
 
 priv fn draw_found(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let any = false
