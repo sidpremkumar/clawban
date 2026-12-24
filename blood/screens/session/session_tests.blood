@@ -73,7 +73,7 @@ fn Rig.says(r: Rig) -> str { hands.says(r.w) }
 fn Rig.has(r: Rig, words: str) -> bool { r.says().contains(hands.spoken(words)) }
 fn Rig.hears(mut r: Rig, what: kit.composer.Heard) { r.does(.Typed { heard: what.clone() }) }
 fn Rig.writes(mut r: Rig, text: str) { r.hears(.Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) }
-fn Rig.answer(mut r: Rig, what: data.Source, all: Vec<data.Named>) { r.a.s.heard(what, .Ok(all)); r.settle() }
+fn Rig.answer(mut r: Rig, what: data.Source, all: Vec<data.Named>) { r.a.s.heard(what, .Ok(all.clone())); r.settle() }
 fn Rig.board(mut r: Rig, page: data.BoardPage) { r.a.s.show(page); r.settle() }
 
 /// What it asked for since the last time, without the orders to the box.
@@ -229,7 +229,7 @@ test "in Rex it takes a repository, a command line and a model, which go with th
     // The board's own goes before its last one, with what it has for its agents and all else that it says.
     let captain = json.keep(data.RexChoice { cli: .Agy })
     let own = data.RexWorkspace { repo_path: "/r/quay", repo_title: "Quay", project_folder: .Some(true), models: .Some(json.keep(data.ByRole<data.RexChoice> { agent: .Some(json.keep(data.RexChoice { cli: .Codex, model: .Some("m") })), captain: .Some(captain) })) }
-    let page = harbour(.None, .Some(own))
+    let page = harbour(.None, .Some(own.clone()))
     page.board.last_task_project_id = .Some(base.TextId { text: "/r/mole" })
     let b = rig(page, settings(true, ["pier", "mole"]))
     b.writes("Paint")
