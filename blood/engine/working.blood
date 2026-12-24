@@ -76,7 +76,7 @@ priv fn lane_of(command: data.Command) -> str {
             .QuickTask { board, .. } => board.text()
         }
         .Crew(what) => match what {
-            .NotifyUser { .. } => NOTICES
+            .NotifyUser { .. } | .FromBefore(_) => NOTICES
             .Start { board, .. } | .Replace { board, .. } | .Settle { board, .. } | .Seat { board, .. } | .Tell { board, .. } | .SendAgain { board } | .SendInbox { board } | .AskForCanvas { board } | .Post { board, .. } => board.text()
         }
         .Pull(what) => match what { .Act { pull, .. } | .Watch { pull, .. } | .Unwatch { pull, .. } => data.pull_key(pull) }

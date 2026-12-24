@@ -180,8 +180,8 @@ What the engine's own code did in Rust. A row that names another package is fill
 | Rust test | Blood |
 | --- | --- |
 | `clawban-engine/tests/round_trip.rs` `an_imported_store_is_the_same_after_a_restart` | not covered: the Swift app's data isn't taken over: one rule in `store` refuses it |
-| `clawban-engine/tests/round_trip.rs` `commands_on_every_board_survive_a_restart` | later: step 6: `engine`: commands on a real folder, read again by the next engine |
-| `clawban-engine/tests/round_trip.rs` `any_list_of_edits_survives_a_restart` | later: step 6: `engine`: commands on a real folder, read again by the next engine |
+| `clawban-engine/tests/round_trip.rs` `commands_on_every_board_survive_a_restart` | `engine/round_trip_tests.blood` "any list of commands is there for the next engine, one that was refused changed nothing, and one asked for again is not done twice" |
+| `clawban-engine/tests/round_trip.rs` `any_list_of_edits_survives_a_restart` | `engine/round_trip_tests.blood` "any list of commands is there for the next engine, one that was refused changed nothing, and one asked for again is not done twice" |
 
 ## No keystroke goes through the boards
 

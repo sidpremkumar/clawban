@@ -162,7 +162,7 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
     if what is .LookAtMissions { board } {
         let b: u64 = board_at(boards, board)?
         if boards.missions.index_of_str_opt(board.text()) is .Some(list) {
-            for at in 0..boards.missions.values_view()[list].len() { places.push(Found { board: b, list, at }) }
+            for at in 0..boards.missions.values_view()[list].len() { if !boards.holds_mission(boards.missions.values_view()[list][at].value.id) { places.push(Found { board: b, list, at }) } }
         }
     }
     for found in places {
@@ -235,6 +235,7 @@ priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.Miss
     let .Some(id) = what.mission() else { fail no("That command names no mission.", "") }
     let found: Found = find(boards, id)?
     if !may_do(boards, found, id, what, by) { fail no("Only the mission's own coordinator does that, or the board's minion when it reviews or checks.", "") }
+    if by == .User { boards.go_on(id) }
     if speaks_for_user(what) && !may_speak(boards, found, id, by) { fail no("Only the user, or the coordinator they said it to, can record that.", "") }
     if what is .Cards { add, remove, .. } {
         if !may_speak(boards, found, id, by) { fail no("Only the mission's own coordinator puts cards into it or takes them out.", "") }

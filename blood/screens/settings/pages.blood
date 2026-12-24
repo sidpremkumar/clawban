@@ -33,20 +33,20 @@ priv fn words_of(text: str) -> Vec<str> {
 }
 
 /// The sections that have every word of `query`, those with it in their title first. The names of their settings count too.
-pub fn found(query: str) -> Vec<tables.Section> {
+pub fn found(all: Vec<tables.Section>, query: str) -> Vec<tables.Section> {
     let words = words_of(query)
     let scored: Vec<(u32, tables.Section)> = []
     if words.len() == 0 { return [] }
     let settings = tables.settings()
-    for s in tables.sections() {
+    for s in all {
         let title = s.title.lower()
         let rest = "${s.blurb} ${s.words}"
         for one in settings { if one.section == s.id { rest.push(" ${one.title}") } }
         rest = rest.lower()
         let score: u32 = 0
-        let all = true
-        for w in words { if title.contains(w) { score += 3 } else if rest.contains(w) { score += 1 } else { all = false } }
-        if all { scored.push((score, s.clone())) }
+        let has_all = true
+        for w in words { if title.contains(w) { score += 3 } else if rest.contains(w) { score += 1 } else { has_all = false } }
+        if has_all { scored.push((score, s.clone())) }
     }
     let out: Vec<tables.Section> = []
     // As many points as the words can have, going down, so that equal ones stay in the window's order.
