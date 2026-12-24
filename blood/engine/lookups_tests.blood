@@ -56,8 +56,14 @@ test "what is read is all that the rules ask for, and a part that is missing fai
     let place: data.T3Workspace = data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "Garden", workspace_root: "/work/garden" }
     assert in_t3 is .Ok(t3) && t3.threads == [thread_of("a", .T3)] && t3.projects == [place]
     let (in_rex, only) = found([.Thread(text_id("rex:b"))], known.clone())
-    assert in_rex is .Ok(rex) && rex.threads == [thread_of("rex:b", .Rex)] && rex.projects.is_empty() && only == ["agents.threads"]
-    assert found([.Thread(text_id("c"))], known).0 is .Err(gone) && gone.fault == .NotFound
+    assert in_rex is .Ok(rex) && rex.threads == [thread_of("rex:b", .Rex)] && rex.projects.is_empty() && only == ["agents.threads \"rex\""]
+    assert found([.Thread(text_id("c"))], known.clone()).0 is .Err(gone) && gone.fault == .NotFound
+    // Whatever is wrong with one app, the other's threads are found, and its own say what it is.
+    for (down, other, id) in [("rex", "a", "rex:b"), ("t3", "rex:b", "a")] { for fault in [outside.Fault.NotReady, .TimedOut] {
+        let half: outside.Known = outside.Known { fails: [("agents.threads \"$down\"", failed(fault, "Not now."))], ..known.clone() }
+        assert found([.Thread(text_id(other))], half.clone()).0 is .Ok(there) && there.threads.len() == 1
+        assert found([.Thread(text_id(id))], half).0 is .Err(why) && why.fault == fault && why.why == "Not now."
+    } }
 
     let files: Lookup = .Files { folder: "/work/garden" }
     let listed: outside.Known = outside.Known { names: [(.Files { folder: "/work/garden" }, [data.Named { id: "a.txt", name: "a.txt" }])] }
