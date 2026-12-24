@@ -11,6 +11,11 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
         v.describe(0, "Pull request #${page.pull.number}, ${page.pull.title}")
         draw_head(mut v, s, page, t)
         kit.rule(mut v, "under", t)
+        if s.acts.has_keys is .Some(field) { v.key(.Enter, ui.Mods { cmd: true }, .Send { field }) }
+        if s.acts.is_open {
+            v.col("review", ui.Box { pad: ui.Insets { top: 10.0 }, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v => draw_write(mut v, s, .Summary, t) }
+            kit.rule(mut v, "after", t)
+        }
         if s.tab is .Files { return draw_files(mut v, s, page, t) }
         v.col("body", ui.Box.fill()) { mut v =>
             kit.scroll(mut v, "list", "The pull request", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => PageIn.Scroll { what } }) { mut v, i =>
@@ -53,7 +58,14 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             kit.button(mut v, "fold", words, kit.ButtonLook { kind: .Bare, icon: if s.open { "chevron.down" } else { "chevron.right" }, tip: "The checks, the reviewers and the labels" }, t, .Fold)
             v.describe(if s.open { ui.EXPANDED } else { 0u8 }, "")
             if !s.open { screens.pulls.draw_labels(mut v, p.labels, 3, t) }
+            v.space()
+            if screens.pulls.is_live(p) {
+                let n = s.acts.pending.len()
+                kit.button(mut v, "review", if s.acts.is_open { "Hide Review" } else if n > 0 { "Submit Review ($n)" } else { "Review" }, kit.ButtonLook { kind: if n > 0 && !s.acts.is_open { .Primary } else { .Plain }, icon: "text.bubble" }, t, .Review { on: !s.acts.is_open })
+            }
         }
+        // What came of a form that isn't on show any more.
+        for (key, is_shown) in [(REVIEW, s.acts.is_open), (LINE, s.acts.lines.is_some())] { if !is_shown && s.acts.note(key).0 != "" { v.row("came-$key", ui.Box {}) { mut v => draw_came(mut v, s.acts.note(key), t) } } }
         let tabs = ["Conversation", "Files ${page.files.len()}"]
         kit.segmented(mut v, "tabs", "What to show", tabs, if s.tab is .Talk { 0 } else { 1 }, t, { pick => PageIn.Tab { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 2.0 * AROUND, 200.0))
         if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
@@ -165,20 +177,48 @@ fn hears(l: kit.text.Laid, at: u64, in_files: bool, e: ui.InputEvent) -> ui.Repl
     }
 }
 
-/// The box for a comment or a reply, with its buttons and what came of the last one. ⌘Return sends from its buttons too.
+/// A box to write in, with its buttons and what came of the last one. ⌘Return sends from its buttons too.
 fn draw_write(mut v: ui.View<PageIn>, s: PullScreen, field: Field, t: kit.Theme) {
     let key = s.acts.key(field)
-    let (is_busy, is_comment) = (s.acts.sent.is_busy(key), field == .Comment)
-    let around = if is_comment { ui.Insets.xy(AROUND, 14.0) } else { ui.Insets.all(0.0) }
+    let is_busy = s.acts.sent.is_busy(key)
+    let has_words = !s.acts.words(key).trim_view().is_empty()
+    let (title, away, send, can, lines): (str, Option<(str, PageIn)>, str, bool, u32) = match field {
+        .Comment => ("Leave a comment", .None, "Post Comment", has_words, 4)
+        .Reply => ("", .Some(("Cancel", .Reply { thread: "" })), "Post Reply", has_words, 3)
+        .Line => (if s.acts.lines is .Some(on) { "Comment on ${on.words()}" } else { "" }, .Some(("Cancel", .OffLines)), "Comment Now", has_words, 4)
+        .Summary => ("Finish your review", .Some(("Hide", .Review { on: false })), "Submit Review", s.can_review(), 3)
+    }
+    let around = match field { .Reply => ui.Insets.all(0.0), .Summary => ui.Insets { left: AROUND, right: AROUND, bottom: 10.0 }, _ => ui.Insets.xy(AROUND, if field == .Line { 8.0 } else { 14.0 }) }
     v.col("write", ui.Box { max_w: t.scaled(WIDEST), gap: 8.0, pad: around }) { mut v =>
-        if s.acts.has_keys { v.key(.Enter, ui.Mods { cmd: true }, .Send { field }) }
-        if is_comment { v.text("name", "Leave a comment", t.strong(mut v, .Meta, .TextDim)) }
-        (if is_comment { s.acts.comment } else { s.acts.reply }).draw_plain("box", if is_comment { s.slot } else { s.slot + 1 }, if is_comment { 4 } else { 3 }, t, mut v, .Focus { field })
+        if title != "" { v.text("name", title, t.strong(mut v, .Meta, .TextDim)) }
+        s.acts.boxes[field.ix()].draw_plain("box", s.slot + field.ix().to_u32(), lines, t, mut v, .Focus { field })
+        if field == .Summary {
+            for at in 0..s.acts.pending.len() { draw_pending(mut v, s, at, true, t) }
+            let all = s.verdicts()
+            let names: Vec<str> = [one.1.clone() for one in all]
+            kit.segmented(mut v, "verdict", "What the review says", names[..], all.view_of().find_index({ one => one.0 == s.acts.verdict }) ?? 0, t, { pick => PageIn.Verdict { ix: pick.ix, focus: pick.focus } }, std.num.max(std.num.min(s.width, t.scaled(WIDEST)) - 2.0 * AROUND, 200.0))
+        }
         v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             draw_came(mut v, s.acts.note(key), t)
-            if !is_comment { kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Reply { thread: "" }) }
-            kit.button(mut v, "send", if is_comment { "Post Comment" } else { "Post Reply" }, kit.ButtonLook { busy: is_busy, disabled: s.acts.words(key).trim_view().is_empty(), shortcut: "⌘⏎" }, t, .Send { field })
+            if away is .Some(one) { kit.button(mut v, "cancel", one.0, kit.ButtonLook {}, t, one.1.clone()) }
+            if field == .Line { kit.button(mut v, "later", "Add to Review", kit.ButtonLook { disabled: !can || is_busy, tip: "It goes out with your review" }, t, .Later) }
+            kit.button(mut v, "send", send, kit.ButtonLook { busy: is_busy, disabled: !can, shortcut: "⌘⏎" }, t, .Send { field })
         }
+    }
+}
+
+/// A comment that waits for the review: under its lines, or in the review's form with its place.
+fn draw_pending(mut v: ui.View<PageIn>, s: PullScreen, at: u64, in_form: bool, t: kit.Theme) {
+    let one: view Pending = s.acts.pending[at]
+    v.row("pending-$at", ui.Box { max_w: t.scaled(WIDEST), align: .Center, gap: 8.0, pad: if in_form { ui.Insets.all(0.0) } else { ui.Insets.xy(AROUND, 8.0) } }) { mut v =>
+        v.describe(0, "Pending comment on ${one.on.words()} of ${one.on.path}")
+        kit.symbol(mut v, "icon", "text.bubble", t.icon(.Meta), t.color(.AmberText))
+        v.col("said", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let place = if in_form { "${one.on.path}, ${one.on.words()}" } else { "Pending, goes out with your review" }
+            v.text_box("place", if s.still_there(one.on) { place } else { "$place. Its lines have changed since" }, .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+            v.text_box("text", one.text, .Fill, .Hug, t.words(mut v, .Body, .Text))
+        }
+        kit.icon_button(mut v, "remove", "Remove pending comment ${at + 1}", "trash", kit.ButtonLook { disabled: s.acts.sent.is_busy(REVIEW) }, t, .Unpend { at })
     }
 }
 
