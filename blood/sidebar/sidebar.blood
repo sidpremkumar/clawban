@@ -32,6 +32,8 @@ pub const WIDTH: f32 = 230.0
     OfferRex
     /// Open the menu `Sidebar.menu` makes, at a point of the window.
     Menu { of: Of, x: f32, y: f32 }
+    /// A press with ⌘ on a board, while `names`.
+    Name(base.Id<base.of.Board>)
 }
 
 /// What the window shows beside the sidebar, as far as its rows can say it.
@@ -64,6 +66,7 @@ pub enum In {
     /// A right click, or without a point a key or a button.
     Menu { of: Of, at: Option<Pt> }
     Go(On)
+    NameBoard(base.Id<base.of.Board>)
     Create { what: data.ReviewPreset }
     Fold { part: Part }
     // From menus and buttons.
@@ -109,6 +112,8 @@ pub struct Sidebar {
     /// What counts as waiting now: a card that a coordinator has doesn't until its time is over. Whoever owns the window sets it
     /// when `next_look` says so; the sidebar reads no clock.
     pub now: base.Moment = base.Moment { ms: 0 }
+    /// A chat is on show in which a press with ⌘ names a board.
+    pub names: bool = false
     /// Linear is connected.
     pub can_sync: bool = false
     pub hidden: bool = false
@@ -448,6 +453,7 @@ pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
             s.outs.push(.Menu { of, x: to.x, y: to.y })
         }
         .Go(on) => s.go(on)
+        .NameBoard(id) => s.outs.push(.Name(id))
         .Create { what } => s.tell(.CreateReview(what))
         .Fold { part } => s.fold(part)
         .NewBoard => s.outs.push(.NewBoard)

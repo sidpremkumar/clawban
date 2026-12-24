@@ -9,7 +9,7 @@ const OWL: base.Id<base.of.Buddy> = base.Id<base.of.Buddy> { uuid: std.Uuid { hi
 priv fn draw_side(a: Side, mut v: ui.View<BesideIn>) {
     v.stack("window", ui.Box.fill()) { mut v =>
         draw_beside(mut v, "beside", a.s, a.t, { move what => move what }) { mut v => v.text("messages", "The thread's messages", a.t.words(mut v, .Body, .Text)) }
-        v.stack("over", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v => draw_new_buddy(mut v, "buddy", a.s, a.t) }
+        draw_new_buddy(mut v, "buddy", a.s, a.t)
     }
 }
 priv fn thread(name: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: name.clone() } }
@@ -26,7 +26,7 @@ priv fn with_owl(on: bool) -> data.ReviewConfig { data.ReviewConfig { buddies: [
 /// Beside number 37, on that board.
 priv fn seated(board: Option<data.Board>) -> Seat {
     let window = ui.key("window")
-    let k = Seat { a: Side { s: Beside.new(window.child("beside"), window.child("over").child("buddy")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<BesideIn>(4096, 900.0, 900.0) }
+    let k = Seat { a: Side { s: Beside.new(window.child("beside"), window.child("buddy")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<BesideIn>(4096, 900.0, 900.0) }
     k.w.prefer(.Instant)
     k.a.s.room = 900.0
     k.a.s.on_board(board)
@@ -259,7 +259,7 @@ test "a press with Command names a file, lines, a comment and a check in the cha
     d.a.s.take(.Pull(at_head()))
     d.settle()
     let down = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect { x: 9.0, y: 9.0, w: 90.0, h: 24.0 }, mods: ui.Mods { cmd: true }, time_ns: 0 }
-    assert mentions(down, "`a.txt`") is .Send(.Do(.Mention(words))) && words == "`a.txt`" && mentions(ui.InputEvent { mods: ui.Mods {}, ..down }, "`a.txt`") is .Pass
+    assert mentions(down, "`a.txt`", false) is .Send(.Do(.Mention(words))) && words == "`a.txt`" && mentions(ui.InputEvent { mods: ui.Mods {}, ..down }, "`a.txt`", false) is .Pass
     let path = d.a.s.paths()[0].clone()
     let at = d.a.s.files.lines[0].view_of().find_index({ line => line.place() is .Some((.Right, _)) }) ?? 0
     let .Some((_, n)) = d.a.s.files.lines[0][at].place() else { assert false; return }

@@ -339,3 +339,31 @@ test "a chat whose thread is gone starts again with what is in its box, and the 
     r.shows(review_page([(GARDEN, "new")]))
     assert r.a.window.chats.thread == .Some(chat_of("new")) && r.draft() == "One more thing"
 }
+
+test "the labels of one in the list are read while they are open, and a change goes to the engine as the user's" {
+    let r = on_list()
+    let _ = r.commands()
+    r.hear(.Pulls { what: .List { what: .Menu { url: url(8) } } })
+    r.press("Labels…")
+    let read: data.Read = .Sources(.PullLabels { pull: url(8) })
+    assert r.a.window.reads.contains(read)
+    r.reads_as(read, .Named([data.Named { id: "bug", name: "bug" }]))
+    r.press("bug")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url(8), act: .Labels { add: ["bug"], remove: [] } })
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.a.window.pulls.list.has_label(url(8), "bug") && r.a.toasts.is_empty()
+}
+
+test "a press with Command on another board names it in the chat, and not the board of the chat itself" {
+    let r = talking([(GARDEN, "review-7")])
+    r.thread_page("review-7", .Idle, "Ask me.")
+    assert r.a.window.side.names
+    r.hear(.Side { what: .NameBoard(number(REVIEWS)) })
+    assert r.draft() == ""
+    r.hear(.Side { what: .NameBoard(number(1)) })
+    assert r.draft() == "[Board: Board 1](clawban://board/${std.text.ascii_upper_str(number<base.of.Board>(1).text())}) " && r.a.window.side.on is .Pulls
+    // Without the chat a press goes there, with or without Command.
+    r.press("Hide the chat")
+    assert !r.a.window.side.names
+}

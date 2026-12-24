@@ -277,3 +277,62 @@ priv fn tell_list(mut r: Rig, move what: ListIn) {
     r.a.s.on(move what, mut cmds)
     r.settle()
 }
+
+/// A right click on 42, and then its labels.
+priv fn Rig.to_labels(mut r: Rig) {
+    r.input(.Focus { id: r.a.s.row_id(address(42)) })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    r.key(.Up)
+    r.key(.Enter)
+}
+priv fn Rig.changes(mut r: Rig) -> Vec<(u64, Vec<str>, Vec<str>)> {
+    let out: Vec<(u64, Vec<str>, Vec<str>)> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Do { n, command: .Pull(.Act { pull, act: .Labels { add, remove } }) } && pull == address(42) { out.push((n, add.clone(), remove.clone())) } }
+    out
+}
+priv fn known_labels() -> Vec<data.Named> { [data.Named { id: "bug", name: "bug" }, data.Named { id: "Docs", name: "Docs" }] }
+
+test "a pull request's labels go on and off with one press each, and only once GitHub answered the last one" {
+    let r = open()
+    assert !r.a.s.reads().contains(.Sources(.PullLabels { pull: address(42) }))
+    r.to_labels()
+    assert r.says("Reading the labels…") && r.a.s.reads().contains(.Sources(.PullLabels { pull: address(42) }))
+    // What comes late for another one isn't its.
+    r.a.s.labels_came(address(37), .Ok([data.Named { id: "x", name: "elsewhere" }]))
+    r.settle()
+    assert r.says("Reading the labels…")
+    r.a.s.labels_came(address(42), .Ok(known_labels()))
+    r.settle()
+    assert !r.a.s.has_label(address(42), "docs") && r.changes().is_empty()
+    r.press("Docs")
+    r.press("bug")
+    let first = r.changes()
+    assert first.len() == 1 && first[0].1 == ["Docs"] && first[0].2.is_empty() && !r.a.s.has_label(address(42), "docs")
+    assert r.a.s.went(first[0].0, .Done) && r.a.s.has_label(address(42), "docs") && r.outs() == "anew"
+    r.settle()
+    r.press("Docs")
+    let second = r.changes()
+    assert second.len() == 1 && second[0].1.is_empty() && second[0].2 == ["Docs"]
+    // In a dry run nothing changes, and the list says why.
+    assert r.a.s.went(second[0].0, .Refused(data.Refused { why: "This is a dry run." })) && r.a.s.has_label(address(42), "docs") && r.outs() == ""
+    r.settle()
+    assert r.says("This is a dry run.")
+    // Once they are closed somebody else has to say it.
+    r.press("bug")
+    r.key(.Escape)
+    assert !r.a.s.went(r.changes()[0].0, .Gone(data.Gone { may_have_acted: true })) && !r.a.s.has_label(address(42), "bug")
+}
+
+test "why the labels can't be read stands where they would be" {
+    let r = open()
+    r.to_labels()
+    r.a.s.labels_came(address(42), .Err("GitHub can't be reached."))
+    r.settle()
+    assert r.says("GitHub can't be reached.")
+    r.key(.Escape)
+    assert r.a.s.over is .Nothing && r.w.focused() == r.a.s.row_id(address(42))
+    r.to_labels()
+    r.a.s.labels_came(address(42), .Ok([]))
+    r.settle()
+    assert r.says("No labels in this repository")
+}

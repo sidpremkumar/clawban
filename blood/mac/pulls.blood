@@ -30,6 +30,8 @@ pub struct Pulls {
     asking: Option<Leaving> = .None
     /// By the number of a command, the page's own number for it.
     asked: Vec<(u64, u64)> = []
+    /// The same for the list's.
+    listed: Vec<(u64, u64)> = []
     /// What is to be read again, and by its number what is being read.
     fresh: Vec<data.Read> = []
     freshly: Vec<(u64, data.Read)> = []
@@ -116,6 +118,7 @@ fn Window.pull_board(w: Window) -> Option<base.Id<base.of.Board>> {
 
 /// Before the pages are asked for: the chat hears of another pull request, and of a board that is gone.
 fn Window.set_beside(mut w: Window) {
+    w.side.names = w.side.on is .Pulls && w.pulls.has_chat()
     if w.pulls.page.is_empty() { return }
     let (url, known) = (w.pulls.page[0].url.clone(), w.pulls.page[0].read_page())
     w.pulls.beside.goes_to(url, known)
@@ -140,7 +143,7 @@ fn Pulls.takes(mut p: Pulls, it: data.Held) {
             p.settings = .Some(all.clone())
             for page in mut p.page { page.settle(all) }
         }
-        .Named(all) => if it.read is .Sources(.Reviewers { pull }) { for page in mut p.page { if page.url == pull { page.people_came(.Ok(all.clone())) } } }
+        .Named(all) => if it.read is .Sources(.PullLabels { pull }) { p.list.labels_came(pull, .Ok(all.clone())) } else if it.read is .Sources(.Reviewers { pull }) { for page in mut p.page { if page.url == pull { page.people_came(.Ok(all.clone())) } } }
         _ => ()
     }
 }
@@ -151,6 +154,7 @@ fn Pulls.misses(mut p: Pulls, it: data.Unread) -> bool {
     match it.read {
         .AllPulls => p.list.refused(why)
         .Pull(url) => for page in mut p.page { if page.url == url { page.refused(why) } }
+        .Sources(.PullLabels { pull }) => p.list.labels_came(pull, .Err(why))
         .Sources(.Reviewers { pull }) => for page in mut p.page { if page.url == pull { page.people_came(.Err(why.clone())) } }
         _ => return false
     }
@@ -184,6 +188,7 @@ fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
         return true
     }
     if take_own(mut w.pulls.talked, n) is .Some(own) { return w.pulls.beside.went(own, how.plain()) }
+    if take_own(mut w.pulls.listed, n) is .Some(own) { return w.pulls.list.went(own, how.plain()) }
     let .Some(own) = take_own(mut w.pulls.asked, n) else { return false }
     let is_told = false
     for page in mut w.pulls.page { is_told = page.went(own, how.plain(), if how is .Did(answer) { answer.notes.clone() } else { [] }) }
@@ -314,9 +319,10 @@ fn Mac.open_pull(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>, by_agent: bool = 
 /// Does what the two gave out.
 fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let outs = std.mem.replace(mut a.window.pulls.list.outs, [])
+    let of_list = outs.len()
     for page in mut a.window.pulls.page { outs.append_move(std.mem.replace(mut page.outs, [])) }
-    for out in outs {
-        match out {
+    for i in 0..outs.len() {
+        match outs[i] {
             .Pull(url) => { let _ = a.open_pull(url, mut cmds) }
             .Web(url) => a.window.open_web(url)
             .Linear(url) => if data.pull_parts(url) is .Some(parts) { a.window.open_web("https://linear.review/${parts.0}/pull/${parts.1}") }
@@ -325,7 +331,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Do { n, command } => {
                 a.window.act(command.clone())
                 // Nobody on the page waits for one without a number.
-                if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
+                if i < of_list { a.window.pulls.listed.push((a.window.count, n)) } else if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
             }
             .Again(read) => a.window.pulls.fresh.push(read.clone())
             .Anew(read) => {
@@ -351,6 +357,15 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     }
     let later = a.window.heed_beside()
     if later != "" { a.not_yet(later, mut cmds) }
+}
+
+/// Names another board in the chat, so that its agent can ask the captain there.
+fn Window.names_board(mut w: Window, id: base.Id<base.of.Board>) {
+    if w.pulls.board == .Some(id) { return }
+    let .Some(board) = w.boards.boards.find({ b => b.id == id }) else { return }
+    let words: str = kit.text.link_to("Board: ${board.name}", kit.text.AppLink.new(.Board, id.text()).url())
+    w.pulls.beside.mentions(words, mut ui.Cmds.new<screens.review.BesideIn>())
+    let _ = w.heed_beside()
 }
 
 /// The user folds the chat away or wants it. Their board remembers it.
