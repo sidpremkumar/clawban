@@ -14,7 +14,15 @@ priv const THREADS: data.Read = .Importable { from: .Threads { project: .None },
 priv const PANES: data.Read = .Importable { from: .Panes, board: .Some(base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0001 } }) }
 priv fn lists(all: Vec<data.Importable>) -> data.Page { .Own(.Importable(all.clone())) }
 priv fn Rig.asks_for(r: Rig, what: data.Read) -> bool { r.a.window.reads.contains(what) }
-priv fn Rig.commands_it(mut r: Rig, move it: Command) { r.hear(.Do { it }) }
+/// Hears it, and puts the keyboard where the window asks for it.
+priv fn Rig.leads(mut r: Rig, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    shell.App.update(mut r.a, msg, mut cmds)
+    let to = hands.focuses(mut cmds)
+    r.hear(.Minute)
+    for id in to { r.w.input_with(mut r.a, .Focus { id }, shown, heard) }
+}
+priv fn Rig.commands_it(mut r: Rig, move it: Command) { r.leads(.Do { it }) }
 priv fn Rig.uses_rex(mut r: Rig) { r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } })) }
 priv fn Rig.keys_in(mut r: Rig, words: str) {
     r.w.input_with(mut r.a, .Commit { text: words.clone() }, shown, heard)
@@ -56,7 +64,11 @@ test "the board's own button opens the search, which shows an agent's chat and a
         r.brings(.Search(""), .Search(page))
         r.press(press)
         assert !r.a.window.finds.is_open()
-        if on == 1 { r.card(page_of(9, "Rotate the lamps")) }
+        if on == 1 {
+            let page = page_of(9, "Rotate the lamps")
+            page.row.can_chat = true
+            r.card(page)
+        }
         assert r.a.window.side.on == .Board(number(on))
         if on == 1 { assert r.a.window.panel.is_on() && r.a.window.goal is .None }
     }
@@ -174,7 +186,7 @@ test "an issue goes into the column it was asked for, and without Linear the way
     r.press("Open Settings…")
     assert r.says("Close Settings") && r.says("Sign in") && !r.says("Import from Linear")
     r.brings(.Connections, .Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
-    r.hear(.Prefs { what: .Close })
+    r.leads(.Prefs { what: .Close })
     assert r.says("Import from Linear") && !r.says("Open Settings…")
     // The keyboard is in the field again.
     r.keys_in("HRB-7")
@@ -213,7 +225,7 @@ test "the tickets that a day's board misses are read once, so that one the user 
     assert r.says("Resync Due Tickets") && r.asks_for(due)
     let all: Vec<data.Importable> = [data.Importable { what: .Issue(found_issue("HRB-1", "Mend the net")) }, data.Importable { what: .Issue(found_issue("HRB-2", "Oil the winch")) }]
     r.brings(due.clone(), lists(all))
-    r.press("Oil the winch")
+    r.press("HRB-2")
     assert r.says("Add 1") && !r.asks_for(due)
     r.brings(due.clone(), lists(all))
     r.press("Add 1")
