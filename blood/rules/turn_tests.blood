@@ -40,13 +40,13 @@ test "what an agent wants of the user follows from its state" {
     let unread: data.Agent = an_agent("t-1", .Completed)
     unread.pull_requests = [a_pull(7, .None)]
     assert turn_in(worked(unread, 1)).needs.is_none()
-    for change in 0..4 {
-        let agent: data.Agent = an_agent("t-1", .Completed)
+    for change in 0..5 {
+        let agent: data.Agent = an_agent("t-1", if change == 4 { .Running } else { .Completed })
         if change == 0 { agent.settled = .Some(true) }
         if change == 1 { agent.turn_dismissed = .Some(true) }
         if change == 2 { agent.background_work = .Some("Checks") }
-        if change == 3 { agent.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW) })) }
-        assert turn_in(worked(agent, 1)).needs == if change == 3 { .Some(data.Needs.Failed) } else { .None }
+        if change >= 3 { agent.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW) })) }
+        assert turn_in(worked(agent, 1)).needs == if change >= 3 { .Some(data.Needs.Failed) } else { .None }
     }
 }
 

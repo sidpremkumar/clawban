@@ -90,4 +90,4 @@ priv fn read_hangs(folder: files.Folder) -> Came needs { std.sys.Fs, files.Notes
 }
 
 /// A log that can't be written is no reason to disturb anybody.
-priv fn add(folder: files.Folder, name: str, secrets: keys.Redactor, entry: str) needs { std.sys.Fs, files.Notes } { let _ = (try folder.append(name, secrets.clean(entry), MOST_IN_A_LOG)).is_ok() }
+priv fn add(folder: files.Folder, name: str, secrets: keys.Redactor, entry: str) needs { std.sys.Fs, files.Notes } { let _ = (try folder.append(name, base.seen(secrets.clean(entry)), MOST_IN_A_LOG)).is_ok() }

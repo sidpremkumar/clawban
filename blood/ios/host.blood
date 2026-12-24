@@ -133,11 +133,21 @@ pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bo
     }
     h.surface.window.prefer(if reduced { .Reduced } else { .Full })
     let size = h.surface.window.vp()
+    if ev.kind == ui.engine.EV_MOVE {
+        // Where a swipe began, for the list under it. No finger hovers, so nothing there lights up.
+        h.surface.window.eph.pointer_x = ev.a.to_f32() / 16.0
+        h.surface.window.eph.pointer_y = ev.b.to_f32() / 16.0
+        return h.turn(handle, ev.t_ns)
+    }
     if ev.kind == ui.engine.EV_DOWN { h.was_in = .Some(h.surface.window.focused()) }
     if ev.kind == ui.engine.EV_RESIZE && size.w == ev.a.to_f32() / 16.0 && size.h == ev.b.to_f32() / 16.0 { h.surface.window.invalidate() }
     else { ui.ios.route_with(mut h.surface.window, mut h.phone, ev, ios.draw, hear) }
     // A finger that went on to scroll pressed nothing, so the field it came down on hasn't got the focus either.
-    if ev.kind == ui.engine.EV_BLUR && h.was_in is .Some(id) && h.surface.window.focused() != id { h.surface.window.input_with(mut h.phone, .Focus { id }, ios.draw, hear) }
+    // Only a field gets it back: on a button it would show as a keyboard's.
+    if ev.kind == ui.engine.EV_BLUR && h.was_in is .Some(was) && h.surface.window.focused() != was {
+        let id = if h.surface.window.field_route(was).is_some() { was } else { ui.Id.none() }
+        h.surface.window.input_with(mut h.phone, .Focus { id }, ios.draw, hear)
+    }
     if ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_UP { h.was_in = .None }
     h.turn(handle, ev.t_ns)
 }
@@ -145,6 +155,23 @@ pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bo
 fn hear(mut p: ios.Phone, move what: ios.In, move cmds: ui.Cmds<ios.In>) -> ui.Cmds<ios.In> {
     p.on(move what, mut cmds)
     cmds
+}
+
+/// Whether a finger there is on the list that was scrolled last, or on one in it or around it: then it only stops the list.
+pub fn Host.stops(h: Host, x: f32, y: f32) -> bool {
+    let w: view ui.Scene<ios.In> = h.surface.window
+    let there = listeners(w, x, y)
+    listeners(w, w.eph.pointer_x, w.eph.pointer_y).any({ id => there.contains(id) })
+}
+
+/// All that hear a wheel there, the one in front first.
+priv fn listeners(w: ui.Scene<ios.In>, x: f32, y: f32) -> Vec<u64> {
+    let (out, from): (Vec<u64>, u64) = ([], w.pointer_routes_len())
+    while w.pick_input_below(x, y, from) is .Some((one, _, next)) {
+        out.push(one.target.owner.key)
+        from = next
+    }
+    out
 }
 
 /// A finger that rests: 0 it began to, 1 it is there now, 2 it let go, 3 the phone took it away.
@@ -271,6 +298,13 @@ pub fn due(handle: u64) -> i64 {
     defer { std.hot.box_put<Host>(handle, move h) }
     let .Some(at) = h.due else { return -1 }
     std.num.max(at.ms - provide { std.sys.Clock.Live } { base.Moment.at(std.sys.Clock.wall()) }.ms, 0)
+}
+
+@export("phone_stops")
+pub fn stops(handle: u64, x: f32, y: f32) -> bool {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return true }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.stops(x, y)
 }
 
 @export("phone_pages")

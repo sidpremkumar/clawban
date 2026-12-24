@@ -11,12 +11,15 @@ fn Phone.is_covered(p: Phone, w: ui.Scene<In>) -> bool { p.sheet.is_some() || ki
 
 /// Whether that place is on the title of the sheet in front, whichever that is: there a finger pulls the sheet away.
 pub fn is_on_title(w: ui.Scene<In>, x: f32, y: f32) -> bool {
-    let front = ui.Id.none()
-    for id in w.slab.v.decl.id { if w.a11y.node(id) is .Some(sem) && sem.role is .Dialog { front = id } }
-    w.rect_of(front.child("head")) is .Some(r) && r.contains(x, y)
+    kit.sheet_head(w) is .Some(r) && r.contains(x, y)
 }
 
-fn Phone.measured_sheet(mut p: Phone, w: ui.Scene<In>) -> bool { p.sheet.is_some() && p.found.measured(w, kit.sheet_list(sheet_id(p.at))) }
+fn Phone.measured_sheet(mut p: Phone, w: ui.Scene<In>) -> bool {
+    if p.sheet.is_none() { return false }
+    let (list, was) = (kit.sheet_list(sheet_id(p.at)), p.listed)
+    p.listed = (w.rect_of(list) ?? ui.Rect.zero()).w
+    p.found.measured(w, list) || p.listed != was
+}
 
 fn draw_sheet(mut v: ui.View<In>, p: Phone, which: Sheet) {
     let t = p.t
@@ -38,14 +41,14 @@ fn draw_sheet(mut v: ui.View<In>, p: Phone, which: Sheet) {
 
 /// The boards whose names have what is searched for, by section, and last those in none.
 fn Phone.found_boards(p: Phone) -> Vec<(str, Vec<data.BoardRow>)> {
-    let wanted = std.text.ascii_lower_str(p.search.value.trim())
+    let wanted = std.text.lower(p.search.value.trim())
     let out: Vec<(str, Vec<data.BoardRow>)> = []
     let known = p.boards.sections
     for i in 0..known.len() + 1 {
         let rows: Vec<data.BoardRow> = []
         for b in p.boards.boards {
             let here = if i < known.len() { b.section == .Some(known[i].id) } else { b.section is .None || !known.any({ s => b.section == .Some(s.id) }) }
-            if here && std.text.ascii_lower_str(b.name).contains(wanted) { rows.push(b.clone()) }
+            if here && std.text.lower(b.name).contains(wanted) { rows.push(b.clone()) }
         }
         if rows.len() > 0 { out.push((if i < known.len() { known[i].name.clone() } else { "Boards" }, rows)) }
     }
@@ -69,6 +72,16 @@ priv fn draw_boards(mut v: ui.View<In>, p: Phone) {
     }
 }
 
+/// A row of a sheet to pick one of, with a check mark on the one that is picked.
+@inline
+fn pick_row(mut v: ui.View<In>, key: str, name: str, now: bool, t: kit.Theme, move pick: In, inside: |mut ui.View<In>| -> ()) {
+    let look = v.style(ui.Style { bg: .Some(t.color(if now { .CardHover } else { .Card })), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, pad: ui.Insets.all(11.0) })
+    tap(mut v, key, name, .Fill, ui.Box { min_h: t.touch(), gap: 12.0, align: .Center, style: look }, t, move pick, now) { mut v =>
+        inside(mut v)
+        if now { kit.symbol(mut v, "here", "checkmark", t.icon(.Body), soft(.Accent).color()) }
+    }
+}
+
 priv fn board_row(mut v: ui.View<In>, p: Phone, b: data.BoardRow) {
     let t = p.t
     let now = p.on == .Some(b.id)
@@ -76,19 +89,18 @@ priv fn board_row(mut v: ui.View<In>, p: Phone, b: data.BoardRow) {
     let says = [if waits > 0 { "$waits waiting" } else { "" }, if b.at_work > 0 { "${b.at_work} working" } else { "" }]
     let name = b.name.clone()
     for one in says { if one != "" { name = "$name, $one" } }
-    let look = v.style(ui.Style { bg: .Some(t.color(if now { .CardHover } else { .Card })), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, pad: ui.Insets.all(11.0) })
-    tap(mut v, "board-${b.id.text()}", name, .Fill, ui.Box { min_h: t.touch(), gap: 12.0, align: .Center, style: look }, t, .Pick { board: b.id }, now) { mut v =>
-        kit.board_icon(mut v, "icon", .Symbol { name: b.symbol.clone() }, t.scaled(24.0), t.color(.Accent))
+    pick_row(mut v, "board-${b.id.text()}", name, now, t, .Pick { board: b.id }) { mut v =>
+        kit.board_icon(mut v, "icon", .Symbol { name: b.symbol.clone() }, p.low.scaled(24.0), t.color(.Accent))
         // The counts go under the name, or a long one would have no room beside them.
         v.col("words", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
             v.text_box("name", b.name, .Fill, .Hug, t.strong(mut v, .Body, .Text))
             if waits + b.at_work > 0 {
-                v.row("counts", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    if says[0] != "" { kit.badge(mut v, "waits", says[0], kit.BadgeLook { tint: .Some(t.shade(.Amber)) }, t) }
-                    if says[1] != "" { kit.badge(mut v, "works", says[1], kit.BadgeLook { tint: .Some(soft(.Purple)) }, t) }
+                let widths = [kit.badge_width(mut v, one, t) for one in says if one != ""]
+                kit.flow(mut v, "counts", p.listed - 2.0 * SIDE - 22.0 - 24.0 - p.low.scaled(24.0) * 1.2 - (if now { t.icon(.Body) * 1.2 } else { 0.0 }), 8.0, widths) { mut v, i =>
+                    let is_waiting = i == 0 && waits > 0
+                    kit.badge(mut v, "count-$i", if is_waiting { says[0] } else { says[1] }, kit.BadgeLook { tint: .Some(if is_waiting { t.shade(.Amber) } else { soft(.Purple) }) }, t)
                 }
             }
         }
-        if now { kit.symbol(mut v, "here", "checkmark", t.icon(.Body), soft(.Accent).color()) }
     }
 }

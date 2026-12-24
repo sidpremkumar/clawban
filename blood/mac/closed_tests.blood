@@ -1,0 +1,117 @@
+/// What the user is asked while T3 Code is closed.
+namespace mac
+
+const ASKS: str = "Open T3 Code first"
+priv fn Rig.t3_stands(mut r: Rig, t3: data.T3Stand) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Connections, revision: r.revision, page: .Connections(data.Connections { t3 }) } })
+}
+/// What it asked about T3 Code since the last time, each with whether it opens it.
+fn Rig.t3_orders(mut r: Rig) -> Vec<(u64, bool)> {
+    let out: Vec<(u64, bool)> = []
+    for (n, command) in r.commands() { if command is .App(.T3 { opens }) { out.push((n, opens)) } }
+    out
+}
+priv fn Rig.t3_answers(mut r: Rig, n: u64) { r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [] }) }) }
+priv fn gated() -> Rig {
+    let r = rig()
+    r.came(.Joined)
+    r.page(boards(1))
+    let _ = r.commands()
+    r
+}
+
+test "the window asks to open T3 Code while it is closed, looks for it only then, and stops by itself" {
+    let r = gated()
+    for t3 in [data.T3Stand.Unknown, .Fine] {
+        r.t3_stands(t3)
+        // Nothing runs, and a clock that still does asks nothing.
+        assert !r.says(ASKS) && !r.a.window.gate.is_timed
+        r.hear(.T3 { what: .Look })
+        assert r.t3_orders().is_empty()
+    }
+    // One look that got no answer shows nothing yet, but the next one comes soon.
+    r.t3_stands(.Missed)
+    assert !r.says(ASKS) && r.a.window.gate.is_timed
+    r.t3_stands(.Closed)
+    assert r.says(ASKS) && r.a.window.sheets == 1
+    r.hear(.T3 { what: .Look })
+    let first = r.t3_orders()
+    assert first.len() == 1 && !first[0].1
+    // There is one at a time, and nobody hears how it went.
+    r.hear(.T3 { what: .Look })
+    assert r.t3_orders().is_empty() && !r.a.window.gate.is_timed
+    r.came(.Ended { n: first[0].0, how: .Refused(data.Refused { why: "The engine is busy." }) })
+    assert r.a.window.gate.is_timed && r.a.toasts.is_empty()
+    // Nobody can see the window.
+    r.hear(.Chat { it: .Seen { seen: false } })
+    r.hear(.T3 { what: .Look })
+    assert r.t3_orders().is_empty() && !r.a.window.gate.is_timed
+    r.hear(.Chat { it: .Seen { seen: true } })
+    assert r.a.window.gate.is_timed
+    // Or it is closed.
+    r.hear(.Closed)
+    r.hear(.T3 { what: .Look })
+    assert r.t3_orders().is_empty() && !r.a.window.gate.is_timed
+    r.hear(.Tray { what: .Open })
+    assert r.a.window.gate.is_timed && r.says(ASKS)
+    r.t3_stands(.Fine)
+    r.hear(.T3 { what: .Look })
+    assert !r.says(ASKS) && r.t3_orders().is_empty() && !r.a.window.gate.is_timed && r.a.window.sheets == 0
+}
+
+test "who goes on without T3 Code is asked again only after it ran, also by the next engine" {
+    let r = gated()
+    r.t3_stands(.Closed)
+    r.press("Continue Anyway")
+    assert !r.says(ASKS)
+    r.hear(.T3 { what: .Look })
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    r.came(.Joined)
+    for t3 in [data.T3Stand.Unknown, .Closed] { r.t3_stands(t3) }
+    assert !r.says(ASKS) && r.t3_orders().is_empty() && !r.a.window.gate.is_timed
+    for t3 in [data.T3Stand.Fine, .Missed, .Closed] { r.t3_stands(t3) }
+    assert r.says(ASKS)
+    // Without an engine nobody knows, and a quiet one looks for nothing.
+    r.came(.Quiet { why: "It is quiet." })
+    assert !r.says(ASKS)
+}
+
+test "only the user's press opens T3 Code, once, whatever the engine wishes" {
+    let r = gated()
+    let wish = data.Wish.Show { what: "", app: .Some(data.T3_BUNDLE) }
+    r.t3_stands(.Closed)
+    r.came(.Wished { number: 1, wish: wish.clone() })
+    let (none, pages, no) = r.opening()
+    assert none.is_empty() && pages.is_empty() && no == [(1, false)]
+    r.press("Open T3 Code")
+    r.hear(.T3 { what: .Open })
+    let sent = r.t3_orders()
+    assert sent.len() == 1 && sent[0].1
+    r.came(.Wished { number: 2, wish: wish.clone() })
+    let (apps, _, _) = r.opening()
+    assert apps == [(shell.AgentApp.T3, "")]
+    r.hear(.Opened { number: 2, is: false })
+    let (_, _, told) = r.opening()
+    assert told == [(2, false)]
+    // It isn't there, or this is a dry run: the user hears why, and can press again.
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "T3 Code isn't on this Mac." }) })
+    assert r.says("T3 Code isn't on this Mac.") && r.says(ASKS)
+    r.came(.Wished { number: 3, wish: wish.clone() })
+    let (late, _, refused) = r.opening()
+    assert late.is_empty() && refused == [(3, false)]
+}
+
+test "all of it fits on its sheet, also in the smallest window and with the largest text" {
+    let panel = kit.panel_id(ui.key("mac").child("t3-closed"))
+    for (w, h) in [(1500.0f32, 900.0f32), (900.0, 560.0)] {
+        let r = gated()
+        r.t3_stands(.Closed)
+        r.sized(w, h)
+        for zoom in 0..12 {
+            let (Some(sheet), Some(icon), Some(words), Some(buttons)) = (r.w.rect_of(panel), r.w.rect_of(panel.child("words").child("icon")), r.w.rect_of(panel.child("words").child("words")), r.w.rect_of(panel.child("words").child("actions"))) else { assert false; return }
+            std.test.assert_eq("$w by $h, bigger $zoom times: ${sheet.y} ${sheet.h}, ${icon.y}, ${buttons.y} ${buttons.h}", [icon.y >= sheet.y, buttons.y + buttons.h <= sheet.y + sheet.h, buttons.x >= sheet.x && buttons.x + buttons.w <= sheet.x + sheet.w, words.y + words.h <= buttons.y, sheet.y >= 0.0 && sheet.y + sheet.h <= h], [true, true, true, true, true])
+            r.hear(.Do { it: .TextBigger })
+        }
+    }
+}

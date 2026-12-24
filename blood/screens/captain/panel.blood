@@ -347,6 +347,13 @@ pub fn Panel.pick(mut s: Panel, mission: Option<base.Id<base.of.Mission>>) {
     s.keeps()
 }
 
+/// From an agent's chat to the captain's, whichever tab was open before. The yard has no tabs, and leaves the panel's as it was.
+priv fn Panel.to_captain(mut s: Panel) {
+    if !s.in_yard() { s.left.tab = .Chat }
+    s.left.agent_card = .None
+    s.keeps()
+}
+
 /// Without the card, the panel shows the captain at once.
 priv fn Panel.keeps(mut s: Panel) {
     if std.mem.replace(mut s.known, .None) is .Some(k) {
@@ -451,10 +458,7 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
             s.left.board_canvas_hidden = !s.left.board_canvas_hidden
             s.outs.push(.Keep)
         }
-        .Back => {
-            s.left.agent_card = .None
-            s.keeps()
-        }
+        .Back => s.to_captain()
         .ShowCard => if s.left.agent_card is .Some(card) { s.outs.push(.ShowCard(card)) }
         // A press may come late, and would throw out the captain that is there by now.
         .Start => if k.captain.is_none() { s.run(k, .Start, .Captain, s.turn) }
@@ -473,10 +477,7 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
             cmds.focus(s.first_id(what))
         }
         .Shut => s.shuts(mut cmds)
-        .Switch { card } => if card is .Some(id) { s.open_agent(id) } else {
-            s.left.agent_card = .None
-            s.keeps()
-        }
+        .Switch { card } => if card is .Some(id) { s.open_agent(id) } else { s.to_captain() }
         .OpenChat { seat } => if k.holder(seat) is .Some(thread) { s.outs.push(.OpenChat(thread)) }
         .ShowAgent => if k.agent is .Some((_, who)) { s.outs.push(.OpenChat(who.thread.clone())) }
         .Agent { what } => if s.row_on_show(k) is .Some(row) && !s.is_busy_with(k, row.id) {

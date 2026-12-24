@@ -723,6 +723,69 @@ test "a worktree stays while something is under way in it, or something else liv
     }
 }
 
+test "a repository among tracked files keeps its worktree and its clone, whoever wants them gone" {
+    provide { Yards } {
+        let y = Yard.new()?
+        defer Yard.close(move y)
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
+            y.settle()?
+            std.sys.Fs.make_dir_all("${y.app}/lib/deep")?
+            for file in ["lib/deep/one.txt", "lib/deep/a\tb.txt"] { let _ = commit(y.app, file)? }
+            let _ = by_hand(y.app, ["push", "-q", "origin", "main"])?
+            y.say("du", "8\t/one\n")
+            y.say("clove rm", "{}")
+            for (path, branch) in [(made(y, "feat/x")?, "feat/x"), (cloned(y, "feat-y")?, "feat-y")] {
+                let head = by_hand(path, ["rev-parse", "HEAD"])?
+                let known: Vec<data.Pull> = [pull(branch, head)]
+                let _ = y.changes()
+                // Of its own, and one that only points to where it is. The upper folder has no file itself.
+                for (folder, is_whole) in [("lib/deep", true), ("lib", true), ("lib", false)] {
+                    let inner = "$path/$folder/.git"
+                    if is_whole {
+                        let _ = by_hand("$path/$folder", ["init", "-q"])?
+                        let _ = by_hand("$path/$folder", ["commit", "-q", "--allow-empty", "-m", "work"])?
+                    } else { std.sys.write_text(inner, "gitdir: ${y.home.path}/elsewhere\n")? }
+                    let why = "Another repository is inside it: $folder"
+                    for going in [outside.Going.GivenUp, .GivenUpAlone, .Merged(known.clone()), .Swept { merged: known.clone(), ignored: [], made_again: [] }] {
+                        assert "$branch: ${failure(try outside.Repos.remove(path, going, .None)).why}" == "$branch: The worktree stays. $why."
+                    }
+                    // So the sweep doesn't offer it.
+                    assert [one.why_not.clone() for one in outside.Repos.worktrees(y.app, known)? if one.path == path] == [[why]]
+                    assert y.changes().is_empty() && std.sys.Fs.exists(inner)?
+                    if is_whole { std.sys.Fs.remove_tree(inner)? } else { std.sys.Fs.remove(inner)? }
+                }
+                assert stays(path, .GivenUp).is_empty() && stays(path, .Merged(known.clone())).is_empty()
+            }
+        }
+    }
+}
+
+/// Why something inside a folder keeps it.
+priv fn others(path: str, within_ms: u64) -> Vec<str> needs { outside.Programs, std.sys.Clock, std.sys.Fs } {
+    let out = outside.Worktree { path: path.clone(), branch: .None, head: .None, kind: .Git }
+    look_for_others(mut out, .Ok([]), within_ms)
+    out.why_not
+}
+
+test "a worktree stays when a folder in it can't be asked for a repository, or there is no time to" {
+    provide { Yards } {
+        let y = Yard.new()?
+        defer Yard.close(move y)
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
+            y.settle()?
+            std.sys.Fs.make_dir_all("${y.app}/lib")?
+            let _ = commit(y.app, "lib/one.txt")?
+            assert others(y.app, PATIENT_MS).is_empty() && others(y.app, 0) == ["It has more folders than can be looked at"]
+            let closed = std.sys.Fs.open("${y.app}/lib", .Read)?
+            defer std.sys.Fs.close_quiet(move closed)
+            std.os.fchmod(closed.borrow().raw_fd(), 0)?
+            let whys = others(y.app, PATIENT_MS)
+            std.os.fchmod(closed.borrow().raw_fd(), 0o700)?
+            assert whys == ["Whether another repository is inside it isn't known: lib"]
+        }
+    }
+}
+
 /// Puts a link in a worktree's place while it is being checked.
 priv layer Swapped(path: str, to: str): outside.Programs needs { outside.Programs, std.sys.Fs } {
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {

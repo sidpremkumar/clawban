@@ -30,6 +30,14 @@ test "only the user's message takes pictures along, each by its name, and what w
         provide { InCloud("image.png") } {
             assert o.act_all([pasting("c", .User, [PASTED])], AT).answers[0] is .Err(why) && why.why == "The picture is only in iCloud. Nothing was sent."
         }
+        // Neither for its folder, nor for an attached file or that one's folder.
+        let filed: str = named("7")
+        attach(home, filed, "plan.pdf")?
+        for (away, what) in [(PASTED, PASTED), (filed.clone(), "$filed/plan.pdf"), ("plan.pdf", "$filed/plan.pdf")] {
+            provide { InCloud(away) } {
+                assert o.act_all([pasting("d", .User, [what.clone()])], AT).answers[0] is .Err(why) && why.why == "${if what == PASTED { "The picture" } else { "An attached file" }} is only in iCloud. Nothing was sent."
+            }
+        }
         // The same once more is the same message, also when its picture is gone.
         std.sys.Fs.remove(paths[0])?
         assert o.act_all([ask], AT).after.is_empty()
