@@ -127,8 +127,16 @@ pub fn Beside.goes_to(mut s: Beside, url: str, move page: Option<data.PullPage>)
     s.settles()
 }
 
+/// Nobody can go back to a question or a new buddy once its board is gone, or isn't for reviews any more.
+priv fn Beside.forgets(mut s: Beside, is_there: |str| -> bool) {
+    s.sent.keep("", { row, _ask, _secret => { let parts: Vec<str> = row.split(" "); !(parts[0] == "ask" || parts[0] == "buddy") || parts.len() < 2 || is_there(parts[1]) } })
+}
+/// All boards as the engine has read them. None at all may also mean that their file couldn't be read, so that takes nothing along.
+pub fn Beside.has_boards(mut s: Beside, boards: Vec<data.BoardRow>) { if !boards.is_empty() { s.forgets({ id => boards.view_of().any({ b => b.id.text() == id }) }) } }
+
 /// The board as the engine has it now. None when no review board is there.
 pub fn Beside.on_board(mut s: Beside, board: Option<data.Board>) {
+    if board is .Some(b) && b.review.is_none() { let gone = b.id.text(); s.forgets({ id => id != gone }) }
     s.board = board.clone()
     if board is .Some(b) {
         s.sent.news("ask ${b.id.text()}")

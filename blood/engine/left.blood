@@ -58,7 +58,7 @@ fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rules, S
                 let (sits, is_there): (Option<data.Coordinator>, bool) = seated(o.boards.value, board, seat)
                 if (sits is .Some(who) && who.started_at.ms >= u.since.ms) || !is_there { continue }
                 o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: LEFT }) })
-                list.push(Underway { is_left: true, ..u })
+                list.push(Underway { is_left: true, ..u.clone() })
                 if !u.is_left && sits.is_none() && seat is .MissionMate(mission) { says.push(.MateFailed { mission, why: LEFT }) }
             }
         }

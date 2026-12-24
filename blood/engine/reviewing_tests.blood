@@ -114,8 +114,8 @@ test "only the user starts a chat, and only the engine says that one is there" {
     let starts: data.Command = wants_chat("", OF_SEVEN).command
     let came: data.Command = .Crew(.Reviewing { board, with: OF_SEVEN, was: .None, now: talker("t") })
     for by in [data.Caller.User, .Agent, .Captain { board }, .MissionMate { board, mission }, .Minion { board }, .CardAgent { board, card: FIRST }, .Clawban] {
-        provide { Real } {
-            for command in [starts.clone(), came.clone()] {
+        for command in [starts.clone(), came.clone()] {
+            provide { Real } {
                 let o: Owner = reviews("one")?
                 let before: json.Kept<data.Workspace> = o.boards.clone()
                 let Done { answers, after } = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)

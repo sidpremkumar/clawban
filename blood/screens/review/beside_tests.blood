@@ -151,6 +151,22 @@ test "what is typed beside a question that was pressed goes into the chat's box,
     assert k.a.s.talk().is_none() && k.a.s.words(k.a.s.pull_row()) == ""
 }
 
+priv fn row_of(n: u64) -> data.BoardRow { data.BoardRow { id: id(n), name: "My PRs", symbol: "eye" } }
+
+test "a question stays while its board is there and for reviews, and goes with it" {
+    // The board is deleted, or isn't for reviews any more.
+    for is_deleted in [true, false] {
+        let k = seated(.Some(review_board(data.ReviewConfig {})))
+        k.asks_own("Is it safe?")
+        k.takes(review_board(data.ReviewConfig {}, 2))
+        k.asks_own("Why?")
+        k.a.s.has_boards([row_of(1), row_of(2), row_of(3)])
+        assert [one.words.clone() for one in k.a.s.unsent()] == ["Is it safe?", "Why?"]
+        if is_deleted { k.a.s.has_boards([row_of(2), row_of(3)]) } else { k.takes(data.Board { review: .None, ..review_board(data.ReviewConfig {}) }) }
+        assert [one.words.clone() for one in k.a.s.unsent()] == ["Why?"]
+    }
+}
+
 test "without a review board or its project no chat can begin, and it says what to do" {
     let k = seated(.None)
     assert k.says("Create a PR review board") && !k.says("Who do you want to talk to?")
@@ -172,7 +188,8 @@ test "a new buddy needs a face and a name, is told that it reviews nothing yet, 
     k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>())
     assert k.starts().is_empty()
     k.input(.Commit { text: "Owl" })
-    k.press("🦉")
+    // All emoji sound the same here, so it can't be pressed by its name.
+    k.a.s.on(.Face { ix: 2 }, mut ui.Cmds.new<BesideIn>())
     k.takes(review_board(data.ReviewConfig {}, 2))
     assert !k.a.s.has_sheet()
     k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>())
@@ -181,7 +198,9 @@ test "a new buddy needs a face and a name, is told that it reviews nothing yet, 
     assert k.a.s.has_sheet()
     for _ in 0..2 { k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>()) }
     let all = k.starts()
-    assert all.len() == 1 && all[0].1 == .NewBuddy { emoji: "🦉", name: "Owl" } && all[0].2 == buddy_opening("Owl", "acme/garden")
+    std.test.assert_eq("starts", all.len(), 1)
+    assert all[0].1 == .NewBuddy { emoji: "🦉", name: "Owl" }
+    std.test.assert_eq("its first message", all[0].2, buddy_opening("Owl", "acme/garden"))
     assert k.a.s.went(all[0].0, .Refused(data.Refused { why: "Not now." }))
     k.settle()
     assert k.says("Not now.") && k.a.s.has_sheet()
