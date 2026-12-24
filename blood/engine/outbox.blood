@@ -188,9 +188,10 @@ fn first_in_line(letters: Vec<json.Kept<data.Letter>>) -> Vec<u64> {
 
 /// Gives up what is hopeless, and forgets what was given up long enough ago: with its board or mission gone nobody can
 /// send it again, so it is only shown for a day.
-priv fn Owner.sort_out(o: Owner, mut boards: data.Workspace, at: base.Moment) needs { std.sys.Random } {
+priv fn Owner.sort_out(o: Owner, mut letters: Vec<json.Kept<data.Letter>>, at: base.Moment) needs { std.sys.Random } {
     let (kept, given_up): (Vec<json.Kept<data.Letter>>, u64) = ([], 0)
-    for old in boards.outbox {
+    let boards: view data.Workspace = o.boards.value
+    for old in letters {
         let l: json.Kept<data.Letter> = old.clone()
         let is_here: bool = !o.on_way.contains_str(l.value.id)
         let (who, is_there): (Option<data.Coordinator>, bool) = seated(boards, l.value.board, l.value.seat)
@@ -207,32 +208,35 @@ priv fn Owner.sort_out(o: Owner, mut boards: data.Workspace, at: base.Moment) ne
         }
         kept.push(l)
     }
-    boards.outbox = []
+    letters = []
     for l in kept {
         if l.value.given_up.is_some() {
             given_up -= 1
             if given_up >= MOST_GIVEN_UP { continue }
         }
-        boards.outbox.push(l.clone())
+        letters.push(l.clone())
     }
 }
 
-/// What goes out now. It is noted in the file before, so that the next engine knows of it. When that fails nothing goes.
+/// What goes out now. It is noted in the file before, so that the next engine knows of it. When that fails nothing goes. It is asked at
+/// every turn of the engine, so the boards are copied only when there is something to note.
 pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, Saves } {
     if o.is_quiet || at.ms < o.not_before.ms { return [] }
-    let next: json.Kept<data.Workspace> = o.boards.clone()
-    o.sort_out(mut next.value, at)
+    let letters: Vec<json.Kept<data.Letter>> = o.boards.value.outbox.clone()
+    o.sort_out(mut letters, at)
     let (out, before): (Vec<Message>, Vec<(str, OnWay)>) = ([], [])
-    for i in first_in_line(next.value.outbox) {
-        let l: data.Letter = next.value.outbox[i].value.clone()
+    for i in first_in_line(letters) {
+        let l: data.Letter = letters[i].value.clone()
         if l.at.ms > at.ms || o.on_way.contains_str(l.id) { continue }
-        let .Some(to) = seated(next.value, l.board, l.seat).0 else { continue }
+        let .Some(to) = seated(o.boards.value, l.board, l.seat).0 else { continue }
         if o.is_busy(to.thread_id, at) { continue }
         before.push((l.id.clone(), OnWay { was_out: l.is_out, to: to.thread_id.clone() }))
         out.push(Message { id: l.id.clone(), to, text: std.text.join(l.lines.map({ line => line.value.text.clone() }), "\n\n"), may_be_there: l.is_out })
-        next.value.outbox[i].value.is_out = true
+        letters[i].value.is_out = true
     }
-    if next.value.outbox == o.boards.value.outbox && out.is_empty() { return [] }
+    if letters == o.boards.value.outbox && out.is_empty() { return [] }
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    next.value.outbox = letters
     if o.commit(next, at) is .Some(_) {
         // The disk is no better at once, and without a pause this would go round and round.
         o.not_before = at.plus(base.Span.seconds(10))
@@ -318,7 +322,7 @@ priv fn Owner.after_hold(o: Owner, l: data.Letter, too_old: base.Moment) -> base
 /// When `due` has something next, be it to send or to give up.
 pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
     if o.is_quiet { return .None }
-    let boards: data.Workspace = o.boards.value.clone()
+    let boards: view data.Workspace = o.boards.value
     let (first, next): (Vec<u64>, Option<base.Moment>) = (first_in_line(boards.outbox), .None)
     for i in 0..boards.outbox.len() {
         let l: data.Letter = boards.outbox[i].value.clone()
