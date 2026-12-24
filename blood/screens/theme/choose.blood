@@ -28,6 +28,9 @@ pub fn frame(set: data.SettingsAppearance, known: Known) -> Option<kit.Look> {
     if by_day == palette(set.theme, set.mode, known, true).look { .Some(by_day) } else { .None }
 }
 
+/// Whether what T3 Code's files say counts for the theme `id`: it is followed, or the user may have made that one there.
+pub fn is_t3s(id: str) -> bool { id == SYNC || (id != CLASSIC && kit.built_in_theme(id).is_none()) }
+
 /// Whether Clawban's own setting for light and dark counts. Followed, T3 Code says which it is, and Classic is only dark.
 pub fn has_looks(id: str, known: Known) -> bool {
     if id == SYNC || id == CLASSIC { return false }

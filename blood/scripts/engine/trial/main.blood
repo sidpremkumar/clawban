@@ -42,7 +42,8 @@ layer NoGrafana: outside.Grafana {
     fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { outside.Failed } { fail nothing() }
 }
 /// No file of another app is there, wherever it is looked for, and none is made.
-layer NoFiles: outside.Others {
+layer NoFiles: outside.Others, engine.Looks {
+    fn look(picked: str, picks: bool) -> data.ThemePage { data.ThemePage {} }
     fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { .None }
     fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
     fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
