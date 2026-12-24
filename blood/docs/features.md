@@ -96,7 +96,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the rest of what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,600 / 1,730 |
 | Pull requests: once the page is in the window, unsent words are asked about before the page or the app goes, and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | not begun | 30 / 30 |
 | In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | merged | – |
-| The same in the sheet for a captain's thread and in the board's lists of cards and pull requests; and the Bridge's picked row keeps the keyboard when the window gets narrow or wide | 8 | 6f | in PR #NEXT | – |
+| The same in the sheet for a captain's thread and in the board's lists of cards and pull requests; and the Bridge's picked row keeps the keyboard when the window gets narrow or wide | 8 | 6f | in PR #706 | – |
 | The same in the pull requests, which 6d puts on the shared `Rows` | 8 | 6d | not begun | – |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
