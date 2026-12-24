@@ -94,6 +94,7 @@ fn has_stand_in(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.lstat(
 priv fn read_whole(folder: files.Folder, name: str) -> Option<str> needs { std.sys.Fs, files.Notes } {
     let found: Option<Vec<u8>> = folder.load_here(name, MOST_NAMING) catch { files.Failed { .. } => return .None }
     let .Some(bytes) = found else { return .Some("") }
-    let text: str = std.text.from_utf8_lossy(bytes)
+    // A mark in place of a damaged byte could stand in the very name that is looked for.
+    let text: str = std.text.from_utf8(bytes) ?? return .None
     if (try std.json.Value.parse(text)) is .Ok(_) { .Some(text) } else { .None }
 }

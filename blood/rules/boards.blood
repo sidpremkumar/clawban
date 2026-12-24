@@ -379,7 +379,7 @@ priv fn edit_review(mut review: data.ReviewConfig, edit: data.ReviewEdit, at: ba
         .Viewed { pull, files } => {
             if files.is_empty() { let _ = review.viewed.shift_remove(pull) } else { review.viewed.insert(pull.clone(), files.clone()) }
         }
-        .Seen { pull } => { review.seen.insert(pull.clone(), at) }
+        .Seen { pulls } => { for pull in pulls { review.seen.insert(pull.clone(), at) } }
     }
 }
 

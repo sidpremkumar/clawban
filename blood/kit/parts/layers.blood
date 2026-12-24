@@ -272,8 +272,8 @@ pub fn sheet<Msg: std.Clone>(
 /// The body of a `sheet` that scrolls where it is higher than its room, also with Page Up and Down and as Tab goes through it. The
 /// screen has `list`, a `Scroll` of one row, and calls its `measured` with `sheet_list`.
 @inline
-pub fn sheet_body<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, list: Scroll, bars: Bars, t: Theme, send: |ScrollIn| -> Msg, body: |mut ui.View<Msg>| -> ()) {
-    scroll(mut v, "list", title, list, ScrollLook { bars, takes_keys: true }, t, { what => send(what) }) { mut v, _ => body(mut v) }
+pub fn sheet_body<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, list: Scroll, t: Theme, send: |ScrollIn| -> Msg, body: |mut ui.View<Msg>| -> ()) {
+    scroll(mut v, "list", title, list, ScrollLook { takes_keys: true }, t, { what => send(what) }) { mut v, _ => body(mut v) }
 }
 
 /// Where the list of a `sheet_body` is, by the sheet's own id.
@@ -317,13 +317,17 @@ pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, t: Theme, tone: Tone = .Hairline
 
 /// What the pointer rests on, in words. A first line of its own is a title.
 pub fn tooltip<Msg>(mut v: ui.View<Msg>, l: Layers, t: Theme) {
-    let .Some(tip) = l.tip else { return }
-    let lines: Vec<str> = tip.text.split("\n")
+    if l.tip is .Some(tip) { tooltip_at(mut v, tip.text, tip.at, t) }
+}
+
+/// The same for a place that is no control, such as a link in a text. Whoever draws it knows when the pointer rests there.
+pub fn tooltip_at<Msg>(mut v: ui.View<Msg>, text: str, at: ui.Rect, t: Theme) {
+    let lines: Vec<str> = text.split("\n")
     let font = t.font(.Meta)
     let wide: f32 = 0.0
     for line in lines { wide = std.num.max(wide, v.measure_text(line, font)) }
     let w = std.num.min(wide + 21.0, TIP_WIDE)
-    let p = place(tip.at, w, 40.0, v.vp())
+    let p = place(at, w, 40.0, v.vp())
     v.col("tooltip", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom }
         style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.decorative()

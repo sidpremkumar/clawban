@@ -84,7 +84,7 @@ priv fn draw_page(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     }
     kit.rule(mut v, "under", t)
     let sections = s.sections_of(s.page)
-    kit.scroll(mut v, "page", "Page", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => In.Scroll { what } }) { mut v, i =>
+    kit.scroll(mut v, "page", "Page", s.list, kit.ScrollLook { takes_keys: true }, t, { what => In.Scroll { what } }) { mut v, i =>
         let one = sections[i]
         let pad = ui.Insets { left: SIDE, right: SIDE, top: if i == 0 { 14.0 } else { 8.0 }, bottom: 8.0 }
         let at = s.list.shown()
@@ -258,8 +258,8 @@ priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
         "gettingStarted" => v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "tour", "Show Getting Started…", kit.ButtonLook {}, t, .Wish(.Tour)) }
         "diagnostics" => if s.around.troubles.len() > 0 {
             kit.rule(mut v, "line", t)
-            for i in 0..s.around.troubles.len() { draw_said(mut v, "trouble-$i", s.around.troubles[i], true, t) }
-            v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "again", "Check Again", kit.ButtonLook {}, t, .Wish(.CheckFiles)) }
+            for i in 0..s.around.troubles.len() { draw_said(mut v, "trouble-$i", s.around.troubles[i].text, true, t) }
+            if s.around.troubles.any({ one => one.in_files }) { v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "again", "Check Again", kit.ButtonLook {}, t, .Wish(.CheckFiles)) } }
         }
         _ => ()
     }

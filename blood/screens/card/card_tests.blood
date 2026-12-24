@@ -56,10 +56,10 @@ priv fn rig(change: |mut Made| -> ()) -> Rig {
 }
 priv fn plain() -> Rig { shown(made()) }
 
-priv fn shown(move all: Made) -> Rig {
+priv fn shown(move all: Made, tall: f32 = 700.0) -> Rig {
     let t = kit.Theme.new(.Dark)
     let at = ui.key("window")
-    let r = Rig { a: Shown { s: Screen.new(at.child("card"), at.child("over"), 20), t }, w: ui.Scene.open<In>(8192, 420.0, 700.0), page: all.page.clone(), board: all.board.clone() }
+    let r = Rig { a: Shown { s: Screen.new(at.child("card"), at.child("over"), 20), t }, w: ui.Scene.open<In>(8192, 420.0, tall), page: all.page.clone(), board: all.board.clone() }
     r.a.s.now = NOON
     r.w.prefer(.Instant)
     r.news()
@@ -310,6 +310,30 @@ test "the column and the priority change from their menus" {
     assert r.outs() == "priority=1"
 }
 
+test "Create Linear ticket pressed twice asks once, and again after it was refused" {
+    let r = rig({ mut m =>
+        m.board.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "team" }, team_key: "HRB", team_name: "Harbour" }))
+        m.page.card.local_only = .Some(true)
+    })
+    let once = std.json.encode(data.CardCommand.CreateTicket { card: id(2) })
+    for _ in 0..2 { r.press("Card actions"); r.press("Create Linear ticket") }
+    std.test.assert_eq("two presses", r.outs() == once, true)
+    // Done, but the page doesn't show it yet.
+    let _ = r.went(.Done)
+    r.press("Card actions")
+    r.press("Create Linear ticket")
+    assert r.outs() == ""
+    r.news()
+    r.press("Card actions")
+    r.press("Create Linear ticket")
+    assert r.outs() == once
+    let _ = r.went(.Refused(data.Refused { why: "Linear said no." }))
+    let _ = r.outs()
+    r.press("Card actions")
+    r.press("Create Linear ticket")
+    assert r.outs() == once
+}
+
 test "the menu offers what fits the card" {
     let last = "Hands-off: the captain leaves this card alone, PR labels…, Link Linear ticket…"
     let r = plain()
@@ -431,4 +455,11 @@ test "words for a card that is gone hold up nothing" {
         r.a.s.close(true)
         let _ = r.outs()
     }
+}
+
+test "the wheel over the title's field moves the card's page" {
+    let r = shown(made(), 150.0)
+    r.press("Card title, Share a trip")
+    r.input(hands.wheel(r.w, hands.find(r.w, "Card title"), 5.0))
+    std.test.assert_eq("moved, of ${r.a.s.list.most()}", r.a.s.list.offset(), 5.0)
 }

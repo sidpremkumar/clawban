@@ -46,6 +46,21 @@ fn Phone.show_talk(mut p: Phone) -> bool {
 /// How high a question is before the first layout.
 const GUESS: f32 = 200.0
 
+/// The page with the newest entries of a chat.
+fn newest(thread: base.TextId<base.of.Thread>) -> data.Read { .Chat { thread: thread.clone(), most: MOST, before: .None } }
+
+/// Whether the engine reads the chat on screen, and else why not: with nothing else to show, the chat itself says that and has a button
+/// to try again. True when it says something else than before.
+fn Phone.heed_unread(mut p: Phone, of: base.TextId<base.of.Thread>) -> bool {
+    let (now, read) = (p.talk.now, newest(of))
+    let why: str = if p.pages.unread.find({ u => u.read == read }) is .Some(gone) { "${gone.why.why} ${gone.why.quoted}".trim().clone() } else { "" }
+    if why == p.talk.talks[now].unread && (why == "" || !p.talk.talks[now].opening) { return false }
+    p.talk.talks[now].opening = false
+    p.talk.talks[now].unread = why.clone()
+    if why != "" && !p.talk.talks[now].is_empty() { p.trouble = why }
+    true
+}
+
 /// Takes a page of the chat on Captain. True when it says something else than the last one.
 fn Phone.take_talk(mut p: Phone, page: data.ChatPage, before: Option<str>) -> bool {
     let now = p.talk.now
@@ -96,6 +111,7 @@ fn Phone.heed_talk(mut p: Phone) {
                 let thread = base.TextId<base.of.Thread> { text: key.clone() }
                 p.todo.push((.Agent(.Answer { thread, request: item.clone(), picked, text: words }), .Talk { key, item, secret }))
             }
+            .Again { chat: key } => p.pages.again(newest(base.TextId<base.of.Thread> { text: key }))
             .Older { chat: key } => if p.talk.talks[p.talk.now].key == key { p.before = p.talk.talks[p.talk.now].oldest() }
             .Open { url } => p.follow(url)
             // The agent's files are on the Mac, its pictures too: in the chat each has its name.

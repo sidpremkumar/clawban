@@ -189,7 +189,7 @@ pub fn Phone.shown(p: Phone) -> Vec<data.Read> {
     if p.on is .Some(board) { all.push(.Board(board)); all.push(.Missions(board)) }
     if p.card is .Some(card) { all.push(.Card(card)) }
     if p.thread() is .Some(thread) {
-        all.push(.Chat { thread: thread.clone(), most: MOST, before: .None })
+        all.push(newest(thread))
         if p.before is .Some(id) { all.push(.Chat { thread, most: MOST, before: .Some(id.clone()) }) }
     }
     if p.canvas_read() is .Some(read) { all.push(read) }
@@ -407,6 +407,7 @@ priv fn Phone.take(mut p: Phone) -> bool {
     let talked = p.show_talk()
     if p.thread() is .Some(of) {
         for held in p.pages.held.clone() { if held.page is .Chat(page) && held.read is .Chat { thread, before, .. } && thread == of && p.take_talk(page, before) { talked = true } }
+        if p.heed_unread(of) { talked = true }
     }
     let same_board = board == p.board
     if same_board && missions == p.missions && open == p.open { return talked }

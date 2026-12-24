@@ -121,6 +121,38 @@ priv fn Flight.way(f: Flight, to: Option<Landing>, now_ns: u64) -> Pose {
     }
 }
 
+/// Something that is no card, which the claw carries over the window: from its place there to another one of its middle.
+@derive(Copy) pub struct Trip { pub from: ui.Rect, pub to_x: f32, pub to_y: f32, pub since: u64 }
+
+fn Trip.pose(p: Trip, now_ns: u64) -> Pose {
+    let size = ui.Size { w: p.from.w, h: p.from.h }
+    let f = Flight { card: "", from: .Some(Pt { x: p.from.x, y: p.from.y }), size, left: "", below: "", since: .Some(p.since) }
+    f.pose(.Some(Landing { at: Pt { x: p.to_x - size.w / 2.0, y: p.to_y - size.h / 2.0 }, seen: true }), now_ns)
+}
+/// The claw let go of it, and then the claw is gone too.
+pub fn Trip.landed(p: Trip, now_ns: u64) -> bool { p.pose(now_ns).landed }
+pub fn Trip.done(p: Trip, now_ns: u64) -> bool { p.pose(now_ns).done }
+
+/// It in the claw, over a window. Nothing under it loses the pointer, and a screen reader hears nothing of it.
+pub fn draw_trip<Msg>(mut v: ui.View<Msg>, key: str, p: Trip, now_ns: u64, line: ui.Color, t: kit.Theme, face: |mut ui.View<Msg>| -> ()) {
+    let (is, all) = (p.pose(now_ns), v.vp())
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.decorative()
+        // It shows once the claw has it.
+        if is.grip > 0.0 && !is.landed {
+            let (x, y) = (std.num.clamp(is.at.x, 0.0, std.num.max(all.w - p.from.w, 0.0)), std.num.max(is.at.y, 0.0))
+            v.col("load", ui.Box { w: kit.pt(x + p.from.w), pad: ui.Insets { left: x, top: y } }) { mut v =>
+                v.stack("carried", ui.Box { w: kit.pt(p.from.w) }) { mut v =>
+                    draw_dented(mut v, p.from.w, p.from.h, is.grip, t.color(.Card), line, 1.25, t)
+                    v.row("face", ui.Box { h: kit.pt(p.from.h), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => face(mut v) }
+                }
+            }
+        }
+        let claw = Claw { at: Pt { x: is.at.x + p.from.w / 2.0, y: is.at.y }, grip: is.grip, above: is.above, lean: is.lean, hoisted: true }
+        v.canvas_static("claw", ui.Size { w: all.w, h: all.h }) { mut c => claw.paint(mut c, t.color(.Accent)) }
+    }
+}
+
 // The board's flights.
 
 /// Where a card goes now, in the board's own points.

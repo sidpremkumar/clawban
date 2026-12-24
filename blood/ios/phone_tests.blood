@@ -52,7 +52,7 @@ fn Rig.input(mut r: Rig, ev: ui.Input) {
 }
 
 fn Rig.words(r: Rig) -> Vec<str> { [r.w.a11y.speak(id) for id in r.w.slab.v.decl.id if r.w.a11y.speak(id) != ""] }
-fn Rig.says(r: Rig, text: str) -> bool { r.words().any({ w => w.contains(text) }) }
+fn Rig.says(r: Rig, text: str) -> bool { r.words().any({ w => w.contains(hands.spoken(text)) }) }
 
 /// Where something whose name begins so is.
 fn Rig.spot(r: Rig, name: str) -> Option<ui.Rect> {
@@ -381,6 +381,30 @@ test "boards without cards or missions say so, and the made-up engine refuses wh
     r.p.on = .Some(ios.made_up.board_id(77))
     r.settle()
     assert r.p.board is .None && r.p.pages.unread.len() == 1
+}
+
+test "a chat that can't be read says why and is tried again at a press, and one that could be read stays" {
+    let r = rig(.Board)
+    let kept = r.made.talks.clone()
+    r.made.talks = []
+    r.p.place = .Captain
+    r.settle()
+    assert r.says("The chat can't be read") && r.says("That chat is gone.") && !r.says("Opening the chat") && !r.says("No messages yet")
+    assert r.spot("Try Again") is .Some(at) && at.h >= 44.0 && r.p.trouble == ""
+    // Still not: the button is there again and not busy.
+    r.tap("Try Again")
+    assert r.says("That chat is gone.") && r.spot("Try Again").is_some() && !r.p.talk.talks[r.p.talk.now].opening
+    r.made.talks = kept
+    r.tap("Try Again")
+    assert !r.says("The chat can't be read") && r.says("Two PRs are ready for you.") && r.p.talk.talks[r.p.talk.now].unread == ""
+    // With messages on the screen they stay, and why there are no newer ones is said once.
+    r.made.talks = []
+    r.p.pages.again(newest(r.p.thread() ?? ios.made_up.thread("none")))
+    r.settle()
+    assert r.says("Two PRs are ready for you.") && r.p.trouble == "That chat is gone."
+    r.p.trouble = ""
+    r.settle()
+    assert r.p.trouble == ""
 }
 
 test "a mission opens from its card, and the rail has what the bars have" {

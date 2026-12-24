@@ -1,0 +1,216 @@
+/// Draws the queue of a review board, and its two sheets over the window.
+namespace screens.review
+
+/// How wide the queue is beside a pull request's page.
+pub const QUEUE_WIDE: f32 = 290.0
+priv const EDGE: f32 = 10.0
+
+/// `key` is the last part of `s.at`.
+pub fn draw_queue(mut v: ui.View<QueueIn>, key: str, s: Queue, t: kit.Theme) {
+    let (rows, why) = (s.rows(), trouble_of(s.why, s.page, s.zone_minutes))
+    v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Sidebar)) }) }) { mut v =>
+        v.describe(0, "Pull requests to review")
+        kit.head(mut v, "head", kit.HeadLook { title: "Pull requests", says: "${rows.len()}" }, t) { mut v =>
+            kit.icon_button(mut v, "again", "Read the queue again", "arrow.clockwise", kit.ButtonLook {}, t, .Find { what: .Again })
+            kit.icon_button(mut v, "add", "Add a PR by its link", "plus", kit.ButtonLook {}, t, .Add)
+            kit.icon_button(mut v, "settings", "What this board searches for", "slider.horizontal.3", kit.ButtonLook {}, t, .Settings)
+        }
+        v.row("switch", ui.Box { pad: ui.Insets { left: EDGE, right: EDGE, top: EDGE } }) { mut v => draw_switch(mut v, true, t, { pick => QueueIn.View { cards: pick.ix == 1 } }) }
+        v.col("find", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(EDGE) }) { mut v =>
+            screens.pick.ask(mut v, "Search pull requests", "Search pull requests", s.find, t, { move what => QueueIn.Find { what: move what } }) { _ => }
+            if why != "" && !rows.is_empty() { v.row("why", ui.Box { gap: 6.0 }) { mut v =>
+                kit.symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
+                v.text_box("words", why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+            } }
+            let what: screens.pick.Found = if !s.lines.is_empty() { .Here } else if s.page.is_none() && why == "" { .Looking { title: "Reading the pull requests…" } }
+                else if rows.is_empty() && why != "" { .Failed { title: "The pull requests can't be read", why } }
+                else if rows.is_empty() { .Nothing { icon: "checkmark.circle", title: "Nothing to review", why: "This board's searches find no open pull request." } }
+                else { .Nothing { icon: "line.3.horizontal.decrease", title: "No matching pull requests", why: "" } }
+            screens.pick.results(mut v, "Review queue", s.find.rows, what, t, { move what => QueueIn.Find { what: move what } }) { mut v, i =>
+                match s.lines[i] {
+                    .Repo { repo, count, fresh, folded } => draw_repo(mut v, s, repo, count, fresh, folded, t)
+                    .Pull { at } => draw_queued(mut v, s, i, rows[at].pull, t)
+                }
+            }
+            let hidden = s.config.hidden_repos.len()
+            if hidden > 0 { kit.button(mut v, "repos", "${kit.counted(hidden, "hidden repo")}: show again", kit.ButtonLook {}, t, .ShowRepos) }
+        }
+    }
+}
+
+/// Between the queue and the board's own cards, for both of them.
+pub fn draw_switch<Msg>(mut v: ui.View<Msg>, queue: bool, t: kit.Theme, pick: |kit.Pick| -> Msg from {}) { kit.segmented(mut v, "view", "View", ["Review", "Cards"], if queue { 0 } else { 1 }, t, { it => pick(it) }) }
+
+priv fn draw_repo(mut v: ui.View<QueueIn>, s: Queue, repo: str, count: u64, fresh: u64, folded: bool, t: kit.Theme) {
+    let (over, held) = if s.haul is .Some(it) { (it.over == repo, it.repo == repo) } else { (false, false) }
+    v.col("repo-$repo", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v =>
+        v.rect("mark", ui.Box { h: kit.pt(2.0), style: v.style(ui.Style { bg: .Some(if over { t.color(.Accent) } else { ui.Color.clear() }) }) })
+        v.row("line", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            v.stack("title", ui.Box { h: kit.pt(t.scaled(22.0)) }) { mut v =>
+                kit.pressable(mut v, "$repo, ${kit.counted(count, "pull request")}${if fresh > 0 { ", $fresh new" } else { "" }}", kit.RowLook { help: "Drag to move this repo" }, t, .Fold { repo: repo.clone() })
+                v.describe(if folded { 0u8 } else { ui.EXPANDED }, "")
+                v.on_input { move e =>
+                    if kit.menu_press(e).is_some() { return .Send(.Menu { of: .Repo(repo.clone()) }) }
+                    let y = e.rect.y + e.y
+                    let what: Hauled = match e.kind {
+                        .Down { button: .Left, .. } => .Down { y }
+                        .Move => if held { .Move { y } } else { return .Pass }
+                        .Up { button: .Left } => .Up
+                        .Cancel | .Key { key: .Escape, .. } => if held { .Lost } else { return .Pass }
+                        _ => return .Pass
+                    }
+                    .Send(.Haul { repo: repo.clone(), what })
+                }
+                kit.row_face(mut v, 4.0, 5.0) { mut v =>
+                    kit.symbol(mut v, "fold", if folded { "chevron.right" } else { "chevron.down" }, t.icon(.Micro), t.color(.TextFaint))
+                    kit.row_name(mut v, repo, 1.0, t.strong(mut v, .Meta, .TextDim))
+                    if fresh > 0 { v.text("new", "$fresh new", t.strong(mut v, .Mono, .Accent)) }
+                    v.text("count", "$count", t.words(mut v, .Mono, .TextFaint))
+                }
+            }
+            kit.icon_button(mut v, "hide", "Hide $repo from the queue", "eye.slash", kit.ButtonLook { kind: .Bare }, t, .Hide { repo: repo.clone() })
+        }
+    }
+}
+
+/// How many threads the user's bots have open on it.
+fn Queue.flagged(s: Queue, p: data.Pull) -> u64 {
+    let n: u64 = 0
+    for bot in s.bots { n += (p.threads.lookup(std.text.lower(bot)) ?? 0).to_u64() }
+    n
+}
+
+/// "Bugbot, Claude".
+priv fn Queue.bot_names(s: Queue) -> str { std.text.join([name.clone() for (login, name) in data.bots_and(s.bots) if s.bots.contains(login)], ", ") }
+
+/// What a screen reader says of one.
+fn Queue.spoken(s: Queue, p: data.Pull) -> str {
+    let all: Vec<str> = ["Pull request #${p.number}", screens.pulls.title_of(p)]
+    if p.by is .Some(by) { all.push("by $by") }
+    if s.flags(p) { all.push("updated since you last looked") }
+    if p.draft { all.push("draft") }
+    if screens.pulls.review_of(p) is .Some((words, _, _)) { all.push(std.text.lower(words)) } else if p.reviewed { all.push("reviewed by you") }
+    if !(p.checks is .None) { all.push(std.text.lower(screens.pulls.checks_of(p).1)) }
+    if s.flagged(p) > 0 { all.push("${kit.counted(s.flagged(p), "unresolved thread")} from ${s.bot_names()}") }
+    if p.comments > 0 { all.push(kit.counted(p.comments.to_u64(), "comment")) }
+    std.text.join(all, ", ")
+}
+
+priv fn has_chips(p: data.Pull) -> bool { p.draft || screens.pulls.review_of(p).is_some() || p.reviewed || !p.labels.is_empty() }
+
+priv fn draw_facts(mut v: ui.View<QueueIn>, s: Queue, p: data.Pull, chosen: bool, t: kit.Theme) {
+    let (fresh, badge) = (s.flags(p), screens.pulls.review_of(p))
+    v.row("top", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+        if fresh { kit.dot(mut v, "new", 6.0, t.color(.Accent)) }
+        kit.row_name(mut v, screens.pulls.title_of(p), 1.0, if fresh || chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
+    }
+    v.row("facts", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+        let (icon, tone, _) = screens.pulls.state_of(p)
+        kit.symbol(mut v, "state", icon, t.icon(.Meta), t.color(tone))
+        v.text("number", "#${p.number}", t.strong(mut v, .Mono, .TextDim))
+        kit.one_line(mut v, "by", p.by.clone() ?? "", t.words(mut v, .Meta, .TextFaint))
+        if !(p.checks is .None) { kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0)) }
+        if s.flagged(p) > 0 { v.text("flagged", "✗${s.flagged(p)}", t.words(mut v, .Mono, .AmberText)) }
+        if p.comments > 0 {
+            kit.symbol(mut v, "comments", "text.bubble", t.icon(.Micro), t.color(.TextFaint))
+            v.text("said", "${p.comments}", t.words(mut v, .Mono, .TextFaint))
+        }
+        if p.updated_at is .Some(at) { v.text("updated", s.now.since(at).compact(), t.words(mut v, .Mono, .TextFaint)) }
+    }
+    if has_chips(p) { v.row("chips", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+        if p.draft { kit.badge(mut v, "draft", "Draft", kit.BadgeLook { as_: .Pill }, t) }
+        if badge is .Some((words, icon, tone)) { kit.badge(mut v, "review", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) } else if p.reviewed { kit.badge(mut v, "reviewed", "Reviewed", kit.BadgeLook { as_: .Pill, icon: "checkmark" }, t) }
+        screens.pulls.draw_labels(mut v, p.labels, 2, t)
+    } }
+}
+
+priv fn draw_queued(mut v: ui.View<QueueIn>, s: Queue, i: u64, p: data.Pull, t: kit.Theme) {
+    kit.held(mut v, named_pull(p), s.find.rows.list, i, ui.Insets { bottom: 2.0 }) { mut v => draw_queue_row(mut v, s, p, t) }
+}
+
+fn queued_heard(name: str, e: ui.InputEvent) -> ui.Reply<QueueIn> {
+    if kit.menu_press(e).is_some() { return .Send(.Menu { of: .Pull(name.clone()) }) }
+    // With Command it is named in the chat, and the page stays.
+    if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Name { pull: name.clone() }) } else { .Pass }
+}
+
+priv fn draw_queue_row(mut v: ui.View<QueueIn>, s: Queue, p: data.Pull, t: kit.Theme) {
+    let name = named_pull(p)
+    let chosen = name == s.on
+    let updated = if p.updated_at is .Some(at) { "\nLast updated ${long_ago(at, s.now)}" } else { "" }
+    v.stack("row", ui.Box { h: kit.pt(t.scaled(if has_chips(p) { 62.0 } else { 40.0 }) + 8.0) }) { mut v =>
+        kit.pressable(mut v, s.spoken(p), kit.RowLook { chosen, help: "${screens.pulls.about(p, s.now)}$updated" }, t, .Find { what: .Line { key: name.clone(), takes: true } })
+        for (key, by) in [(ui.KeyIn.Up, screens.pick.Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Find { what: .Step { by } }) }
+        v.on_input { move e => queued_heard(name, e) }
+        v.col("over", ui.Box { h: .Fill, gap: 4.0, justify: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { opacity: if p.reviewed && !chosen { 0.62 } else { 1.0 }, clip_children: true }) }) { mut v =>
+            v.decorative()
+            draw_facts(mut v, s, p, chosen, t)
+        }
+    }
+}
+
+/// What lies over the window for the queue: a sheet, a menu, the repository that is dragged, or the tooltip. The window draws it last, in a
+/// stack that fills it. `key` is the last part of `s.above`.
+pub fn draw_queue_over(mut v: ui.View<QueueIn>, key: str, s: Queue, t: kit.Theme) {
+    kit.tooltip(mut v, s.layers, t)
+    if s.has_form() && s.form is .Some((_, form)) { return match form { .Add(add) => draw_add(mut v, key, s, add, t), .Settings(it) => draw_searches(mut v, key, s, it, t) } }
+    if s.asked is .Some(of) && s.layers.open.len() > 0 {
+        let items: Vec<kit.MenuItem> = [kit.MenuItem { label: words.clone(), group } for (words, group) in s.choices()]
+        kit.menu(mut v, key, match of { .Pull(name) => name.clone(), .Repo(repo) => repo.clone() }, s.layers.open[0], items, t.scaled(230.0), t, { what => QueueIn.Chosen { what } })
+    }
+}
+
+priv fn draw_add(mut v: ui.View<QueueIn>, key: str, s: Queue, add: Adding, t: kit.Theme) {
+    let look = kit.SheetLook { title: "Add a Pull Request", icon: "arrow.triangle.pull", subtitle: "It joins the queue even when no search finds it.", w: t.scaled(460.0), h: t.scaled(250.0) }
+    let (wide, all) = (look.wide(v.vp()), s.from_cards())
+    let typed = !add.link.value.trim_view().is_empty()
+    let why = if add.why != "" { add.why.clone() } else if typed && add.looks == "" && !add.can_go() { "That isn't a pull request link." } else { "" }
+    kit.sheet(mut v, key, look, t, QueueIn.Form { what: .Close }, { mut _v => }, { mut v =>
+        v.col("all", ui.Box { h: .Fill, gap: EDGE, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+            kit.field(mut v, "link", "Link to the pull request", add.link, kit.FieldLook { hint: "https://github.com/owner/repo/pull/123", role: .Mono }, t, { move what => QueueIn.Form { what: .Link { what: move what } } })
+            v.text_box("help", "A link of GitHub's, owner/repo#123, or a review link of Linear's.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
+            if !all.is_empty() { kit.button(mut v, "cards", "Add the ${kit.counted(all.len(), "PR")} this board's cards opened", kit.ButtonLook {}, t, .Form { what: .FromCards }) }
+        }
+    }, { mut v =>
+        kit.foot(mut v, kit.Foot { words: if add.looks != "" { "Looking for it on GitHub…" } else { why.clone() }, wrong: why != "", go: "Add", can_go: add.can_go(), busy: add.looks != "", wide }, t, .Form { what: .Close }, .Form { what: .Go })
+    })
+}
+
+priv fn draw_searches(mut v: ui.View<QueueIn>, key: str, s: Queue, it: Searching, t: kit.Theme) {
+    let look = kit.SheetLook { title: "Review Board Settings", icon: "slider.horizontal.3", subtitle: "What fills this board's queue.", w: t.scaled(620.0), h: t.scaled(460.0) }
+    let wide = look.wide(v.vp())
+    kit.sheet(mut v, key, look, t, QueueIn.Form { what: .Close }, { mut _v => }, { mut v =>
+        kit.sheet_body(mut v, look.title, it.list, t, { what => QueueIn.Form { what: .Scroll { what } } }) { mut v =>
+            v.col("all", ui.Box { gap: 8.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+                v.row("title", ui.Box { align: .Center }) { mut v =>
+                    v.text("name", "Searches", t.strong(mut v, .Meta, .Text))
+                    v.space()
+                    kit.button(mut v, "more", "Add a Search", kit.ButtonLook { icon: "plus" }, t, .Form { what: .More })
+                }
+                v.text_box("help", "Each is a search of GitHub's for pull requests, such as review-requested:@me, or repo:owner/name label:needs-review.", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+                for at in 0..it.queries.len() {
+                    v.row("query-$at", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                        kit.field(mut v, "text", "Search ${at + 1}", it.queries[at], kit.FieldLook { hint: USUAL, role: .Mono }, t, { move what => QueueIn.Form { what: .Query { at, what: move what } } })
+                        if it.queries.len() > 1 { kit.icon_button(mut v, "less", "Remove search ${at + 1}", "trash", kit.ButtonLook {}, t, .Form { what: .Less { at } }) }
+                    }
+                }
+                kit.toggle(mut v, "own", "Also show PRs I wrote when a search finds them", kit.ToggleLook { on: it.own }, t, .Form { what: .Own })
+                let hidden = s.config.hidden.len()
+                if hidden > 0 { kit.button(mut v, "hidden", "Show ${kit.counted(hidden, "hidden PR")} again", kit.ButtonLook {}, t, .Form { what: .ShowHidden }) }
+                v.text("bots", "Bots whose open threads are counted", t.strong(mut v, .Meta, .Text))
+                let bots = data.bots_and(s.bots)
+                let widths: Vec<f32> = [kit.button_width(mut v, name, t) for (_, name) in bots]
+                kit.flow(mut v, "which", wide - 2.0 * kit.SPACE_XL, 6.0, widths) { mut v, i =>
+                    let (login, name) = bots[i].clone()
+                    kit.button(mut v, login, name, kit.ButtonLook { on: .Some(s.bots.contains(login)) }, t, .Form { what: .Bot { login: login.clone() } })
+                }
+                v.text_box("shared", "The bots, and the buttons for a pull request, are the same for every review board.", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+                kit.button(mut v, "reviews", "Buttons…", kit.ButtonLook {}, t, .Form { what: .Shared })
+            }
+        }
+    }, { mut v =>
+        if it.stops { return kit.foot(mut v, kit.Foot { words: "Turn this back into a regular board? Its cards stay. Its searches and its list are forgotten.", close: "Keep It", go: "Stop Using as a Review Board", danger: true, wide }, t, .Form { what: .AskStop { on: false } }, .Form { what: .Stop }) }
+        kit.button(mut v, "stop", "Stop Using as a Review Board…", kit.ButtonLook { kind: .Danger }, t, .Form { what: .AskStop { on: true } })
+        kit.foot(mut v, kit.Foot { go: "Save" }, t, .Form { what: .Close }, .Form { what: .Go })
+    })
+}

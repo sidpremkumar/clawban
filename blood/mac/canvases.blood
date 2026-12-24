@@ -60,9 +60,8 @@ fn Canvases.look(mut c: Canvases, now: base.Moment, zone: base.Span) {
         s.screen.page.zone = zone
     }
 }
-fn Canvases.dress(mut c: Canvases, bars: kit.Bars, palette: kit.Palette, t: kit.Theme) {
+fn Canvases.dress(mut c: Canvases, palette: kit.Palette, t: kit.Theme) {
     for s in mut c.spots {
-        s.screen.bars = bars
         s.screen.page.dress(palette, t.scaled(1.0))
     }
 }
@@ -185,7 +184,7 @@ fn Canvases.web_html(c: Canvases, slot: u32) -> str { std.text.join([s.screen.pa
 /// What a page in the window does. One that went out of sight has nothing more to say, and in a window that nobody sees nobody clicks.
 fn Window.page_heard(mut w: Window, slot: u32, it: kit.WebEvent) {
     if !w.is_open || !w.is_seen && it is .Link { .. } | .Picked(_) { return }
-    if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
+    if slot >= DRAWN_SLOT { let _ = w.chats.pages.cards.heard(slot, it) } else if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
 }
 
 fn Canvases.heard(mut c: Canvases, slot: u32, it: kit.WebEvent) {
@@ -210,9 +209,12 @@ fn Mac.link_canvas(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// From the board's toolbar: the captain's canvas in the panel, whichever was picked there before.
 fn Window.show_captains_canvas(mut w: Window) {
+    if w.page is .Some((board, _)) && board.main_canvas is .Some(canvas) { w.show_canvas(canvas) } else { w.panel.open(.Canvas) }
+}
+
+/// That canvas in the panel.
+fn Window.show_canvas(mut w: Window, canvas: base.TextId<base.of.Canvas>) {
     w.panel.open(.Canvas)
-    let .Some((board, _)) = w.page else { return }
-    let .Some(canvas) = board.main_canvas.clone() else { return }
     // The one for the panel's first look at this board, the other for every later one.
     w.panel.left.canvas = .Some(canvas.clone())
     w.canvases.spots[IN_PANEL].screen.pick(canvas)

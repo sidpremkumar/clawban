@@ -10,12 +10,12 @@ fn at_missions() -> Rig {
     let r = rig()
     r.page(boards(2))
     r.board(1)
-    r.missions(1, screens.missions.made_up_missions())
+    r.missions(1, samples.missions())
     r
 }
 /// The mission that is being built asks something, and its tab is open.
 fn Rig.asked(mut r: Rig) -> data.Mission {
-    let page = screens.missions.made_up_missions()
+    let page = samples.missions()
     page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
     let asks = page.missions[1].mission.clone()
     r.missions(1, page)
@@ -35,7 +35,7 @@ test "the missions stand over the captain's chat, and not over another board's o
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.board(2)
     // The last board's page comes late.
-    r.missions(1, screens.missions.made_up_missions())
+    r.missions(1, samples.missions())
     assert !r.a.window.has_missions() && !r.says("Missions")
     r.missions(2, data.MissionsPage {})
     assert r.a.window.has_missions() && r.a.window.missions.screen.on is .None
@@ -67,7 +67,7 @@ test "over the minion's chat and that of a card's agent stand no missions, and a
 
 test "a mission's button is sent once, waits, and says there why it wasn't done" {
     let r = at_missions()
-    let id = screens.missions.made_up_missions().missions[0].mission.id
+    let id = samples.missions().missions[0].mission.id
     r.hear(.Missions { what: .Tab { mission: .Some(id) } })
     assert r.a.window.panel.left.mission == .Some(id) && left_of(r, 1).mission == .Some(id)
     let shown = r.commands()
@@ -163,10 +163,10 @@ test "the Bridge leads to a mission, its name goes into the message, and only a 
     let r = rig()
     r.page(boards(2))
     r.hear(.Side { what: .Go(.Bridge) })
-    let id = screens.missions.made_up_missions().missions[0].mission.id
+    let id = samples.missions().missions[0].mission.id
     r.hear(.Bridge { what: .Show(.Mission { board: number(2), mission: id }) })
     r.board(2)
-    r.missions(2, screens.missions.made_up_missions())
+    r.missions(2, samples.missions())
     assert r.a.window.has_missions() && r.a.window.missions.screen.on == .Some(id)
     r.hear(.Missions { what: .Wish(.Mention(id)) })
     assert r.draft().contains("](clawban://mission/${std.text.ascii_upper_str(id.text())})")
@@ -179,7 +179,7 @@ test "the Bridge leads to a mission, its name goes into the message, and only a 
 
 test "a folded mission stays folded on its board alone, also the next time" {
     let r = at_missions()
-    r.hear(.Missions { what: .Tab { mission: .Some(screens.missions.made_up_missions().missions[1].mission.id) } })
+    r.hear(.Missions { what: .Tab { mission: .Some(samples.missions().missions[1].mission.id) } })
     r.hear(.Missions { what: .Fold })
     assert left_of(r, 1).mission_collapsed
     r.hear(.Side { what: .Go(.Board(number(2))) })
@@ -190,12 +190,12 @@ test "a folded mission stays folded on its board alone, also the next time" {
     next.a.restore_left(r.a.window.left)
     next.page(boards(2))
     next.board(1)
-    next.missions(1, screens.missions.made_up_missions())
+    next.missions(1, samples.missions())
     assert next.a.window.missions.screen.folded && left_of(next, 1).mission_collapsed
 }
 
 test "a mission the user was on the way to doesn't open once they went elsewhere" {
-    let id = screens.missions.made_up_missions().missions[0].mission.id
+    let id = samples.missions().missions[0].mission.id
     let gone = "clawban://board/${number<base.of.Board>(9).text()}"
     let ways: Vec<Msg> = [
         .Side { what: .Go(.Board(number(1))) }, .Do { it: .Back }, .Link { url: "clawban://board/${number<base.of.Board>(1).text()}" }, .Link { url: gone }
@@ -211,14 +211,14 @@ test "a mission the user was on the way to doesn't open once they went elsewhere
         r.hear(way.clone())
         r.hear(.Side { what: .Go(.Board(number(2))) })
         r.board(2)
-        r.missions(2, screens.missions.made_up_missions())
+        r.missions(2, samples.missions())
         assert r.a.window.has_missions() && r.a.window.missions.screen.on is .None
     }
 }
 
 test "the chat of a mission's mate has the mission's name, and the captain's has its own again after it" {
     let r = at_missions()
-    let page = screens.missions.made_up_missions()
+    let page = samples.missions()
     page.missions[1].mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("mate") }))
     let mission = page.missions[1].mission.clone()
     r.missions(1, page)

@@ -172,6 +172,9 @@ test "a tab is named in the chat with ⌘ held, and its menu opens by right clic
         if heard(cv("plan"), e) is .Send(what) { r.tell(what.clone()) }
         assert r.outs() == says
     }
+    // It lets the wheel by, for the tabs around it.
+    let turn = ui.InputEvent { kind: .Wheel { dx: 30.0, dy: 0.0, precise: true }, x: 4.0, y: 5.0, rect: ui.Rect { x: 9.0, y: 9.0, w: 90.0, h: 24.0 }, mods: ui.Mods {}, time_ns: 0 }
+    assert heard(cv("plan"), turn) is .Pass
     r.input(.Focus { id: r.a.s.tab_id(cv("plan")) })
     r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
     r.press("Canvas options")

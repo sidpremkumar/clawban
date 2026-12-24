@@ -214,10 +214,6 @@ fn Making.dress(mut m: Making, t: kit.Theme) {
     for s in mut m.session { s.dress(t) }
     for f in mut m.form { f.dress(t) }
 }
-fn Making.set_bars(mut m: Making, bars: kit.Bars) {
-    for s in mut m.session { s.bars = bars; s.offers.bars = bars }
-    for f in mut m.form { f.bars = bars }
-}
 /// What was open over it is closed. The session has the keyboard again where it was.
 fn Making.comes_back(mut m: Making) { if !m.shows_form() { for s in mut m.session { s.on(.Focus, mut ui.Cmds.new<screens.session.In>()) } } }
 /// The window closes. What is typed is there when it opens again.
@@ -335,9 +331,9 @@ priv fn Mac.end_making(mut a: Mac) {
 }
 
 /// Opens the sheet at the session or at the board, or says why it can't. The search and the import make way for it.
-fn Mac.make(mut a: Mac, on_board: bool, project: str, mut cmds: ui.Cmds<Msg>) {
+fn Mac.make(mut a: Mac, on_board: bool, project: str, mut cmds: ui.Cmds<Msg>, column: Option<base.Id<base.of.Column>> = .None) {
     a.window.finds.close()
-    let why = if on_board { a.window.new_board(project, a.theme) } else { a.window.new_session(.None, a.theme) }
+    let why = if on_board { a.window.new_board(project, a.theme) } else { a.window.new_session(column, a.theme) }
     if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
 }
 

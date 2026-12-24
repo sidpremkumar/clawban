@@ -19,16 +19,16 @@ pub fn NoPrefs.text(e: NoPrefs) -> str {
 
 /// `T` has to read `{}`, which gives its first values. `stem` is `settings` or `ui-state`.
 ///
-/// Of a list with something unreadable in it nothing is left. Without `keeps_copy` no file is written, and the next one that reads it makes the copy.
-pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment, keeps_copy: bool = true) -> Prefs<T> needs { std.sys.Fs, std.sys.Random } fails { NoPrefs } {
+/// A file that only iCloud has fails, and isn't as if there were none. Of a list with something unreadable in it nothing is left. Without `keeps_copy` no file is written, and the next one that reads it makes the copy.
+pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment, keeps_copy: bool = true) -> Prefs<T> needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NoPrefs } {
     let name = "$stem.json"
-    let read = h.folder.load(name, MOST) catch { e => fail .Disk(e) }
+    let read = h.folder.load_here(name, MOST) catch { e => fail .Disk(e) }
     let bytes = read ?? std.bytes.of_str("{}")
     let text: Option<str> = try {
         let doc = strict(bytes)?
         if schema_of(doc) is .Some(found) { if found > PREFS_SCHEMA { fail NoPrefs.Newer { name: name.clone() } } }
-        .Some(std.text.from_utf8_lossy(bytes))
-    } catch { Unfit { .. } => .None, _ => ? }
+        .Some(std.text.from_utf8(bytes)?)
+    } catch { Unfit { .. } => .None, std.Malformed { .. } => .None, _ => ? }
     // Without a member it reads as nothing.
     let text = text ?? "[]"
     let file: Option<json.Kept<T>> = try { .Some(std.json.decode<json.Kept<T>>(text)?) } catch { std.json.Bad { .. } => .None }

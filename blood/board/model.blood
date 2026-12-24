@@ -9,7 +9,11 @@ pub struct Due { pub text: str, pub late: bool = false }
 
 /// How the subtasks of a card are getting on.
 @derive(Copy, Eq, Show)
-pub struct Subtasks { pub all: u64, pub done: u64 }
+pub struct Subtasks { pub all: u64, pub done: u64, pub canceled: u64 = 0 }
+
+/// How a card stands with Linear, where its board syncs.
+@derive(Copy, Eq, Show)
+pub enum Cloud { InStep, Waiting, OnlyHere }
 
 @derive(Copy, Eq, Show)
 pub enum PullState { Open, Draft, Merged, Closed }
@@ -22,7 +26,7 @@ pub enum Signal { None, Changes, Queued { place: u64 }, Approved, AutoMerge }
 pub struct Pull {
     pub number: u64, pub state: PullState = .Open, pub failing: bool = false, pub signal: Signal = .None
     /// Only the list of the board's pull requests shows these: without a title, its repository's name.
-    pub title: str = "", pub url: str = "", pub added: u32 = 0, pub removed: u32 = 0
+    pub title: str = "", pub url: str = "", pub added: u32 = 0, pub removed: u32 = 0, pub labels: Vec<str> = []
 }
 
 /// What the agent on a card does, or wants.
@@ -71,7 +75,32 @@ pub struct Card {
     pub settled: Option<bool> = .None
     /// Its thread is being settled, or brought back.
     pub settling: bool = false
+    /// Its agent runs in Rex, and else in T3 Code.
+    pub in_rex: bool = false
+    /// Its agent's chat can be opened here.
+    pub chats: bool = true
+    /// More about what is asked of the user, for who rests the pointer on it.
+    pub help: str = ""
+    /// It is the user's turn, which they can put aside.
+    pub your_turn: bool = false
+    /// Its agents have somewhere to work, so their pull requests can have labels.
+    pub has_place: bool = false
+    /// The card it is part of, when that one is on this board.
+    pub parent_id: str = ""
+    /// It moves along with its agent; `.None` where nothing would move it.
+    pub moves: Option<bool> = .None
+    /// Why it doesn't, for who rests the pointer on the mark.
+    pub stays: str = ""
+    /// The column Linear has it in, when that is another one.
+    pub linear_column: str = ""
+    pub cloud: Cloud = .InStep
+    /// Its issue is archived when it is deleted.
+    pub archives: bool = false
+    /// It would be the user's turn, but they put that aside.
+    pub dismissed: bool = false
 }
+
+pub fn Card.app(c: Card) -> str { if c.in_rex { "Rex" } else { "T3" } }
 
 pub struct Column {
     pub id: str
@@ -120,38 +149,4 @@ pub fn find_card(cols: [Column], id: str) -> Option<Slot> {
         for ix in 0..cols[col].cards.len() { if cols[col].cards[ix].id == id { return .Some(Slot { col, ix }) } }
     }
     .None
-}
-
-/// A board as `scripts/measure/data.py` writes it: titles, issues, priorities and labels.
-@derive(std.Json)
-priv struct FileCard { id: str, title: str, issue: str, priority: u64, label: Option<str> }
-
-@derive(std.Json)
-priv struct FileColumn { id: str, title: str, role: str = "", color: str, cards: Vec<FileCard> }
-
-@derive(std.Json)
-priv struct File { columns: Vec<FileColumn> }
-
-/// The text isn't such a board.
-@derive(Copy)
-pub struct NotABoard {}
-
-pub fn parse(text: str) -> Vec<Column> fails { NotABoard } {
-    let file = try { std.json.decode<File>(text)? } catch { _ => fail NotABoard {} }
-    let cols: Vec<Column> = []
-    for c in move file.columns {
-        let cards: Vec<Card> = []
-        for one in move c.cards {
-            let labels: Vec<str> = []
-            if one.label is .Some(label) { labels.push(label.clone()) }
-            cards.push(Card { id: one.id.clone(), title: one.title.clone(), issue: one.issue.clone(), priority: priority_of(one.priority), labels: move labels })
-        }
-        cols.push(Column { id: c.id.clone(), title: c.title.clone(), color: kit.parse_hex(c.color) ?? kit.white(0.5), cards: move cards, done: c.role == "done" })
-    }
-    cols
-}
-
-/// Linear's numbers: 0 is none, 1 the most urgent.
-priv fn priority_of(n: u64) -> Priority {
-    match n { 1 => .Urgent, 2 => .High, 3 => .Medium, 4 => .Low, _ => .None }
 }

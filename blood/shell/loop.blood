@@ -27,6 +27,8 @@ priv struct Pane<Win, Msg> {
     seen: bool = false
     /// Whether its keyboard is in a field for a secret, as `Native` was told.
     secret: bool = false
+    /// How macOS was told to draw what it draws itself.
+    look: Option<kit.Look> = .None
     /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
     gone: bool = false
     /// The size the app last got `prepare` for, while nothing in it changed since.
@@ -485,6 +487,11 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
         if p.misses == 0 && !(kind is .Idle) { App.shown(mut seat.app, p.win, ui.WindowHost.now_ns()) }
     }
     p.keep_keys(kit.types_secret(p.scene))
+    let look: kit.Look = App.theme(seat.app).look
+    if p.look != .Some(look) {
+        p.look = .Some(look)
+        Native.dress(p.shell.host_handle(), if look is .Dark { 1 } else { 0 })
+    }
     if p.wanted && !p.shown {
         if p.under_tray { Native.under_tray(p.shell.host_handle()) }
         p.shell.set_visible(true)

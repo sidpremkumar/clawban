@@ -119,7 +119,6 @@ pub struct Sidebar {
     pub hidden: bool = false
     pub width: f32 = WIDTH
     pub folded: Folded = Folded {}
-    pub bars: kit.Bars = .WhenScrolling
     /// Pictures of boards, by the name of their file.
     pub pictures: Map<str, kit.BoardIcon> = Map.new()
     /// How the services stand, from the page `Connections`.
@@ -375,6 +374,9 @@ priv fn Sidebar.stop_renaming(mut s: Sidebar, save: bool) {
     let name = s.typed.value.trim().clone()
     if save && name != "" && name != was { s.tell(.Edit { board, edits: [.Name(name)] }) }
 }
+
+/// Saves a name that is half typed, as the app quits.
+pub fn Sidebar.put_down(mut s: Sidebar) { s.stop_renaming(true) }
 
 priv fn Sidebar.ask(mut s: Sidebar, q: Question, mut cmds: ui.Cmds<In>) {
     if !s.has_question(q) { return }
