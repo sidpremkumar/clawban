@@ -2,8 +2,6 @@
 /// card, and in which column it starts, the rules say.
 namespace mcp.tools
 
-const SESSIONS: str = "Rex Sessions"
-
 @derive(std.Json) struct ImportedIssue { board: str, added: bool, card: CardInfo }
 @derive(std.Json) struct ImportedThread { @std.Json(flatten: true) card: CardInfo, thread_id: str }
 
@@ -70,10 +68,14 @@ priv fn import_t3_thread(call: Call) -> Said needs { data.Engine } fails { data.
 /// The board to import a pane to. When nothing says which, it is one that Clawban keeps for them, made when it isn't there.
 priv fn Call.board_for_panes(call: Call) -> data.Board needs { data.Engine } fails { data.Refused, data.Gone } {
     if call.words("board")?.is_some() || call.own_board().is_some() || open_board()?.is_some() { return call.board_to_fill()?.board }
-    if boards()?.find({ row => row.name == SESSIONS && !row.completed }) is .Some(row) { return board_page(row.id)?.board }
-    let made: data.Answer = call.act("board", .Board(.Create { name: SESSIONS, columns: [], edits: [] }))?
-    let .Some(.Board(id)) = made.made.get_cloned(0) else { fail refused("Clawban couldn't make the board \"$SESSIONS\". Pass `board`.") }
-    board_page(id)?.board
+    match data.board_for_panes(boards()?) {
+        .Ok(id) => board_page(id)?.board
+        .Err(create) => {
+            let made: data.Answer = call.act("board", .Board(create))?
+            let .Some(.Board(id)) = made.made.get_cloned(0) else { fail refused("Clawban couldn't make a board for Rex's sessions. Pass `board`.") }
+            board_page(id)?.board
+        }
+    }
 }
 
 /// The pane asked for: that block, else the first in that window, else the first in the session.

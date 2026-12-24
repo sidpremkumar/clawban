@@ -78,9 +78,8 @@ fn Window.mission_went(mut w: Window, n: u64, how: Ended) -> bool {
     !(how is .Did(_))
 }
 
-/// Does what the missions gave out. Whatever the app can't do yet is named.
-fn Window.heed_missions(mut w: Window) -> str {
-    let later = ""
+/// Does what the missions gave out.
+fn Window.heed_missions(mut w: Window) {
     for out in std.mem.replace(mut w.missions.screen.outs, []) {
         match out {
             .Do(command) => {
@@ -99,13 +98,12 @@ fn Window.heed_missions(mut w: Window) -> str {
                 w.panel.left.filter_mission = to
                 w.keep_panel()
             }
-            .Wish(.Workbench(_)) => later = "A mission's canvas"
+            .Wish(.Workbench(id)) => w.open_bench(id)
             .Wish(.Mention(id)) => w.mention(id)
             // A mate wrote it, so nothing but a web address counts.
             .Wish(.Web(url)) => w.open_web(url)
         }
     }
-    later
 }
 
 /// Names the mission in the message the user writes, as a link to it.

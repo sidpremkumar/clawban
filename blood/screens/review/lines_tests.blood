@@ -89,6 +89,17 @@ test "the keyboard stays on a line while the page is read again, as long as it r
     assert far.a.s.files.list.first() > 50 && far.w.focused() == far.a.s.line_id(0, 1)
     key(mut far, .Down)
     assert at(far) == "0:2-2" && far.a.s.files.list.first() < 50
+    // End goes over lines that turn out to be higher than they were taken for, and ends where the last one can be seen, with the keyboard on it.
+    long.files[0].patch = .Some("@@ -1,300 +1,300 @@\n${std.text.join([" $n ${"the tide is high ".repeat(40)}" for n in 0u64..300], "\n")}")
+    let tall = on_files(long)
+    down(mut tall, 1)
+    for (press, want) in [(ui.KeyIn.End, 300u64), (.Home, 1), (.End, 300)] {
+        key(mut tall, press)
+        tall.settle()
+        let (line, around) = (hands.rect(tall.w, tall.a.s.line_id(0, want)), hands.rect(tall.w, tall.a.s.diffs_id()))
+        assert at(tall) == "0:$want-$want" && tall.w.focused() == tall.a.s.line_id(0, want)
+        assert line.h > 30.0 && line.y >= around.y - 1.0 && line.y + line.h <= around.y + around.h + 1.0
+    }
 }
 
 test "a comment on lines goes out once with its side, its lines and the commit that was read" {

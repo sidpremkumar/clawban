@@ -1,0 +1,76 @@
+/// A mission's canvas in the Shipping Yard. It stands between the yard's list and the mission's column, so that what the user decides is
+/// beside what it is about.
+namespace mac
+
+/// How wide the column with the mission and its chat starts, and the least and the most of it. The canvas gets about half in any case.
+const COLUMN: f32 = 410.0
+priv const COLUMN_LEAST: f32 = 330.0
+priv const COLUMN_MOST: f32 = 560.0
+/// The line beside the yard's list, as the panel draws it.
+priv const YARD_LINE: f32 = 1.0
+
+@derive(Copy) struct Bench {
+    /// As wide as the user made it, until the app ends.
+    column: f32 = COLUMN
+    edge: kit.Edge = kit.Edge { side: .Left }
+    /// Where there is little room, the yard's list leaves its own to the canvas.
+    has_list: bool = true
+}
+
+/// The column's width in `room`, which it shares with the canvas.
+fn column_in(room: f32, wanted: f32) -> f32 { std.num.max(std.num.min(wanted, std.num.min(room * 0.48, COLUMN_MOST)), COLUMN_LEAST) }
+
+/// Of the mission whose chat the yard shows, while the board still has it.
+priv fn Window.canvas_of_mission(w: Window) -> Option<base.TextId<base.of.Canvas>> {
+    if !w.has_yard() || !w.has_missions() { return .None }
+    let .Some((page, _)) = w.page else { return .None }
+    let .Some(them) = w.missions.page else { return .None }
+    let .Some(row) = them.missions.find({ row => w.panel.left.mission == .Some(row.mission.id) }) else { return .None }
+    let .Some(canvas) = row.mission.canvas_id else { return .None }
+    if page.board.canvases.any({ c => c.value.id == canvas }) { .Some(canvas.clone()) } else { .None }
+}
+
+/// What the canvas and the column share.
+priv fn Window.bench_room(w: Window) -> f32 { if w.bench.has_list { w.panel.room - screens.yard.WIDTH - YARD_LINE } else { w.panel.room } }
+
+/// After each message and before each layout: the canvas is there or not, and each has its width.
+fn Window.show_bench(mut w: Window) {
+    let canvas = w.canvas_of_mission()
+    w.missions.screen.is_at_bench = canvas.is_some()
+    w.panel.yard = screens.yard.WIDTH
+    let .Some(id) = canvas else {
+        w.canvas_beside(.None)
+        let _ = w.bench.edge.on(.Cancel, mut w.bench.column, { wide => wide })
+        w.bench.has_list = true
+        return
+    }
+    w.canvas_beside(.Some((.Mission(id), w.panel.at.child("yard").child("canvas"))))
+    w.bench.has_list = w.panel.room - screens.yard.WIDTH - YARD_LINE >= 2.0 * COLUMN_LEAST
+    w.panel.yard = std.num.max(w.panel.room - YARD_LINE - column_in(w.bench_room(), w.bench.column), 0.0)
+}
+
+/// "Workbench" on a mission: the yard with its chat, its canvas, and what it asks unfolded.
+fn Window.open_bench(mut w: Window, id: base.Id<base.of.Mission>) {
+    if w.missions.screen.on != .Some(id) { w.shows_mission(.Some(id)) }
+    w.missions.screen.fold(false)
+    if !w.panel.in_yard() { w.panel.toggle_yard() }
+}
+
+/// The line between the canvas and the column goes from where it is, also when the user once wanted more than there is room for.
+fn Window.drag_bench(mut w: Window, what: kit.EdgeIn) {
+    let room = w.bench_room()
+    let now = column_in(room, w.bench.column)
+    let to = now
+    let _ = w.bench.edge.on(what, mut to, { wide => column_in(room, wide) })
+    if to != now { w.bench.column = to }
+}
+
+/// What stands left of the chat in the yard.
+fn draw_yard(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.bench.has_list { v.scope("list", { move what: screens.yard.In => Msg.Yard { what: move what } }) { mut v => screens.yard.draw(mut v, "all", w.yard, t) } }
+    if !w.canvases.is_beside { return }
+    if w.bench.has_list { v.col("line", ui.Box { w: kit.pt(YARD_LINE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) }) { _ => } }
+    v.col("canvas", ui.Box.fill()) { mut v => draw_canvases(w, BESIDE, t, mut v) }
+    // A page takes the pointer for itself, so the line has a place of its own.
+    kit.edge(mut v, "edge", "Mission", w.bench.edge, column_in(w.bench_room(), w.bench.column), t.color(.Column)) { what => Msg.Bench { what } }
+}
