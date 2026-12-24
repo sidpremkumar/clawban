@@ -132,24 +132,24 @@ line here is open**, that is until every line says "merged".
 | A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | merged | 510 / 510 |
 | Why a card stays in its column, and where it goes next | 8 | 3c | merged | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
-| On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | in PR #748 | 15 / – |
-| A card's menu has all that can be done with it: another board, hands-off, moving along with its agent, settling or bringing back, putting the turn aside, its ticket, its pull requests and another thread | 8 | 6a | in PR #748 | 110 / 90 |
-| A card's sheets for labels, a ticket and a thread open from the board too, without its page | 8 | 6a | in PR #748 | 45 / 15 |
-| On a card's face a press on the issue opens Linear and one on the parent shows that card, and an answer for an agent in Rex goes to Rex | 8 | 6a | in PR #748 | 45 / 30 |
-| On a card's face: that it doesn't move along with its agent and why, the column Linear has it in, and that it isn't in Linear yet | 8 | 6a | in PR #748 | 50 / 60 |
-| Sessions and issues come into a column from its own menu | 8 | 6a | in PR #748 | 30 / 30 |
-| The agent's own app opens from the chat beside a pull request, from the search and from the line over the board, too | 8 | 6a | in PR #748 | 15 / 40 |
-| The window without any board offers a new one, Getting Started, and Rex where only that is there | 8 | 6a | in PR #748 | 15 / 20 |
-| One list says which files tell that a data folder isn't a new user's | 8 | 6a | in PR #748 | 25 / 35 |
-| What to do about a failed agent shows when the pointer rests on its card | 8 | 6a | in PR #748 | 10 / 15 |
-| A click with Command names a card in the message that is being written | 8 | 6a | in PR #748 | 10 / 10 |
-| The folder an agent works in is shown in the Finder | 8 | 6a | in PR #748 | 5 / – |
-| A column gets its usual colour back from its menu | 8 | 6a | in PR #748 | 10 / 5 |
-| A column gets a colour of the user's own from its menu, with the picker of the board's settings | 8 | 6a | in PR #748 | 60 / 30 |
-| A board is as far to the side as it was left, also after a restart | 8 | 6a | in PR #748 | 25 / 25 |
-| A button on a card's face for its name and its column, without the menu | 8 | 6a | in PR #748 | 25 / 15 |
-| Before a card is deleted, from the board or from its page, Clawban asks, and says what becomes of its ticket and its agent | 8 | 6a | in PR #748 | 45 / 60 |
-| Create Linear Ticket pressed twice makes one ticket | 8 | 6a | in PR #748 | 5 / 30 |
+| On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | merged | 15 / – |
+| A card's menu has all that can be done with it: another board, hands-off, moving along with its agent, settling or bringing back, putting the turn aside, its ticket, its pull requests and another thread | 8 | 6a | merged | 110 / 90 |
+| A card's sheets for labels, a ticket and a thread open from the board too, without its page | 8 | 6a | merged | 45 / 15 |
+| On a card's face a press on the issue opens Linear and one on the parent shows that card, and an answer for an agent in Rex goes to Rex | 8 | 6a | merged | 45 / 30 |
+| On a card's face: that it doesn't move along with its agent and why, the column Linear has it in, and that it isn't in Linear yet | 8 | 6a | merged | 50 / 60 |
+| Sessions and issues come into a column from its own menu | 8 | 6a | merged | 30 / 30 |
+| The agent's own app opens from the chat beside a pull request, from the search and from the line over the board, too | 8 | 6a | merged | 15 / 40 |
+| The window without any board offers a new one, Getting Started, and Rex where only that is there | 8 | 6a | merged | 15 / 20 |
+| One list says which files tell that a data folder isn't a new user's | 8 | 6a | merged | 25 / 35 |
+| What to do about a failed agent shows when the pointer rests on its card | 8 | 6a | merged | 10 / 15 |
+| A click with Command names a card in the message that is being written | 8 | 6a | merged | 10 / 10 |
+| The folder an agent works in is shown in the Finder | 8 | 6a | merged | 5 / – |
+| A column gets its usual colour back from its menu | 8 | 6a | merged | 10 / 5 |
+| A column gets a colour of the user's own from its menu, with the picker of the board's settings | 8 | 6a | merged | 60 / 30 |
+| A board is as far to the side as it was left, also after a restart | 8 | 6a | merged | 25 / 25 |
+| A button on a card's face for its name and its column, without the menu | 8 | 6a | merged | 25 / 15 |
+| Before a card is deleted, from the board or from its page, Clawban asks, and says what becomes of its ticket and its agent | 8 | 6a | merged | 45 / 60 |
+| Create Linear Ticket pressed twice makes one ticket | 8 | 6a | merged | 5 / 30 |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | merged | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
@@ -200,7 +200,7 @@ line here is open**, that is until every line says "merged".
 | A: after a click on a notification, a bar over the board says what it was and who asked, until it is dismissed or the board is left, and the board scrolls to the card it is about and points at it | 8 | 6f | being built | 50 / 50 |
 | B: opening what a notification is about takes the others that lead to the same place out of Notification Center | 8 | 6f | not begun | 20 / 25 |
 | B: macOS is asked to allow notifications at the first start, so that the first one isn't lost to the question; now it is asked when the first one comes, or at a press | 8 | 6f | not begun | 5 / 10 |
-| B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | in PR #748 | – |
+| B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | merged | – |
 | B: Choose Image… in a board's settings opens the dialog for its icon; until then a word says that it can't yet | 8 | 6g | not begun | – |
 | B: Check Again in the settings has Clawban look at its own files once more; until then a word says that it can't yet | 8 | 6g | not begun | – |
 | B: where there are no boards yet, a copy of the boards of a Clawban from before can be chosen and imported, and the reason is said when it can't | 8 | Open | not begun | – |
