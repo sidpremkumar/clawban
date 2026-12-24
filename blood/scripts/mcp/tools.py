@@ -80,7 +80,7 @@ class Clawban:
         self.home, app = self.top / "data", self.top / "app"
         for folder in app, self.home / "tokens", self.home / "canvases" / GARDEN, self.top / "user":
             folder.mkdir(parents=True, mode=0o700)
-        for name, built in ("Clawban", "engine-rounds"), ("clawban-engine", "engine-trial"), ("clawban-mcp-server", "clawban-mcp-server"):
+        for name, built in ("Clawban", "engine-rounds"), ("clawban-engine", "engine-trial"), ("clawban-mcp-server", "clawban-mcp-server"), ("clawban-mcp", "clawban-mcp"):
             shutil.copy(ROOT / "build" / built, app / name)
             subprocess.run(["codesign", "--force", "--options", "runtime", "--sign", "-", app / name], check=True, capture_output=True, timeout=30)
         (self.home / "workspace.json").write_text(json.dumps(workspace()))
@@ -126,6 +126,14 @@ class Clawban:
         status, said = self.http("POST", "/call", json.dumps({"name": tool, "arguments": args or {}, "context": context}), bearer)
         assert status == 200, (who, tool, status, said)
         return said["content"][0]["text"], said.get("isError", False)
+
+    def in_pane(self, block, token_file, tool, args=None):
+        """The same through the bridge, as an agent in a pane of Rex starts it."""
+        env = {"HOME": str(self.top / "user"), "CLAWBAN_HOME": str(self.home), "CLAWBAN_RUNTIME": "rex", "CLAWBAN_TOKEN_FILE": str(token_file), "REX_BLOCK": block}
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args or {}}})
+        ran = subprocess.run([self.top / "app/clawban-mcp"], input=line + "\n", env=env, capture_output=True, text=True, timeout=30)
+        said = json.loads(ran.stdout)["result"]
+        return said["content"][0]["text"], said["isError"]
 
     def house(self):
         """All there is of the board that nobody but the user's own agents may touch."""
@@ -231,6 +239,31 @@ def lets_in_nobody_else(c):
     for who in PANES:
         for context in {"rexBlockId": "block-other"}, {"t3ThreadId": "thread-nobody-knows"}:
             refused(c, who, "get_board", {}, "does not match this token's bound block", "rex_block_mismatch", **context)
+
+
+def knows_a_pane_by_its_token(c):
+    """Each pane has a token in a file of its own, which the bridge sends in place of the one in `mcp.json`."""
+    for who, role in PANES.items():
+        file = c.home / f"tokens/cb_{who}.token"
+        file.write_text(token(who))
+        file.chmod(0o600)
+        text, is_error = c.in_pane(f"block-{who}", file, "clawban_get_board")
+        assert not is_error and "Roses" in text, (who, text)
+        text, is_error = c.in_pane(f"block-{who}", file, "clawban_delete_board", {"board": "Garden", "confirm_name": "Garden"})
+        assert is_error and ("is restricted to interactive callers" in text or "is not allowed for role" in text), (who, text)
+        c.noted.append((role, "interactive_only" if "clawban_delete_board" in ROLES["interactive_only"] else "role_allowlist", "clawban_delete_board"))
+        # Taken to another pane it is good for nothing.
+        text, is_error = c.in_pane("block-other", file, "clawban_get_board")
+        assert is_error and "does not match this token's bound block" in text, (who, text)
+        c.noted.append((role, "rex_block_mismatch", "clawban_get_board"))
+    # A pane whose token is no good never gets the rights of the user's own agents instead.
+    for name, held in ("empty", ""), ("wrong", "made-up"), ("missing", None):
+        file = c.top / f"user/{name}.token"
+        if held is not None:
+            file.write_text(held)
+            file.chmod(0o600)
+        text, is_error = c.in_pane("block-captain", file, "clawban_list_boards")
+        assert is_error and "House" not in text, (name, text)
 
 
 def gives_each_role_its_tools(c):
@@ -344,7 +377,7 @@ def main():
         # The first save writes the file in the engine's own form.
         assert not c.call("user", "clawban_update_board", {"board": "House", "name": "House"})[1]
         house = c.house()
-        for check in lists_the_tools, lets_in_nobody_else, gives_each_role_its_tools, keeps_each_on_its_board:
+        for check in lists_the_tools, lets_in_nobody_else, knows_a_pane_by_its_token, gives_each_role_its_tools, keeps_each_on_its_board:
             check(c)
         assert c.house() == house, "somebody changed another board"
         for check in reads_no_chat_of_others, keeps_what_is_the_users, lets_the_crew_talk, answers_everything, logs_each_refusal:
