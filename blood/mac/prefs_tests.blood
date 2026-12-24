@@ -265,7 +265,7 @@ test "what is typed in a box of another screen never reaches Settings" {
     let own = [slot for ask in shell.App.asks(mut r.a) if ask is .Box { slot, .. }]
     assert !own.is_empty() && own.view_of().all({ slot => prefs_box(slot) is .Some(_) })
     // The chats', the first after those of Settings, and those of New Session, a new board, board settings and canvases.
-    for slot in [1u32, PREFS_SLOT - 1, PREFS_SLOT + PREFS_SLOTS, 700_000, 800_000, 900_000, 900_001, 900_002, 1_100_000, 1_200_000] {
+    for slot in [1u32, PREFS_SLOT - 1, PREFS_SLOT + PREFS_SLOTS, 700_000, 800_000, 900_000, 900_001, 900_002, 1_100_000, 1_200_000, 2_000_000] {
         let from_box = shell.App.typed(r.a, Win.Main, slot, .Text { edit: 100_000, text: "Sail at dawn", links: [], from: 0, to: 0, height: 20.0 })
         assert !(from_box is .Some(.Prefs { .. }))
         if from_box is .Some(msg) { r.hear(msg.clone()) }

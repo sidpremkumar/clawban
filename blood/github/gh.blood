@@ -105,7 +105,7 @@ fn refusal(held: Shared<std.sync.Mutex<Held>>, ran: outside.Ran) -> outside.Fail
     if says_used_up(said) { return hold_for_limit(held) }
     // It exits with 4 for "sign in first".
     if ran.status == 4 || said.contains("gh auth login") || said.contains("HTTP 401") {
-        let why = outside.Failed { fault: .NotReady, why: "The GitHub CLI (gh) isn't signed in." }
+        let why = outside.Failed { fault: .NotReady, why: data.GH_SIGNED_OUT.clone() }
         hold(held, now().plus(HOLD), why)
         return why
     }
