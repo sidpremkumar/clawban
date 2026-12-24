@@ -24,14 +24,14 @@ const LONGEST_KEY: u64 = 4_096
 const NOWHERE: str = "?"
 
 /// Whether it is for `set_up`. Such a command never comes to the owner, so neither it nor its answer is in a file.
-fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 || what is .Tools { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } }
+fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck { .. } || what is .ConnectT3 || what is .Tools { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } }
 
 /// For the worker who does it. `home` is the data folder, and `signing_in` is the one that the live `outside.Accounts` looks at too.
-pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>); }
+pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool); }
 
 pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: str, signing_in: Shared<std.sync.Mutex<SignIns>>): SettingUp needs { SetsUp, Finds, Passes } {
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {
-        let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else { try set_up(what, grafana, repos, signing_in) }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {
+        let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else { try set_up(what, grafana, repos, uses_rex, signing_in) }
         let came: Result<SetUp, data.Refused> = match found { .Ok(done) => .Ok(done), .Err(why) => .Err(refusal(why)) }
         // An engine that is gone needs no word of it.
         let _ = (try asked_of(desk, bell, .SetUp { change: change.clone(), came })).is_ok()
@@ -39,8 +39,8 @@ pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: 
 }
 
 /// `Server.came` saw to it that the user asks. What it gives goes to `Owner.has_set_up`. `grafana` is the address
-/// in the settings, and `repos` the paths there.
-fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
+/// in the settings, `repos` the paths there, and `uses_rex` whether Rex is on.
+fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
     match what {
         .SetSecret { name, value } => {
             if !SECRETS[..].any({ known => known == name }) { fail not_that("Clawban keeps no secret of that name.") }
@@ -56,12 +56,17 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, signing_in: Shar
             outside.Accounts.connect_t3()?
             SetUp { answer: told_of(["Connected to T3 Code."]), services: [outside.Accounts.stands(.T3)], ready: ready(), grafana_for: grafana_for() }
         }
-        .Recheck => {
+        // Every few minutes, so nothing is started that only Settings shows, and no Rex that the user doesn't use.
+        .Recheck { by_itself: true } => {
+            let services: Vec<data.ServiceRow> = [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana] if uses_rex || one != .Rex]
+            SetUp { answer: told_of([]), services, ready: ready(), grafana_for: grafana_for(), only_rex: .Some(has_only_rex()) }
+        }
+        .Recheck { .. } => {
             let needs: outside.Needs = outside.Accounts.needs()
             let services: Vec<data.ServiceRow> = [outside.Accounts.stands(one) for one in [data.Service.T3, .Linear, .Grafana]]
             services.push(needs.rex.clone())
             SetUp {
-                answer: told_of([]), services, needs: needs.rows.clone(), ready: ready(), grafana_for: grafana_for(), only_rex: .Some(outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3))
+                answer: told_of([]), services, needs: needs.rows.clone(), ready: ready(), grafana_for: grafana_for(), only_rex: .Some(has_only_rex())
                 hooks: [hook_row(cli) for cli in data.CLIS], tools: [tools_row(cli) for cli in data.CLIS]
                 clove: in_clove(repos)
             }
@@ -79,6 +84,8 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, signing_in: Shar
         _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }
+
+priv fn has_only_rex() -> bool needs { outside.Accounts } { outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3) }
 
 priv fn in_clove(repos: Vec<str>) -> Map<str, bool> needs { outside.Repos } {
     let out: Map<str, bool> = Map.new()

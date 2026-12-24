@@ -683,7 +683,8 @@ priv fn of(service: data.Service, state: data.ServiceState) -> data.ServiceRow {
 
 test "the foot says how the services stand, lists them, and offers Rex when told to" {
     let r = rig(page())
-    assert services_words([]) == "Set up integrations" && services_words([of(.T3, .Works), of(.Linear, .Unchecked), of(.Grafana, .Off)]) == "2 integrations connected"
+    assert services_words([]) == "Set up integrations" && services_words([of(.T3, .Works), of(.Linear, .Unchecked), of(.Grafana, .Off)]) == "1 integration connected"
+    assert services_words([of(.T3, .Unchecked), of(.Rex, .Off)]) == "Integrations not checked yet" && services_words([of(.T3, .Off)]) == "Set up integrations"
     assert services_words([of(.T3, .Works), of(.Linear, .NeedsSetup)]) == "Linear needs setup" && services_words([of(.T3, .Refused), of(.Linear, .Unreadable)]) == "2 integrations need attention"
     r.a.s.services = [of(.T3, .Works), of(.Rex, .Off)]
     r.settle()

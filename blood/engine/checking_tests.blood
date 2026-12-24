@@ -21,7 +21,7 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } {
         let commands: Vec<data.AppCommand> = Shared.with_mutex(ring) { mut d => std.mem.replace(mut d.meanwhile, []) }
-        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], signing_in)? } }
+        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], true, signing_in)? } }
         told_ring(ring, "sign in")?
         outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
     }
@@ -77,13 +77,13 @@ priv fn holding(name: str, key: str) -> Map<str, str> {
 }
 
 /// Does them one after the other with a ring, and gives what each came to and the ring after them.
-priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
+priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA, uses_rex: bool = true) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
     let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(move ring)
     defer Shared.release_mutex<KeyRing>(move state)
     let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
     defer Shared.release_mutex<SignIns>(move signing_in)
     let came: Vec<Result<SetUp, outside.Failed>> = []
-    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], signing_in)) } }
+    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], uses_rex, signing_in)) } }
     (came, Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) })
 }
 
@@ -169,20 +169,29 @@ test "with two sign-ins only the later one is kept, and giving up without one do
 }
 
 test "looking again asks every service, and T3 Code is asked once it is connected" {
-    let (came, ring) = at_ring([.Recheck, .ConnectT3], KeyRing {})
+    let (came, ring) = at_ring([.Recheck {}, .ConnectT3], KeyRing {})
     assert ring.asked == ["look at what Rex needs", "look \"t3\"", "look \"linear\"", "look \"grafana\"", "repo /w/atlas", "connect", "look \"t3\""]
     assert if came[0] is .Ok(done) { done.services.len() == 4 && done.services.any({ row => row.service == .Rex && row.state is .Works }) && done.needs.len() == 1 && done.clove.lookup("/w/atlas") == .Some(true) && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len() + 1) } else { false }
     let cases: Vec<(Vec<data.Runtime>, bool)> = [([data.Runtime.T3, .Rex], false), ([.Rex], true), ([.T3], false), ([], false)]
     for (here, only) in cases {
-        let (came, _) = at_ring([.Recheck], KeyRing { here: here.clone() })
+        let (came, _) = at_ring([.Recheck {}], KeyRing { here: here.clone() })
         assert if came[0] is .Ok(done) { done.only_rex == .Some(only) && done.ready.clone().and_then({ move all => all.lookup(data.T3_APP) }) == .Some(here.contains(.T3)) } else { false }
     }
     let (refused, ring) = at_ring([.ConnectT3], KeyRing { fails: unwell(.NotReady) })
     assert fault_of(refused[0]) == .Some(.NotReady) && ring.asked == ["connect"]
 }
 
+test "the look that the app makes by itself starts nothing that only Settings shows, and no Rex that is off" {
+    for (uses_rex, asked) in [(true, ["look \"t3\"", "look \"rex\"", "look \"linear\"", "look \"grafana\""]), (false, ["look \"t3\"", "look \"linear\"", "look \"grafana\""])] {
+        let (came, ring) = at_ring([.Recheck { by_itself: true }], KeyRing { here: [.Rex] }, GRAFANA, uses_rex)
+        let .Ok(done) = came[0] else { assert false; return }
+        assert ring.asked == asked && done.services.len() == asked.len() && done.only_rex == .Some(true) && done.ready.is_some()
+        assert done.needs.is_empty() && done.hooks.is_empty() && done.tools.is_empty() && done.clove.len() == 0
+    }
+}
+
 test "how the command lines stand is looked at again, and after a change that one alone" {
-    let (came, ring) = at_ring([.Recheck, .Tools { cli: .Codex, on: true }], KeyRing {})
+    let (came, ring) = at_ring([.Recheck {}, .Tools { cli: .Codex, on: true }], KeyRing {})
     let .Ok(all) = came[0] else { assert false; return }
     let .Ok(one) = came[1] else { assert false; return }
     assert all.hooks.map({ row => row.state }) == [.Some(.Missing), .Some(.Missing), .None] && all.hooks[2].trouble == .Some("Not JSON.")
@@ -298,7 +307,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
             let _ = b.ask(listener, app, .Hello { build: "7" })?
             let _ = b.ask(listener, other, .Hello { build: "7" })?
             for by in agents() {
-                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck, .ConnectT3, .Tools { cli: .Claude, on: true }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }] {
+                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: true }, .ConnectT3, .Tools { cli: .Claude, on: true }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }] {
                     b.server.sets_up(mut b.hub, 1, data.Ask { change: "a", by, command: .App(what.clone()) }, what)
                     assert said_by(b.told(listener, desk, app)?) == ONLY_THE_USER
                 }

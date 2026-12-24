@@ -179,17 +179,17 @@ priv fn service_tone(s: data.ServiceState) -> kit.Tone {
     match s { .Off | .Unchecked => .SidebarMuted, .Works => .Green, .NeedsSetup => .Amber, .Refused | .Unreadable => .Red }
 }
 
-/// One line for all: what is wrong, or else how many there are. One nobody asked yet is no news.
+/// One line for all: what is wrong, or else how many work. One that nobody asked yet doesn't count as connected.
 fn services_words(rows: [data.ServiceRow]) -> str {
     let (bad, on) = (0u64, 0u64)
     let worst = ""
     for r in rows {
-        if !(r.state is .Off) { on += 1 }
+        if r.state is .Works { on += 1 }
         if !r.is_failing() { continue }
         bad += 1
         worst = "${service_name(r.service)} ${if r.state is .NeedsSetup { "needs setup" } else { "has a problem" }}"
     }
-    if bad > 1 { "$bad integrations need attention" } else if bad == 1 { worst } else if on == 0 { "Set up integrations" } else { "${kit.counted(on, "integration")} connected" }
+    if bad > 1 { "$bad integrations need attention" } else if bad == 1 { worst } else if on == 0 { if rows.any({ r => r.state is .Unchecked }) { "Integrations not checked yet" } else { "Set up integrations" } } else { "${kit.counted(on, "integration")} connected" }
 }
 
 priv fn draw_foot(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
@@ -235,7 +235,8 @@ priv fn draw_services(mut v: ui.View<In>, s: Sidebar, layer: kit.Layer, t: kit.T
                 kit.dot(mut v, "dot", 7.0, t.color(service_tone(r.state)))
                 v.col("says", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                     v.text("name", name, t.strong(mut v, .Body, .Text))
-                    if r.says != "" { v.text("words", r.says, t.words(mut v, .Meta, .TextDim)) }
+                    let says = if r.says != "" { r.says.clone() } else if r.state is .Off { "Not set up" } else if r.state is .Unchecked { "Not checked yet" } else { "" }
+                    if says != "" { v.text("words", says, t.words(mut v, .Meta, .TextDim)) }
                 }
                 if r.state is .Off | .NeedsSetup {
                     kit.button(mut v, "fix", "Set Up…", kit.ButtonLook { kind: if r.state is .Off { .Plain } else { .Primary }, tip: "Set up $name" }, t, .Fix(r.service))

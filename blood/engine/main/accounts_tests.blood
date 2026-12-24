@@ -151,6 +151,13 @@ test "each service says how it stands, and what is missing" {
         let three: (Vec<str>, Town) = came(town.clone(), .Look)
         assert three.0[0] == "\"refused\" Not reachable. Is T3 Code running?" && three.0[2].starts_with("\"refused\" ") && three.0[3].starts_with("\"needsSetup\" ")
         assert !three.1.sent.any({ line => line.contains("g.example.com") })
+        // Neither the address nor the token is in what a service says about itself, also when its answer has them.
+        town.secrets.insert(data.GRAFANA_ADDRESS.clone(), "https://g.example.com")
+        for status in [302u32, 400, 401, 429, 500] {
+            town.says = [("https://g.example.com/api/org", status, "{\"message\":\"no $KEY at https://g.example.com\"}")]
+            let row: str = came(town.clone(), .Look).0[3].clone()
+            assert !row.starts_with("\"works\"") && !row.contains("example.com") && !row.contains(KEY)
+        }
         town.locked = true
         let four: (Vec<str>, Town) = came(town.clone(), .Look)
         assert four.0[2] == "\"unreadable\" The saved keys can't be read." && four.0[3] == four.0[2]

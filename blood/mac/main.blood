@@ -152,6 +152,7 @@ fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
 
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     let asked = ui.Cmds.new<sidebar.In>()
+    if what is .Services { open: true } { a.window.asking.wants = true }
     a.window.side.on(move what, mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Side { what: move what } })) })
     let makes: Option<str> = .None
@@ -423,6 +424,7 @@ impl shell.App<Win, Msg> for Mac {
         // What the page closed or opened.
         a.window.read()
         a.window.look(a.open)
+        a.window.ask_services(a.open)
         a.window.follow_theme(mut cmds)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }

@@ -1,0 +1,81 @@
+/// The looks at the services that the app makes by itself.
+namespace mac
+
+/// Those that wait for the engine, which gets them now.
+priv fn Rig.asks(mut r: Rig) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command, .. } { if command is .App(.Recheck { by_itself: true }) { out.push(n) } } }
+    out
+}
+priv fn Rig.minutes(mut r: Rig, n: i64) { r.hear(.Now { at: base.Moment { ms: n * 60_000 }, zone: base.Span.minutes(0) }) }
+priv fn Rig.answers(mut r: Rig, n: u64) { r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [] }) }) }
+priv fn Rig.stands(mut r: Rig, state: data.ServiceState) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Connections, revision: r.revision, page: .Connections(data.Connections { rows: [data.ServiceRow { service: .Rex, state }] }) } })
+}
+
+test "the services are asked at the start and every five minutes, one look at a time, and nobody hears how it went" {
+    let r = rig()
+    r.minutes(100)
+    assert r.asks().is_empty()
+    r.came(.Joined)
+    let first = r.asks()
+    assert first.len() == 1
+    // It has no answer yet.
+    r.minutes(110)
+    r.hear(.Side { what: .Services { open: true } })
+    assert r.asks().is_empty()
+    r.came(.Ended { n: first[0], how: .Refused(data.Refused { why: "The engine is busy." }) })
+    let second = r.asks()
+    assert second.len() == 1 && r.a.toasts.is_empty()
+    r.answers(second[0])
+    r.minutes(114)
+    assert r.asks().is_empty()
+    r.minutes(115)
+    let third = r.asks()
+    assert third.len() == 1
+    r.answers(third[0])
+    // The clock was put back.
+    r.minutes(50)
+    assert r.asks().len() == 1
+    // The next engine knows nothing yet, and never answers what the last one was asked.
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    r.minutes(60)
+    assert r.asks().is_empty()
+    r.came(.Joined)
+    assert r.asks().len() == 1
+}
+
+test "no service is asked while nobody can see the window, and what is due is asked once somebody can" {
+    for (goes, is_back) in [(Msg.Chat { it: .Seen { seen: false } }, Msg.Chat { it: .Seen { seen: true } }), (.Closed, .Reopened)] {
+        let r = rig()
+        r.came(.Joined)
+        let first = r.asks()
+        r.answers(first[0])
+        r.hear(goes.clone())
+        for n in [10i64, 20, 600] { r.minutes(n) }
+        assert r.asks().is_empty()
+        r.hear(is_back.clone())
+        assert r.asks().len() == 1
+    }
+}
+
+test "the services are asked before their time when their list opens and when a setting takes back what one said" {
+    let r = rig()
+    r.came(.Joined)
+    let first = r.asks()
+    r.stands(.Unchecked)
+    r.answers(first[0])
+    r.hear(.Side { what: .Services { open: true } })
+    let opened = r.asks()
+    assert opened.len() == 1
+    r.answers(opened[0])
+    r.hear(.Side { what: .Services { open: false } })
+    // One that stays unknown is no news.
+    for state in [data.ServiceState.Unchecked, .Works] {
+        r.stands(state)
+        assert r.asks().is_empty()
+    }
+    r.stands(.Unchecked)
+    assert r.asks().len() == 1
+}

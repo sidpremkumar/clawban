@@ -62,6 +62,7 @@ pub struct Window {
     picking: Option<data.Read> = .None
     /// How the services stand.
     services: data.Connections = data.Connections {}
+    asking: Asking = Asking {}
     /// What waits from an older Clawban.
     before: data.BeforePage = data.BeforePage {}
     /// The pages on screen, as they were asked for last.
@@ -144,7 +145,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.looks.retain { one => one != n }
         return .None
     }
-    if w.names(what) { return .None }
+    if w.has_asked(what) || w.names(what) { return .None }
     if what is .Ended { n, how } {
         // What didn't arrive is in its box again, also an answer.
         let (was, is_back) = (w.chats.in_box(), w.chats.answers(n) && !(how is .Did(_)))
@@ -187,6 +188,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         .Joined => {
             w.stand = .There
             w.looked = .None
+            w.asking = Asking {}
         }
         .Apart { why, gave_up } => {
             w.stand = .Apart { why: why.clone(), gave_up }
@@ -204,6 +206,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.bridge.icons = [(b.id, w.side.icon_of(b)) for b in page.boards]
             }
             .Connections(known) => {
+                w.asking.sees(w.services, known)
                 w.services = known.clone()
                 w.side.services = known.rows.clone()
                 w.side.offers_rex = known.offers_rex
