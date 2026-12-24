@@ -81,6 +81,19 @@ test "a day is the one on this Mac, and taking it away is sent too" {
     assert s.pass() == [] && s.issues[0].due.is_none() && s.writes[0].due == .Some("")
 }
 
+test "a due day stays that day when the clocks change before it" {
+    let s: Side = synced(["A"])
+    let board: data.Board = s.w.boards[0].value.clone()
+    let card: data.Card = s.card(0).to_owned()
+    // Forward and back, west and east, and where it is half an hour.
+    for (before, after) in [(-480i64, -420i64), (-420, -480), (0, 60), (120, 60), (630, 660), (780, 720)] {
+        for day in ["2026-03-07", "2026-03-08", "2026-03-09", "2026-11-01"] {
+            card.due_date = noon(day, data.Seen { at: START, zone_minutes: before })
+            assert card_fields(card, board, data.Seen { at: START, zone_minutes: after }).due == .Some(day.clone())
+        }
+    }
+}
+
 test "a moved and a deleted card are sent, and a closed one is gone on both sides" {
     let s: Side = synced(["A"])
     let to: base.Id<base.of.Column> = s.column("s-prog")

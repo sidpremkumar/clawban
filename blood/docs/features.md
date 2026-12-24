@@ -97,15 +97,15 @@ line here is open**, that is until every line says "merged".
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | merged | 45 / 20 |
 | Board settings | 8 | 6g | in PR #NUM | 1,900 / 600 |
-| "Color columns by status" in Settings colors the columns and cards of the board | 8 | 6g | not begun: A | 5 / 15 |
-| A captain who has no place to work leads to the board's settings, from its panel | 8 | 6g | not begun: A | 5 / 10 |
-| Clove for a board in T3 Code: the switch in its settings, and why there is none: Clove isn't installed, or the repository's `t3.json` has a command of its own or can't be read | 8 | 6g | not begun: B | 90 / 70 |
-| Board settings say when a project's folder is no git repository, so that its agents work in the folder itself | 8 | 6g | not begun: B | 15 / 15 |
-| The settings for links say which of the apps aren't on this Mac | 8 | 6g | not begun: B | 40 / 25 |
-| Return in the search of Settings asks Claude when nothing was found, and Claude's first answer opens by itself | 8 | 6g | not begun: B | 10 / 15 |
-| The sheet with a board's worktrees says how many there are and how many can go | 8 | 6g | not begun: B | 5 / 5 |
-| "Cards at work stand out" in Settings changes how a card with a working agent looks | 8 | 6g | not begun: B | 20 / 15 |
-| An address for a board's icon shows its picture before Save | 8 | 6g | not begun: B | 30 / 20 |
+| "Color columns by status" in Settings colors the columns and cards of the board | 8 | 6g | in PR #NEXT | 5 / 15 |
+| A captain who has no place to work leads to the board's settings, from its panel | 8 | 6g | in PR #NEXT | 5 / 10 |
+| Clove for a board in T3 Code: the switch in its settings, and why there is none: Clove isn't installed, or the repository's `t3.json` has a command of its own or can't be read | 8 | 6g | in PR #NEXT | 90 / 70 |
+| Board settings say when a project's folder is no git repository, so that its agents work in the folder itself | 8 | 6g | in PR #NEXT | 15 / 15 |
+| The settings for links say which of the apps aren't on this Mac | 8 | 6g | in PR #NEXT | 40 / 25 |
+| Return in the search of Settings asks Claude when nothing was found, and Claude's first answer opens by itself | 8 | 6g | in PR #NEXT | 10 / 15 |
+| "Cards at work stand out" in Settings changes how a card with a working agent looks | 8 | 6g | in PR #NEXT | 20 / 15 |
+| Settings show which of Clawban's files need the user, and "Check Again" tries to save them once more | 8 | 6g | not begun: B | 45 / 40 |
+| An address for a board's icon shows its picture before Save | 8 | 6g | not begun: B | 90 / 60 |
 | Settings: whether macOS lets Clawban notify, asking for it, and a test notification | 8 | 6f | not begun: B | – |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged, Settings is in PR #700 | – |

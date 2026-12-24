@@ -71,6 +71,7 @@ fn BoardPrefs.takes(mut p: BoardPrefs, it: data.Held) {
             for s in mut p.open { s.show(page, it.revision) }
         }
         .Named(all) => if it.read is .Sources(what) { p.hears(what, .Ok(all.clone())) }
+        .Own(.Repo(page)) => if it.read is .Sources(what) && what is .Repo { folder } && p.stops(what) { for s in mut p.open { s.looked(folder, page) } }
         .Own(.Worktrees(rows)) => if it.read is .Sources(what) && p.stops(what) { for s in mut p.sweep { if is_of(what, s.board) { s.heard(.Ok(rows.clone())) } } }
         _ => ()
     }
@@ -225,6 +226,8 @@ fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .ChooseImage => a.window.ask_folder(.BoardIcon)
             .Settings => a.window.prefs.to = .Some("")
+            .Web { url } => a.window.open_web(url)
+            .Copy { text } => a.asks.push(.Copy { text: text.clone() })
             .Delete { board } => a.on_side(.Ask(.Delete(board)), mut cmds)
             .Worktrees { board, from } => {
                 a.window.board_prefs.from = .Some(from)

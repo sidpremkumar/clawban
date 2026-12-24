@@ -132,6 +132,10 @@ fn Making.takes(mut m: Making, it: data.Held, boards: [data.BoardRow]) {
             for s in mut m.session { s.show(page) }
         }
         .Named(all) => if it.read is .Sources(what) { m.hears(what, .Ok(all.clone())) }
+        .Own(.Repo(page)) => if it.read is .Sources(what) && what is .Repo { folder } && m.lists.contains(what) {
+            m.lists.retain({ one => one != what })
+            for f in mut m.form { f.looked(folder, page) }
+        }
         .Own(.Sessions(page)) => if it.read is .Sessions(prompt) { for s in mut m.session { s.finds(prompt, page, boards) } }
         _ => ()
     }
@@ -283,6 +287,8 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .ChooseImage => a.window.ask_folder(.NewIcon)
             .Settings => a.window.prefs.to = .Some("linear")
+            .Web { url } => a.window.open_web(url)
+            .Copy { text } => a.asks.push(.Copy { text: text.clone() })
             // Only a board that is there can be deleted, has worktrees, or pull requests to label.
             .Delete { .. } | .Worktrees { .. } | .Label(_) => ()
             .Close => {

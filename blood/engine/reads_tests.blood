@@ -226,6 +226,16 @@ test "each list to choose from comes from the service that has it" {
         let (came, asked) = far(.Sources(source.clone()), Needed {}, outside.Known { names: [(source.clone(), found.clone())] })
         assert came is .Ok(.Named(all)) && all == found && asked.len() == 1 && asked[0].starts_with("$who.names ")
     }
+    // Clove and git, of the folder that the app names. Only the answer that there is no git says so.
+    let repo: outside.Repo = outside.Repo { path: "/me/w", project: "/me/w", default_branch: .None, layout: .Other, in_clove: false, has_clove: true }
+    for (fails, page) in [
+        (Vec<(str, outside.Failed)>.new(), Option<data.RepoPage>.Some(data.RepoPage { is_git: true, layout: .Other, has_clove: true }))
+        ([("repos.repo", failed(.NotFound, "No git."))], .Some(data.RepoPage {})), ([("repos.repo", failed(.TimedOut, "Late."))], .None)
+    ] {
+        let (came, asked) = far(.Sources(.Repo { folder: "~/w" }), Needed {}, outside.Known { repos: [repo.clone()], fails: fails.clone() })
+        assert asked == ["repos.repo /me/w"]
+        if page is .Some(is) { assert came == .Ok(.Own(.Repo(is))) } else { assert came is .Err(why) && why.fault == .TimedOut }
+    }
     // A folder may be named from the user's own.
     let (_, at_home) = far(.Sources(.Labels { folder: "~/w" }), Needed {}, outside.Known {})
     assert at_home.len() == 1 && at_home[0].contains("/me/w")

@@ -43,9 +43,9 @@ fn repo_at(folder: str, home: str) -> outside.Repo needs { outside.Programs, out
     let path = real(without_newline(top)) ?? fail outside.Failed { fault: .Unreadable, why: "That folder isn't there." }
     // Without Clove's list the repository is as good.
     let known = clove_repos(home) ?? []
-    let layout = if (try outside.Others.load("$path/t3.json")) is .Ok(file) { layout_of(file) } else { outside.Layout.Broken }
+    let layout = if (try outside.Others.load("$folder/t3.json")) is .Ok(file) { layout_of(file) } else { data.Layout.Broken }
     let project = project_of(path) catch { why => if why.fault == .TimedOut { fail why } else { "" } }
-    outside.Repo { project, default_branch: default_branch(path), layout, in_clove: known.any({ r => r.id == path }), path }
+    outside.Repo { project, default_branch: default_branch(path), layout, in_clove: known.any({ r => r.id == path }), has_clove: outside.Programs.find("clove").is_some(), path }
 }
 
 /// The one new work starts from, then the others, the latest first.

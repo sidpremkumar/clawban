@@ -222,13 +222,10 @@ pub shareable service Grafana {
     fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { Failed };
 }
 
-/// How a repository's `t3.json` has T3 Code make worktrees: in its own way, with Clove, or with a command of the user's, which
-/// Clawban leaves alone. `Broken`: the file can't be read.
-@derive(Copy, Eq) pub enum Layout { Plain, Clove, Other, Broken }
-
 /// `path` is its top folder, with all links followed, and `project` that of the project it is a worktree or a Clove copy of, else its own.
-/// `project` is empty when git doesn't say. `in_clove`: `clove init` has been run in it.
-@derive(Eq) pub struct Repo { pub path: str, pub project: str, pub default_branch: Option<str>, pub layout: Layout, pub in_clove: bool }
+/// `project` is empty when git doesn't say. `layout` is that of the folder which was asked for, as T3 Code reads the file in the project's own.
+/// `in_clove`: `clove init` has been run in it. `has_clove`: it is installed on this Mac.
+@derive(Eq) pub struct Repo { pub path: str, pub project: str, pub default_branch: Option<str>, pub layout: data.Layout, pub in_clove: bool, pub has_clove: bool = false }
 
 /// `branch` has a suffix when the name was taken, and `kind` is `Git` when Clove isn't installed.
 @derive(Eq) pub struct Made { pub path: str, pub branch: str, pub kind: data.WorktreeKind }

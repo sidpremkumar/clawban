@@ -17,7 +17,7 @@ priv fn off(text: str) -> Option<str> { if without_clove(std.bytes.of_str(text))
 test "a t3.json says who lays out the worktrees" {
     assert layout_of(.None) is .Plain
     for (text, layout) in [
-        (T3_FILE, outside.Layout.Plain), ("not json", .Broken), ("[1]", .Broken), ("{\"a\": 1, \"a\": 2}", .Broken), ("{\"a\": ", .Broken)
+        (T3_FILE, data.Layout.Plain), ("not json", .Broken), ("[1]", .Broken), ("{\"a\": 1, \"a\": 2}", .Broken), ("{\"a\": ", .Broken)
         (r#"{"worktreeLayout": {"create": "  clove new x"}}"#, .Clove), (r#"{"worktreeLayout": {"create": "./layout.sh"}}"#, .Other)
         (r#"{"worktreeLayout": {"create": "cloverleaf"}}"#, .Other), (r#"{"worktreeLayout": 5}"#, .Other)
     ] { assert layout_of(.Some(std.bytes.of_str(text))) == layout }
