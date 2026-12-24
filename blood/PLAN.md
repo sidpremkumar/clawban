@@ -77,8 +77,9 @@ on a busy Mac, the pictures an app holds and the verdict on memory. That is step
 script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
 
 The captain has set every row anew since, and those of steps 2, 5, 6 and 8 once more: the review pages and the other screens were estimated
-too low, and no feature was added for it. **Product code, counted without the proofs, stays within 101,000 lines. That is
-the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** Then
+too low, and no feature was added for it. **Product code, counted without the proofs, stays within 102,500 lines. That is
+the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** It is
+a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
 test or check is cut for it. The rows add up to 100,120. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
