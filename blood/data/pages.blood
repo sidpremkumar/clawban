@@ -186,6 +186,13 @@ pub fn CardRow.has_news(row: CardRow, at: base.Moment) -> bool {
 pub enum AgentGroup { Failed, NeedsInput, YourTurn, ToReview, WithCaptain, Running, Background, RecentlyFinished }
 pub const AGENT_GROUPS: [AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
 
+pub fn AgentGroup.label(group: AgentGroup) -> str {
+    match group {
+        .Failed => "Failed", .NeedsInput => "Needs Input", .YourTurn => "Your Turn", .ToReview => "To Review", .WithCaptain => "With the Captain"
+        .Running => "Running", .Background => "Waiting in Background", .RecentlyFinished => "Recently Finished"
+    }
+}
+
 /// The first group that fits at that moment; `.None` for a card without an agent, or one that is filed away. Lists show this
 /// one, and "Clear All" reads the cards of `.RecentlyFinished`.
 pub fn CardRow.group(row: CardRow, at: base.Moment) -> Option<AgentGroup> {
@@ -473,9 +480,13 @@ pub const T3_APP: str = "t3"
 
 /// One that nobody asked yet counts as connected.
 pub fn ServiceRow.is_connected(row: ServiceRow) -> bool { !(row.state is .Off | .NeedsSetup) }
+/// It is used, and the user has to do something about it.
+pub fn ServiceRow.is_failing(row: ServiceRow) -> bool { row.state is .NeedsSetup | .Refused | .Unreadable }
 
 /// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
 @derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }
+
+pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceRow> { all.rows.find({ r => r.service == service }) }
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.

@@ -9,7 +9,7 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
     let item = data.ChatItem { by: .Agent, id: row.text(0) ?? "", at: either(time_in(payload, "startedAt"), row.time(3)), text: "" }
     item.state = if flag_in(payload, "streaming") { .Running } else { state_of(row.text(2) ?? "") }
     let title = json.filled(payload, "title")
-    let said = mask(json.text_in(payload, "text") ?? "")
+    let said = json.text_in(payload, "text") ?? ""
     if request_kind(kind) is .Some(asks) {
         // T3 leaves the item of an answered secret waiting for a while.
         if !still_waits(payload) && item.state == .Waiting { item.state = .Done }
@@ -22,15 +22,16 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
             // T3 marks as its user's only what was typed in T3.
             let by_agent = json.text_in(payload, "createdBy") is .Some(by) && by != "user"
             let (text, pictures) = pictures_of(mut shelf, if by_agent { message_today(said) } else { said.clone() }, payload)
-            let (by, words) = spoken(text, by_agent)
+            // Only now: it could change a path, and a secret is whole only without what stood in it.
+            let (by, words) = spoken(mask(text), by_agent)
             item.by = by
             item.text = words
             item.pictures = [data.ChatPicture { name: mask(p.name), path: p.path.clone() } for p in pictures]
         }
-        "assistant_message" => item.text = said,
+        "assistant_message" => item.text = mask(said),
         "reasoning" => {
             item.body = .Thought
-            item.text = said
+            item.text = mask(said)
         }
         "error" => {
             item.body = .Notice { error: true }
