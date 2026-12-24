@@ -61,8 +61,8 @@ priv fn Mac.ask_import(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.imp
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Finds { what: .Import { what: move what } } })) })
 }
 
-fn Mac.on_finds(mut a: Mac, what: FindsIn, mut cmds: ui.Cmds<Msg>) {
-    match what {
+fn Mac.on_finds(mut a: Mac, it: FindsIn, mut cmds: ui.Cmds<Msg>) {
+    match it {
         .Search { what } => a.ask_search(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
         .Import { what } => a.ask_import(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
     }

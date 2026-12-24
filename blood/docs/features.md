@@ -112,7 +112,7 @@ line here is open**, that is until every line says "merged".
 | The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | being built | 25 / 45 |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
-| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #726 | 85 / 170 |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #727 | 85 / 170 |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
@@ -126,7 +126,7 @@ line here is open**, that is until every line says "merged".
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
 | Import: its window | 8 | 6f | merged | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | merged | – |
-| The search and the import window in the app's window | 8 | 6f | in PR #726 | 260 / 235 |
+| The search and the import window in the app's window | 8 | 6f | in PR #727 | 260 / 235 |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | not begun | – |
 | Getting Started and Diagnostics in the app's window | 8 | 6f, after the search | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
