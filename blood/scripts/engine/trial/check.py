@@ -216,6 +216,10 @@ def copies(home, older):
     return len(all_of_them)
 
 
+def ids(workspace):
+    return [one["id"] for what in ("boards", "cards") for one in json.loads(workspace)[what]]
+
+
 def the_first_start_cut_off(t, rounds=100):
     """Killed anywhere in it, the older files are there or in a whole copy, and the next start is a first one until one was done."""
     older = left_by_an_older_one(t)
@@ -237,9 +241,9 @@ def the_first_start_cut_off(t, rounds=100):
         for again in range(2):
             p = t.start()
             t.hello(p)
-            boards = json.loads((t.home / "workspace.json").read_text())
+            boards, now = json.loads((t.home / "workspace.json").read_text()), ids((t.home / "workspace.json").read_bytes())
             since = boards["before"]["since"] if again == 0 else since
-            assert boards["before"]["since"] == since and len(boards["cards"]) == 300 and copies(t.home, older) == 1, f"round {n}, start {again}"
+            assert boards["before"]["since"] == since and now == ids(older["workspace.json"]) and copies(t.home, older) == 1, f"round {n}, start {again}"
             p.kill()
             p.communicate()
     print(f"      {rounds} kills of a first start: {seen}")

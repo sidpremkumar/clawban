@@ -92,17 +92,14 @@ priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
     }
 }
 
-/// T3 Code's desktop app, which shows the pages of its web app.
-const APP: str = "com.t3tools.t3code"
-
 /// In T3's own app, or in the browser when that isn't installed. Only the command knows a thread's address.
 priv fn Errand.show(e: Errand) needs { outside.Programs, outside.Desktop, std.sys.Clock } fails { outside.Failed } {
     let said = json.parsed(t3(["thread", "show", "--messages", "1", "--json", as_id(e.thread)?], "", e.due, .Look)?)
     let link: str = (if said.get_view("thread") is .Some(thread) { json.text_in(thread, "link") } else { Option<str>.None }) ?? ""
-    // Any other kind of address could start something the user doesn't expect.
-    if !base.is_web(link) { fail failed(.Refused, "T3 gave no web address for this thread, so Clawban didn't open it.") }
-    if outside.Desktop.grant(.HasApp(APP))? { if outside.Desktop.grant(.Show { what: link.clone(), app: .Some(APP) })? { return } }
-    if !outside.Desktop.grant(.Show { what: link, app: .None })? { fail failed(.NotReady, "No app opens that link.") }
+    // Any other address could start something the user doesn't expect.
+    let .Some(page) = base.thread_page(link, e.thread) else { fail failed(.Refused, "T3 Code gave no address of this thread that Clawban knows, so nothing was opened.") }
+    if outside.Desktop.grant(.Show { what: page.clone(), app: .Some(data.T3_BUNDLE) })? { return }
+    if !outside.Desktop.grant(.Show { what: page, app: .None })? { fail failed(.NotReady, "Clawban's window didn't open that thread.") }
 }
 
 priv fn asks_user() -> outside.Failed { failed(.NotReady, "The agent waits for the user's answer, so nothing else reaches it until then.") }

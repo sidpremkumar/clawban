@@ -124,7 +124,7 @@ priv fn begin() -> u8 needs { Needs } {
             let _ = (try std.sys.Stdio.write_out(engine.main.said(why))).is_ok()
             return 1
         } }
-        let folders: Vec<files.Folder> = Shared.with_mutex(b.held) { mut h => try { [h.inner(.Logs)?, h.inner(.Tokens)?] } catch { files.Failed { .. } => [] } }
+        let folders: Vec<files.Folder> = Shared.with_mutex(b.held) { mut h => try { [h.inner(.Logs)?, h.inner(.Tokens)?, h.inner(.States)?, h.inner(.Prompts)?] } catch { files.Failed { .. } => [] } }
         let secrets: keys.Redactor = keys.Redactor.new()
         let tokens: Shared<std.sync.Mutex<engine.Tokens>> = Shared.new_mutex<engine.Tokens>(engine.Tokens.open(folders[1], mut secrets))
         defer Shared.release_mutex<engine.Tokens>(move tokens)
@@ -138,7 +138,9 @@ priv fn begin() -> u8 needs { Needs } {
         defer denied.release()
         provide { engine.KnownBearers(tokens, redactor, denied), engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoGrafana, NoFiles, NoLinear(std.sys.Env.var("WITH_SERVER").is_some()), NoRepos, NoRex, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
             provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
-                engine.main.run(mut b, engine.main.open_up(""), engine.Homes { home: std.sys.Env.var("HOME") ?? "" }, std.sys.Env.var("WITH_SERVER").is_some(), denials, panes, redactor, folders[0])
+                let home: str = std.sys.Env.var("HOME") ?? ""
+                let places: rex.Places = rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[0].clone(), home: home.clone() }
+                engine.main.run(mut b, engine.main.open_up(""), engine.Homes { home }, std.sys.Env.var("WITH_SERVER").is_some(), denials, panes, redactor, places)
             }
         }
         b.release()

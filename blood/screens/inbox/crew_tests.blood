@@ -171,3 +171,24 @@ test "the message board stays in its page, however narrow that is and large the 
         assert r.sent().len() == 1
     }
 }
+
+test "words on the message board are selected and copied as they were written, one message at a time" {
+    let (first, second) = (message(1, "user", .None), message(2, "board captain", .None))
+    first.text = "Light *both*\nlamps"
+    let r = on_board([first.clone(), second.clone()])
+    let words: fn(Rig, data.CrewMessage) -> ui.Rect = { r, one => hands.rect(r.w, r.a.s.at.child("messages").child("rows").child("strip").child(message_key(one)).child("line").child("well").child("text")) }
+    let (at, other) = (words(r, first), words(r, second))
+    assert at.h > other.h && other.h > 0.0
+    r.drags((at.x + 1.0, at.y + 3.0), (at.x + at.w - 1.0, at.y + at.h - 3.0))
+    r.command('c')
+    assert r.copied() == ["Light *both*\nlamps"]
+    r.drags((other.x + 1.0, other.y + 3.0), (other.x + other.w - 1.0, other.y + 3.0))
+    r.command('c')
+    assert r.copied() == ["Words 2"]
+    // New messages leave it, and another page has none.
+    r.crew([first, second, message(3, "user", .None)])
+    r.command('c')
+    assert r.copied() == ["Words 2"]
+    r.press("Needs you")
+    assert r.a.s.chosen.of == 0 && r.a.s.told.is_empty()
+}

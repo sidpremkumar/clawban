@@ -18,6 +18,8 @@ enum ToLink {
     Act { n: u64, command: data.Command, hides: bool = false }
     /// The board's page once more, for its screen's own question `n`.
     Fresh { n: u64, read: data.Read }
+    /// How a wish of the engine's went.
+    Answer { number: u64, granted: bool, why: str = "" }
     Again
     File(FileNeed)
 }
@@ -45,8 +47,17 @@ pub struct Window {
     themes: Looks = Looks {}
     making: Making = Making {}
     led: Led = Led {}
+    /// How many sheets lay over the window in its last layout, whosever they are. While there is one, only the user goes elsewhere, as what is
+    /// typed there would be gone.
+    sheets: u64 = 0
+    /// Whether it was laid out since the last message, so that `sheets` is what there is now. One that nobody sees isn't.
+    is_laid: bool = false
     pulls: Pulls = Pulls.new()
     finds: Finds = Finds {}
+    /// The threads that the user pressed to see in their own app, each with its command. Only for these the window opens anything. When it
+    /// fails, the window comes to say why, as the menu bar may have asked.
+    shows: Vec<(u64, base.TextId<base.of.Thread>)> = []
+    comes: bool = false
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
     /// How the services stand.
@@ -146,6 +157,15 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // The screen says it where the user pressed.
         if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) { return .None }
     }
+    if what is .Ended { n, how } {
+        let had = w.shows.len()
+        w.shows.retain({ one => one.0 != n })
+        if w.shows.len() < had && !(how is .Did(_)) { w.comes = true }
+    }
+    if what is .Wished { number, wish: .Show { what: page, app } } {
+        w.opens(number, page, app)
+        return .None
+    }
     if w.quick.came(what) { return .None }
     if what is .Page { it } {
         w.inbox_takes(it)
@@ -221,6 +241,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             _ => ()
         }
         .Unread { it } => {
+            // A chat may wait for the same list, so it goes on from here.
+            let is_making = w.making.misses(it)
             if it.read == MODELS { for s in mut w.prefs.open { s.no_models(it.why.why) } }
             if w.picking == .Some(it.read.clone()) {
                 w.found(it.read, .Err(it.why.why.clone()))
@@ -240,7 +262,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 return .None
             }
             // The page or the sheet that asked says it.
-            if w.card.asks.contains(it.read) || w.pulls.misses(it) { return .None }
+            if is_making || w.card.asks.contains(it.read) || w.pulls.misses(it) { return .None }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
             // Whatever shows one says it in its place, and nobody waits any more for one that comes late.
             if it.read is .Canvas { .. } | .Query { .. } { return .None }
@@ -387,6 +409,7 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
             .Show(reads) => link.show(reads)
             .Act { n, command, hides } => link.act(n, command, hides)
             .Fresh { n, read } => link.fresh(n, read)
+            .Answer { number, granted, why } => link.answer(number, granted, why)
             .Again => link.again()
             .File(need) => link.file(need.clone())
         }
@@ -410,7 +433,12 @@ fn Window.heed(mut w: Window) -> str {
                 w.show_boards()
             }
             .Read { card } => w.act(.Card(.MarkRead { card }))
-            .Agent { .. } => later = "Opening an agent"
+            .Agent { card, what } => match what {
+                .Chat => w.heads(.Some(.Card(card)), .Some(.Agent(card)))
+                .OpenApp => w.show_app(card)
+                .Card => w.heads(.Some(.Card(card)))
+                .Review { url, .. } => w.open_web(url)
+            }
             .Back => w.step(true)
             .Forward => w.step(false)
             .AppSettings => w.prefs.to = .Some("")

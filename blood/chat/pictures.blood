@@ -12,18 +12,6 @@ fn leaving(url: str) -> Option<Out> {
     if kit.text.media_kind(url) is .Some(_) { .Some(.File { path: url.clone() }) } else { .None }
 }
 
-/// What an attached file is called, if `path` is the copy of one: each has a folder of its own, called by 32 letters and digits, where a
-/// pasted picture is always `image.png`.
-fn attached_name(path: str) -> Option<str> {
-    let parts = path.split("/")
-    if parts.len() < 3 { return .None }
-    let (own, name) = (parts[parts.len() - 2].clone(), parts[parts.len() - 1].clone())
-    if own.len() == 32 && own.skip_bytes(0, std.text.is_ascii_alnum) == 32 && name != "image.png" { .Some(name) } else { .None }
-}
-
-/// Whether an attached file's copy is there, which goes when nobody sends it.
-pub fn is_attached(path: str) -> bool { attached_name(path) is .Some(_) }
-
 priv fn is_plain(name: str) -> bool { !name.is_empty() && name.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) == name.len() }
 
 /// Where T3 keeps a picture that was sent along. Its id comes out of a message, so one that isn't plain letters and numbers

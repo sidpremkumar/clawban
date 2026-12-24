@@ -57,6 +57,9 @@ pub struct System {
     pub bars: kit.Bars = .WhenScrolling
 }
 
+/// The only two apps that Clawban opens by itself. Their bundle ids are in native/web.m.
+@derive(Copy, Eq) pub enum AgentApp { T3, Rex }
+
 /// What only the loop can do for an app. An update leaves them in the app's state, and `asks` hands them over.
 pub enum Ask<Win, Msg> {
     /// Opens a menu at a point of the window's content. The picked item's message comes back like any other.
@@ -84,6 +87,9 @@ pub enum Ask<Win, Msg> {
     OpenMedia { path: str }
     /// Opens an `http` or `https` address in the user's browser. For any other there is only a beep.
     OpenWeb { url: str }
+    /// Opens an agent's own app, T3 Code also with the `page` of a thread by `base.thread_page`. For anything else, and
+    /// when that app isn't on this Mac, nothing happens and `missing` comes back, else `opened`.
+    OpenIn { app: AgentApp, page: str, opened: Msg, missing: Msg }
     /// Has the user pick a folder in macOS's own panel, over that window. A second one while a panel is open does nothing.
     PickFolder { win: Win }
     /// The same for one or more files.

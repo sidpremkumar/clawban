@@ -58,18 +58,18 @@ The last two columns are filled in as each step closes.
 
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
-| [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 13,640 | 9,870 | | |
+| [1 Measuring](#1-measuring) | 0 | 1,280 | | |
+| [2 Window](#2-window) | 14,000 | 10,120 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,590 | 4,580 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,210 | 4,500 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,800 | 29,100 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,230 | 4,330 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,960 | 29,140 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,910 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 27,950 | 19,310 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 27,510 | 19,800 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
-| [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
+| [10 Updates and signing](#10-updates-and-signing) | 1,900 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **97,000** | **75,010** | | |
+| **Total** | **97,000** | **75,600** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -207,7 +207,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 27,700 lines, 29,100 of tests.*
+*Budget: 27,800 lines, 29,100 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -246,7 +246,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 2,000 lines, 440 of tests.*
+*Budget: 1,900 lines, 440 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 

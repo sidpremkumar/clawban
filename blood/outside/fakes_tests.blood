@@ -90,7 +90,11 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
     }
     fn grant(wish: data.Wish) -> bool fails { Failed } {
         let _ = note(state, "wish ${std.json.encode<data.Wish>(wish)}")
-        if wish is .HasApp(app) { Shared.with_mutex(state) { mut s => s.apps.contains(app) } } else { true }
+        match wish {
+            .HasApp(app) => Shared.with_mutex(state) { mut s => s.apps.contains(app) }
+            .Show { app: .Some(app), .. } => Shared.with_mutex(state) { mut s => s.apps.contains(app) }
+            _ => true
+        }
     }
     fn whose(name: str, address: str, key: Secret) -> str fails { Failed } {
         let _ = note(state, "try $name$address")

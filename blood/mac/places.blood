@@ -19,6 +19,44 @@ fn read_link(url: str) -> Option<kit.text.AppLink> {
 /// A link that the user pressed. Never for a link that macOS hands over.
 fn Window.press_link(mut w: Window, url: str) { if base.is_web(url) { w.open_web(url) } else { let _ = w.follow(url) } }
 
+/// The thread of a card's agent whose app can be opened, and whether its finished run is news to the user.
+fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<base.of.Thread>, bool)> {
+    let all: Vec<data.CardRow> = if w.page is .Some((page, _)) { page.cards.clone() } else { [] }
+    all.append_move(w.boards.agents.clone())
+    // On the card's own page a press asks also for one that is missing: there is no other page to show, and the engine says what it lacks.
+    let row = all.find({ one => one.id == card && (sidebar.has_app(one) || w.card.on == .Some(card)) })?
+    .Some((row.thread.clone()?, row.finished_at.is_some()))
+}
+
+/// Brings an agent up in the app it runs in, and then its finished run is seen. One with nowhere to open shows its card.
+fn Window.show_app(mut w: Window, card: base.Id<base.of.Card>) {
+    let .Some((thread, is_news)) = w.app_of(card) else { return w.heads(.Some(.Card(card))) }
+    if is_news { w.act(.Card(.MarkRead { card: .Some(card) })) }
+    w.show_thread(thread)
+}
+fn Window.show_thread(mut w: Window, thread: base.TextId<base.of.Thread>) {
+    // A second press while the first is under way changes nothing.
+    if w.shows.any({ one => one.1 == thread }) { return }
+    w.act(.Agent(.Show { thread: thread.clone() }))
+    w.shows.push((w.count, thread.clone()))
+}
+
+/// What the engine wishes to open. The window looks for itself, whatever the engine did: it opens only a thread's page in T3 Code or in the
+/// browser, and Rex, and only while a press of the user's waits for just that.
+fn Window.opens(mut w: Window, number: u64, what: str, app: Option<str>) {
+    let pressed = w.shows.find({ one => if what == "" { app == .Some(data.REX_BUNDLE) && one.1.text.starts_with("rex:") } else { base.thread_page(what, one.1.text) == .Some(what.clone()) } })
+    if pressed.is_none() || !(app is .None) && app != .Some(data.T3_BUNDLE) && what != "" {
+        w.orders.push(.Answer { number, granted: false, why: "Clawban opens only the agent that the user pressed, in T3 Code or in Rex." })
+        return
+    }
+    if app is .None {
+        w.open_web(what)
+        w.orders.push(.Answer { number, granted: true })
+        return
+    }
+    w.chats.asks.push(.OpenIn { app: if what == "" { .Rex } else { .T3 }, page: what.clone(), opened: .Opened { number, is: true }, missing: .Opened { number, is: false } })
+}
+
 /// An address that the data has. Nothing but a web address opens.
 fn Window.open_web(mut w: Window, url: str) { if base.is_web(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } }
 
@@ -27,6 +65,7 @@ fn Window.heads(mut w: Window, to: Option<Goal>, part: Option<Part> = .None, mis
     w.goal = to
     w.part = part
     w.led.has_secret = false
+    w.led.went = true
     w.missions.goal = mission
     w.cards.find = .None
     w.card.next = .None

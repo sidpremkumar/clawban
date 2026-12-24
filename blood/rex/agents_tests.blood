@@ -281,6 +281,9 @@ test "showing a pane names it by position, and says when Rex doesn't let Clawban
             assert asked[1..3] == ["run rex --autostart=false -C client:01 do session.select session_id=$SESSION", "run rex --autostart=false block focus -s $SESSION $BLOCK"]
             assert asked[3].contains("com.superlogical.rex")
             w.answers([app.clone(), ok(""), ok("")])
+            assert if (try outside.Agents.act(thread(), .Show, true)) is .Err(e) { e.why.starts_with("Rex.app isn't on this Mac") } else { false }
+            Shared.with_mutex(w.system) { mut s => s.apps = [data.REX_BUNDLE] }
+            w.answers([app.clone(), ok(""), ok("")])
             outside.Agents.act(thread(), .Show, true)?
         } }
     }

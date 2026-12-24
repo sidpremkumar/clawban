@@ -17,16 +17,20 @@ pub enum Came {
     Ended { n: u64, how: Ended }
     /// The attached file `id` is copied, or why it isn't.
     Copied { id: u64, how: Result<Copied, str> }
-    /// For `carry_out`.
-    Wished { wish: data.Wish }
+    /// For `carry_out`, or for the window when it opens something: then it answers the wish by its number.
+    Wished { number: u64, wish: data.Wish }
 }
 
 pub enum Ended { Did(data.Answer), Refused(data.Refused), Gone(data.Gone) }
 
 priv enum Need { News(data.News), Shown(Vec<data.Read>), Fresh(u64, data.Read) }
 
-/// `hides`: the command has a secret in it, so nothing from outside about it is shown.
-priv struct Order { n: u64, ask: data.Ask, hides: bool }
+priv enum Order {
+    /// `hides`: the command has a secret in it, so nothing from outside about it is shown.
+    Ask { n: u64, ask: data.Ask, hides: bool }
+    /// How a wish of the engine's went.
+    Answer { number: u64, granted: bool, why: str }
+}
 
 pub linear struct Link {
     priv wants: std.sync.Channel<Need>
@@ -96,10 +100,13 @@ pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) nee
         return
     } }
     let ask = data.Ask { change, by: .User, command: command.clone() }
-    let order = Order { n, ask, hides: hides || command is .App(.SetSecret { .. }) }
+    let order = Order.Ask { n, ask, hides: hides || command is .App(.SetSecret { .. }) }
     let _ = if command is .Agent(.Send { .. } | .Unsend { .. } | .Push { .. } | .SetModel { .. } | .Rename { .. }) { l.said.send(move order) }
         else if command is .Agent(.Stop { .. } | .Answer { .. } | .Show { .. }) { l.quick.send(move order) } else if command is .App(.SetSecret { .. } | .ConnectT3) { l.keys.send(move order) } else if command is .Pull(.Act { act, .. }) && !(act is .Run { .. }) { l.pulls.send(move order) } else if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
 }
+
+/// How the wish `number` went. Nothing else that is under way holds it up for long.
+pub fn Link.answer(l: Link, number: u64, granted: bool, why: str) { let _ = l.orders.send(.Answer { number, granted, why: why.clone() }) }
 
 fn Link.file(l: Link, move need: FileNeed) {
     // Nothing waits for it, so it is heard even while each thread stands at a file.
@@ -209,7 +216,8 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
             for event in news.events {
                 let .Wished { number, wish } = event else { continue }
                 // Yes means that the window has it: whether macOS shows it nobody can tell.
-                if is_ours(wish) { tell(came, .Wished { wish: wish.clone() }); ForApp.answer(number, true, "") } else { ForApp.answer(number, false, "This Clawban can't do that yet.") }
+                if wish is .Show { .. } { tell(came, .Wished { number, wish: wish.clone() }) }
+                else if is_ours(wish) { tell(came, .Wished { number, wish: wish.clone() }); ForApp.answer(number, true, "") } else { ForApp.answer(number, false, "This Clawban can't do that yet.") }
             }
             if news.missed || !news.events.is_empty() { let _ = wants.send(.News(news)) }
         }
@@ -335,9 +343,15 @@ priv fn read_far(far: std.sync.Channel<Need>, came: std.sync.Channel<Came>) need
     }
 }
 
-fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { Copies, data.Engine, shell.Waker } {
+fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { Copies, data.Engine, ForApp, shell.Waker } {
     loop {
-        let Order { n, ask, hides } = from.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let (n, ask, hides) = match from.recv() catch { std.sync.ChannelClosed { .. } => return } {
+            .Ask { n, ask, hides } => (n, ask, hides)
+            .Answer { number, granted, why } => {
+                ForApp.answer(number, granted, why)
+                continue
+            }
+        }
         let copies: Vec<str> = []
         let how: Ended = try {
             let (sent, names) = with_copies(ask)?

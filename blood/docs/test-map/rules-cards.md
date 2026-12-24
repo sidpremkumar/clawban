@@ -28,7 +28,7 @@
 | `clawban-domain/src/card/tests.rs` `details_line` | later: step 8: the panel of a card |
 | `clawban-domain/src/card/tests.rs` `unread_finish_rules` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-domain/src/card/tests.rs` `old_store_files_decode` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
-| `clawban-domain/src/card/tests.rs` `debounce` | later: step 6: a board that comes to the front waits for its agents' next turn, so nothing there has to be held back |
+| `clawban-domain/src/card/tests.rs` `debounce` | `monitor/pace_tests.blood` "how long an agent isn't looked at hangs on what it does", `monitor/watcher_tests.blood` "a new card is looked at at once, and other news wake nobody's agents" |
 | `clawban-domain/src/card/tests.rs` `agent_targets` | `monitor/pace_tests.blood` "how long an agent isn't looked at hangs on what it does", `monitor/hang_tests.blood` "with nothing to watch every source sleeps until the engine is gone" |
 | `clawban-domain/src/card/tests.rs` `pr_targets_skip_finished_and_duplicates` | `monitor/watcher_tests.blood` "open pull requests are read first and each once", `monitor/pace_tests.blood` "how long a pull request isn't read hangs on what moves" has a merged one read never again, and a closed one every half hour |
 | `clawban-domain/src/card/tests.rs` `chunks_cap` | not covered: it checks Rust's own `chunks`. How many are asked for at once is in `github/reading_tests.blood` "many are looked at in batches, by name, and each keeps the address it was asked for with" |
@@ -59,7 +59,7 @@
 | `clawban-domain/src/subtask/tests.rs` `rollup_counts_and_canceled_are_excluded` | `rules/pages_tests.blood` "what was given up is still a part, and counts for nothing". The words are the panel's |
 | `clawban-domain/src/subtask/tests.rs` `rollup_complete_when_all_non_canceled_are_done` | `rules/pages_tests.blood` "what was given up is still a part, and counts for nothing". The words are the panel's |
 | `clawban-domain/src/subtask/tests.rs` `loops_are_found` | `rules/cards_tests.blood` "a card's parent is a card on its board or an issue, never itself" |
-| `clawban-domain/src/subtask/tests.rs` `mate_update_v3_carries_subtasks_guidance` | later: step 6: `monitor`: what coordinators are told anew |
+| `clawban-domain/src/subtask/tests.rs` `mate_update_v3_carries_subtasks_guidance` | `crew/upkeep_tests.blood` "one version below, a coordinator hears all of its instructions, and at the version or above nothing", `rules/captain_tests.blood` "each seat is told its own part" |
 | `clawban-engine/src/command/tests/cards.rs` `a_card_is_added_at_the_bottom_and_told_about` | `rules/cards_tests.blood` "cards are added at the bottom, in the usual column when none is named" |
 | `clawban-engine/src/command/tests/cards.rs` `a_card_needs_a_title_a_board_and_one_of_its_columns` | `rules/cards_tests.blood` "a refused card command says why and changes nothing" |
 | `clawban-engine/src/command/tests/cards.rs` `renaming_cleans_the_title_ignores_no_ops_and_syncs` | `rules/cards_tests.blood` "a refused card command says why and changes nothing", `rules/cards_tests.blood` "only what syncs is waiting for Linear, and only for what Linear has" |
@@ -81,7 +81,7 @@
 | `clawban-engine/src/command/tests/cards.rs` `visits_reach_every_card_are_told_and_are_saved` | later: step 6: a visit alone has no test of being told and saved. What it does to the list is in `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-engine/src/command/tests/cards.rs` `a_local_cards_parent_is_a_card_on_its_board_or_an_issue` | `rules/cards_tests.blood` "a card's parent is a card on its board or an issue, never itself", `rules/cards_tests.blood` "a refused card command says why and changes nothing" |
 | `clawban-engine/src/command/tests/moves.rs` `a_move_goes_to_the_top_and_a_drop_where_it_was_dropped` | `rules/moves_tests.blood` "a drop goes where it was dropped, and anyone else's move to the top" |
-| `clawban-engine/src/command/tests/moves.rs` `a_move_says_who_and_leaves_a_line_for_the_log` | later: step 6: `engine` writes moves.log and names the exact caller there. What the card shows is tested in `rules/moves_tests.blood`: "an agent" or "the captain" without a name, as intended |
+| `clawban-engine/src/command/tests/moves.rs` `a_move_says_who_and_leaves_a_line_for_the_log` | `rules/moves_tests.blood` "a move says who made it, and none is noted when the card stays", `engine/traces_tests.blood` "every move gets a line once it is saved, also two in one save" |
 | `clawban-engine/src/command/tests/moves.rs` `taking_a_card_out_of_done_by_hand_stops_auto_move` | `rules/moves_tests.blood` "taking a card with an agent out of Done by hand stops it from moving by itself" |
 | `clawban-engine/src/command/tests/moves.rs` `moves_that_do_not_leave_done_keep_auto_move` | `rules/moves_tests.blood` "taking a card with an agent out of Done by hand stops it from moving by itself" |
 | `clawban-engine/src/command/tests/moves.rs` `auto_move_turned_back_on_follows_linear` | `rules/moves_tests.blood` "auto-move turned back on follows Linear, and a move by hand unpins the card" |

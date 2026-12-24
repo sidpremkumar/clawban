@@ -215,7 +215,8 @@ pub struct CardDraft {
     Start { card: base.Id<base.of.Card>, how: Start }
     /// A card with an agent at once. `edits` are set on it before that: a `T3` or a `Rex` as its place, else it is its board's, and its
     /// `PrLabels`. The rules take no others. `card` is a new id for it, so that asking twice makes one card; only the app may give it.
-    QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start, @std.Json(omit_empty: true) edits: Vec<CardEdit> = [], @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None }
+    /// `pictures` as in `Send`: the agent's first words end with their paths.
+    QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start, @std.Json(omit_empty: true) edits: Vec<CardEdit> = [], @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None, @std.Json(omit_empty: true) pictures: Vec<str> = [] }
     /// With `reset_loop` it also goes to the agent of a card whose loop is paused, and lets it go on. The engine reports
     /// that once the message got through. `pictures` are names of the copies of what the user pasted or attached; only the app may send any.
     Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false, pictures: Vec<str> = [] }

@@ -6,6 +6,7 @@ namespace engine.main
 const LEAVING_MS: u64 = 5_000
 const AGAIN_MS: u64 = 50
 const MS: u64 = 1_000_000
+priv const FIRST_IDS: u64 = 6
 
 /// What a process has. The rules are the real ones for whoever begins.
 pub bundle Starts = { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, engine.Limits, engine.Codes, engine.Rules, engine.Pictures, engine.Zone, files.Notes }
@@ -40,7 +41,8 @@ pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
     errdefer let_go(move held)
     provide { engine.InStore(place, held) } {
         let seen: data.Seen = data.Seen { at: today(), zone_minutes: engine.Zone.minutes() }
-        let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, seen)?
+        let first: data.Workspace = first_boards(seen)?
+        let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, seen, first)?
         engine.clear_renders(place.path(), today(), owner.since())
         let listener: std.os.Fd = engine.listen(place, owner.folder)?
         errdefer std.sys.Net.close_quiet(move listener)
@@ -58,6 +60,16 @@ fn is_made_for_it(home: str, real: str) -> bool needs { std.sys.Fs } {
         .Ok(there) => theirs.is_some() && there.file_id().is_some() && there.file_id() != theirs
         .Err(why) => theirs.is_some() && why.kind is .NotFound
     }
+}
+
+/// What somebody finds who starts Clawban for the first time.
+fn first_boards(seen: data.Seen) -> data.Workspace needs { std.sys.Random } fails { data.Refused } {
+    let boards = data.Workspace {}
+    // One for the board, for each of its columns and for each card.
+    let ids: Vec<std.Uuid> = []
+    for _ in 0..FIRST_IDS { ids.push(std.Uuid.v4() catch { _ => fail data.Refused { why: "macOS gave no random numbers for new ids." } }) }
+    rules.first_board(mut boards, data.Now { seen: seen.clone(), ids })?
+    boards
 }
 
 priv fn no_room() -> data.Refused { data.Refused { why: "Clawban's engine can't start: macOS has no room for it now." } }
@@ -100,20 +112,22 @@ pub fn open_up(grafana: str) -> Opened needs { outside.Secrets } {
 
 /// Watches, does what is given out, looks after the coordinators and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
 /// `homes` is where the workers look for the user's skills. With `with_server` it keeps the MCP server running beside it. `denials` is what
-/// `engine.KnownBearers` was given to tell of refused tools, and `logs` where they are written down.
+/// `engine.KnownBearers` was given to tell of refused tools, and `places` where they are written down and
+/// old things of Rex are cleared.
 pub fn run(
     mut b: Begun, _first: Opened, homes: engine.Homes, with_server: bool
-    denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder
+    denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: rex.Places
 ) needs { Runs, std.tasks.Tasks, std.os.Libc } {
-    let (place, is_dry_run, since): (store.Place, bool, Option<base.Moment>) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.since())
+    let (place, is_dry_run, at, kept): (store.Place, bool, Option<base.Moment>, Since) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.since(), since(b.server.owner))
     scope {
         let server = fork { if with_server { engine.keep_server(place, homes.home) } }
         let watchers = fork { monitor.watch() }
         let workers = fork { engine.work_off(homes) }
         let crew = fork { tend() }
-        let refusals = fork { write_refusals(denials, panes, secrets, logs) }
-        // The last, and nobody waits for it.
-        let clearing = fork { engine.clear_unsent(place.path(), today(), is_dry_run, since) }
+        let refusals = fork { write_refusals(denials, panes, secrets, places.logs) }
+        // The last, and nobody waits for them.
+        let clearing = fork { engine.clear_unsent(place.path(), today(), is_dry_run, at) }
+        let rex_clearing = fork { clear_rex(places, today(), is_dry_run, kept) }
         b.server.run(mut b.hub, b.listener, b.desk)
         denials.close()
         std.tasks.Task.join_ok(move refusals)
@@ -122,6 +136,7 @@ pub fn run(
         std.tasks.Task.join_ok(move workers)
         std.tasks.Task.join_ok(move crew)
         std.tasks.Task.join_ok(move clearing)
+        std.tasks.Task.join_ok(move rex_clearing)
     }
 }
 

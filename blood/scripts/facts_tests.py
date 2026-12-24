@@ -346,6 +346,15 @@ class Alone(unittest.TestCase):
         self.assertEqual(int(nice), min(os.nice(0) + 10, 19))
 
 
+class Sheets(unittest.TestCase):
+    def test_what_covers_the_window_without_kit_is_found(self):
+        for text, found in (("ui.Style { overlay: true, blocks_input: true }", True), ("v.describe_dialog()", True), ("ui.kit.dialog(mut v, key)", True),
+                            ("blocks_input: true } kit.sheet(mut v, key)", False), ("blocks_input: s.open } kit.plain_sheet(mut v)", False),
+                            ("ui.Style { overlay: true, blocks_input: false }", False), ("kit.sheet(mut v, key)", False)):
+            with self.subTest(text=text):
+                self.assertEqual(facts.unseen_sheet(text), found)
+
+
 class Lint(unittest.TestCase):
     def found(self, *names, severity="advice"):
         """What it says when lint has a finding in each of these, with one package in the top folder and one under scripts/."""
