@@ -135,7 +135,7 @@ test "a sheet that was opened or closed in the same turn counts right, and so do
 test "a name that is typed in its place is kept when an agent leads the user elsewhere, and when the app quits" {
     let types: fn(str) -> kit.FieldIn = { text => .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }
     for is_card in [true, false] {
-        let typed: fn() -> Rig = { () =>
+        let typed: fn() -> Rig = { =>
             let r = on_board()
             r.hear(.Cards { what: .Board(.Rename { on: if is_card { .Card { at: board.Slot { col: 0, ix: 1 } } } else { .Header { col: 1 } } }) })
             r.hear(.Cards { what: .Board(.Field { what: types("Now: ") }) })
