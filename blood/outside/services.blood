@@ -79,6 +79,9 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
 // Every call below comes back: after its limit it fails as `TimedOut`, whatever it waits for, also with the network gone or the Mac
 // just awake. Nobody who calls can cut one off, so the live packages have to. The limits are the Rust app's.
 
+/// Somebody at work. `folder` is empty when their app doesn't say where that is.
+@derive(Eq) pub struct AtWork { pub folder: str, pub title: str }
+
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
 pub shareable service Agents {
     /// What can be seen of each now, in the same order. Only what the agent's app knows is filled in. Fails as a whole only when
@@ -96,6 +99,9 @@ pub shareable service Agents {
     fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed };
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
+    /// Everybody who works somewhere, or waits there for the user: archived threads and subagents too, and every pane whose program goes
+    /// on. Never a part of it: it fails when any of it can't be read. An app that isn't on this Mac has nobody.
+    fn at_work() -> Vec<AtWork> fails { Failed };
     /// Projects and models; the package `skills` lists the skills. `Source` says what there is to list, here and in the other services.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     // The next three answer for each thread in the same order. `.None` is "can't say", for that thread alone. They fail as a whole
@@ -140,9 +146,12 @@ pub shareable service Accounts {
     fn connect_t3() fails { Failed };
     /// Asks the service itself, with what is kept. What goes wrong is in the row.
     fn stands(service: data.Service) -> data.ServiceRow;
+    /// What Rex needs on this Mac, thing by thing, and how Rex itself stands by the same look. It starts no Rex.
+    fn needs() -> Needs;
     /// Whether that app is on this Mac at all, used or not.
     fn is_here(app: data.Runtime) -> bool;
 }
+pub struct Needs { pub rex: data.ServiceRow, pub rows: Vec<data.NeedRow> = [] }
 pub struct SignedIn { pub keep: Secret, pub name: str }
 
 /// Clawban's hook in the settings of the agents' command lines.
@@ -212,8 +221,9 @@ pub shareable service Grafana {
 /// Clawban leaves alone. `Broken`: the file can't be read.
 @derive(Copy, Eq) pub enum Layout { Plain, Clove, Other, Broken }
 
-/// `path` is its top folder, with all links followed. `in_clove`: `clove init` has been run in it.
-@derive(Eq) pub struct Repo { pub path: str, pub default_branch: Option<str>, pub layout: Layout, pub in_clove: bool }
+/// `path` is its top folder, with all links followed, and `project` that of the project it is a worktree or a Clove copy of, else its own.
+/// `project` is empty when git doesn't say. `in_clove`: `clove init` has been run in it.
+@derive(Eq) pub struct Repo { pub path: str, pub project: str, pub default_branch: Option<str>, pub layout: Layout, pub in_clove: bool }
 
 /// `branch` has a suffix when the name was taken, and `kind` is `Git` when Clove isn't installed.
 @derive(Eq) pub struct Made { pub path: str, pub branch: str, pub kind: data.WorktreeKind }
@@ -227,6 +237,9 @@ pub enum Going {
     /// within the same start, for the path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may
     /// be running in there, so the worktree stays.
     GivenUp
+    /// The user ticked it in a sweep, by their own hand. As with `Merged`, and they gave their word for these ignored files and these folders
+    /// that are made again, as they were shown to them. Refused when it doesn't hold exactly these any more.
+    Swept { merged: Vec<data.Pull>, ignored: Vec<str>, made_again: Vec<str> }
 }
 
 @derive(Eq) pub struct Worktree {
@@ -235,9 +248,11 @@ pub enum Going {
     pub bytes: Option<u64> = .None
     /// Why it has to stay, a few words each. It may go when there are none, and nobody uses it.
     pub why_not: Vec<str> = []
-    /// Files and folders in it that git ignores and that would go with it, but for those the project has too and those a tool or a build makes again. Never removed without the
-    /// user's word for them, so [[Repos.remove]] refuses it over any.
+    /// Every file in it that git ignores and that would go with it, but for those the project has too and those a tool or a build makes
+    /// again. Never removed without the user's word for each, so [[Repos.remove]] refuses it over any other.
     pub ignored: Vec<str> = []
+    /// What a tool or a build makes again.
+    pub made_again: Vec<data.MadeAgain> = []
     /// The program that has something in it open.
     pub used_by: Option<str> = .None
 }

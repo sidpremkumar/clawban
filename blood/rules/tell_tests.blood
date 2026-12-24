@@ -11,6 +11,7 @@ test "a message says who sends it, and only those who may send it do" {
     let mate: data.Caller = .MissionMate { board, mission: grow }
     let as_captain: str = "[Captain] Go on (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
     let to_mate: str = "[Board captain] Go on\n(Reply to the board's captain with clawban_post_to_board; ask the user with clawban_mission_ask.)"
+    let posted: str = "[Message board] From the user: Go on\n(They wrote this on the board's message board. Answer in your chat;"
     let fence: base.Fence = a_fence(now())?
     let rest: str = ":\n\n${fence.instruction()}\n${fence.block("Go on")}\n\n(Answer here in plain text, concisely; your reply is passed back to that chat. Don't change anything for this.)"
     let by_card: str = "[Clawban] The agent of the card ${fence.inline("Fix")} (clawban://card/${c(1).text()}) writes: ${fence.inline("Go on")}\n${fence.instruction()}"
@@ -18,7 +19,8 @@ test "a message says who sends it, and only those who may send it do" {
     let asks: str = "[Clawban] The user is in a PR review chat and its review agent asks"
     // Who sends, to whom, what is read there, or why not.
     let cases: Vec<(data.Caller, data.Seat, str, str)> = [
-        (.User, .Captain, "Go on", ""), (.User, .Minion, "Go on", ""), (.User, mates, "Go on", ""), (.Captain { board }, .Minion, as_captain, "")
+        (.User, .Captain, "$posted reach a mission's mate with clawban_tell_mission_mate.)", ""), (.User, .Minion, "Go on", "")
+        (.User, mates, "$posted tell the board's captain with clawban_post_to_board if it concerns it.)", ""), (.Captain { board }, .Minion, as_captain, "")
         (.Agent, .Minion, by_agent, ""), (.CardAgent { board, card: c(1) }, .Minion, by_card, "")
         (mate, .Minion, "", "That is for the board's captain. A mission's mate reports to the board with a note."), (.Captain { board }, mates, to_mate, "")
         (.Minion { board }, .Minion, "", "That is for the board's captain. The minion can't tell itself."), (.Minion { board }, mates, "", NOT_TO_MATE)
@@ -32,10 +34,11 @@ test "a message says who sends it, and only those who may send it do" {
         let _ = with_card(mut w, 1, GARDEN, 0, "Fix")
         let next: Vec<data.Command> = if why.is_empty() { [.Crew(.Tell { board, seat, card: .None, text: reads.clone(), notes: [] })] } else { [] }
         assert crew_does(mut w, .Tell { board, seat, card: .None, text: " Go on\n", notes: [] }, by) == (why.clone(), next)
-        // What a captain tells a mate stays on the board as well.
-        let is_kept: bool = why.is_empty() && by is .Captain { .. } && seat == mates
-        assert w.boards[0].value.crew_messages.len() == (if is_kept { 1 } else { 0 })
-        if is_kept { assert w.boards[0].value.crew_messages[0].value.from == CAPTAIN && w.boards[0].value.crew_messages[0].value.to == .Some("mission mate: Grow") }
+        // What the user says stays on the board as well, and what a captain tells a mate.
+        let notes: Vec<str> = ["${m.value.from} > ${m.value.to ?? ""}: ${m.value.text}, ${m.value.mission_id == .Some(grow)}" for m in w.boards[0].value.crew_messages]
+        let to: str = match seat { .Captain => CAPTAIN, .Minion => "minion", .MissionMate(_) => "mission mate: Grow" }
+        let from: str = if by == .User { "user" } else if by is .Captain { .. } && seat == mates { CAPTAIN } else { "" }
+        assert notes == (if why.is_empty() && !from.is_empty() { ["$from > $to: Go on, ${seat == mates}"] } else { [] })
     }
     let empty: data.Workspace = staffed(false, false)
     for (seat, name) in [(data.Seat.Captain, "captain"), (data.Seat.Minion, "minion")] {
@@ -94,7 +97,7 @@ test "what happens outside is passed on when the guard lets it through, and noth
     let count: u64 = 0
     let (mine, theirs): (Vec<data.Command>, Vec<data.Command>) = (about(1), about(2))
     for i in 0..mine.len() {
-        if !(theirs[i] is .Agent(_) | .Pull(.Act { .. })) || theirs[i] is .Agent(.Import { .. } | .ResetLoop { .. }) { continue }
+        if !(theirs[i] is .Agent(_) | .Pull(.Act { .. })) || theirs[i] is .Agent(.Import { .. } | .ResetLoop { .. } | .Show { .. }) { continue }
         count += 1
         let w: data.Workspace = shared_garden()
         let before: data.Workspace = w.clone()

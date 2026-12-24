@@ -302,9 +302,11 @@ test "all panes are listed in order, without starting Rex" {
             assert [one.id.text.clone() for one in all] == ["rex:block:1", "rex:block:2", "rex:block:3"]
             assert all[2].title == "w" && all[2].folder == .Some("/dev/web") && all[2].status == .Running && all[0].status == .Unknown
             let .Some(pane) = all[2].pane.clone() else { std.test.fail_msg("no pane"); return }
-            assert pane.cli == .Codex && base.is_agent(pane.agent_id.text) && pane_of(w.known, all[2].id) == .Some(pane)
-            // Where a program says it is, is only shown.
-            assert Shared.with_mutex(w.known) { mut known => known.folders.is_empty() }
+            assert pane.cli == .Codex && base.is_agent(pane.agent_id.text) && pane_of(w.known, all[2].id) == .Some(pane.clone())
+            // Where a program says it is, is only shown. So the engine is still to say whose it is, also when that is without a folder.
+            assert !all.any({ one => is_told(w.known, one.id) })
+            know(w.known, pane, "")
+            assert is_told(w.known, all[2].id)
         } }
         for asked in outside.asked(w.system) { assert asked.starts_with("run rex --autostart=false ") }
         // What one session can't say hides no other; when none says anything, that is told.
@@ -314,6 +316,34 @@ test "all panes are listed in order, without starting Rex" {
             assert [one.id.text.clone() for one in outside.Agents.threads(.None)?] == ["rex:block:7"]
             w.answers([two, ok("<html>"), ok("<html>")])
             assert if (try outside.Agents.threads(.None)) is .Err(e) { e.fault == .Unreadable } else { false }
+        } }
+    }
+}
+
+test "who is at work in Rex is all of it or a failure: one session, window or pane that doesn't answer beside one that does" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let two = ok(r#"{"sessions":[{"session_id":"session:b","label":"b"},{"session_id":"session:a","label":"a"}]}"#)
+        let web = ok(r#"{"foreground":{"name":"vim","cwd":"/dev/web"}}"#)
+        let over = ok(r#"{"last_exit":{"code":0},"foreground":null}"#)
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            // Whatever program goes on counts, and one whose place Rex doesn't say has none.
+            w.answers([two.clone(), session(["block:7", "block:8"]), web.clone(), over, session(["block:9"]), runs()])
+            assert [one.folder.clone() for one in outside.Agents.at_work()?] == ["/dev/web", ""]
+            for asked in outside.asked(w.system) { assert asked.starts_with("run rex --autostart=false ") }
+            let last: Vec<Vec<outside.Ran>> = [[ok("<html>")], [no("timeout")], [no("session not found")], [session(["block:9"]), no("")], [session(["block:9"]), ok("<html>")], [ok(r#"{"session_id":"session:a","windows":[{"window_id":7}]}"#)]]
+            for answers in last {
+                let all: Vec<outside.Ran> = [two.clone(), session(["block:7"]), web.clone()]
+                for one in answers { all.push(one.clone()) }
+                w.answers(all)
+                assert (try outside.Agents.at_work()).is_err()
+                // The list of the user's panes still shows the other one.
+                w.answers(all)
+                assert outside.Agents.threads(.None)?.any({ one => one.folder == .Some("/dev/web") })
+            }
+            w.answers([ok(r#"{"sessions":[{"session_id":"session:b"},{"label":"a"}]}"#), session(["block:7"]), web])
+            assert (try outside.Agents.at_work()).is_err()
         } }
     }
 }

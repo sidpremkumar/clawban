@@ -3,7 +3,8 @@ namespace screens.card
 
 /// `timers` are what was to come after a pause; a test sends it.
 struct Shown { s: Screen, t: kit.Theme, timers: Vec<In> = [] }
-struct Rig { a: Shown, w: ui.Scene<In>, page: data.CardPage, board: data.BoardPage, revision: u64 = 0 }
+/// `reads` is what was asked of T3 for a start, which doesn't count among `outs`.
+struct Rig { a: Shown, w: ui.Scene<In>, page: data.CardPage, board: data.BoardPage, revision: u64 = 0, reads: Vec<data.Source> = [] }
 
 /// A Thursday in April 2026, at noon.
 priv const NOON: base.Moment = base.Moment { ms: 1_775_131_200_000 }
@@ -130,6 +131,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .Say { text } => out.push("say $text")
             .Close => out.push("close")
             .Box { .. } => ()
+            .Ask(what) => r.reads.push(what.clone())
         }
     }
     std.text.join(out, "; ")
