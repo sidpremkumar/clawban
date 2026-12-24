@@ -98,7 +98,8 @@ pub enum In {
     TakeBack
     Queue { item: str, what: Queue }
     Set { key: str }
-    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
+    /// Of a video it is a still, and `ms` is how long it is, if that is known.
+    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32, ms: u64 = 0 }
     Seen { seen: bool }
     ReadAgain
     Drawn { item: str, what: kit.WebPress }
@@ -155,7 +156,7 @@ pub fn pull_key(url: str) -> str { if kit.text.pull_request(url) is .Some(at) { 
 struct Copied { row: u64 = 0, bit: u32 = 0, pane: u32 = 0 }
 
 /// A picture near the view, and its pixels and size once the app has them.
-struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0 }
+struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0, ms: u64 = 0 }
 
 const EDGE: f32 = 16.0
 /// Said and shown when a pasted picture couldn't be kept.
@@ -270,6 +271,8 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
 /// Asks for the pixels of pictures that came near the view, and lets go of the others'.
 priv fn Screen.want_pictures(mut s: Screen) {
     let wanted = if s.hidden { [] } else { s.talks[s.now].wanted() }
+    // And those that go with the message.
+    if !s.hidden { for path in s.talks[s.now].draft.pictures { if readable(path) && !wanted.contains(path) { wanted.push(path.clone()) } } }
     let had = std.mem.replace(mut s.pixels, [])
     for p in move had { if wanted.contains(p.path) { s.pixels.push(move p) } else { s.outs.push(.DropPicture { path: p.path.clone() }) } }
     for path in move wanted {
@@ -453,9 +456,9 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Aside { on } => s.talks[now].aside = on
         .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
         .Queue { item, what } => s.queue(item, what)
-        .Picture { path, image, w, h } => {
+        .Picture { path, image, w, h, ms } => {
             let known = s.talks[now].size_of(path)
-            if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image; s.pixels[at].w = w; s.pixels[at].h = h }
+            if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image; s.pixels[at].w = w; s.pixels[at].h = h; s.pixels[at].ms = ms }
             if w > 0.0 && known != .Some((w, h)) {
                 let _ = s.talks[now].pictures.insert(path.clone(), (w, h))
                 for n in move std.mem.replace(mut s.talks[now].near, []) { if !n.shots.view_of().any({ shot => shot.path == path }) { s.talks[now].near.push(move n) } }

@@ -17,11 +17,6 @@ priv fn read_of(what: chat.Drew) -> data.Read {
     match what { .Page { path, .. } => .Drawn { path: path.clone() }, .Canvas { id } => .Canvas { canvas: base.TextId { text: id.clone() }, minutes: 0 } }
 }
 
-/// What a call drew, for the chat.
-fn drew_of(drawn: Option<data.ChatDrawn>) -> Option<chat.Drew> {
-    match drawn? { .Page { height, path, title } => .Some(.Page { path: path.clone(), title: title.clone(), height: height.to_f32() }), .Canvas { canvas } => .Some(.Canvas { id: canvas.text.clone() }) }
-}
-
 /// These are in view now.
 fn ChatPages.shows(mut p: ChatPages, all: Vec<chat.Drawing>) {
     p.all = all.clone()

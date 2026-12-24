@@ -87,6 +87,8 @@ namespace data
     Threads { project: Option<base.TextId<base.of.Project>> }, Panes, DueIssues { overdue: bool }
     /// Those of the board's repository, as `Own.Worktrees`.
     Worktrees { board: base.Id<base.of.Board> }
+    /// How agents get their worktrees in a folder, as `Own.Repo`.
+    Repo { folder: str }
     /// Where a web address opens by the settings `links`, as `Own.Opens`.
     Opens { url: str }
 }
@@ -116,6 +118,7 @@ namespace data
     MissionOn(base.Id<base.of.Board>)
     Names(NamesPage)
     Opens(Opening)
+    Repo(RepoPage)
     Sessions(SessionsPage)
     Theme(ThemePage)
     Worktrees(Vec<WorktreeRow>)
@@ -127,6 +130,13 @@ namespace data
     /// It was looked for, and there is no sign of T3 Code.
     pub is_missing: bool = false
 }
+
+/// How the `t3.json` of a repository has T3 Code make worktrees: in its own way, with Clove, or with a command of the user's, which
+/// Clawban leaves alone. `Broken`: the file can't be read.
+@derive(std.Json, Copy, Eq) pub enum Layout { Plain, Clove, Other, Broken }
+
+/// Without git agents work in the folder itself, and the rest says nothing. `has_clove`: it is installed on this Mac.
+@derive(std.Json, Copy, Eq) pub struct RepoPage { pub is_git: bool = false, pub layout: Layout = .Plain, pub has_clove: bool = false }
 
 /// `trouble` names the apps that couldn't be read, so that nobody takes `threads` for all there are.
 @derive(std.Json, Eq) pub struct FoundThreads { pub threads: Vec<Thread> = [], pub trouble: Option<str> = .None }
@@ -209,6 +219,20 @@ namespace data
 /// Why a card is under "Your Turn".
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Needs { Answer, Review, Look, Failed }
 
+/// Whether a card moves along with its agent.
+@derive(std.Json, Copy, Eq) pub enum Moves {
+    /// Nothing moves it: it has no agent, or its project moves no cards.
+    Never
+    Along
+    /// The user switched it off for this card.
+    Stays
+    /// The user took the card back out of a finished column, and that switched it off.
+    Reopened
+}
+
+/// How a card stands with Linear, on a board that syncs. On any other it is `InStep`.
+@derive(std.Json, Copy, Eq) pub enum LinearSync { InStep, Waiting, OnlyHere }
+
 /// A card as boards, the Bridge and search show it.
 @derive(std.Json, Eq) pub struct CardRow {
     pub agent: Option<AgentStatus> = .None
@@ -223,6 +247,8 @@ namespace data
     pub background: bool = false, pub board: base.Id<base.of.Board>, pub branch: Option<str> = .None
     /// Its agent's chat can be opened: `Agent.can_chat`. `thread` is there without that too.
     pub can_chat: bool = false
+    /// How many of its subtasks were given up. `subtasks` doesn't count them.
+    pub canceled: u32 = 0
     pub column: base.Id<base.of.Column>, pub due: Option<base.Moment> = .None
     /// Why its agent failed last, as its host said it. `says` has it in a few words.
     pub failure: Option<str> = .None
@@ -233,8 +259,12 @@ namespace data
     pub id: base.Id<base.of.Card>, pub issue: Option<str> = .None
     /// The address Linear gave for it. Nobody has looked at it: it is opened like any other link.
     pub issue_url: Option<str> = .None, pub labels: Vec<str> = []
-    pub mission: Option<base.Id<base.of.Mission>> = .None, pub needs: Option<Needs> = .None, pub order: json.Order
-    pub parent: Option<base.Id<base.of.Card>> = .None, pub priority: u8 = 0, pub pulls: Vec<Pull> = [], pub runtime: Option<Runtime> = .None
+    /// The column Linear has it in, when that is another one: only while it doesn't move with its agent.
+    pub linear_column: Option<base.Id<base.of.Column>> = .None, pub linear_sync: LinearSync = .InStep
+    pub mission: Option<base.Id<base.of.Mission>> = .None, pub moves: Moves = .Never, pub needs: Option<Needs> = .None, pub order: json.Order
+    pub parent: Option<base.Id<base.of.Card>> = .None
+    /// The issue it is part of, when no card on its board has that.
+    pub parent_issue: Option<str> = .None, pub priority: u8 = 0, pub pulls: Vec<Pull> = [], pub runtime: Option<Runtime> = .None
     /// What the card's face says of its agent, or what the captain asks.
     pub says: Option<str> = .None
     /// Its agent's thread is filed away.
@@ -246,7 +276,9 @@ namespace data
     /// How many of its subtasks are done, and how many there are.
     pub subtasks: Vec<u32> = [], pub title: str
     /// Its agent is done and has a pull request open, in a column where work goes on.
-    pub to_review: bool = false, pub waiting_since: Option<base.Moment> = .None
+    pub to_review: bool = false
+    /// The user put it aside that it is their turn.
+    pub turn_dismissed: bool = false, pub waiting_since: Option<base.Moment> = .None
 }
 
 /// For how long an agent that finished is news.
@@ -319,6 +351,8 @@ pub fn CardRow.has_group(row: CardRow) -> bool {
     /// Which of the two review boards it is, if either.
     pub review: Option<ReviewPreset> = .None
     pub section: Option<base.Id<base.of.Section>> = .None, pub symbol: str
+    /// It is the board of a day. No card moves to it: what is on it comes from the day.
+    pub today: bool = false
     /// Why the last sync with Linear failed.
     pub trouble: Option<str> = .None
 }
@@ -609,4 +643,6 @@ pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceR
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.
     pub setting: Option<str> = .None, pub since: base.Moment, pub text: str
+    /// It is about Clawban's own files.
+    pub in_files: bool = false
 }

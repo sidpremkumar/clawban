@@ -218,7 +218,7 @@ test "a picture of the chat's is asked of the shell, drawn once it is there, and
     for ask in shell.App.asks(mut a.s) { if ask is .Picture { id: is, path, .. } { assert path == "/tmp/pier.png"; id = is } }
     assert id != 0 && shell.App.hear(a.s, .NoPicture { win: Win.Main, id: id + 1 }) is .None
     assert shell.App.hear(a.s, .NoPicture { win: Win.Main, id }) is .Some(.Chat { it: .Picture { image: .None, .. } })
-    assert shell.App.hear(a.s, .Picture { win: Win.Main, id, image: ui.ImageId { raw: 7 }, w: 300, h: 200 }) is .Some(.Chat { it: .Picture { path, image: .Some(_), w, .. } }) && path == "/tmp/pier.png" && w == 300.0
+    assert shell.App.hear(a.s, .Picture { win: Win.Main, id, image: ui.ImageId { raw: 7 }, w: 300, h: 200, ms: 0 }) is .Some(.Chat { it: .Picture { path, image: .Some(_), w, .. } }) && path == "/tmp/pier.png" && w == 300.0
     ui.dispatch(mut scene, mut a, .Show { scene: .None })
     assert shell.App.asks(mut a.s).any({ ask => ask is .DropPicture { id: gone, .. } && gone == id })
     // What comes too late is for nobody.

@@ -224,6 +224,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             .Card(page) => w.leads_to(page)
             .Own(.MissionOn(board)) => w.leads_on(it.read, board)
             .Boards(page) => {
+                w.forget_boards(page.boards)
                 w.boards = page.clone()
                 w.revision = it.revision
                 w.go_to_made()
@@ -259,6 +260,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.before = page.clone()
                 for s in mut w.prefs.open { s.show_before(page) }
             }
+            .Health(all) => for s in mut w.prefs.open { s.around.troubles = [one.text.clone() for one in all if one.in_files] }
             .Own(.Debug(text)) => if w.debug is .Some(board) && it.read == .Debug(board) {
                 w.debug = .None
                 w.chats.asks.push(.Copy { text: "$text\n${std.text.join(["\nsession ${thread.text}: ${f.tokens} of ${f.limit} tokens${if f.exact { "" } else { ", about" }}" for (thread, f) in w.panel.filled], "")}${w.chats.last_said()}" })
@@ -410,7 +412,6 @@ fn Window.restore(mut w: Window, left: json.Kept<Left>) {
     w.bridge.by_board = left.value.bridge.value.group_by_board
     w.card.width = (panels.card ?? screens.captain.WIDTH.to_f64()).to_f32()
     w.pulls.beside.width = (panels.review_chat ?? screens.review.CHAT_WIDE.to_f64()).to_f32()
-    w.panel.width = (panels.captain ?? screens.captain.WIDTH.to_f64()).to_f32()
     w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains, agents: folded.active_agents }
 }
 
@@ -596,5 +597,14 @@ priv fn draw_middle(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.revision == 0 && w.stand is .Apart { .. } { return kit.empty_state(mut v, "unread", .Empty, "hourglass", "Your boards aren't open yet", "", t) { _ => } }
     if w.revision == 0 && w.stand is .There { return kit.empty_state(mut v, "opening", .Loading, "", "Opening your boards", "", t) { _ => } }
     if w.stand is .Starting { return kit.empty_state(mut v, "starting", .Loading, "", "Starting Clawban's engine", "", t) { _ => } }
-    kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => }
+    let has_one = w.boards.boards.view_of().any({ b => !b.completed })
+    if has_one { return kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => } }
+    let (offers, uses) = (w.services.offers_rex, w.cards.runtime == .Rex)
+    let says = if offers { "Enable Rex Runtime to import what runs there, or create a board." } else { "Make a board for chores, or link one to a Linear project." }
+    kit.empty_state(mut v, "none", .Empty, "sailboat", "No board", says, t) { mut v =>
+        if offers { kit.button(mut v, "rex", "Use Rex Runtime…", kit.ButtonLook {}, t, Msg.Banner { does: .EnableRex }) }
+        else if uses { kit.button(mut v, "rex", "Import Rex Sessions…", kit.ButtonLook {}, t, Msg.Do { it: .ImportSession }) }
+        kit.button(mut v, "new", "New Board…", kit.ButtonLook { kind: if offers { .Plain } else { .Primary } }, t, Msg.Do { it: .NewBoard })
+        kit.button(mut v, "tour", "Getting Started", kit.ButtonLook {}, t, Msg.Do { it: .GettingStarted })
+    }
 }

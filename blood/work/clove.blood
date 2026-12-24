@@ -13,7 +13,7 @@ const CREATE: str = r#"clove new "$T3_WORKTREE_BRANCH" --base "$T3_WORKTREE_BASE
 const REMOVE: str = r#"clove rm --force $([ -z "$T3_WORKTREE_BRANCH" ] && echo --keep-branch) "$T3_WORKTREE_PROJECT_PATH""#
 
 /// `.None` for no file.
-fn layout_of(file: Option<Vec<u8>>) -> outside.Layout {
+fn layout_of(file: Option<Vec<u8>>) -> data.Layout {
     let .Some((_, root)) = json.root_of(file.clone() ?? return .Plain) else { return .Broken }
     let .Some(layout) = root.get(LAYOUT) else { return .Plain }
     let create = if layout.get("create") is .Some(c) { c.text() } else { "" }

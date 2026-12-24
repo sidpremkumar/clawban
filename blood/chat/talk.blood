@@ -433,6 +433,6 @@ fn Talk.seek_question(mut c: Talk) {
 /// The paths of the pictures in the rows near the view, of those that may be read.
 fn Talk.wanted(c: Talk) -> Vec<str> {
     let out: Vec<str> = []
-    for n in c.near { for s in n.shots { if !s.video && !out.contains(s.path) && readable(s.path) { out.push(s.path.clone()) } } }
+    for n in c.near { for s in n.shots { if !out.contains(s.path) && (s.video || readable(s.path)) { out.push(s.path.clone()) } } }
     out
 }

@@ -858,10 +858,32 @@ test "Clove is turned on and off in a repository's t3.json" {
             y.settle()?
             outside.Repos.set_clove("~/app", true)?
             assert outside.Repos.repo(y.app)?.layout is .Clove
+            // T3 Code reads the file in the project's own folder, which may lie inside a repository.
+            std.sys.Fs.make_dir_all("${y.app}/docs")?
+            assert outside.Repos.repo("${y.app}/docs")?.layout is .Plain
+            outside.Repos.set_clove("${y.app}/docs", true)?
+            assert outside.Repos.repo("${y.app}/docs")?.layout is .Clove && std.sys.Fs.exists("${y.app}/docs/t3.json")?
+            // A command of the user's own stays, whatever is asked.
+            let own: Vec<u8> = std.bytes.of_str(r#"{"worktreeLayout": {"create": "./layout.sh"}}"#)
+            std.sys.Fs.write("${y.app}/docs/t3.json", own)?
+            assert failure(try outside.Repos.set_clove("${y.app}/docs", true)).fault is .Refused
+            outside.Repos.set_clove("${y.app}/docs", false)?
+            assert std.sys.Fs.read("${y.app}/docs/t3.json")? == own
+            std.sys.Fs.remove("${y.app}/docs/t3.json")?
+            // Something else has the file's name.
+            std.sys.Fs.make_dir_all("${y.app}/docs/t3.json")?
+            assert outside.Repos.repo("${y.app}/docs")?.layout is .Broken && failure(try outside.Repos.set_clove("${y.app}/docs", true)).why.starts_with("Clawban couldn't change this repository's t3.json. ")
             for _ in 0..2 {
                 outside.Repos.set_clove(y.app, false)?
                 assert !std.sys.Fs.exists(file)?
             }
+            // The user's file has each of its bytes again.
+            let text: Vec<u8> = std.bytes.of_str("{\n\t\"zeta\": 2.50,\n\t\"alpha\": { \"b\":1, \"a\":[ ] }\n}")
+            std.sys.Fs.write(file, text)?
+            outside.Repos.set_clove(y.app, true)?
+            assert outside.Repos.repo(y.app)?.layout is .Clove && std.sys.Fs.read(file)? != text
+            outside.Repos.set_clove(y.app, false)?
+            assert std.sys.Fs.read(file)? == text
             std.sys.Fs.write(file, [0x7B, 0xFF, 0x7D])?
             assert outside.Repos.repo(y.app)?.layout is .Broken && failure(try outside.Repos.set_clove(y.app, true)).fault is .Refused
             assert std.sys.Fs.read(file)? == [0x7B, 0xFF, 0x7D]

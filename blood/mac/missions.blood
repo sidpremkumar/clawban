@@ -43,7 +43,11 @@ fn Window.show_missions(mut w: Window) {
         w.missions.screen.show(page, them, w.missions.news)
         if is_new { w.missions.screen.fold(w.panel.left.mission_collapsed) }
         // The board comes back with the filter that the user left on it.
-        if is_new && w.panel.left.filter_mission is .Some(id) && them.missions.any({ row => row.mission.id == id }) { w.missions.screen.filter = .Some(id) }
+        if w.panel.left.filter_mission is .Some(id) && !them.missions.any({ row => row.mission.id == id && row.mission.phase.is_open() }) {
+            // A mission that is over narrows nothing.
+            w.panel.left.filter_mission = .None
+            w.keep_panel()
+        } else if is_new { w.missions.screen.filter = w.panel.left.filter_mission }
         if goal is .Some((board, id)) && w.on == .Some(board) {
             w.missions.goal = .None
             // What was only proposed is on the board's own tab.
@@ -116,8 +120,9 @@ fn Window.mention(mut w: Window, id: base.Id<base.of.Mission>) {
     w.puts("${base.link_to(row.mission.title, kit.text.AppLink.new(.Mission, id.text()).url())} ")
 }
 
-/// Into the message the user writes in the chat on show, if one is.
+/// Into the message the user writes in the chat on show, or in the captain's when the panel beside the board has something else.
 fn Window.puts(mut w: Window, text: str) {
+    if !w.has_yard() && w.pull_talk().is_none() { w.needs_chat() }
     if w.chats.thread.is_none() { return }
     w.missions.screen.shows_chat()
     let now = w.chats.screen.now

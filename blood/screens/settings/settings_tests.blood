@@ -224,6 +224,16 @@ test "an address of one's own is asked for only with a program of one's own" {
     assert r.outs() == "links.pullRequestTemplate=\"app://{number}\" "
 }
 
+test "an app for links that isn't on this Mac says so, and can be chosen all the same" {
+    let r = rig()
+    r.go("links")
+    r.a.s.around.lacks = ["Donzo Code"]
+    r.press("Open pull requests in")
+    assert r.says().contains("Linear app") && !r.says().contains("Linear app (not")
+    r.press("Donzo Code (not installed)")
+    assert r.outs() == "links.pullRequests=\"donzoCode\" " && r.says().contains("Donzo Code (not installed)")
+}
+
 test "notifications say what macOS allows, and ask it only at the button" {
     let r = rig()
     r.go("notifications")
@@ -344,6 +354,29 @@ test "Claude is asked at the button alone, and what it names can be pressed" {
         r.settle()
         assert r.says().contains(says)
     }
+    r.a.s.asked = Asked {}
+    let _ = r.outs()
+    // Return asks too, where the search found nothing. What Claude named first opens by itself, and Return goes there again.
+    r.press("Search the settings")
+    r.input(.Key { key: .Enter })
+    assert r.outs() == "{\"FindSetting\":{\"words\":\"make it dark\"}} "
+    r.a.s.told(.Find, "made-up rex links", false)
+    r.a.s.follow_claude(mut ui.Cmds.new<In>())
+    assert r.a.s.lit == .Some("rex") && r.a.s.asked.found == ["rex", "links"] && !r.a.s.asked.leads
+    r.tell(.Page { id: "appearance" })
+    r.tell(.Search { what: .Submit })
+    assert r.outs() == "" && r.a.s.lit == .Some("rex") && r.a.s.page != "appearance"
+    // Not once the user went somewhere else or writes something.
+    for meant in [In.Page { id: "appearance" }, .Set { key: "app.dockBadge", value: "false" }] {
+        r.tell(.Ask)
+        r.tell(meant.clone())
+        r.a.s.lit = .None
+        r.a.s.told(.Find, "links", false)
+        r.a.s.follow_claude(mut ui.Cmds.new<In>())
+        assert r.a.s.lit is .None && r.a.s.asked.found == ["links"]
+    }
+    let _ = r.outs()
+    r.settle()
     // Other words, and the answer to those before says nothing.
     r.press("Ask Claude")
     r.tell(.ClearSearch)

@@ -139,7 +139,7 @@ fn Window.set_beside(mut w: Window) {
         w.pulls.board = w.pull_board()
         w.pulls.beside.on_board(if w.on_queue() && w.page is .Some((page, _)) { .Some(page.board.clone()) } else { .None })
     }
-    let _ = w.heed_beside()
+    w.heed_beside()
 }
 
 /// The thread beside the page, if that is the chat on show.
@@ -392,8 +392,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         if !is_there { a.show(kit.Toast { mood: .Info, title: "This pull request doesn't change that file.", key: "place" }, mut cmds) }
         asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Page { what: move what } } })) })
     }
-    let later = a.window.heed_beside()
-    if later != "" { a.not_yet(later, mut cmds) }
+    a.window.heed_beside()
 }
 
 /// Names another board in the chat, so that its agent can ask the captain there.
@@ -402,7 +401,7 @@ fn Window.names_board(mut w: Window, id: base.Id<base.of.Board>) {
     let .Some(board) = w.boards.boards.find({ b => b.id == id }) else { return }
     let words: str = base.link_to("Board: ${board.name}", kit.text.AppLink.new(.Board, id.text()).url())
     w.pulls.beside.mentions(words, mut ui.Cmds.new<screens.review.BesideIn>())
-    let _ = w.heed_beside()
+    w.heed_beside()
 }
 
 /// The user folds the chat away or wants it. Their board remembers it.
@@ -414,9 +413,8 @@ fn Window.folds_chat(mut w: Window, on: bool) {
     if w.pulls.beside.board_id() is .Some(board) && w.pulls.beside.is_folded() == on { w.act(.Board(.Review { board, edit: .ChatHidden(!on) })) }
 }
 
-/// Does what the chat gave out. Whatever the app can't do yet is named.
-fn Window.heed_beside(mut w: Window) -> str {
-    let later = ""
+/// Does what the chat gave out.
+fn Window.heed_beside(mut w: Window) {
     for out in std.mem.replace(mut w.pulls.beside.outs, []) {
         match out {
             .Do { n, command } => {
@@ -441,7 +439,7 @@ fn Window.heed_beside(mut w: Window) -> str {
                 }
                 w.chats.asks.push(.Menu { win: .Main, x, y, menu })
             }
-            .OpenApp { .. } => later = "Opening the agent's app"
+            .OpenApp { thread } => w.show_thread(thread)
             .Hidden => w.folds_chat(false)
             .Keep => {
                 w.left.value.panels.value.review_chat = .Some(std.f64.round(w.pulls.beside.width.to_f64()))
@@ -449,7 +447,6 @@ fn Window.heed_beside(mut w: Window) -> str {
             }
         }
     }
-    later
 }
 
 /// The messages of the chat beside the page, and its box.
@@ -480,7 +477,7 @@ fn draw_pulls(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             }
         }
         if w.pulls.has_chat() {
-            v.col("beside", ui.Box { h: .Fill }) { mut v =>
+            v.col("beside", ui.Box { w: .Hug, h: .Fill }) { mut v =>
                 screens.review.draw_beside(mut v, "all", w.pulls.beside, t, { move what => Msg.Pulls { what: .Beside { what: move what } } }) { mut v =>
                     draw_room(mut v, w, t)
                 }

@@ -184,9 +184,10 @@ test "each bit of the system's state is one setting" {
 }
 
 test "what the native side says of a picture" {
-    let ready = picture_of<Two>(.Second, [77, 5, 3, 1520, 920])
-    assert ready == Event<Two>.Picture { win: .Second, id: 5, image: ui.ImageId { raw: 3 }, w: 1520, h: 920 }
-    assert picture_of<Two>(.First, [77, 5, 0, 0, 0]) == Event<Two>.NoPicture { win: .First, id: 5 }
+    let ready = picture_of<Two>(.Second, [77, 5, 3, 1520, 920, 0])
+    assert ready == Event<Two>.Picture { win: .Second, id: 5, image: ui.ImageId { raw: 3 }, w: 1520, h: 920, ms: 0 }
+    assert picture_of<Two>(.First, [77, 5, 3, 640, 360, 12_400]) is .Picture { ms: 12_400, .. }
+    assert picture_of<Two>(.First, [77, 5, 0, 0, 0, 0]) == Event<Two>.NoPicture { win: .First, id: 5 }
 }
 
 test "a pasted picture is a file of its own until it is forgotten, and nothing else is removed" {
@@ -227,6 +228,28 @@ test "a page that only a layout brings into view is loaded in the next turn, whi
         // Frames that miss the display aside, which a window without a host always does, nothing ends the wait early.
         assert !l.panes[0].scene.wants_frame_now() && l.panes[0].scene.next_deadline_ns().is_none() && wait_ms(0, false, .None, 0) == LONG_MS
         Native.page_keep(0, [])
+    }
+}
+
+test "what an app asks for while it is told something is taken out at once, with no frame and no event, also of a window that isn't seen" {
+    provide { ui.WindowHost } {
+        for seen in [true, false] {
+            let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [.First], draft: kit.composer.Draft.new("") }, win: .None, changed: false } }
+            l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0), seen })
+            // The box has an order of its own from the start.
+            let _ = l.seat.app.draft.take_orders()
+            let (taken, times): (u64, u64) = (0, 0)
+            l.tell([]) { mut a =>
+                times += 1
+                taken += App.asks(mut a).len()
+            }
+            // Each of the two asks for two things, and all four are out in one go.
+            l.tell([.Open, .Open]) { mut a =>
+                times += 1
+                taken += App.asks(mut a).len()
+            }
+            assert (taken, times) == (4, 1) && l.seat.app.asks.is_empty()
+        }
     }
 }
 

@@ -28,6 +28,7 @@ priv fn Rig.asked_shell(mut r: Rig) -> Vec<str> {
             .Box { .. } | .Say { .. } => ()
             .PickFolder { win: .Main } => out.push("pick a folder")
             .Copy { text } => out.push("copy $text")
+            .Lacks { url, .. } => out.push("lacks $url")
             _ => out.push("something else")
         }
     }
@@ -50,6 +51,20 @@ test "Settings open once they are read, from the menu bar, the sidebar, a servic
         assert r.a.window.looked is .None | .Some(.Look { at: .None, .. })
         r.press("Close Settings")
         assert !r.says("Close Settings")
+    }
+}
+
+test "Settings hear which apps for links aren't on this Mac each time they open, and nothing is opened for it" {
+    let r = at_settings()
+    let _ = r.asked_shell()
+    for _ in 0..2 {
+        r.sets(.Close)
+        r.hear(.Lacks { app: "Donzo" })
+        r.hear(.Do { it: .Settings })
+        assert r.asked_shell() == ["lacks linear://linear.app", "lacks donzo://task/x", "lacks donzo-code://pr/a/b/1"]
+        for s in r.a.window.prefs.open { assert s.around.lacks == [] }
+        r.hear(.Lacks { app: "Donzo" })
+        for s in r.a.window.prefs.open { assert s.around.lacks == ["Donzo"] }
     }
 }
 
@@ -172,6 +187,24 @@ test "a setting goes to the engine once, and why it wasn't taken is said there, 
     r.hear(.Do { it: .Settings })
     r.came(.Ended { n: again[0].0, how: no })
     assert again.len() == 1 && !r.a.toasts.is_empty()
+}
+
+test "Settings show which of Clawban's files need the user, and have them saved once more at a press" {
+    let r = at_settings()
+    assert !r.a.window.reads.contains(.Health)
+    r.sets(.Page { id: "system" })
+    assert r.a.window.reads.contains(.Health) && !r.says("Check Again")
+    let of_files = data.Trouble { since: base.Moment { ms: 1 }, text: "The boards can't be saved. The disk is full.", in_files: true }
+    let other = data.Trouble { since: base.Moment { ms: 1 }, text: "A message didn't reach the captain of Garden." }
+    r.brings(.Health, .Health([other.clone(), of_files]))
+    assert r.says("The boards can't be saved. The disk is full.") && !r.says("A message didn't reach")
+    r.press("Check Again")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.SaveAgain)
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "Still full." }) })
+    assert r.says("Still full.") && r.says("The boards can't be saved. The disk is full.")
+    r.brings(.Health, .Health([other]))
+    assert !r.says("Check Again") && !r.says("The boards can't be saved.")
 }
 
 test "a setting or a key whose saving took too long may have been saved all the same, and Settings say so" {

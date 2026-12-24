@@ -27,6 +27,8 @@ pub enum Event<Win> {
     QuitAsked
     /// A click on the app's Dock icon.
     Reopened
+    /// The mouse's own back or forward button.
+    Stepped { back: bool }
     /// The window came into view or left it: hidden, minimised, covered, on another space.
     Seen { win: Win, seen: bool }
     /// First thing, and whenever the app comes to the front or goes to the back: whether what is typed goes to it.
@@ -38,7 +40,8 @@ pub enum Event<Win> {
     Page { win: Win, slot: u32, it: kit.WebEvent }
     /// The picture that was asked for as `id`, for `v.image` in that window: `w` by `h` pixels. After `DropPicture`, or once a new one
     /// came for the same `id`, `image` may be another picture, so don't draw it any more.
-    Picture { win: Win, id: u64, image: ui.ImageId, w: u32, h: u32 }
+    /// Of a video it is a still from near its start, and `ms` is how long it is, or 0 when that isn't known.
+    Picture { win: Win, id: u64, image: ui.ImageId, w: u32, h: u32, ms: u64 }
     /// It can't be shown: no such file, not a picture, too large, or the window has 256 already. An older one with this `id` is gone too.
     NoPicture { win: Win, id: u64 }
     /// The user picked this folder after `PickFolder`. Of one who picked none nothing is said.
@@ -85,7 +88,8 @@ pub enum Ask<Win, Msg> {
     /// One `Picture` or `NoPicture` answers it, unless it is dropped first. The app picks `id`.
     /// `path` is a plain one, or starts with `~/`, and may come from a message. Shown is only a regular file on a disk of this Mac, of at
     /// most 20 MB: PNG, JPEG, GIF, WebP, BMP, ICO or ICNS by its first bytes, or an SVG, which loads nothing. Nothing connects to a
-    /// server because of a path, and a file that is only in the cloud isn't fetched.
+    /// server because of a path, and a file that is only in the cloud isn't fetched. A video may be of any size: it is one by the ending of its
+    /// name, and what macOS can't play isn't shown.
     /// With `moves` an animated one goes through its pictures under the same `image` while its window can be seen, if it isn't too long, and
     /// at most 96 pixels a side. When macOS is to show less motion it stands still.
     Picture { win: Win, id: u64, path: str, most_w: u32, most_h: u32, moves: bool = false }
@@ -102,6 +106,8 @@ pub enum Ask<Win, Msg> {
     /// Opens an agent's own app, T3 Code also with the `page` of a thread by `base.thread_page`. For anything else, and
     /// when that app isn't on this Mac, nothing happens and `missing` comes back, else `opened`.
     OpenIn { app: AgentApp, page: str, opened: Msg, missing: Msg }
+    /// `missing` comes back when no app on this Mac takes such an address. Nothing is opened.
+    Lacks { url: str, missing: Msg }
     /// Has the user pick a folder in macOS's own panel, over that window. A second one while a panel is open does nothing.
     PickFolder { win: Win }
     /// The same for one or more files.

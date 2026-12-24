@@ -70,6 +70,23 @@ priv fn with_picture(edits: Vec<data.BoardEdit>) -> (Vec<data.BoardEdit>, Option
     (out, fetched)
 }
 
+bundle Fetches = { Keeper, outside.Web, std.sys.Fs, std.sys.Random }
+
+/// The picture at that address, for the user to look at before Save. Its copy lies with the pictures of canvases until [[clear_renders]] takes
+/// it, and `notes` has the path: what they saw is then what is saved.
+fn fetch_icon(home: str, address: str) -> data.Answer needs { Fetches } fails { outside.Failed } {
+    if !data.is_web(address) { fail not_that("The image's address has to start with https://.") }
+    let picture: Vec<u8> = downloaded(address)?
+    let id: std.Uuid = std.Uuid.v4() catch { _ => fail not_that("macOS gave no random numbers for a new file.") }
+    let name: str = "$ICON_COPY${id.text()}$ICON_END"
+    let path: str = try {
+        let folder: files.Folder = Keeper.folder(home, .Renders)?
+        folder.save(name, picture)?
+        folder.path_of(name)?
+    } catch { data.Refused { why, .. } => fail not_that(why), files.Failed { .. } => fail not_that("Clawban's folder for pictures can't be used.") }
+    told_of([path])
+}
+
 /// Only a picture, by its first bytes, and only from where anybody could have it.
 priv fn downloaded(address: str) -> Vec<u8> needs { outside.Web } fails { outside.Failed } {
     let got: outside.Response = outside.Web.ask(outside.Request { url: address.clone(), guarded: .Some("image/"), timeout_ms: 20_000, max_bytes: data.MOST_PICTURE, redirects: 3 })?
