@@ -11,9 +11,14 @@ fn is_rex_on() -> bool needs { data.Engine } fails { data.Gone } { if settings_p
 
 /// The panes of agents that are looked at, by themselves too. `.None` when nobody is to listen: Rex is turned off, or neither an agent nor a
 /// coordinator is there. Of a coordinator's pane, too, only the stream says how its program ended, but no card is looked at for it.
-fn panes() -> Option<Vec<(str, base.TextId<base.of.Thread>)>> needs { data.Engine } fails { data.Gone } {
+fn panes() -> Option<Vec<(str, base.TextId<base.of.Thread>)>> needs { data.Engine, data.Boards } fails { data.Gone } {
     if !is_rex_on()? { return .None }
-    let .Some(boards) = everything()? else { return .None }
+    let .Some(all) = move data.Boards.now()? else { return .None }
+    defer Shared.release(move all)
+    Shared.with(all) { boards => panes_of(boards) }
+}
+
+fn panes_of(boards: data.Workspace) -> Option<Vec<(str, base.TextId<base.of.Thread>)>> {
     let out: Vec<(str, base.TextId<base.of.Thread>)> = []
     for card in boards.cards {
         if card.value.agent is .Some(agent) && agent.value.rex is .Some(pane) && next_look(agent.value, .None, false).is_some() { out.push((pane.value.block_id.text.clone(), agent.value.thread_id.clone())) }
@@ -23,7 +28,7 @@ fn panes() -> Option<Vec<(str, base.TextId<base.of.Thread>)>> needs { data.Engin
 }
 
 /// Goes on until the engine is gone.
-fn listen() needs { data.Engine, outside.RexStirs, Carries, std.sys.Clock } fails { data.Gone } {
+fn listen() needs { data.Engine, data.Boards, outside.RexStirs, Carries, std.sys.Clock } fails { data.Gone } {
     let (ear, there, again): (Ear, Option<Vec<(str, base.TextId<base.of.Thread>)>>, Vec<(str, base.Moment)>) = (Ear.open()?, panes()?, [])
     while true {
         if there.is_none() {
@@ -58,4 +63,4 @@ fn let_go() needs { data.Engine, outside.RexStirs, std.sys.Clock } fails { data.
 }
 
 fn keep_letting_go() needs { data.Engine, outside.RexStirs, std.sys.Clock } { let _ = (try let_go()).is_err() }
-fn keep_listening() needs { data.Engine, outside.RexStirs, Carries, std.sys.Clock } { let _ = (try listen()).is_err() }
+fn keep_listening() needs { data.Engine, data.Boards, outside.RexStirs, Carries, std.sys.Clock } { let _ = (try listen()).is_err() }

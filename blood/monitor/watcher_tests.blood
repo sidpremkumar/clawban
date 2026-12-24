@@ -140,11 +140,11 @@ test "open pull requests are read first and each once" {
     let all: data.Workspace = boards(agents)
     let watch: data.PrWatch = data.PrWatch { number: 9, since: at(0), thread_id: base.TextId<base.of.Thread> { text: "c" }, url: "u/9" }
     all.boards[0].value.watched_prs.push(json.keep(watch))
-    assert to_read(all) == ["u/3", "u/2", "u/9", "u/1"]
-    let working: std.Set<str> = worked_on(all)
+    assert to_read(agents_on(all), all) == ["u/3", "u/2", "u/9", "u/1"]
+    let working: std.Set<str> = worked_on(agents_on(all))
     assert working.len() == 2 && working.contains(data.pull_key("u/2")) && working.contains(data.pull_key("u/3"))
     all.boards[0].value.completed_at = .Some(at(1))
-    assert !to_read(all).contains("u/9")
+    assert !to_read(agents_on(all), all).contains("u/9")
 }
 
 test "a pull request that couldn't be read waits five minutes, and all wait while GitHub says so" {

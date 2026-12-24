@@ -400,6 +400,44 @@ test "a new agent that wasn't started leaves the words where they are" {
     assert r.draft() == "Use the red paint"
 }
 
+test "after a start that was refused the words are still there, and a second try sends them once" {
+    for comes_first in ["answer", "page"] {
+        let r = at_agent({ mut c => c.agent = .Some(.Missing) })
+        r.writes("Use the red paint")
+        r.press("Start a new agent")
+        r.came(.Ended { n: r.commands()[0].0, how: .Refused(data.Refused { why: "Rex is turned off." }) })
+        // Nothing goes by itself, also not with the next page.
+        r.agent_is { mut c => c.agent = .Some(.Missing) }
+        assert r.draft() == "Use the red paint" && r.commands().is_empty()
+        r.press("Start a new agent")
+        let again = r.commands()
+        assert again.len() == 1 && again[0].1 == .Agent(.Start { card: number(9), how: data.Start { prompt: .Some("Use the red paint") } })
+        r.presses(.Agent { what: .New })
+        assert r.commands().is_empty()
+        for step in if comes_first == "answer" { ["answer", "page"] } else { ["page", "answer"] } {
+            if step == "answer" { r.came(.Ended { n: again[0].0, how: .Did(data.Answer { made: [], notes: [] }) }) } else { r.agent_is { mut c => c.thread = .Some(chat_of("next")) } }
+        }
+        std.test.assert_eq("the $comes_first first: the box, and what else went", (r.draft(), r.commands().len()), ("", 0u64))
+    }
+}
+
+test "the way back from an agent's chat leads to the captain, whichever tab was open, and the yard leaves the tab as it was" {
+    for tab in [screens.captain.Tab.Minion, .Inbox, .Canvas] {
+        for back in [screens.captain.In.Back, .Switch { card: .None }] {
+            for in_yard in [false, true] {
+                let r = crewed()
+                r.presses(.Tab { tab, focus: .None })
+                if in_yard { r.a.window.panel.toggle_yard() }
+                r.presses(.Switch { card: .Some(number(9)) })
+                r.presses(back.clone())
+                let left = left_of(r, 1)
+                assert left.agent_card is .None && left.tab == (if in_yard { tab } else { .Chat }) && left.shipping_yard == in_yard
+                if !in_yard { assert r.a.window.chats.thread == .Some(chat_of("captain-1")) }
+            }
+        }
+    }
+}
+
 test "over an agent's chat stands that it is stuck, and the user's button lets it go on" {
     let r = at_agent({ mut c => c.stuck = .Some(data.LoopGuard { kind: .CiLoop, bounce_count: 4, paused_at: .Some(base.Moment { ms: 0 }), summary: .Some("The lint check fails.") }) })
     assert r.says("Loop paused") && r.says("The lint check fails.")

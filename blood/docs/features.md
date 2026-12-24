@@ -7,6 +7,7 @@ line here is open**, that is until every line says "merged" or "not built".
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **(A)** at the end of a feature, **A:** in front of it, or **A** beside "not begun", means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
+- Read up to `main` at 4d34c6ede, and once more right before `feat/blood-port` goes into `main`.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
 
@@ -249,6 +250,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun: A | – |
 | Linear's answer to a renewal of the sign-in gets lost on the way: what the user sees then, and whether signing in again mends it | 12 | Open | not begun: B | – |
 | New Session: files and pictures that go with the prompt | 8 | 6a | merged | – |
+| A: when a board's agents run in T3 Code and it is installed but doesn't run, the window says so before anything else, with a button that opens T3 Code and one to go on without it. It goes by itself once T3 Code answers, and one missed answer, as at a restart, doesn't bring it up | 8 | 6a | in PR #768 | 100 / 155 |
 | A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | merged | – |
 | A board's icon that is an animated GIF moves | 8 | 6g | merged | – |
 | New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
@@ -281,6 +283,9 @@ line here is open**, that is until every line says "merged" or "not built".
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: B, waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
+| B: "Back to the captain" over an agent's chat leads to the captain's chat also when the Inbox or a canvas was open before | 8 | 3c | in PR #773 | 5 / 17 |
+| A: a worktree stays when one of its folders is a repository of its own, also when that can't be found out or takes too long. The reason names the folder | 6 | 3c | in PR #773 | 14 / 61 |
+| A: a page may copy only after the user's own press in it, and connects to nothing ahead of a click | 8 | 3c | in PR #773 | 31 / 73 |
 | The window says what is wrong with the engine itself: boards or settings that can't be saved, messages that were given up, starts that failed, a disk that takes no notes. The engine lists it already | 8 | 6c | merged | 90 / 90 |
 | What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | merged | 20 / 10 |
 | **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | merged | 15 / 40 |
@@ -310,7 +315,12 @@ line here is open**, that is until every line says "merged" or "not built".
 | A card's chat on the iPhone has Markdown, links and older entries as the captain's has (A) | 9 | 6b | merged | – |
 | A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | merged | – |
 | A chat that can't be read on the iPhone says why and has Try Again (A) | 9 | 6b | merged | 15 / 25 |
-| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | not begun | – |
+| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | in PR #778 | – |
+| Without an answer from Clawban the iPhone says so, keeps what it had read, and asks again by itself; a board that is gone makes way for the first there is | 9 | 6b | in PR #778 | 70 / 75 |
+| In the largest text, and with long words, the iPhone's screens keep their bars, badges and text box whole | 9 | 6b | in PR #778 | 60 / 50 |
+| On the iPhone a page may copy only after the user's own press in it, and an open page follows the text size (A) | 9 | 6b | in PR #778 | 45 / 35 |
+| The iPhone's Settings have what can be set from the phone, in the place of the page that only says that the connection will be there | 9 | Open | not begun: A | – |
+| An item of the iPhone's Inbox says its question once | 9 | Open | not begun: B | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun: A | – |
 | New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | merged | – |

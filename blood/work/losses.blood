@@ -122,8 +122,9 @@ priv fn is_same(one: str, other: str) -> bool needs { std.sys.Fs } {
     false
 }
 
-/// Work that is half done, submodules, and other worktrees inside this one.
-priv fn look_for_others(mut out: outside.Worktree, listed: Result<Vec<Listed>, str>) needs { outside.Programs, std.sys.Fs } {
+/// Work that is half done, submodules, and other repositories and worktrees inside this one. Each folder of a tracked file is asked for
+/// a repository of its own, for as long as `within_ms`.
+priv fn look_for_others(mut out: outside.Worktree, listed: Result<Vec<Listed>, str>, within_ms: u64) needs { outside.Programs, std.sys.Clock, std.sys.Fs } {
     let place = try said(git(out.path, ["rev-parse", "--absolute-git-dir"]))
     match place {
         .Ok(folder) => for (name, what) in UNDER_WAY {
@@ -136,10 +137,25 @@ priv fn look_for_others(mut out: outside.Worktree, listed: Result<Vec<Listed>, s
     let files = try said(index)
     match files {
         // `H` is a file like any other. The user can have told git not to look at one, and then no change in it shows.
-        .Ok(text) => for line in text.split("\0") {
-            if line.is_empty() { continue }
-            if !line.starts_with("H ") { note(mut out, "Git was told not to look at all its files") }
-            if line.contains(" 160000 ") { note(mut out, "It has a submodule") }
+        .Ok(text) => {
+            let until = std.sys.Clock.now() + within_ms * MS
+            let asked: Set<str> = Set.new()
+            for line in text.split("\0") {
+                if line.is_empty() { continue }
+                if !line.starts_with("H ") { note(mut out, "Git was told not to look at all its files") }
+                if line.contains(" 160000 ") { note(mut out, "It has a submodule") }
+                // The path comes after a tab, and may have more of them.
+                let folder = std.path.parent(line[(line.find("\t") ?? 0) + 1..]) ?? ""
+                while !folder.is_empty() && !asked.contains(folder) {
+                    if std.sys.Clock.now() >= until { return note(mut out, "It has more folders than can be looked at") }
+                    match (try std.sys.Fs.exists("${out.path}/$folder/.git")) {
+                        .Ok(is_there) => if is_there { note(mut out, "Another repository is inside it: $folder") }
+                        .Err(_) => note(mut out, "Whether another repository is inside it isn't known: $folder")
+                    }
+                    asked.insert(folder.clone())
+                    folder = std.path.parent(folder) ?? ""
+                }
+            }
         }
         .Err(e) => out.why_not.push("Its list of files can't be read: ${words(e)}")
     }
