@@ -195,3 +195,41 @@ test "a review doesn't go out while the lines of one of its comments are others 
     d.press("Submit Review")
     assert asked(mut d) == [(1, review(.Comment, "Fine", []))]
 }
+
+test "a comment on lines is written, kept for the review and sent with the keyboard alone" {
+    let cmd: ui.Input = .Key { key: .Enter, mods: ui.Mods { cmd: true } }
+    // Return on a button does what it says. ⌘Return sends from any of them, and what is sent isn't kept as well.
+    for sends in [false, true] {
+        let d = on_files(at_head())
+        down(mut d, 3, 1)
+        key(mut d, .Enter)
+        write(mut d, .Line, "Why?")
+        d.input(.Focus { id: hands.find(d.w, "Cancel") })
+        key(mut d, .Tab)
+        std.test.assert_eq("after Cancel", d.w.focused() == hands.find(d.w, "Add to Review"), true)
+        if sends { d.input(cmd); d.input(cmd) } else { key(mut d, .Enter) }
+        let comment: data.PullComment = on(.Right, 3, "Why?", .Some(2))
+        if sends { assert asked(mut d) == [(1, review(.Comment, "", [comment.clone()]))] && d.a.s.acts.pending.is_empty() } else {
+            assert asked(mut d).is_empty() && d.a.s.acts.pending.len() == 1 && d.a.s.acts.pending[0].comment() == comment && !d.a.s.files.spots.contains(.Write)
+            assert d.says("Pending, goes out with your review") && d.says("Submit Review (1)")
+        }
+    }
+}
+
+test "an approval in a dry run says so and keeps its words, and its choices fit a narrow page" {
+    let d = desk()
+    d.a.s.take(.Pull(at_head()))
+    d.settle()
+    d.press("Review")
+    d.press("Approve")
+    write(mut d, .Summary, "Good to go")
+    types(mut d, .Summary, .Submit)
+    assert asked(mut d) == [(1, review(.Approve, "Good to go", []))]
+    assert ends(mut d, 1, .Refused(data.Refused { why: "This is a dry run, so nothing was sent to GitHub." }))
+    assert d.says("This is a dry run, so nothing was sent to GitHub.") && !d.says("Approved.") && d.a.s.acts.boxes[3].text == "Good to go" && d.a.s.acts.is_open && d.a.s.has_draft()
+    d.a.s.width = 420.0
+    d.w.invalidate()
+    let _ = d.w.step_with(d.a, mut ui.FakeShell {}, ui.OutlineText {}, draw_paper)
+    let last = hands.rect(d.w, hands.find(d.w, "Request Changes"))
+    assert last.w > 0.0 && last.x + last.w <= hands.rect(d.w, d.a.s.at).x + 420.0
+}

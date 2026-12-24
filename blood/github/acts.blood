@@ -15,16 +15,15 @@ fn act_on(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct) nee
         .Comment { text } => comment(held, id, text)?
         .Review { head, verdict, text, comments } => {
             let event = match verdict { .Approve => "APPROVE", .RequestChanges => "REQUEST_CHANGES", .Comment => "COMMENT" }
-            let parts: Vec<(str, str)> = [("event", quoted(event))]
-            // The commit that was read, which the numbers of the lines are from. Only words about no line can do without.
-            if !is_commit(head) && (verdict is .Approve || !comments.is_empty() || !head.is_empty()) { fail refused("A review is only sent for the commit that was looked at, and none was named.") }
-            if !head.is_empty() { parts.push(("commit_id", quoted(head))) }
+            // The commit that was read, which the numbers of the lines are from. Without it GitHub would take the newest one.
+            if !is_commit(head) { fail refused("A review is only sent for the commit that was looked at, and none was named.") }
+            let parts: Vec<(str, str)> = [("event", quoted(event)), ("commit_id", quoted(head))]
             if !text.is_empty() { parts.push(("body", quoted(text))) }
             let on_lines: Vec<str> = []
             for c in comments { on_lines.push(on_line(c)?) }
             if !on_lines.is_empty() { parts.push(("comments", list(on_lines))) }
             // GitHub would put it on the old commit and say nothing. For a merge it compares them itself.
-            if !head.is_empty() && printed(held, gh(["api", path.clone(), "--jq", ".head.sha"], true, REVIEWING_MS))?.trim() != head { fail refused("It wasn't sent: the pull request has other commits than the ones you looked at. Refresh it to see them.") }
+            if printed(held, gh(["api", path.clone(), "--jq", ".head.sha"], true, REVIEWING_MS))?.trim() != head { fail refused("It wasn't sent: the pull request has other commits than the ones you looked at. Refresh it to see them.") }
             let _ = send(held, "POST", "$path/reviews", object(parts))?
         }
         .Reply { thread, text } => change(held, REPLY, [("id", quoted(thread)), ("body", quoted(text))])?
