@@ -42,7 +42,7 @@ def look_at_info(app, told):
     for key, wants in (("CFBundleShortVersionString", told.version), ("CFBundleVersion", told.build)):
         if wants:
             same(key, info.get(key), wants)
-    for key, wants in (("SUAllowsAutomaticUpdates", False), ("SUEnableAutomaticChecks", False), ("SURequireSignedFeed", True), ("SUVerifyUpdateBeforeExtraction", True)):
+    for key, wants in (("SUAllowsAutomaticUpdates", False), ("SUEnableAutomaticChecks", False), ("SURequireSignedFeed", True), ("SUVerifyUpdateBeforeExtraction", True), ("SUSignedFeedFailureExpirationInterval", 0)):
         same(key, info.get(key), wants)
     if len({bool(info.get(key)) for key in UPDATES}) != 1:
         bad.append(f"it has only some of {', '.join(UPDATES)}")

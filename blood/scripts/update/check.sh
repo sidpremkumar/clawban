@@ -86,7 +86,12 @@ app() {
         "SUFeedURL=$at/feed.xml" "ClawbanBetaFeedURL=$at/beta.xml" "SUPublicEDKey=$public" "ClawbanUpdateRequirement=$3"; do plutil -insert "${pair%%=*}" -string "${pair#*=}" "$in/Info.plist"; done
     for one in SUAllowsAutomaticUpdates SUEnableAutomaticChecks; do plutil -insert $one -bool false "$in/Info.plist"; done
     for one in LSBackgroundOnly SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do plutil -insert $one -bool true "$in/Info.plist"; done
+    plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$in/Info.plist"
     plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$in/Info.plist"
+    seal "$1"
+}
+seal() {
+    local in="$T/$1/It.app/Contents"
     echo '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' >"$T/rights"
     codesign --force --options runtime --sign - "$in/Frameworks/Sparkle.framework" 2>/dev/null && codesign --force --options runtime --entitlements "$T/rights" --sign - "$T/$1/It.app" 2>/dev/null || exit 1
 }
@@ -111,6 +116,13 @@ what="a new build that the feed has is found"; old; "$T/run/It.app/Contents/MacO
 what="the same build again is none"; offer new 1; old; "$T/run/It.app/Contents/MacOS/it" look >/dev/null; is $? 2 "^none"
 offer new 2; sed -i '' 's/0\.1\.2/0.1.9/' "$T/www/feed.xml"
 what="a feed that was changed after it was signed is refused"; old; "$T/run/It.app/Contents/MacOS/it" look >/dev/null; is $? 2 "^refused"
+# Sparkle writes down since when a feed is wrong, and by itself takes one as it is after 20 days. The same app without our 0 shows that the day counts.
+long() { defaults write "$id" SUInitialFailedFeedSigningValidationDate -date "$(date -u -v-400d '+%Y-%m-%d %H:%M:%S +0000')"; }
+what="and still is after more than a year"; long; old; "$T/run/It.app/Contents/MacOS/it" look >/dev/null; is $? 2 "^refused"
+what="which Sparkle by itself would offer"; long; old
+plutil -remove SUSignedFeedFailureExpirationInterval "$T/run/It.app/Contents/Info.plist" && seal run
+"$T/run/It.app/Contents/MacOS/it" look >/dev/null; is $? 0 "^found 0.1.9"
+defaults delete "$id" >/dev/null
 # The user's stored yes, a feed that asks for it, and Sparkle's own look. The archive isn't there, so that nothing could be unpacked even then.
 what="nothing is fetched by itself, though a stored yes and the feed ask for it"
 offer new 2; rm "$T/www/new.zip"
