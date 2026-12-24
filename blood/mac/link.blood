@@ -266,15 +266,15 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
     while !tries.is_closed() {
         // It can take half a minute to end, and until then the window says what it waits for.
         let waits = data.EngineHost.hello(build) is .Some(other) && other != build
-        if waits && !is_told { tell(came, .Apart { why: data.Refused { why: HELD }, gave_up: false }) }
+        if waits && !is_told { tell(came, .Apart { why: held(), gave_up: false }) }
         is_told = is_told || waits
         let is_there: Result<(), data.Refused> = try data.connect(build)
         let now = ForApp.why_quiet()
         if now != "" || quiet != "" { tell(came, .Quiet { why: now.clone() }) }
         quiet = now
         if is_there is .Err(why) {
-            if is_held(why) {
-                if !is_told { tell(came, .Apart { why: data.Refused { why: HELD }, gave_up: false }) }
+            if why.kind == .Held {
+                if !is_told { tell(came, .Apart { why: held(), gave_up: false }) }
                 is_told = true
                 let _ = tries.recv_timeout(HELD_NS)
                 continue

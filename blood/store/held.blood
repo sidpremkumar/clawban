@@ -40,12 +40,12 @@ pub enum NotHeld {
     Lock { why: str }
 }
 
-/// What `Busy` says. The app knows by it that an engine couldn't begin because another one still has the folder.
+/// What `Busy` says. By its kind the app knows that an engine couldn't begin because another one still has the folder.
 pub const IN_USE: str = "Another Clawban is using this data folder."
 
 /// As the user reads it.
 pub fn NotHeld.refusal(e: NotHeld, place: Place) -> data.Refused {
-    let other = data.Refused { why: IN_USE, quoted: place.path() }
+    let other = data.Refused { why: IN_USE, quoted: place.path(), kind: .Held }
     match e {
         .Busy { .. } => other
         .Boards(found) => found.refusal(place.path()) ?? other

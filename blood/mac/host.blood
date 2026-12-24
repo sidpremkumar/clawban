@@ -17,7 +17,7 @@ priv const LOOK_MS: u64 = 50
 /// Another engine still has the boards: one that an update left behind, or that of a Clawban that is open elsewhere. Neither takes a word
 /// from this app, so it waits and tries again by itself.
 const HELD: str = "Another Clawban still has your boards, maybe an older one that is finishing. They show here once it is done. If another Clawban is open, quit it."
-fn is_held(why: data.Refused) -> bool { why.why == HELD || why.why == store.IN_USE }
+fn held() -> data.Refused { data.Refused { why: HELD, kind: .Held } }
 
 /// The engine that this app started. It is the only program that the app ever ends by force.
 linear struct Own {
@@ -114,7 +114,7 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
                 if doing is .Ended { said, died } {
                     if (try std.json.decode<data.Refused>(said)) is .Ok(why) {
                         // It is no engine that dies again and again, so it doesn't count as one.
-                        if is_held(why) { Shared.with_mutex(starts) { mut s => s.at_ms.clear() } }
+                        if why.kind == .Held { Shared.with_mutex(starts) { mut s => s.at_ms.clear() } }
                         fail why.clone()
                     }
                     // A fault, which may not come again.
@@ -140,7 +140,7 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
             if !is_ours && there != .Some(build.clone()) && is_over(own) { return }
             if std.sys.Clock.now() >= end {
                 // Whoever answers after that is somebody else's.
-                if !is_ours { fail data.Refused { why: HELD } }
+                if !is_ours { fail held() }
                 is_ours = false
                 Shared.with_mutex(own) { mut o => o.ended(0) }
             }

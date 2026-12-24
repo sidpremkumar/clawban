@@ -162,7 +162,7 @@ fn draw_trouble(mut v: ui.View<In>, s: Screen, k: Known, why: Trouble, t: kit.Th
             if why.removes && agent.rex is .Some(pane) && (pane.value.pane_count ?? 1) <= 1 && agent.own_worktree().is_some() {
                 for (name, remove_worktree) in [("Retry worktree removal", true), ("Settle pane only", false)] { acts.push((name.clone(), .Do(.Agent(.Settle { card: k.card.id, settled: true, remove_worktree })))) }
             }
-            if why.removes && why.why == data.HAS_FORKS { acts.push(("Remove this clone, keep those made from it", .Do(.Agent(.Settle { card: k.card.id, settled: true, remove_worktree: true, keep_forks: true })))) }
+            if why.removes && why.kind == .HasForks { acts.push(("Remove this clone, keep those made from it", .Do(.Agent(.Settle { card: k.card.id, settled: true, remove_worktree: true, keep_forks: true })))) }
             acts.push(("Detach anyway", .Do(.Agent(.Detach { card: k.card.id }))))
         }
     }

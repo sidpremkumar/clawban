@@ -121,14 +121,18 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
 @derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "", pub may_have_happened: bool = false, pub kind: RefusedKind = .Other }
 /// For who does more about it than say it. Whoever refuses sets it, and nobody guesses it from words, which may change. `Other` is that
 /// nobody said, so whoever asks takes the careful way. That is also how one from another build reads that this one doesn't know.
-/// `Gone`: what it was about isn't there any more.
-@derive(Copy, Eq, Show) pub enum RefusedKind { Other, Gone }
+/// `Gone`: what it was about isn't there any more. `HasForks`: a worktree stays, since other clones were made from it. `GrafanaUnset`: it has no
+/// address, or no token for that one. `NoGh`: `gh` isn't installed, and `GhSignedOut`: nobody is signed in with it. `Held`: another Clawban has the data
+/// folder. `Away`: iCloud hasn't brought a file to this Mac yet, so what is in it isn't known.
+@derive(Copy, Eq, Show) pub enum RefusedKind { Other, Gone, HasForks, GrafanaUnset, NoGh, GhSignedOut, Held, Away }
+pub const KINDS: [RefusedKind; 8] = [.Other, .Gone, .HasForks, .GrafanaUnset, .NoGh, .GhSignedOut, .Held, .Away]
 impl std.Json for RefusedKind {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, match x { .Other => "Other", .Gone => "Gone" }) }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, x.show()) }
     fn from_json(bytes: [u8], mut at: u64) -> RefusedKind fails { std.json.Bad } {
         let start: u64 = at
         std.json.skip_value(bytes, mut at)?
-        if std.text.from_utf8_lossy(bytes[start..at]).trim() == "\"Gone\"" { .Gone } else { .Other }
+        let said = std.text.from_utf8_lossy(bytes[start..at]).trim()
+        KINDS.view_of().find({ kind => said == "\"${kind.show()}\"" }) ?? .Other
     }
     fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> RefusedKind fails { std.json.Bad } { std.Json.from_json(bytes, mut at)? }
     fn absent() -> RefusedKind fails { std.json.Bad } { .Other }

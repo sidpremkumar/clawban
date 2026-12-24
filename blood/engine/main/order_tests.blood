@@ -31,7 +31,7 @@ test "a folder that another engine is leaving is waited for five seconds, and th
             provide { Naps(night, other) } {
                 match move (try taken(place, LEAVING_MS)) {
                     .Ok(held) => { held.release(); assert gets_it }
-                    .Err(why) => { assert !gets_it && why.why == "Another Clawban is using this data folder." && !said(why).contains("order") }
+                    .Err(why) => { assert !gets_it && why.why == "Another Clawban is using this data folder." && !said(why).contains("order") && std.json.decode<data.Refused>(said(why))?.kind == .Held }
                 }
             }
             assert Shared.with_mutex(night) { mut n => n.now } == if gets_it { at } else { LEAVING_MS * MS }

@@ -282,7 +282,7 @@ test "a picture that isn't stored is linked to nowhere, and each failure says at
     provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } {
         provide { Gh(d.held) } {
             assert failure(try outside.GitHub.picture(PULL, a_picture(MOST_PNG + 1), false)).why.contains("smaller") && d.runs().is_empty()
-            assert failure(try outside.GitHub.picture(PULL, a_picture(1), false)).why == "The GitHub CLI (gh) isn't signed in."
+            assert failure(try outside.GitHub.picture(PULL, a_picture(1), false)) == outside.Failed { fault: .NotReady, why: "The GitHub CLI (gh) isn't signed in.", kind: .GhSignedOut }
             d.says([ok("")])
             let _ = outside.GitHub.picture(PULL, a_picture(MOST_PNG), false)?
         }

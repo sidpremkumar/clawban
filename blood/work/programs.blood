@@ -76,12 +76,12 @@ pub layer ThisMac(mac: Mac, state: Shared<std.sync.Mutex<Map<u64, Followed>>>): 
 
 fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
 
+fn missing(tool: str) -> outside.Failed { outside.Failed { fault: .NotReady, why: data.not_installed(tool), kind: if tool == "gh" { .NoGh } else { .Other } } }
+
 /// The number of a new program.
 fn start(mac: Mac, what: outside.Run, is_followed: bool) -> u64 needs { Sys } fails { outside.Failed } {
     let among = folders(what.tool) ?? fail refused("Clawban doesn't start ${what.tool}.")
-    let path = mac.find(what.tool, among) ?? fail outside.Failed {
-        fault: .NotReady, why: data.not_installed(what.tool)
-    }
+    let path = mac.find(what.tool, among) ?? fail missing(what.tool)
     let words: Vec<str> = [path]
     for arg in what.args { words.push(arg.clone()) }
     let all = mac.env.clone()

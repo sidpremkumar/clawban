@@ -44,8 +44,8 @@ priv fn own(typed: str) -> Own needs { outside.Secrets } fails { outside.Failed 
     // Asked before and after: the user may be entering another token meanwhile.
     let was: Option<bool> = is_token_for(typed)?
     let token = outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail not_set_up()
-    if was is .None { fail outside.Failed { fault: .NotReady, why: "${data.GRAFANA_UNSET} The saved token is used once you confirm its address in Clawban → Settings → Grafana." } }
-    if was != .Some(true) || is_token_for(typed)? != .Some(true) { fail outside.Failed { fault: .NotReady, why: "${data.GRAFANA_UNSET} Its token was entered for another address. Enter it again in Clawban → Settings → Grafana." } }
+    if was is .None { fail outside.Failed { fault: .NotReady, kind: .GrafanaUnset, why: "${data.GRAFANA_UNSET} The saved token is used once you confirm its address in Clawban → Settings → Grafana." } }
+    if was != .Some(true) || is_token_for(typed)? != .Some(true) { fail outside.Failed { fault: .NotReady, kind: .GrafanaUnset, why: "${data.GRAFANA_UNSET} Its token was entered for another address. Enter it again in Clawban → Settings → Grafana." } }
     owned(typed, token)?
 }
 
@@ -64,7 +64,7 @@ priv fn owned(typed: str, token: outside.Secret, within_ms: u64 = 30_000) -> Own
     Own { address: "${url.scheme}://${url.host}$port${url.path[..end]}", token: outside.Secret.new(key), within_ms }
 }
 
-priv fn not_set_up() -> outside.Failed { outside.Failed { fault: .NotReady, why: "${data.GRAFANA_UNSET} Add its URL and a service-account token in Clawban → Settings → Grafana." } }
+priv fn not_set_up() -> outside.Failed { outside.Failed { fault: .NotReady, kind: .GrafanaUnset, why: "${data.GRAFANA_UNSET} Add its URL and a service-account token in Clawban → Settings → Grafana." } }
 
 /// What Grafana answers at `api/<path>`; a `body` is a question too, and changes nothing. All that goes to Grafana goes through here, and
 /// the token to the address alone: `redirects` is 0, so one is a failure.

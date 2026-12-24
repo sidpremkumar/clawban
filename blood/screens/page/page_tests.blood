@@ -208,13 +208,16 @@ test "the button has the page ask Grafana again, and says so while it waits" {
 test "while Grafana isn't set up the page says so itself, and beside it a button leads to the settings" {
     let r = asking()
     assert r.asks(1, "latency") == "ask p95 60\n" && !r.reads("Grafana Settings…, button")
-    r.a.h.answered(a_query("p95"), 60, .Err(data.Refused { why: "${data.GRAFANA_UNSET} Confirm it." }))
+    r.a.h.answered(a_query("p95"), 60, .Err(data.Refused { why: "${data.GRAFANA_UNSET} Confirm it.", kind: .GrafanaUnset }))
     r.settle()
     assert r.outs().contains("${data.GRAFANA_UNSET} Confirm it.") && r.reads("Grafana Settings…, button")
     r.press("Grafana Settings…")
     assert r.outs() == "settings\n"
-    let _ = r.asks(2, "latency")
-    r.a.h.answered(a_query("p95"), 60, .Err(data.Refused { why: "Grafana said no." }))
-    r.settle()
-    assert !r.reads("Grafana Settings…, button")
+    // By its kind, and not by its words.
+    for (n, why, kind) in [(2, data.GRAFANA_UNSET, data.RefusedKind.Other), (3, "No Grafana here.", .GrafanaUnset), (4, "Grafana said no.", .Other)] {
+        let _ = r.asks(n, "latency")
+        r.a.h.answered(a_query("p95"), 60, .Err(data.Refused { why: why.clone(), kind }))
+        r.settle()
+        assert r.reads("Grafana Settings…, button") == (kind == .GrafanaUnset)
+    }
 }

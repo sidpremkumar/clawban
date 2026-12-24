@@ -110,7 +110,7 @@ test "a command, its answer and an event read back as they were sent" {
 }
 
 test "of what kind a refusal is reads back, and one that nobody said or this build doesn't know is another" {
-    for kind in [RefusedKind.Other, .Gone] {
+    for kind in KINDS {
         let no: Reply = .Refused(Refused { why: "No.", kind })
         assert std.json.decode<Reply>(std.json.encode<Reply>(no))? == no
     }
