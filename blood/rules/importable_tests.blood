@@ -1,0 +1,73 @@
+/// What is offered to be put on a board, against what the commands take.
+namespace rules
+
+/// A line for each row: what it is, the board and card it is on, and whether the user deleted it.
+priv fn offered(w: data.Workspace, from: data.Source, board: Option<base.Id<base.of.Board>>, seen: data.Seen) -> Vec<str> {
+    let .Some(.Own(.Importable(rows))) = page_for(w, .Importable { from: from.clone(), board }, seen) else { return ["NO PAGE"] }
+    let out: Vec<str> = []
+    for row in rows {
+        let name: str = match row.what { .Thread(thread) => thread.id.text.clone(), .Issue(issue) => issue.link.identifier.clone() }
+        out.push("$name${if row.on is .Some(on) { " on ${on.name}/${on.card.uuid.lo}" } else { "" }}${if row.was_removed { " removed" } else { "" }}")
+    }
+    out
+}
+priv fn of_board(board: u64) -> Option<base.Id<base.of.Board>> { .Some(n<base.of.Board>(board)) }
+
+test "a thread or a pane is offered when it can be imported, and one that is on a card says on which" {
+    let w: data.Workspace = world()
+    w.boards[1].value.captain = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: text_of("mcp:mate-1") }))
+    w.boards[1].value.minion = seat_in("block:7")
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [with_mate(1, a_seat("mcp:GROW-1"), false), with_mate(2, a_seat("left-1"), true)])
+    for (number, id) in [(1u64, "mcp:ABC-1"), (2, "going-1")] {
+        let i: u64 = with_card(mut w, number, HOUSE, 0, "Water")
+        w.cards[i].value.agent = .Some(json.keep(an_agent(id, .Idle)))
+        w.cards[i].value.pending_archive = number == 2
+    }
+    let seen: data.Seen = saw([a_thread(id, .Idle, []) for id in ["mate-1", "grow-1", "abc-1", "going-1", "left-1", "sub-1", "late-1"]])
+    seen.threads[5].parent = .Some(text_of("free-1"))
+    seen.threads[6].updated_at = .Some(NOW)
+    // The latest first, whatever board asks, and also without one.
+    for board in [of_board(GARDEN), of_board(HOUSE), .None] { assert offered(w, .Threads { project: .None }, board, seen) == ["late-1", "abc-1 on House/1", "going-1", "left-1"] }
+
+    let import: data.Command = taking("rex:block:1", .None, GARDEN)
+    let _ = with_issues(mut w, import, saw([a_pane("block:1")]), data.Settings {})?
+    let made: u64 = w.cards.len() - 1
+    // A pane is its card's until that is gone.
+    for is_going in [false, true] {
+        w.cards[made].value.pending_archive = is_going
+        let panes: Vec<str> = offered(w, .Panes, of_board(GARDEN), saw([a_pane("block:1"), a_pane("block:2"), a_pane("block:7")]))
+        assert panes == ["rex:block:1 on Garden/${w.cards[made].value.id.uuid.lo}", "rex:block:2"]
+    }
+    // The import takes just those that are on no card.
+    let all: Vec<data.Thread> = seen.threads.clone()
+    for pane in ["block:1", "block:2", "block:7"] { all.push(a_pane(pane)) }
+    let free: Vec<str> = offered(w, .Threads { project: .None }, of_board(GARDEN), saw(all))
+    for thread in all {
+        if thread.parent.is_some() { continue }
+        let one: data.Workspace = w.clone()
+        std.test.assert_eq(thread.id.text, why_not(mut one, taking(thread.id.text, .None, GARDEN), saw(all)) == "", free.contains(thread.id.text))
+    }
+}
+
+test "the issues of a day that its board lacks are offered, and those the user deleted there say so" {
+    let w: data.Workspace = world()
+    let today: str = "2026-03-05"
+    let list: Vec<(u64, u8, str, str)> = [(2, 3, today.clone(), "a"), (1, 1, today.clone(), "a"), (3, 0, today.clone(), "a"), (4, 1, "2026-03-04", "a"), (5, 2, "2026-03-06", "a")]
+    let _ = with_issues(mut w, fill_up(false, ["ENG-1", "ENG-2"]), due(list), data.Settings {})?
+    let board: Option<base.Id<base.of.Board>> = .Some(w.boards[5].value.id)
+    assert does(mut w, .Delete { card: w.cards[1].value.id }) == ""
+    let from: data.Source = .DueIssues { overdue: true }
+    // The board's own word counts for the overdue ones, not that of who asks.
+    for (overdue, wanted) in [(false, ["ENG-2 removed", "ENG-3"].to_vec()), (true, ["ENG-4", "ENG-2 removed", "ENG-3"].to_vec())] {
+        if w.boards[5].value.due_today.clone() is .Some(link) {
+            link.value.include_overdue = overdue
+            w.boards[5].value.due_today = .Some(link)
+        }
+        std.test.assert_eq("overdue $overdue", std.text.join(offered(w, from, board, due(list)), ", "), std.text.join(wanted, ", "))
+    }
+    // What comes by itself leaves out what the user deleted, and what they pick is no longer deleted.
+    let own: data.Workspace = w.clone()
+    assert with_issues(mut own, fill_up(true, []), due(list), data.Settings {})?.answer.notes == ["Added 2 new tickets."] && offered(own, from, board, due(list)) == ["ENG-2 removed"]
+    assert with_issues(mut own, fill_up(true, ["ENG-2"]), due(list), data.Settings {})?.answer.notes == ["Added 1 new tickets."] && offered(own, from, board, due(list)).is_empty()
+    assert offered(w, from, of_board(GARDEN), due(list)).is_empty() && offered(w, from, of_board(9), due(list)) == ["NO PAGE"]
+}

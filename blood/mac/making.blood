@@ -36,7 +36,7 @@ pub struct Making {
 }
 
 fn making_id() -> ui.Id { ui.key("mac").child("making") }
-fn form_id() -> ui.Id { making_id().child("new").child("place").child("raised").child("panel").child("body").child("form").child("all") }
+fn form_id() -> ui.Id { kit.panel_id(making_id().child("new")).child("body").child("form").child("all") }
 
 fn Making.is_open(m: Making) -> bool { !m.session.is_empty() || !m.form.is_empty() }
 /// The form shows, not the session.
@@ -218,8 +218,8 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .ChooseImage => later = "Choosing a picture"
             .Settings => later = "Clawban's settings"
-            // Only a board that is there can be deleted, or has worktrees.
-            .Delete { .. } | .Worktrees { .. } => ()
+            // Only a board that is there can be deleted, has worktrees, or pull requests to label.
+            .Delete { .. } | .Worktrees { .. } | .Label(_) => ()
             .Close => {
                 a.window.making.form = []
                 ends = ends || on_form

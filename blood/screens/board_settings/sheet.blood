@@ -12,6 +12,8 @@ const SYMBOLS: [str; 22] = [
     Do(data.Command)
     /// Also for the engine. Its answer goes to `heard`.
     Ask(data.Source)
+    /// Also for the engine. Its answer goes to `labelling`, and later `Event.PullsLabelled` of the board to `labelled`.
+    Label(data.Command)
     /// One folder on this Mac, for `chose_folder`.
     ChooseFolder
     /// `AppCommand.AddRepo`, for the engine. Its answer goes to `added`, and the repository comes with the settings.
@@ -28,7 +30,7 @@ const SYMBOLS: [str; 22] = [
 }
 
 /// The menu that is open. Of a column it is by the column's key.
-@derive(Copy, Eq) pub enum Menu { Role { column: u64 }, Colour { column: u64 }, Team, Project, Place, Branch, Model { role: Role }, Cli { role: Role } }
+@derive(Copy, Eq) pub enum Menu { Role { column: u64 }, Colour { column: u64 }, Team, Project, Place, Branch, Model { role: Role }, Cli { role: Role }, Labels }
 
 /// What only a new board has. `Again` asks Linear once more.
 pub enum FreshIn { Kind { pick: kit.Pick }, Day { what: kit.FieldIn }, Overdue, Choose { ix: u64 }, Again }
@@ -41,6 +43,7 @@ pub enum AgentsIn {
 
 pub enum In {
     Agents { what: AgentsIn }
+    Labels { what: LabelsIn }
     Fresh { what: FreshIn }
     Choose { what: kit.MenuIn }
     Name { what: kit.FieldIn }
@@ -93,6 +96,9 @@ pub struct Screen {
     /// Somebody works on the board, and its cards have threads.
     is_busy: bool = false
     has_threads: bool = false
+    /// The repositories that its cards use.
+    repos: Vec<data.Named> = []
+    tags: Tags = Tags {}
     /// Why the chosen folder can't be a board's repository.
     no_repo: str = ""
     /// Why it wasn't saved.
@@ -143,6 +149,7 @@ pub fn Screen.linear(mut s: Screen, is_connected: bool) {
 
 /// What came of an `Out.Ask`, or why nothing did, in words for the user.
 pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Named>, str>) {
+    if what is .Labels { folder } { return s.labels_came(folder, came) }
     if what is .Projects | .Branches { .. } | .Models(_) { return s.draft.agents.hear(what, came) }
     let .Some(f) = s.fresh.clone() else { return }
     f.hear(what, came)
@@ -155,6 +162,7 @@ priv fn Screen.ask(mut s: Screen) {
         s.outs.push(.Ask(what.clone()))
         s.draft.agents.asked.push(what.clone())
     }
+    s.follow_repo()
     let .Some(f) = s.fresh.clone() else { return }
     for what in f.wants() {
         s.outs.push(.Ask(what.clone()))
@@ -172,6 +180,7 @@ pub fn Screen.is_new(s: Screen) -> bool { s.fresh is .Some(_) }
 priv fn Screen.look_at(mut s: Screen, page: data.BoardPage) {
     s.is_busy = is_busy(page)
     s.has_threads = page.cards.any({ card => card.thread is .Some(_) })
+    s.repos = page.repos.clone()
     s.ask()
 }
 
@@ -209,7 +218,7 @@ pub fn Screen.crew(s: Screen, board: base.Id<base.of.Board>) -> Vec<data.Command
 }
 
 /// Whether a menu is open, which Escape closes before anything else: `In.Shut`.
-pub fn Screen.has_menu(s: Screen) -> bool { s.menu is .Some(_) }
+pub fn Screen.has_menu(s: Screen) -> bool { s.menu is .Some(_) || s.tags.from is .Some(_) }
 
 /// The box again in the theme's colours and size.
 pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
@@ -229,6 +238,7 @@ pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64) {
     s.revision = revision
     s.draft.follow(page.board)
     s.draft.follow_agents(page.board, s.settings)
+    s.follow_labels(page.board)
     s.look_at(page)
     s.draft.was.captain = page.board.captain.clone()
     if s.draft.is_linear() && page.board.linear is .Some(_) { s.draft.was.linear = page.board.linear.clone() }
@@ -305,7 +315,8 @@ priv fn Screen.shut(mut s: Screen, mut cmds: ui.Cmds<In>) {
 /// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let again = s.list.measured(w, s.body_id().child("page"))
-    s.layers.measured(w, now_ns) || again
+    let picks = s.tags.from is .Some(_) && s.tags.rows.measured(w)
+    s.layers.measured(w, now_ns) || again || picks
 }
 
 /// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
@@ -314,13 +325,14 @@ pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
 fn Screen.body_id(s: Screen) -> ui.Id { if s.fresh is .Some(_) { s.at } else { s.sheet_id() } }
 priv fn Screen.sheet_id(s: Screen) -> ui.Id { in_sheet(s.at) }
 /// Where a `kit.sheet` with that id draws what is in it.
-fn in_sheet(at: ui.Id) -> ui.Id { at.child("place").child("raised").child("panel").child("body") }
+fn in_sheet(at: ui.Id) -> ui.Id { kit.panel_id(at).child("body") }
 
 /// `t` is what it is drawn in, for the colours a column has by itself.
 pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<In>) {
     match move input {
         .Fresh { what } => s.on_fresh(move what, mut cmds)
         .Agents { what } => s.on_agents(move what, mut cmds)
+        .Labels { what } => s.on_labels(move what, mut cmds)
         .Choose { what: .Pick { ix } } => if s.menu is .Some(.Team | .Project) { s.on_fresh(.Choose { ix }, mut cmds) } else { s.pick(ix, mut cmds) }
         .Choose { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
         .Name { what: .Change { change } } => { let _ = s.draft.name.apply_change(change) }
@@ -366,7 +378,7 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
                 .None => ()
             }
         }
-        .Shut => s.shut(mut cmds)
+        .Shut => if s.menu is .Some(_) { s.shut(mut cmds) } else { s.leave_labels(mut cmds) }
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
         .Settings => s.outs.push(.Settings)
         .Worktrees => s.outs.push(.Worktrees { board: s.draft.was.id })
@@ -435,6 +447,7 @@ fn Screen.rows(s: Screen, menu: Menu) -> Vec<screens.pick.Row> {
             for cli in data.CLIS { out.push(screens.pick.Row { id: cli.title(), words: cli.title(), chosen: now == .Some(cli) }) }
             out
         }
+        .Labels => [screens.pick.Row { id: one.id.clone(), words: one.name.clone(), chosen: one.id == s.label_repo().id } for one in s.repos]
         _ => []
     }
 }
@@ -465,6 +478,7 @@ priv fn Screen.pick(mut s: Screen, ix: u64, mut cmds: ui.Cmds<In>) {
             for cli in data.CLIS { if cli.title() == id { one.cli = .Some(cli) } }
             s.draft.agents.set_rex(role, one)
         }
+        .Labels => s.tags.chosen = id
         _ => ()
     }
     s.shut(mut cmds)
