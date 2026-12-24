@@ -7,9 +7,9 @@ priv const MS: u64 = 1_000_000
 /// How long one is waited for: until it is up, and until it answers once.
 priv const UP_MS: u64 = 20_000
 priv const ANSWER_MS: u64 = 10_000
-/// How long the app's own engine has for its last save, somebody else's to end by itself, and one that
-/// didn't answer when it is asked once more.
-@derive(Copy) struct Waits { down_ms: u64 = 30_000, alone_ms: u64 = longest_alone(), again_ms: u64 = ANSWER_MS }
+/// How long the app's own engine has for its last save, somebody else's to end by itself, one that
+/// didn't answer when it is asked once more, and a new one to come up.
+@derive(Copy) struct Waits { down_ms: u64 = 30_000, alone_ms: u64 = longest_alone(), again_ms: u64 = ANSWER_MS, up_ms: u64 = UP_MS }
 priv fn longest_alone() -> u64 { data.ALONE_MS.to_u64() + UP_MS }
 /// Between two looks.
 priv const LOOK_MS: u64 = 50
@@ -73,7 +73,6 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
     fn hello(mine: str) -> Option<str> { engine.build_there(socket, mine, ANSWER_MS) }
 
     fn start() fails { data.Refused } {
-        let end = std.sys.Clock.now() + UP_MS * MS
         // Nobody answered. If ours is still there a moment later and doesn't answer then either, it hangs.
         let last = Shared.with_mutex(own) { mut o => o.doing() }
         for _ in 0..20 {
@@ -89,6 +88,10 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
         }
         let died = match last { .Runs => !is_over(own), .Ended { died, .. } => died }
         if died { note_death(starts, folder) }
+        // The user may have quit while it was asked.
+        if is_over(own) { fail data.Refused { why: "Clawban quits." } }
+        // The question took its time, and the new one gets all of its own.
+        let end = std.sys.Clock.now() + waits.up_ms * MS
         loop {
             let from = std.sys.Clock.now() + pause_ms(starts)?.to_u64() * MS
             while std.sys.Clock.now() < from && !is_over(own) { nap(LOOK_MS) }
