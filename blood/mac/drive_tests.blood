@@ -33,10 +33,9 @@ test "the made-up pull requests of the window cases are ones that the app reads"
             assert data.Engine.read(.Sources(.Reviewers { pull: url }))? is .Named(people) && people.len() == 4 && data.Engine.read(.Sources(.PullLabels { pull: url }))? is .Named(_)
             assert data.Engine.read(.Settings)? is .Settings(settings) && (settings.settings.review.value.actions ?? []).len() == 2
             // It takes nothing for GitHub, a button of the user's answers, and Refresh finds that GitHub is away.
-            let act = { change: str, command: data.Command => data.Engine.act(data.Ask { change: change.clone(), by: .User, command: command.clone() }) }
-            assert act("a", .Pull(.Act { pull: url, act: .Comment { text: "Fine" } })) is .Err(_)
-            assert act("b", .Pull(.Act { pull: url, act: .Run { action: "stage" } }))?.notes.len() == 1
-            let _ = act("c", .App(.Reread {}))?
+            assert data.Engine.act(data.Ask { change: "a", by: .User, command: .Pull(.Act { pull: url, act: .Comment { text: "Fine" } }) }) is .Err(_)
+            assert data.Engine.act(data.Ask { change: "b", by: .User, command: .Pull(.Act { pull: url, act: .Run { action: "stage" } }) })?.notes.len() == 1
+            let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.Reread {}) })?
             assert data.Engine.read(.AllPulls)? is .AllPulls(later) && later.trouble.is_some() && later.repos.len() == 3
             data.EngineHost.end()?
         }
