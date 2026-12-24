@@ -317,7 +317,6 @@ where its packages' rows add up to more.
 | `settings.json` | `data.Settings` | the engine | the engine |
 | `ui-state.json` | in `mac` | the Mac app | the Mac app |
 | `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
-| `t3-token`, an older Clawban's connection to T3 Code | the token as text, through `outside.Secrets` while `secrets.json` has none | nobody; "Disconnect" removes it | the engine |
 | `older-clawban-<date>/` | the older files, with `copy.json` | the engine, once | the user |
 | `canvases/<id>.html` | the page | the engine | the engine |
 | `renders/<name>.png` | a canvas's picture nobody named a file for | the app, where `engine.draw` says | who asked for it |
@@ -440,7 +439,7 @@ folder puts it there and saves it with `Folder.save_noted`, or `scripts/engine/t
   makes no further copy, also when only the settings, a canvas or an icon was changed elsewhere. When it doesn't fit, as after a save that
   was cut off, everything is held again. Health says that the disk is one of these.
 - Not in the copy, as Clawban leaves what is there alone: logs, which only grow, `renders`, `attachments`, `digests`, locks, and what
-  nobody knows. Nor keys and sign-ins (`secrets.json`, `t3-token`, `tokens`, `mcp.json`): Settings says so beside the copy's place.
+  nobody knows. Nor keys and sign-ins (`secrets.json`, `tokens`, `mcp.json`): Settings says so beside the copy's place.
 
 **Then what is under way there waits.** In the same save, `Workspace.before` gets the time and what it holds (`data.Before`). A start that is
 cut off before that save is a first start again. Nothing from up to then goes out by itself, neither now nor at a later start:
