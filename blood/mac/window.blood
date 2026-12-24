@@ -337,7 +337,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_line(w, t, mut v)
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
-                if w.side.on is .Workshop { return v.scope("workshop", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw(mut v, "all", w.workshop.screen, t) } }
+                if w.side.on is .Workshop { return v.scope("workshop", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_body(mut v, "all", w.workshop.screen, t) } }
                 v.col("board", ui.Box.fill()) { mut v =>
                     draw_banners(w, t, mut v)
                     draw_middle(w, t, mut v)
@@ -354,9 +354,37 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
 }
 
+priv fn workshop_back_label(w: Window) -> str {
+    match w.workshop.before {
+        .Board(id) => {
+            for b in w.boards.boards { if b.id == id { return b.name.clone() } }
+            "Board"
+        }
+        .Bridge => "The Bridge"
+        _ => ""
+    }
+}
+
 priv fn draw_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.row("bar", ui.Box { w: .Fill }) { mut v =>
         v.scope("nav", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_beside(mut v, "beside", w.side, t) }
+        if w.side.on is .Workshop {
+            v.col("ws_bar_wrap", ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+                v.row("ws_bar_row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_MD, 0.0) }) { mut v =>
+                    let (sb_name, sb_tip) = if w.side.hidden { ("Show Sidebar", "Show the sidebar (⌘B)") } else { ("Hide Sidebar", "Hide the sidebar (⌘B)") }
+                    kit.icon_button(mut v, "ws_sidebar", sb_name, "rectangle.split.2x1", kit.ButtonLook { tip: sb_tip }, t, .Side { what: .Toggle })
+                    let back = workshop_back_label(w)
+                    if !back.is_empty() {
+                        kit.button(mut v, "ws_back", back, kit.ButtonLook { kind: .Bare, icon: "chevron.left", tip: "Back to $back" }, t, .Side { what: .Go(w.workshop.before) })
+                    }
+                    v.scope("workshop_bar", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v =>
+                        screens.workshop.draw_world_bar_inner(mut v, "world_bar", w.workshop.screen, back.is_empty(), t)
+                    }
+                }
+                kit.rule(mut v, "ws_bar_rule", t, .ToolbarBorder)
+            }
+            return
+        }
         v.scope("tools", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_tools(mut v, "all", w.cards.screen, w.panel.room - w.side.beside_wide(t), t) }
     }
 }

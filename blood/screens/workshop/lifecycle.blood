@@ -1,23 +1,28 @@
-/// Workshop L1 supervisor UX: `clawban-workshop` crash/restart recovery banner,
-/// streaming cold-start build progress panel with working Cancel button, and unapproved-repo boot-command approval sheet.
+/// Workshop supervisor & diagnostics views:
+/// - Normal chrome collapses healthy World state completely; renders a single contextual row ONLY on worker crash/restart, active cold-start boot, or World failure.
+/// - Required boot-command approval sheet shows exact commands & cwd before execution.
+/// - `Graph` inspector shows repository map summary; `Diagnostics` inspector houses BloodDB/proxy/OTel/MCP/gauntlet telemetry and `workshop_agent_read`.
 namespace screens.workshop
 
-priv fn state_tint(state: data.WorldState, t: kit.Theme) -> kit.Srgb {
-    match state {
-        .Cold => t.shade(.TextDim)
-        .Prepared | .Ready => t.shade(.Blue)
-        .Live => t.shade(.Green)
-        .Suspended => t.shade(.Amber)
-        .Invalid => t.shade(.Red)
-    }
+pub fn short_repo_name(repo: str) -> str {
+    let name = std.path.file_name(repo) ?? ""
+    if name.is_empty() { repo.clone() } else { name }
 }
 
 priv fn step_cmd_line(step: data.BootStep) -> str {
     if step.args.is_empty() { step.command.clone() } else { "${step.command} ${std.text.join(step.args, " ")}" }
 }
 
-/// Renders the `clawban-workshop` crash/restart recovery banner when the 4th program crashed, is restarting,
-/// or recovered after a restart (while boards and `clawban-engine` stayed responsive).
+priv fn format_cold_start(ms: u64) -> str {
+    if ms >= 1_000 { "${ms / 1_000}.${(ms % 1_000) / 100}s" } else { "${ms} ms" }
+}
+
+priv fn format_ms_tenths(ms: f64) -> str {
+    let tenths = (ms * 10.0).to_u64()
+    "${tenths / 10}.${tenths % 10} ms"
+}
+
+/// Renders a single contextual recovery row ONLY when `clawban-workshop` crashed, is restarting, or just recovered.
 pub fn draw_crash_banner(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let (show, is_down, title, detail): (bool, bool, str, str) = match s.health {
         .Crashed { restarts, reason } => (
@@ -28,203 +33,176 @@ pub fn draw_crash_banner(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         .Restarting { restarts, reason } => (
             true, true
             "clawban-workshop restarting (restart #$restarts) — boards remain responsive"
-            "Supervisor is bringing the 4th program back ($reason). Previous worlds marked Invalid."
+            "Bringing the world worker back ($reason). Previous worlds were marked Invalid."
         )
         .Running { pid, restarts } if restarts > 0 && restarts != s.dismissed_restart => (
             true, false
             "clawban-workshop recovered (PID $pid · restart #$restarts)"
-            "Boards stayed responsive during recovery. Previous worlds were marked Invalid; re-boot to reconnect."
+            "Boards stayed responsive during recovery. Re-boot to reconnect."
         )
         _ => (false, false, "", "")
     }
     if !show { return }
     let tint = if is_down { t.shade(.Red) } else { t.shade(.Amber) }
     let text_tone: kit.Tone = if is_down { .RedText } else { .AmberText }
-    let style = v.style(ui.Style { bg: .Some(t.laid(tint, 0.12)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
+    let style = v.style(ui.Style { bg: .Some(t.laid(tint, 0.10)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
     v.row("crash_banner", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD, style }) { mut v =>
-        kit.symbol(mut v, "crash_icon", if is_down { "exclamationmark.octagon.fill" } else { "arrow.triangle.2.circlepath.circle.fill" }, t.icon(.Body), t.color(text_tone))
-        v.col("crash_words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        kit.symbol(mut v, "crash_icon", if is_down { "exclamationmark.octagon.fill" } else { "arrow.triangle.2.circlepath.circle.fill" }, t.icon(.Meta), t.color(text_tone))
+        v.col("crash_words", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
             v.text("crash_title", title, t.strong(mut v, .Meta, text_tone))
             v.text("crash_detail", detail, t.words(mut v, .Micro, .TextDim))
         }
         if !is_down && s.current_world() is .Some(w) && (w.state is .Invalid) {
-            kit.button(mut v, "reboot_world", "Re-boot World", kit.ButtonLook { kind: .Primary, icon: "arrow.clockwise" }, t, .RebootWorld)
+            kit.button(mut v, "reboot_world", "Re-boot World", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "arrow.clockwise" }, t, .RebootWorld)
         }
-        kit.button(mut v, "dismiss_crash", "Dismiss", kit.ButtonLook { kind: .Plain }, t, .DismissCrashBanner)
+        kit.button(mut v, "dismiss_crash", "Dismiss", kit.ButtonLook { kind: .Bare }, t, .DismissCrashBanner)
     }
     kit.rule(mut v, "crash_rule", t, .Hairline)
 }
 
-priv fn short_repo_name(repo: str) -> str {
-    let name = std.path.file_name(repo) ?? ""
-    if name.is_empty() { repo.clone() } else { name }
-}
-
-priv fn format_cold_start(ms: u64) -> str {
-    if ms >= 1_000 {
-        let secs = ms / 1_000
-        let tenths = (ms % 1_000) / 100
-        "Cold start ${secs}.${tenths}s"
-    } else {
-        "Cold start ${ms} ms"
-    }
-}
-
-/// Renders the World status header (Owned tier, branch, measured cold-start time, front-door proxy coverage,
-/// streaming cold-start build progress, and working Cancel / Stop buttons).
+/// Collapses healthy Live/Cold World state completely (0pt); renders ONE contextual row ONLY during active boot or failure.
 pub fn draw_boot_progress(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let .Some(w) = s.current_world() else { return }
-    if (w.state is .Cold) && w.logs.is_empty() && w.error.is_empty() { return }
-    let tint = state_tint(w.state, t)
+    if w.state is .Live { return }
     let booting = w.state is .Prepared | .Ready
-    let style = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
-    v.col("boot_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style }) { mut v =>
-        v.row("boot_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-            if (w.state is .Live) && w.front_door_port > 0 {
-                kit.badge(mut v, "world_owned", "Owned", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)), icon: "checkmark.shield.fill" }, t)
-            }
-            kit.badge(mut v, "world_state", w.state.label(), kit.BadgeLook { as_: .Pill, tint: .Some(tint), busy: if booting { .Some(.Blue) } else { .None } }, t)
-            if !w.branch.is_empty() {
-                kit.badge(mut v, "world_branch", w.branch, kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)), icon: "arrow.triangle.branch" }, t)
-            }
-            v.text("world_repo", short_repo_name(w.repo), t.strong(mut v, .Mono, .Text))
-            if !w.step.is_empty() && booting {
-                let progress = if w.total_steps > 0 && w.progress > 0 { " (${w.progress}/${w.total_steps})" } else { "" }
-                v.text("world_step", "${w.step}$progress", t.words(mut v, .Meta, .TextDim))
-            }
-            if (w.state is .Live) && w.front_door_port > 0 {
-                kit.badge(mut v, "world_cold_start", format_cold_start(w.cold_start_ms), kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Cyan)), icon: "bolt.fill" }, t)
-                kit.badge(mut v, "world_front_door", "127.0.0.1:${w.front_door_port}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)), icon: "lock.shield" }, t)
-                let uncov = s.web.uncovered_count()
-                let cov = std.num.max(s.web.covered_count(), w.proxy_requests)
-                let cov_label = if uncov == 0 { "Proxy 100% ($cov covered · 0 Uncovered)" } else { "$cov covered · $uncov Uncovered" }
-                kit.badge(mut v, "world_coverage", cov_label, kit.BadgeLook { as_: .Pill, tint: .Some(if uncov == 0 { t.shade(.Green) } else { t.shade(.Amber) }) }, t)
-                if w.proxy_rejected > 0 {
-                    kit.badge(mut v, "world_rejected", "${w.proxy_rejected} blocked (403)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
-                }
-                if w.otel_port > 0 {
-                    let otel_lbl = if w.otel_spans.is_empty() { "OTel :${w.otel_port} (idle)" } else { "OTel :${w.otel_port} (${w.otel_spans.len()} spans · 0 PII)" }
-                    kit.badge(mut v, "world_otel", otel_lbl, kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)), icon: "waveform.path.ecg" }, t)
-                }
-                if w.otel_rejected > 0 {
-                    kit.badge(mut v, "world_otel_rej", "${w.otel_rejected} OTel blocked (401/403)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
-                }
-            } else if w.port > 0 {
-                kit.badge(mut v, "world_port", "127.0.0.1:${w.port}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)) }, t)
-            }
-            v.space()
-            if booting {
-                kit.button(mut v, "cancel_boot", "Cancel", kit.ButtonLook { kind: .Danger, icon: "stop.circle", tip: "Cancel cold start and tear down child process group" }, t, .CancelBoot { id: w.id.clone() })
-            } else if w.state is .Live {
-                kit.button(mut v, "stop_world", "Stop World", kit.ButtonLook { kind: .Plain, icon: "stop.fill" }, t, .StopWorld { id: w.id.clone() })
-            } else if w.state is .Invalid | .Suspended {
-                kit.button(mut v, "retry_boot", "Boot Again", kit.ButtonLook { kind: .Primary, icon: "play.fill" }, t, .RebootWorld)
-            }
+    let failed = (w.state is .Invalid | .Suspended) && (!w.error.is_empty() || !w.logs.is_empty())
+    if !booting && !failed { return }
+    let bg = if failed { t.laid(t.shade(.Red), 0.08) } else { t.color(.Column) }
+    let style = v.style(ui.Style { bg: .Some(bg), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
+    v.row("boot_panel", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
+        let tone: kit.Tone = if failed { .RedText } else { .Cyan }
+        v.text("world_state", w.state.label(), t.strong(mut v, .Meta, tone))
+        v.text("world_repo", short_repo_name(w.repo), t.words(mut v, .Mono, .Text))
+        if booting && !w.step.is_empty() {
+            let progress = if w.total_steps > 0 && w.progress > 0 { " (${w.progress}/${w.total_steps})" } else { "" }
+            v.text("world_step", "${w.step}$progress", t.words(mut v, .Meta, .TextDim))
+        }
+        if booting && w.port > 0 {
+            v.text("world_port", "127.0.0.1:${w.port}", t.words(mut v, .Mono, .TextDim))
         }
         if !w.error.is_empty() {
             v.text("world_err", w.error, t.words(mut v, .Meta, .RedText))
+        } else if !w.logs.is_empty() {
+            let last = w.logs[w.logs.len() - 1].clone()
+            v.text("world_last_log", last.text, t.words(mut v, .Mono, .TextDim))
         }
-        let read_on = s.agent_read_repos.contains(w.repo)
-        v.row("agent_read_row", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-            kit.toggle(mut v, "agent_read_toggle", "Allow agents to read scrubbed Workshop evidence", kit.ToggleLook { on: read_on }, t, .ToggleAgentRead { repo: w.repo.clone() })
-            kit.badge(mut v, "agent_read_state", if read_on { "workshop_agent_read: On (Opt-In)" } else { "workshop_agent_read: Off (Default, User-Only)" }, kit.BadgeLook { as_: .Pill, tint: .Some(if read_on { t.shade(.Green) } else { t.shade(.Amber) }), icon: if read_on { "lock.open.fill" } else { "lock.fill" } }, t)
-            kit.badge(mut v, "scope_guard", "Board-Scoped Auth (Cross-Board Denied)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Blue)), icon: "checkmark.shield" }, t)
-        }
-        // Show the latest 6 streaming log lines during cold start or after failure/cancel.
-        if (booting || (w.state is .Invalid | .Suspended)) && !w.logs.is_empty() {
-            let log_box = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })
-            v.col("boot_logs", ui.Box { w: .Fill, gap: 2.0, style: log_box }) { mut v =>
-                let total = w.logs.len()
-                let start = if total > 6 { total - 6 } else { 0 }
-                for i in start..total {
-                    let line = w.logs[i].clone()
-                    let tone: kit.Tone = if line.stream == "stderr" { .RedText } else if line.stream == "system" { .TextDim } else { .Text }
-                    v.text("log_${line.seq}", "[${line.stream}] ${line.text}", t.words(mut v, .Mono, tone))
-                }
-            }
+        v.space()
+        if booting {
+            kit.button(mut v, "cancel_boot", "Cancel", kit.ButtonLook { kind: .Danger, icon: "stop.circle" }, t, .CancelBoot { id: w.id.clone() })
+        } else {
+            kit.button(mut v, "retry_boot", "Boot Again", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "play.fill" }, t, .RebootWorld)
         }
     }
     kit.rule(mut v, "boot_rule", t, .Hairline)
 }
 
-priv fn format_ms_tenths(ms: f64) -> str {
-    let tenths = (ms * 10.0).to_u64()
-    let whole = tenths / 10
-    let frac = tenths % 10
-    "${whole}.${frac} ms"
-}
-
-/// Renders the World Graph status panel (BloodDB v0.4.1 health, pre-write Clean 0-PII redaction badge,
-/// startup `ERR_TORN_TAIL` / sorted JSON rebuild state, fact/edge/`rev:*` counts, snapshot readout, and Rebuild button).
-pub fn draw_graph_status(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+/// Clean repository map overview inside `Inspector.Graph` (zero BloodDB byte/parity plumbing).
+pub fn draw_graph_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let g = s.graph
-    if !g.ready && g.recovery.is_empty() && g.error.is_empty() { return }
-    let ok = g.ready && g.verified && g.error.is_empty()
-    let rec_tint = if g.recovery.contains("TORN") || g.recovery.contains("Rebuilt") { t.shade(.Cyan) } else if ok { t.shade(.Green) } else { t.shade(.Amber) }
-    let style = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
-    v.col("graph_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style }) { mut v =>
-        v.row("graph_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-            kit.badge(mut v, "graph_title", "World Graph · BloodDB v0.4.1", kit.BadgeLook { as_: .Pill, tint: .Some(if ok { t.shade(.Green) } else { t.shade(.Amber) }), icon: "point.3.connected.trianglepath.dotted" }, t)
-            kit.badge(mut v, "graph_clean", "Pre-Write Clean · 0 PII", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)), icon: "lock.shield.fill" }, t)
-            if !g.recovery.is_empty() {
-                kit.badge(mut v, "graph_recovery", g.recovery, kit.BadgeLook { as_: .Pill, tint: .Some(rec_tint) }, t)
-            }
-            if g.verified {
-                kit.badge(mut v, "graph_verified", "Verified", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)), icon: "checkmark.circle.fill" }, t)
-            }
-            v.space()
-            kit.button(mut v, "rebuild_graph", "Rebuild from JSON", kit.ButtonLook { kind: .Plain, icon: "arrow.triangle.2.circlepath", tip: "Delete .bdb and rebuild from sorted plain JSON originals" }, t, .RebuildGraph)
-        }
-        v.row("graph_stats", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD }) { mut v =>
-            v.text("graph_counts", "${g.facts} facts · ${g.edges} edges · ${g.rev_edges} rev:* · commit #${g.head_commit}", t.strong(mut v, .Mono, .Text))
-            kit.badge(mut v, "graph_branch", "branch: ${g.branch}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)) }, t)
-            if !g.latest_snapshot.is_empty() {
-                kit.badge(mut v, "graph_snap", "snap: ${g.latest_snapshot} (${g.snapshots.len()})", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Blue)) }, t)
-            }
-            kit.badge(mut v, "graph_3hop", "3-hop ${format_ms_tenths(g.last_3hop_ms)}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)) }, t)
-            if g.last_rebuild_ms > 0.0 {
-                kit.badge(mut v, "graph_rebuild_ms", "rebuild ${format_ms_tenths(g.last_rebuild_ms)}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Cyan)) }, t)
-            }
-            if !g.last_query_digest.is_empty() {
-                kit.badge(mut v, "graph_parity", "parity:${g.last_query_digest}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)) }, t)
-            }
-            v.space()
-            v.text("graph_sizes", "JSON ${g.originals_bytes} B · .bdb ${g.bdb_bytes} B", t.words(mut v, .Micro, .TextDim))
-        }
-        if !g.error.is_empty() {
-            v.text("graph_err", g.error, t.words(mut v, .Meta, .RedText))
-        }
+    if !g.ready && g.recovery.is_empty() && g.error.is_empty() {
+        v.text("graph_empty", "No repository map loaded yet. Open a repository or run Learn to index routes and entities.", t.words(mut v, .Meta, .TextDim))
+        return
     }
-    kit.rule(mut v, "graph_rule", t, .Hairline)
+    v.row("g_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+        v.text("g_title", "Repository Map", t.strong(mut v, .Meta, .Text))
+        v.text("g_branch", g.branch, t.words(mut v, .Mono, .TextDim))
+        v.space()
+        kit.button(mut v, "rebuild_graph", "Rebuild", kit.ButtonLook { kind: .Plain, icon: "arrow.triangle.2.circlepath" }, t, .RebuildGraph)
+    }
+    let card = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+    v.col("g_summary", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card }) { mut v =>
+        v.text("g_counts", "${g.facts} facts · ${g.edges} links · commit #${g.head_commit}", t.words(mut v, .Mono, .Text))
+        if !g.latest_snapshot.is_empty() {
+            v.text("g_snap", "Latest snapshot: ${g.latest_snapshot} (${g.snapshots.len()} saved)", t.words(mut v, .Meta, .TextDim))
+        }
+        if !g.error.is_empty() { v.text("g_err", g.error, t.words(mut v, .Meta, .RedText)) }
+    }
+    v.text("g_hint", "Storage, rebuild timing, and parity checks live in Diagnostics.", t.words(mut v, .Micro, .TextFaint))
 }
 
-/// Renders the unapproved-repo boot-command approval sheet over the Workshop screen showing exact commands and cwd.
-pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
-    if s.pending_mcp_server is .Some(name) {
-        if s.mcp.servers.find({ x => x.name == name }) is .Some(srv) { draw_mcp_approval_sheet(mut v, key, srv, t); return }
+/// Technical health, storage, permissions, MCP internals, and dev gauntlet inside `Inspector.Diagnostics`.
+pub fn draw_diagnostics_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let card = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+    // 1. World & Worker health
+    v.col("diag_world", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card }) { mut v =>
+        v.text("dw_hdr", "World & Worker", t.strong(mut v, .Meta, .Text))
+        let h_txt = match s.health {
+            .Starting => "Worker starting"
+            .Running { pid, restarts } => "Worker PID $pid · restarts: $restarts"
+            .Crashed { restarts, reason } => "Crashed (restart #$restarts): $reason"
+            .Restarting { restarts, reason } => "Restarting (#$restarts): $reason"
+        }
+        v.text("dw_health", h_txt, t.words(mut v, .Mono, .TextDim))
+        if s.current_world() is .Some(w) {
+            v.text("dw_state", "${short_repo_name(w.repo)} · ${w.state.label()} · branch ${w.branch}", t.words(mut v, .Mono, .Text))
+            if w.front_door_port > 0 {
+                let cov = std.num.max(s.web.covered_count(), w.proxy_requests)
+                let uncov = s.web.uncovered_count()
+                v.text("dw_proxy", "Cold start ${format_cold_start(w.cold_start_ms)} · 127.0.0.1:${w.front_door_port} · $cov covered / $uncov uncovered", t.words(mut v, .Micro, .TextDim))
+                if w.proxy_rejected > 0 { v.text("dw_rej", "Proxy blocked: ${w.proxy_rejected} (403)", t.words(mut v, .Micro, .AmberText)) }
+            }
+            if w.otel_port > 0 {
+                v.text("dw_otel", "OTel :${w.otel_port} · ${w.otel_spans.len()} spans · ${w.otel_rejected} blocked (401/403)", t.words(mut v, .Micro, .TextDim))
+            }
+            if w.state is .Live {
+                kit.button(mut v, "diag_stop", "Stop World", kit.ButtonLook { kind: .Plain, icon: "stop.fill" }, t, .StopWorld { id: w.id.clone() })
+            }
+        }
     }
-    let .Some(approval) = s.pending_approval else { return }
-    if approval.approved { return }
-    let scrim = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Canvas), 0.72)), overlay: true })
+    // 2. Agent Read Permissions (default off, user-only opt-in)
+    let perm_repo = if s.current_world() is .Some(w) { w.repo.clone() } else { s.selected_repo.clone() }
+    if !perm_repo.is_empty() {
+        let read_on = s.agent_read_repos.contains(perm_repo)
+        v.col("diag_perms", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card }) { mut v =>
+            v.text("dp_hdr", "World Permissions", t.strong(mut v, .Meta, .Text))
+            kit.toggle(mut v, "agent_read_toggle", "Allow agents to read scrubbed Workshop evidence", kit.ToggleLook { on: read_on }, t, .ToggleAgentRead { repo: perm_repo })
+            v.text("dp_state", if read_on { "workshop_agent_read: On (Opt-In) · Board-Scoped Auth" } else { "workshop_agent_read: Off (Default, User-Only) · Board-Scoped Auth" }, t.words(mut v, .Micro, .TextDim))
+        }
+    }
+    // 3. BloodDB & World Graph internals
+    let g = s.graph
+    if g.ready || !g.recovery.is_empty() || !g.error.is_empty() {
+        v.col("diag_graph", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card }) { mut v =>
+            v.row("dg_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("dg_title", "World Graph · BloodDB v0.4.1", t.strong(mut v, .Meta, .Text))
+                v.space()
+                kit.button(mut v, "diag_rebuild", "Rebuild from JSON", kit.ButtonLook { kind: .Plain }, t, .RebuildGraph)
+            }
+            v.text("dg_counts", "${g.facts} facts · ${g.edges} edges · ${g.rev_edges} rev:* · commit #${g.head_commit}", t.words(mut v, .Mono, .TextDim))
+            v.text("dg_perf", "3-hop ${format_ms_tenths(g.last_3hop_ms)} · JSON ${g.originals_bytes} B · .bdb ${g.bdb_bytes} B", t.words(mut v, .Mono, .TextDim))
+            if !g.recovery.is_empty() { v.text("dg_rec", "Recovery: ${g.recovery}", t.words(mut v, .Micro, .TextDim)) }
+            if !g.last_query_digest.is_empty() { v.text("dg_parity", "parity:${g.last_query_digest}", t.words(mut v, .Mono, .TextDim)) }
+            if !g.error.is_empty() { v.text("dg_err", g.error, t.words(mut v, .Micro, .RedText)) }
+        }
+    }
+    // 4. Outbound MCP process isolation telemetry
+    if !s.mcp.servers.is_empty() || s.mcp.total_spawns > 0 {
+        v.col("diag_mcp", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card }) { mut v =>
+            v.text("dm_hdr", "MCP Process Isolation", t.strong(mut v, .Meta, .Text))
+            v.text("dm_stats", "${s.mcp.spawns_before_approval} pre-approval spawns · ${s.mcp.total_spawns} spawned (FD_CLOEXEC · 0 leaked FDs)", t.words(mut v, .Mono, .TextDim))
+        }
+    }
+    // 5. Dev 4-Archetype Synthetic Gauntlet (Diagnostics only)
+    draw_gauntlet_diagnostics(mut v, s, t)
+}
+
+/// Renders the required unapproved-repo boot-command approval sheet showing exact commands and cwd before execution.
+pub fn draw_boot_approval_sheet(mut v: ui.View<In>, key: str, approval: data.WorldApproval, t: kit.Theme) {
+    let scrim = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Canvas), 0.72)), overlay: true, blocks_input: true })
     v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Escape)
         v.describe(0, "Approve Boot Commands")
-        let card = v.style(ui.Style {
-            bg: .Some(t.color(.Card))
-            radius: kit.RADIUS_LG
-            pad: ui.Insets.all(kit.SPACE_XL)
-            border_w: 1.0
-            border: .Some(t.color(.ToolbarBorder))
-        })
-        v.col("approval_sheet", ui.Box { w: kit.pt(620.0), gap: kit.SPACE_MD, style: card }) { mut v =>
+        let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_XL), border_w: 1.0, border: .Some(t.color(.ToolbarBorder)) })
+        v.col("approval_sheet", ui.Box { w: kit.pt(600.0), gap: kit.SPACE_MD, style: card }) { mut v =>
             v.row("sheet_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
                 kit.symbol(mut v, "shield", "checkmark.shield.fill", t.icon(.Title), t.color(.AmberText))
                 v.text("title", "Approve Boot Commands", t.strong(mut v, .Title, .Text))
             }
-            v.text("explain", if approval.reason.is_empty() { "Review these exact commands before Workshop executes them." } else { approval.reason.clone() }, t.words(mut v, .Body, .TextDim))
+            v.text("explain", if approval.reason.is_empty() { "Review these exact commands before Workshop runs them." } else { approval.reason.clone() }, t.words(mut v, .Body, .TextDim))
             let meta_box = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })
             v.col("meta", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: meta_box }) { mut v =>
                 v.text("repo_line", "Repository: ${approval.repo}", t.words(mut v, .Mono, .Text))
-                v.text("cwd_line", "Working directory (cwd): ${approval.cwd}", t.words(mut v, .Mono, .TextDim))
+                v.text("cwd_line", "Working directory: ${approval.cwd}", t.words(mut v, .Mono, .TextDim))
             }
             let cmd_box = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })
             v.col("cmds", ui.Box { w: .Fill, gap: kit.SPACE_SM, style: cmd_box }) { mut v =>
@@ -233,16 +211,16 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
                     let step = approval.commands[i].clone()
                     let step_cwd = if step.cwd.is_empty() { approval.cwd.clone() } else { step.cwd.clone() }
                     v.col("step_$i", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                        v.text("step_name_$i", "${i + 1}. ${step.name} (cwd: $step_cwd)", t.strong(mut v, .Meta, .Text))
-                        v.text("step_cmd_$i", step_cmd_line(step), t.words(mut v, .Mono, .Blue))
+                        v.text("step_name_$i", "${i + 1}. ${step.name} ($step_cwd)", t.strong(mut v, .Meta, .Text))
+                        v.text("step_cmd_$i", step_cmd_line(step), t.words(mut v, .Mono, .Cyan))
                     }
                 }
             }
-            v.text("guard_note", "Scoped to Clawban worktrees and 127.0.0.1 loopback ports. Child processes inherit 0 engine.sock FDs.", t.words(mut v, .Micro, .TextFaint))
+            v.text("guard_note", "Scoped to this worktree and local loopback ports.", t.words(mut v, .Micro, .TextFaint))
             v.row("sheet_actions", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
                 v.space()
                 kit.button(mut v, "cancel_approval", "Cancel", kit.ButtonLook { kind: .Plain }, t, .DismissApproval)
-                kit.button(mut v, "approve_boot", "Approve & Boot", kit.ButtonLook { kind: .Primary, icon: "checkmark.circle.fill" }, t, .ApproveBoot)
+                kit.button(mut v, "approve_boot", "Approve & Boot", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "checkmark.circle.fill" }, t, .ApproveBoot)
             }
         }
     }
