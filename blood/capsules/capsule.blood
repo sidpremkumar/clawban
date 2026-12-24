@@ -1,0 +1,87 @@
+/// `Clean`-redacted Spatial Evidence Bundles, `base.Fence` agent dispatch payloads, and SHA-256 frozen Capsules.
+namespace capsules
+
+@derive(std.Json, Eq, Show) pub struct SemanticAnchor { pub rank: u8, pub kind: str, pub value: str }
+@derive(std.Json, Copy, Eq, Show) pub struct Bounds { pub x: i64 = 0, pub y: i64 = 0, pub w: i64 = 0, pub h: i64 = 0 }
+@derive(std.Json, Copy, Eq, Show) pub enum AssertionKind { TextEquals, TextContains, ElementVisible, StatusEquals, CountEquals, NoteSynced }
+@derive(std.Json, Eq, Show) pub struct CapsuleStep { pub kind: str, pub anchor: str, pub value: str = "" }
+@derive(std.Json, Eq, Show) pub struct CapsuleAssertion { pub name: str, pub kind: AssertionKind, pub anchor: str, pub expected: str }
+
+@derive(Eq, Show)
+pub struct RawPin {
+    pub tag: str = "", pub selector: str = "", pub test_id: str = "", pub aria_role: str = "", pub aria_name: str = ""
+    pub source: str = "", pub href: str = "", pub url: str = "", pub raw_text: str = "", pub pin_mode: bool = false
+    pub bounds: Bounds = Bounds {}, pub requests: Vec<str> = [], pub schedule_json: str = ""
+}
+
+@derive(Eq)
+pub struct SpatialEvidenceBundle {
+    pub id: redact.CleanId, pub tag: str, pub anchors: Vec<SemanticAnchor>, pub href_route: str
+    pub bounds: Bounds, pub crop_ref: str, pub requests: Vec<str>, pub schedule_json: str
+    pub tier: workshop.TrustTier, pub pin_mode: bool, pub clean_fact: redact.CleanFact
+}
+
+priv fn clean_val(raw: str, redactor: keys.Redactor, max_len: u64 = 96) -> str {
+    redact.strip_secrets_and_pii(base.first_chars(raw.trim(), max_len), redactor).trim().clone()
+}
+
+/// Builds a `Clean`-redacted `SpatialEvidenceBundle` with ranked semantic anchors (`testId` > ARIA > source > selector).
+pub fn build_spatial_bundle(raw: RawPin, tier: workshop.TrustTier, scrambler: redact.Scrambler, redactor: keys.Redactor)
+    -> SpatialEvidenceBundle needs { outside.Hashes } {
+    let anchors: Vec<SemanticAnchor> = []
+    let tid = clean_val(raw.test_id, redactor, 64)
+    if !tid.is_empty() { anchors.push(SemanticAnchor { rank: 1, kind: "testId", value: tid }) }
+    let (ar, an) = (clean_val(raw.aria_role, redactor, 32), clean_val(raw.aria_name, redactor, 80))
+    if !ar.is_empty() || !an.is_empty() {
+        anchors.push(SemanticAnchor { rank: 2, kind: "aria", value: if !ar.is_empty() && !an.is_empty() { "$ar:$an" } else if !ar.is_empty() { ar } else { an } })
+    }
+    let src = clean_val(raw.source, redactor, 80)
+    if !src.is_empty() { anchors.push(SemanticAnchor { rank: 3, kind: "source", value: src }) }
+    let sel = clean_val(raw.selector, redactor, 96)
+    if !sel.is_empty() { anchors.push(SemanticAnchor { rank: 4, kind: "selector", value: sel }) }
+    let tag = std.text.lower(clean_val(raw.tag, redactor, 24))
+    let route = if !raw.url.is_empty() { redact.normalize_route(raw.url, redactor) } else { "/" }
+    let href_route = if !raw.href.is_empty() { redact.normalize_route(raw.href, redactor) } else { "" }
+    let crop_seed = "$route|$tag|${raw.bounds.x},${raw.bounds.y},${raw.bounds.w},${raw.bounds.h}"
+    let crop_ref = "crop:${std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(crop_seed)))[..16]}"
+    let clean_fact = redact.clean(redact.RawEvent { kind: "capsule", event_name: "pin.bundle", raw_id: "$crop_seed|${raw.selector}", id_prefix: "f", route, method: "GET", status_code: 200, action_order: 1, raw_body: raw.raw_text.clone() }, scrambler, redactor)
+    SpatialEvidenceBundle {
+        id: clean_fact.id(), tag, anchors, href_route, bounds: raw.bounds, crop_ref
+        requests: [redact.strip_secrets_and_pii(base.first_chars(r, 120), redactor) for r in raw.requests]
+        schedule_json: redact.strip_secrets_and_pii(raw.schedule_json, redactor), tier, pin_mode: raw.pin_mode, clean_fact
+    }
+}
+
+pub fn SpatialEvidenceBundle.primary_anchor(b: SpatialEvidenceBundle) -> str {
+    if b.anchors.is_empty() { b.tag.clone() } else { "${b.anchors[0].kind}=${b.anchors[0].value}" }
+}
+
+/// Wraps extracted DOM text + bundle metadata in a per-message `base.Fence` (`redact.FencedDom`) before agent dispatch.
+pub fn fence_for_agent(bundle: SpatialEvidenceBundle, raw_dom_text: str, random: std.Uuid, redactor: keys.Redactor) -> redact.FencedDom {
+    redact.fence_dom("tier=${bundle.tier.label()} tag=${bundle.tag} anchor=${bundle.primary_anchor()} crop=${bundle.crop_ref} bounds=${bundle.bounds.x},${bundle.bounds.y},${bundle.bounds.w}x${bundle.bounds.h}\ndom=$raw_dom_text", random, redactor, 2048)
+}
+
+/// Executable Capsule frozen with a SHA-256 `check_digest` via `outside.Hashes` (Apple CommonCrypto).
+@derive(std.Json, Eq)
+pub struct Capsule {
+    pub id: str, pub commit: str, pub world_recipe: str, pub persona: str = "alice", pub start_route: str = "/"
+    pub seed: u64 = 1, pub steps: Vec<CapsuleStep> = [], pub schedule_json: str = "", pub clock_offset_ms: i64 = 0
+    pub assertion: CapsuleAssertion, pub evidence_id: str = "", pub check_digest: str = ""
+}
+
+@derive(std.Json)
+priv struct DigestInput { persona: str, start_route: str, seed: u64, steps: Vec<CapsuleStep>, schedule_json: str, clock_offset_ms: i64, assertion: CapsuleAssertion }
+
+pub fn compute_check_digest(c: Capsule) -> str needs { outside.Hashes } {
+    let payload = std.json.encode<DigestInput>(DigestInput { persona: c.persona.clone(), start_route: c.start_route.clone(), seed: c.seed, steps: c.steps.clone(), schedule_json: c.schedule_json.clone(), clock_offset_ms: c.clock_offset_ms, assertion: c.assertion.clone() })
+    std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(payload)))
+}
+
+pub fn Capsule.freeze(c: Capsule) -> Capsule needs { outside.Hashes } { let out = c.clone(); out.check_digest = compute_check_digest(out); out }
+
+pub fn Capsule.verify_digest(c: Capsule) -> Result<(), str> needs { outside.Hashes } {
+    if c.check_digest.len() != 64 { return .Err("ERR_CHECK_TAMPERED: missing or invalid SHA-256 check_digest") }
+    let expected = compute_check_digest(c)
+    if expected != c.check_digest { return .Err("ERR_CHECK_TAMPERED: Capsule check_digest mismatch (frozen=${base.first_chars(c.check_digest, 12)}, actual=${base.first_chars(expected, 12)})") }
+    .Ok(())
+}

@@ -322,3 +322,51 @@ test "Learn diff and commit time-travel drawer shows counts, Failed exclusion, M
     r.on(.QuerySnapshot { snapshot: "commit-a1b2c3d4" })
     assert r.a.s.outs == [.QuerySnapshot { snapshot: "commit-a1b2c3d4" }]
 }
+
+test "Pin Mode toggle, pinned button + a[href] no-nav badges, Pin -> Capsule, and 6-run Red->Green verdict card" {
+    let r = rig()
+    r.on(.TogglePinMode)
+    assert r.a.s.pin_mode
+    assert r.a.s.outs == [.SetPinMode { on: true }]
+    r.a.s.outs.clear()
+
+    r.a.s.record_pin(data.PinnedPinInfo {
+        id: "f:1111222233334444", tag: "button", primary_anchor: "testId=save-refetch-btn"
+        bounds: "16,90 120x32", crop_ref: "crop:aaaa1111bbbb2222", tier: "Owned", pin_mode: true, fence_tag: "abcd1234567890ef"
+    })
+    r.a.s.record_pin(data.PinnedPinInfo {
+        id: "f:5555666677778888", tag: "a", primary_anchor: "testId=orders-link", href_route: "/orders"
+        bounds: "310,90 140x24", crop_ref: "crop:cccc3333dddd4444", tier: "Foreign", pin_mode: true, fence_tag: "fedc0987654321ab"
+    })
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1700, restarts: 0 }
+        capsule: data.CapsuleState {
+            id: "cap-1", repo: "/work/demo", commit: "base", head_ref: "fix", persona: "alice", start_route: "/"
+            anchor: "testId=rendered-note", assertion_name: "stale_refetch_synced"
+            check_digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            verdict: "Passed", flaky: false, failing_assertion: "stale_refetch_synced"
+            reason: "3/3 base red (stale_refetch_synced) -> 3/3 head green"
+            runs: [
+                data.CapsuleRunInfo { phase: "base", index: 1, status: "FAIL" }
+                data.CapsuleRunInfo { phase: "base", index: 2, status: "FAIL" }
+                data.CapsuleRunInfo { phase: "base", index: 3, status: "FAIL" }
+                data.CapsuleRunInfo { phase: "head", index: 1, status: "PASS" }
+                data.CapsuleRunInfo { phase: "head", index: 2, status: "PASS" }
+                data.CapsuleRunInfo { phase: "head", index: 3, status: "PASS" }
+            ]
+        }
+    })
+    r.step()
+
+    assert r.says("Pin Mode: On") && r.says("PIN MODE")
+    assert r.says("Clean") && r.says("0 PII") && r.says("base.Fence")
+    assert r.says("testId=save-refetch-btn") && r.says("testId=orders-link") && r.says("href=/orders (no-nav)")
+    assert r.says("sha256:0123456789abcdef") && r.says("base#1:FAIL") && r.says("head#3:PASS")
+    assert r.says("3/3 base red (stale_refetch_synced) -> 3/3 head green")
+
+    r.on(.FreezeCapsule)
+    assert r.a.s.outs.any({ o => o is .FreezeCapsule { assertion_name: "stale_refetch_synced", .. } })
+    r.a.s.outs.clear()
+    r.on(.RunCapsule {})
+    assert r.a.s.outs.any({ o => o is .RunCapsule { base_ref: "base", head_ref: "fix", .. } })
+}

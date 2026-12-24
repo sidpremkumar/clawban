@@ -1,0 +1,91 @@
+/// Clawban 3x Base Red -> 3x Head Green Capsule Runner (S7 / D10 / D2).
+namespace capsules
+
+@derive(std.Json, Eq, Show) pub enum RunOutcome { Passed, AssertionFailed { assertion: str, detail: str }, Crashed { why: str } }
+@derive(std.Json, Eq, Show) pub struct SingleRun { pub phase: str, pub index: u8, pub outcome: RunOutcome, pub duration_ms: f64 = 0.0 }
+@derive(std.Json, Copy, Eq, Show) pub enum CapsuleVerdict { Passed, Failed, Blocked, Inconclusive }
+pub fn CapsuleVerdict.label(v: CapsuleVerdict) -> str { match v { .Passed => "Passed", .Failed => "Failed", .Blocked => "Blocked", .Inconclusive => "Inconclusive" } }
+
+@derive(std.Json, Eq)
+pub struct CapsuleResult {
+    pub capsule_id: str, pub check_digest: str, pub verdict: CapsuleVerdict, pub flaky: bool = false
+    pub failing_assertion: str = "", pub base_runs: Vec<SingleRun> = [], pub head_runs: Vec<SingleRun> = [], pub reason: str = ""
+}
+
+pub shareable service CapsuleExecutor { fn run_once(capsule: Capsule, target_ref: str, phase: str, index: u8) -> SingleRun; }
+
+/// Validates frozen SHA-256 `check_digest`, requires 3/3 base red on named assertion (crash != red), and 3/3 head green (1/3 or 2/3 -> Inconclusive Flaky).
+pub fn run_red_to_green(capsule: Capsule, base_ref: str, head_ref: str) -> CapsuleResult needs { CapsuleExecutor, outside.Hashes } {
+    if capsule.verify_digest() is .Err(why) {
+        return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Blocked, reason: why }
+    }
+    let want = capsule.assertion.name.clone()
+    let (base_runs, head_runs): (Vec<SingleRun>, Vec<SingleRun>) = ([], [])
+    let (base_named_fail, base_pass, base_wrong): (u8, u8, u8) = (0, 0, 0)
+    let crash_why = ""
+    for i in 1..4u8 {
+        let run = CapsuleExecutor.run_once(capsule, base_ref, "base", i)
+        match run.outcome {
+            .AssertionFailed { assertion, .. } => if assertion == want { base_named_fail += 1 } else { base_wrong += 1 }
+            .Passed => base_pass += 1
+            .Crashed { why } => if crash_why.is_empty() { crash_why = why.clone() }
+        }
+        base_runs.push(run)
+    }
+    if !crash_why.is_empty() {
+        return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Blocked, failing_assertion: want, base_runs, reason: "Base crashed (crash does not count as valid red): $crash_why" }
+    }
+    if base_named_fail == 1 || base_named_fail == 2 {
+        return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Inconclusive, flaky: true, failing_assertion: want, base_runs, reason: "Base run flaky ($base_named_fail/3 red on '$want') -> Inconclusive (Flaky)" }
+    }
+    if base_named_fail != 3 {
+        let why = if base_wrong > 0 { "Base failed wrong assertion ($base_wrong/3), expected '$want'" } else { "Base did not fail on '$want' ($base_pass/3 passed)" }
+        return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Blocked, failing_assertion: want, base_runs, reason: why }
+    }
+    let (head_pass, head_fail): (u8, u8) = (0, 0)
+    for i in 1..4u8 {
+        let run = CapsuleExecutor.run_once(capsule, head_ref, "head", i)
+        match run.outcome {
+            .Passed => head_pass += 1, .AssertionFailed { .. } => head_fail += 1
+            .Crashed { why } => if crash_why.is_empty() { crash_why = why.clone() }
+        }
+        head_runs.push(run)
+    }
+    if !crash_why.is_empty() {
+        return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Blocked, failing_assertion: want, base_runs, head_runs, reason: "Head crashed: $crash_why" }
+    }
+    if head_pass == 3 {
+        return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Passed, failing_assertion: want, base_runs, head_runs, reason: "3/3 base red ($want) -> 3/3 head green" }
+    }
+    if head_pass == 1 || head_pass == 2 {
+        return CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Inconclusive, flaky: true, failing_assertion: want, base_runs, head_runs, reason: "Head run flaky ($head_pass/3 green, $head_fail/3 red) -> Inconclusive (Flaky)" }
+    }
+    CapsuleResult { capsule_id: capsule.id.clone(), check_digest: capsule.check_digest.clone(), verdict: .Failed, failing_assertion: want, base_runs, head_runs, reason: "Head still failing 3/3 on '$want'" }
+}
+
+@derive(std.Json) priv struct RaceCheckReply { ok: bool = false, synced: bool = false, rendered: str = "", committed: str = "", assertion: str = "" }
+
+priv fn is_safe_git_ref(r: str) -> bool {
+    if r.is_empty() || r.len() > 64 || r.starts_with("-") || r.contains("..") { return false }
+    let b: [u8] = r
+    for ch in b { if !(std.text.is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.' || ch == '/' || ch == '~' || ch == '^') { return false } }
+    true
+}
+
+/// Runs one git-ref fixture (`git show <ref>:server.py` -> ephemeral loopback check) with clean teardown and 0 orphans.
+pub layer LiveFixtureExecutor(repo: str): CapsuleExecutor needs { std.sys.Process, std.sys.Clock } {
+    fn run_once(capsule: Capsule, target_ref: str, phase: str, index: u8) -> SingleRun {
+        if !is_safe_git_ref(target_ref) { return SingleRun { phase: phase.clone(), index, outcome: .Crashed { why: "invalid git ref" } } }
+        let t0 = std.sys.Clock.now()
+        let script = "import json,os,subprocess,sys,tempfile,urllib.request\nrepo,ref,sched,run=sys.argv[1],sys.argv[2],sys.argv[3],int(sys.argv[4])\np=subprocess.run(['git','-C',repo,'show',f'{ref}:server.py'],capture_output=True)\nif p.returncode!=0: print(json.dumps({'crash':'git show failed: '+p.stderr.decode('utf-8','ignore').strip()})); sys.exit(0)\ntf=tempfile.NamedTemporaryFile('wb',suffix='.py',delete=False); tf.write(p.stdout); tf.close()\nproc=subprocess.Popen([sys.executable,tf.name,'--port','0'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)\ntry:\n  url=proc.stdout.readline().strip()\n  if not url.startswith('http://127.0.0.1:'): print(json.dumps({'crash':'server failed to boot: '+(proc.stderr.read() or 'no url')})); sys.exit(0)\n  req=urllib.request.Request(url+'/api/race-check',data=json.dumps({'note':'v2-fresh','schedule':sched,'run':run}).encode(),headers={'Content-Type':'application/json'},method='POST')\n  with urllib.request.urlopen(req,timeout=3) as r: print(r.read().decode())\nexcept Exception as e: print(json.dumps({'crash':str(e)}))\nfinally:\n  proc.terminate()\n  try: proc.wait(timeout=2)\n  except Exception: proc.kill(); proc.wait()\n  try: os.unlink(tf.name)\n  except Exception: pass"
+        let cmd = std.sys.command("/usr/bin/python3")
+        cmd.args = ["-c", script, repo.clone(), target_ref.clone(), capsule.schedule_json.clone(), "$index"]
+        let ran = std.sys.Process.run_status(cmd) catch { e => return SingleRun { phase: phase.clone(), index, outcome: .Crashed { why: e.kind.message() } } }
+        let ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+        let out = std.text.from_utf8_lossy(ran.stdout).trim().clone()
+        if out.contains("\"crash\"") { return SingleRun { phase: phase.clone(), index, outcome: .Crashed { why: base.first_chars(out, 160) }, duration_ms: ms } }
+        let .Ok(rep) = (try std.json.decode<RaceCheckReply>(out)) else { return SingleRun { phase: phase.clone(), index, outcome: .Crashed { why: "invalid runner response" }, duration_ms: ms } }
+        let outcome: RunOutcome = if rep.synced { .Passed } else { .AssertionFailed { assertion: if !rep.assertion.is_empty() { rep.assertion } else { capsule.assertion.name.clone() }, detail: "rendered='${rep.rendered}' != committed='${rep.committed}'" } }
+        SingleRun { phase: phase.clone(), index, outcome, duration_ms: ms }
+    }
+}

@@ -4,6 +4,7 @@ Package {
     entry: "mac.main"
     deps: [
         Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "capsules", source: .Path { path: "../capsules" }, caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
         Dep { name: "chat", source: .Path { path: "../chat" }, allow_ffi: true }
         Dep { name: "engine", source: .Path { path: "../engine" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
         Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
@@ -11,6 +12,8 @@ Package {
         Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
         Dep { name: "keys", source: .Path { path: "../keys" }, caps: [.Fs, .Random] }
         Dep { name: "kit", source: .Path { path: "../kit" }, allow_ffi: true }
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "redact", source: .Path { path: "../redact" }, caps: [.Fs, .Random], allow_ffi: true }
         Dep { name: "screens.board", source: .Path { path: "../screens/board" }, caps: [.Fs, .Random], allow_ffi: true }
         Dep { name: "screens.bridge", source: .Path { path: "../screens/bridge" }, caps: [.Fs, .Random], allow_ffi: true }
         Dep { name: "screens.captain", source: .Path { path: "../screens/captain" }, caps: [.Fs, .Random], allow_ffi: true }
@@ -29,5 +32,5 @@ Package {
     ]
     test_deps: [Dep { name: "hands", source: .Path { path: "../scripts/hands" }, caps: [] }]
     // What AppKit calls back, through Blood: one function an app, because it has to name the app's own types.
-    ffi: Ffi { symbols: ["clawban_live_frame"] }
+    ffi: Ffi { symbols: ["clawban_live_frame", "CC_SHA256"] }
 }

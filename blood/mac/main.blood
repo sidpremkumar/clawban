@@ -145,6 +145,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .Look { mode } => a.menu.mode = mode
         .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
         .ToggleWorkshop => return a.toggle_workshop(mut cmds)
+        .TogglePinMode => return a.on_workshop(.TogglePinMode, mut cmds)
         .Back => return a.on_side(.Back, mut cmds)
         .Forward => return a.on_side(.Forward, mut cmds)
         .NewCard => return a.new_card(mut cmds)
@@ -385,7 +386,7 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 /// How the saving goes: what was saved last, whether that went well, and whether the user knows.
 priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true }
 
-bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random }
+bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, outside.Hashes }
 
 /// A turn, with `hand` for what else is taken out of the app.
 priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -> bool needs { Screen } {
@@ -520,7 +521,8 @@ priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host }
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Stages, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Stages, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, outside.CommonCrypto, std.tasks.PoolTasks, Live } {
+        provide { outside.AppleHashes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let word = std.sys.Env.arg(0) ?? ""
@@ -534,5 +536,6 @@ pub fn main() -> u8 {
         }
         open_app(word)
         0
+        }
     }
 }

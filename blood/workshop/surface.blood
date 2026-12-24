@@ -9,6 +9,8 @@ pub enum SurfaceInput {
     Blur
     TypeText { selector: str, text: str }
     OptionKey { down: bool }
+    SetPinMode { on: bool }
+    PinSelector { selector: str }
     SetSchedule { json: str }
     SetChaos { json: str }
 }
@@ -21,6 +23,7 @@ priv struct WireInput {
     @std.Json(omit_empty: true) x: Option<f64> = .None
     @std.Json(omit_empty: true) y: Option<f64> = .None
     @std.Json(omit_empty: true) down: Option<bool> = .None
+    @std.Json(omit_empty: true) on: Option<bool> = .None
 }
 
 /// Serializes `SurfaceInput` to the JSON object `stage.m`'s `__workshopSendInput` expects.
@@ -32,10 +35,20 @@ pub fn SurfaceInput.to_json(input: SurfaceInput) -> str {
         .Blur => WireInput { kind: "blur" }
         .TypeText { selector, text } => WireInput { kind: "type", selector: if selector.is_empty() { .None } else { .Some(selector.clone()) }, text: .Some(text.clone()) }
         .OptionKey { down } => WireInput { kind: "option", down: .Some(down) }
+        .SetPinMode { on } => WireInput { kind: "pinMode", on: .Some(on) }
+        .PinSelector { selector } => WireInput { kind: "pin", selector: .Some(selector.clone()) }
         .SetSchedule { json } => return json.clone()
         .SetChaos { json } => return json.clone()
     }
     std.json.encode(w)
+}
+
+@derive(Eq, Show)
+pub struct PinHit {
+    pub tag: str = "", pub selector: str = "", pub test_id: str = "", pub aria_role: str = "", pub aria_name: str = ""
+    pub source: str = "", pub href: str = "", pub chain: Vec<str> = []
+    pub x: i64 = 0, pub y: i64 = 0, pub w: i64 = 0, pub h: i64 = 0
+    pub text: str = "", pub pin_mode: bool = false, pub url: str = ""
 }
 
 @derive(Eq, Show)
@@ -60,6 +73,8 @@ pub enum SurfaceEvent {
     TrustRefused(TrustRefusal)
     Hovered(XrayHit)
     XrayCleared { suppressed: bool }
+    Pinned(PinHit)
+    PinModeChanged { on: bool }
     Closed { why: str }
 }
 
@@ -181,6 +196,27 @@ pub fn parse_xray_payload(raw: str) -> Option<SurfaceEvent> {
     }
     if msg.kind == "clear" {
         return .Some(.XrayCleared { suppressed: msg.suppressed })
+    }
+    .None
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WirePin {
+    kind: str = "", tag: str = "", selector: str = "", test_id: str = "", aria_role: str = "", aria_name: str = ""
+    source: str = "", href: str = "", chain: Vec<str> = [], x: i64 = 0, y: i64 = 0, w: i64 = 0, h: i64 = 0
+    text: str = "", pin_mode: bool = false, url: str = "", on: bool = false
+}
+
+/// Parses a `STAGE_PIN` JSON payload emitted by `stage_pick.m` inside the isolated `workshop` world.
+pub fn parse_pin_payload(raw: str) -> Option<SurfaceEvent> {
+    let .Ok(m) = (try std.json.decode<WirePin>(raw)) else { return .None }
+    if m.kind == "pinMode" { return .Some(.PinModeChanged { on: m.on }) }
+    if m.kind == "pin" && (!m.selector.is_empty() || !m.tag.is_empty()) {
+        return .Some(.Pinned(PinHit {
+            tag: m.tag, selector: m.selector, test_id: m.test_id, aria_role: m.aria_role, aria_name: m.aria_name
+            source: m.source, href: m.href, chain: m.chain, x: m.x, y: m.y, w: m.w, h: m.h
+            text: m.text, pin_mode: m.pin_mode, url: m.url
+        }))
     }
     .None
 }

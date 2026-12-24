@@ -16,6 +16,8 @@ pub linear struct GraphOwner {
     priv order_seq: u64
     priv learn_seq: u64
     priv learn_state: data.LearnState
+    priv active_capsule: Option<capsules.Capsule>
+    priv capsule_state: data.CapsuleState
     priv last_target: Option<redact.CleanId>
     priv last_3hop_ms: f64
     priv last_rebuild_ms: f64
@@ -50,6 +52,8 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder) -> GraphOw
         order_seq: 0
         learn_seq: 0
         learn_state: data.LearnState {}
+        active_capsule: .None
+        capsule_state: data.CapsuleState {}
         last_target: .None
         last_3hop_ms: 0.0
         last_rebuild_ms: rebuild_ms
@@ -123,9 +127,9 @@ priv fn GraphOwner.refresh_query_digest(mut g: GraphOwner) needs { std.sys.Fs, s
     g.last_query_digest = hex[..16].clone()
 }
 
-/// Applies a World Graph or Repo Learn order. Returns `true` when state changed.
+/// Applies a World Graph, Repo Learn, or Capsule order. Returns `true` when state changed.
 pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, manager: worlds.Manager) -> bool
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, outside.Hashes } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Process, outside.Hashes } {
     match order {
         .RecordGraphSample { id, target_id, route, method, status, timing_ms, sql, raw_body, snapshot } => {
             g.order_seq += 1
@@ -292,8 +296,34 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mana
             }
             true
         }
+        .FreezeCapsule { id, repo, commit, persona, start_route, anchor, schedule_json, assertion_name, expected } => {
+            let (clean_route, clean_anchor) = (redact.normalize_route(start_route, g.redactor), redact.strip_secrets_and_pii(anchor, g.redactor))
+            let cap = capsules.Capsule { id: id.clone(), commit: commit.clone(), world_recipe: "workshop-demo", persona: persona.clone(), start_route: clean_route.clone(), seed: 1, steps: [capsules.CapsuleStep { kind: "click", anchor: clean_anchor.clone() }], schedule_json: redact.strip_secrets_and_pii(schedule_json, g.redactor), assertion: capsules.CapsuleAssertion { name: assertion_name.clone(), kind: .NoteSynced, anchor: clean_anchor.clone(), expected: expected.clone() } }.freeze()
+            g.order_seq += 1
+            let fact = redact.clean(redact.RawEvent { kind: "capsule", event_name: "capsule.frozen", raw_id: cap.id.clone(), id_prefix: "f", route: clean_route.clone(), method: "POST", status_code: 200, action_order: g.order_seq }, g.scrambler, g.redactor)
+            if take_store(mut g.store) is .Some(st) { let _ = (try st.put_fact(fact, g.main_branch)).is_ok(); put_store(mut g.store, move st) }
+            g.capsule_state = data.CapsuleState { id: cap.id.clone(), repo: repo.clone(), commit: commit.clone(), persona: cap.persona.clone(), start_route: clean_route, anchor: clean_anchor, schedule_json: cap.schedule_json.clone(), assertion_name: cap.assertion.name.clone(), check_digest: cap.check_digest.clone(), verdict: "Frozen" }
+            g.active_capsule = .Some(cap); g.refresh_query_digest(); true
+        }
+        .RunCapsule { repo, base_ref, head_ref, tamper_check } => {
+            let .Some(cap) = g.active_capsule.clone() else { g.capsule_state.error = "ERR_NO_CAPSULE: Freeze a Capsule before running."; return true }
+            if !tamper_check.is_empty() { cap.assertion.expected = tamper_check.clone() }
+            let result = provide { capsules.LiveFixtureExecutor(if !repo.is_empty() { repo.clone() } else { g.capsule_state.repo.clone() }) } { capsules.run_red_to_green(cap, base_ref, head_ref) }
+            let runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in result.base_runs]
+            for r in result.head_runs { runs.push(to_run_info(r)) }
+            g.capsule_state.commit = base_ref.clone(); g.capsule_state.head_ref = head_ref.clone(); g.capsule_state.verdict = result.verdict.label()
+            g.capsule_state.flaky = result.flaky; g.capsule_state.failing_assertion = result.failing_assertion; g.capsule_state.reason = result.reason.clone(); g.capsule_state.runs = runs; g.capsule_state.error = ""
+            let gate = if result.reason.contains("ERR_CHECK_TAMPERED") { "Tamper: Blocked (ERR_CHECK_TAMPERED)" } else if result.reason.contains("crash does not count") { "Crash: Blocked (not red)" } else if result.flaky { "2/3 Flaky: Inconclusive" } else { "" }
+            if !gate.is_empty() && !g.capsule_state.gates.contains(gate) { g.capsule_state.gates.push(gate) }
+            true
+        }
         _ => false
     }
+}
+
+priv fn to_run_info(r: capsules.SingleRun) -> data.CapsuleRunInfo {
+    let (status, detail): (str, str) = match r.outcome { .Passed => ("PASS", "green"), .AssertionFailed { assertion, detail } => ("FAIL", "$assertion: $detail"), .Crashed { why } => ("CRASH", why.clone()) }
+    data.CapsuleRunInfo { phase: r.phase.clone(), index: r.index, status, detail, duration_ms: r.duration_ms }
 }
 
 /// Projects newly captured reverse-proxy flows from live worlds through `blood/redact` into the World Graph.
@@ -332,6 +362,7 @@ pub fn GraphOwner.ingest_world_flows(mut g: GraphOwner, worlds: Vec<data.WorldSu
 }
 
 pub fn GraphOwner.learn_status(g: GraphOwner) -> data.LearnState { g.learn_state.clone() }
+pub fn GraphOwner.capsule_status(g: GraphOwner) -> data.CapsuleState { g.capsule_state.clone() }
 
 /// Builds the plain `data.GraphStatus` summary included in `clawban-workshop`'s `Heartbeat`.
 pub fn GraphOwner.status(g: GraphOwner) -> data.GraphStatus needs { std.sys.Fs } {

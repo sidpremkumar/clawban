@@ -1,0 +1,78 @@
+/// Workshop S7 Pin Mode status, `Clean` + `base.Fence` Spatial Evidence list, and 6-run Red->Green Capsule Verdict Card.
+namespace screens.workshop
+
+priv fn verdict_tint(verdict: str, t: kit.Theme) -> kit.Srgb {
+    match verdict { "Passed" => t.shade(.Green), "Inconclusive" => t.shade(.Amber), "Failed" | "Blocked" => t.shade(.Red), _ => t.shade(.Blue) }
+}
+
+priv fn run_tint(phase: str, status: str, t: kit.Theme) -> kit.Srgb {
+    if status == "CRASH" { t.shade(.Red) } else if phase == "base" { if status == "FAIL" { t.shade(.Red) } else { t.shade(.Amber) } } else if status == "PASS" { t.shade(.Green) } else { t.shade(.Red) }
+}
+
+/// Draws Pin Mode status, pinned Spatial Evidence Bundles, "Pin -> Capsule" / "Run Red->Green (3x)", and the 6-run verdict card.
+pub fn draw_capsule_panel(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let c = s.capsule
+    if !s.pin_mode && s.pins.is_empty() && c.id.is_empty() && c.verdict.is_empty() && c.error.is_empty() { return }
+    let bg = if s.pin_mode { t.laid(t.shade(.Purple), 0.10) } else { t.color(.Column) }
+    let style = v.style(ui.Style { bg: .Some(bg), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM), border_w: if s.pin_mode { 1.5 } else { 0.0 }, border: .Some(if s.pin_mode { t.color(.Purple) } else { t.color(.Hairline) }) })
+    v.col("capsule_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style }) { mut v =>
+        v.row("cap_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            let (hdr_lbl, hdr_ic) = if s.pin_mode { ("PIN MODE · ⇧⌘P · Click buttons or a[href] links (no nav)", "pin.fill") } else { ("Spatial Pin & Capsule (3x Red->Green)", "cube.box.fill") }
+            kit.badge(mut v, "pin_hdr", hdr_lbl, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)), icon: hdr_ic }, t)
+            if !s.pins.is_empty() {
+                kit.badge(mut v, "clean_ok", "Clean · 0 PII", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)), icon: "checkmark.shield" }, t)
+                kit.badge(mut v, "fence_ok", "base.Fence", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Blue)), icon: "lock.shield" }, t)
+            }
+            v.space()
+            kit.button(mut v, "pin_to_cap", "Pin -> Capsule", kit.ButtonLook { kind: .Plain, icon: "lock.doc" }, t, .FreezeCapsule)
+            kit.button(mut v, "run_r2g", "Run Red->Green (3x)", kit.ButtonLook { kind: .Primary, icon: "play.fill" }, t, .RunCapsule {})
+            if !s.pins.is_empty() { kit.button(mut v, "send_captain", "Send Fenced", kit.ButtonLook { kind: .Plain, icon: "paperplane" }, t, .DispatchPinToCaptain) }
+        }
+        if !s.pins.is_empty() {
+            let box_s = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+            v.col("pin_list", ui.Box { w: .Fill, gap: 2.0, style: box_s }) { mut v =>
+                for i in 0..s.pins.len() {
+                    let p = s.pins[i].clone()
+                    v.row("pin_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                        kit.badge(mut v, "ptag_$i", "<${p.tag}>", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)) }, t)
+                        v.text("panch_$i", p.primary_anchor, t.strong(mut v, .Mono, .Text))
+                        if !p.href_route.is_empty() { kit.badge(mut v, "phref_$i", "href=${p.href_route} (no-nav)", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)) }, t) }
+                        if !p.crop_ref.is_empty() { v.text("pcrop_$i", "${p.crop_ref} · ${p.bounds}", t.words(mut v, .Micro, .TextDim)) }
+                        v.space()
+                        if !p.fence_tag.is_empty() { kit.badge(mut v, "pfence_$i", "<untrusted-data-${p.fence_tag}>", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Blue)) }, t) }
+                    }
+                }
+            }
+        }
+        if !c.id.is_empty() || !c.verdict.is_empty() || !c.error.is_empty() {
+            let card_s = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_SM), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(verdict_tint(c.verdict, t).color()) })
+            v.col("verdict_card", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card_s }) { mut v =>
+                v.row("vcard_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                    let vlabel = if c.flaky { "${c.verdict} (Flaky)" } else if !c.verdict.is_empty() { c.verdict.clone() } else { "Frozen" }
+                    kit.badge(mut v, "verdict_pill", vlabel, kit.BadgeLook { as_: .Pill, tint: .Some(verdict_tint(c.verdict, t)) }, t)
+                    if !c.check_digest.is_empty() { kit.badge(mut v, "digest_pill", "sha256:${base.first_chars(c.check_digest, 16)}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Blue)) }, t) }
+                    if !c.assertion_name.is_empty() { v.text("assert_lbl", "check: ${c.assertion_name}", t.strong(mut v, .Mono, .Text)) }
+                    v.space()
+                    if !c.commit.is_empty() { v.text("refs_lbl", "${c.commit} -> ${if c.head_ref.is_empty() { "fix" } else { c.head_ref }}", t.words(mut v, .Mono, .TextDim)) }
+                }
+                if !c.runs.is_empty() {
+                    v.row("runs_row", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+                        for i in 0..c.runs.len() {
+                            let r = c.runs[i].clone()
+                            kit.badge(mut v, "run_$i", "${r.phase}#${r.index}:${r.status}", kit.BadgeLook { as_: .Mono, tint: .Some(run_tint(r.phase, r.status, t)) }, t)
+                        }
+                        v.space()
+                        for j in 0..c.gates.len() {
+                            let g = c.gates[j].clone()
+                            kit.badge(mut v, "gate_$j", g, kit.BadgeLook { as_: .Chip, tint: .Some(if g.contains("Flaky") { t.shade(.Amber) } else { t.shade(.Red) }) }, t)
+                        }
+                    }
+                }
+                if !c.reason.is_empty() { v.text("cap_reason", c.reason, t.words(mut v, .Meta, if c.verdict == "Passed" { .Green } else if c.verdict == "Inconclusive" { .AmberText } else { .RedText })) }
+                if !c.error.is_empty() { v.text("cap_err", c.error, t.words(mut v, .Meta, .RedText)) }
+            }
+        }
+        if !s.last_captain_dispatch.is_empty() { v.text("cap_dispatch", s.last_captain_dispatch, t.words(mut v, .Micro, .Blue)) }
+    }
+    kit.rule(mut v, "cap_rule", t, .Hairline)
+}
