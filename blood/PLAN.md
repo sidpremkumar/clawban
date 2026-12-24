@@ -59,11 +59,11 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 13,180 | 8,800 | | |
+| [2 Window](#2-window) | 13,180 | 8,900 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,590 | 4,400 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,800 | 4,160 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,200 | 27,400 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,200 | 28,100 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 21,730 | 13,030 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
@@ -147,7 +147,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 13,180 lines, 8,800 of tests.*
+*Budget: 13,180 lines, 8,900 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -204,7 +204,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 27,200 lines, 27,400 of tests.*
+*Budget: 27,200 lines, 28,100 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
