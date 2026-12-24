@@ -92,6 +92,9 @@ test "a card says what its agent does, and why it stays where it is" {
     assert does(with_agent(21, 12, "Run", .Running)) == .Working { since: "3h" }
     // Its turn ended, but not what it started.
     assert does(data.CardRow { background: true, ..with_agent(21, 12, "Watch", .Completed, .None, "Watching PR #12") }) == .Holding { says: "Watching PR #12" }
+    let kept: Option<str> = .Some("Stays in Doing.")
+    assert does(data.CardRow { stays: kept.clone(), ..with_agent(21, 12, "Run", .Running) }) == .Working { since: "3h", help: "Stays in Doing." }
+    assert does(data.CardRow { background: true, stays: kept, ..with_agent(21, 12, "Watch", .Completed, .None, "Watching PR #12") }) == .Holding { says: "Watching PR #12", help: "Stays in Doing." }
     assert does(with_agent(21, 12, "Ask", .Waiting, .Some(.Answer), "Which rope?")) == .Waiting { asks: "Waiting for you", detail: "Which rope?" }
     assert does(with_agent(21, 12, "Break", .Failed, .Some(.Failed), "The build broke")) == .Failed { why: "Agent failed", detail: "The build broke" }
     assert does(with_agent(21, 12, "Your turn", .Completed, .Some(.Look))) == .Waiting { asks: "Agent finished, your turn", detail: "" }
