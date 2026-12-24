@@ -417,6 +417,7 @@ impl shell.App<Win, Msg> for Mac {
             .QuitAsked => .Some(.Quit)
             .CloseAsked { win } => .Some(if win is .Quick { .Quick { it: .Close } } else { .Closed })
             .Reopened => .Some(.Reopened)
+            .Stepped { back } => .Some(.Do { it: if back { .Back } else { .Forward } })
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })

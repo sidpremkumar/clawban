@@ -546,6 +546,11 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         if sent_by(l.bar, line) is .Some(msg) { l.send(msg) }
     }
     loop {
+        let side = Native.side_next()
+        if side == 0 { break }
+        l.hear(.Stepped { back: side == 1 })
+    }
+    loop {
         let line = Native.tray_picked()
         if line < 0 { break }
         let sent: Option<Msg> = if l.tray is .Some(tray) { sent_by(tray.menu, line) } else { .None }

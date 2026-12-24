@@ -28,6 +28,10 @@ priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut
     let c = s.talks[s.now]
     if s.has_bar { s.draw_header(t, mut v) }
     v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if c.has_box() {
+            v.surface("drops", slot_of(s.now) + kit.composer.DROPS, .Fill, .Fill)
+            v.decorative()
+        }
         if c.is_empty() { kit.empty_state(mut v, "nothing", if c.opening { .Loading } else { .Empty }, "bubble.left", if c.opening { "Opening the chat" } else { "No messages yet" }, "", t) { _ => } } else {
             kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v, { mut v, item => card(mut v, item) }) })
         }
@@ -36,8 +40,20 @@ priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut
                 kit.icon_button(mut v, "latest", "Jump to latest", "arrow.down", kit.ButtonLook { kind: .Plain, on: .Some(true) }, t, .Latest)
             }
         }
+        if c.has_box() && c.draft.dropping { draw_dropping(t, mut v) }
     }
     if !c.sel.is_empty() { v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopySelected) }
+}
+
+/// Over the messages while files are held over the chat.
+priv fn draw_dropping(t: kit.Theme, mut v: ui.View<In>) {
+    let look = ui.Style { bg: .Some(t.color(.SelectionFill)), border: .Some(t.color(.FocusRing)), border_w: 2.0, radius: kit.RADIUS_MD }
+    v.col("dropping", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.row("over", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_SM, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+            kit.symbol(mut v, "icon", "paperclip", t.icon(.Body), t.color(.Text))
+            v.text("says", "Drop files to attach", t.strong(mut v, .Body, .Text))
+        }
+    }
 }
 
 priv fn Screen.fill_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
@@ -252,8 +268,17 @@ priv fn draw_playable(long: str, t: kit.Theme, mut v: ui.View<In>) {
     }
 }
 
-/// The most room for a file's name over the box.
+/// The most room for a file's name over the box, and for a picture.
 priv const NAME: f32 = 220.0
+priv const THUMB: (f32, f32) = (56.0, 36.0)
+
+/// A picture that goes with the message, once the app has its pixels, and how large it is drawn.
+priv fn Screen.thumb(s: Screen, path: str) -> Option<(ui.ImageId, f32, f32)> {
+    let .Some(at) = s.pixels.view_of().find_index({ one => one.path == path }) else { return .None }
+    let .Some(image) = s.pixels[at].image else { return .None }
+    let (w, h) = fitted((s.pixels[at].w, s.pixels[at].h), THUMB)
+    .Some((image, w, h))
+}
 
 /// The box to write in, the list over it, and the pictures and files that go with the message.
 priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
@@ -267,10 +292,29 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                 let font = t.font_in(.Meta, ui.FACE_SEMIBOLD)
                 let names: Vec<Option<str>> = [if i < there { attached_name(c.draft.pictures[i]) } else { .Some(c.draft.copying[i - there].name.clone()) } for i in 0..there + copying]
                 let shown: Vec<str> = [if names[i] is .Some(name) { cut(mut v, name, t.scaled(NAME), font) } else { "Picture ${i + 1}" } for i in 0..names.len()]
-                let widths: Vec<f32> = [kit.button_width(mut v, text, t, true) for text in shown]
+                let thumbs: Vec<Option<(ui.ImageId, f32, f32)>> = [if i < there { s.thumb(c.draft.pictures[i]) } else { .None } for i in 0..there + copying]
+                let widths: Vec<f32> = [kit.button_width(mut v, shown[i], t, true) + 2.0 + t.icon_button() + (if thumbs[i] is .Some((_, w, _)) { w + 2.0 } else { 0.0 }) for i in 0..shown.len()]
                 kit.flow(mut v, "attached", c.laid_for.w, 6.0, widths) { mut v, i =>
-                    let tip = if names[i] is .Some(name) { if i < there { "Take $name out again" } else { "$name is being copied. Take it out again" } } else { "Take it out again" }
-                    kit.button(mut v, "picture$i", shown[i], kit.ButtonLook { icon: if names[i].is_some() { "doc" } else { "photo" }, busy: i >= there, tip }, t, if i < there { .Detach { ix: i } } else { .Uncopy { id: c.draft.copying[i - there].id } })
+                    let name: str = names[i].clone() ?? shown[i].clone()
+                    v.row("picture$i", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                        if thumbs[i] is .Some((image, w, h)) {
+                            v.col("thumb", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_SM, clip_children: true }) }) { mut v =>
+                                v.on_click(.OpenShot { path: c.draft.pictures[i].clone() })
+                                v.decorative()
+                                v.image("pixels", ui.Size { w, h }, image)
+                                v.decorative()
+                            }
+                        }
+                        // Only a picture or a video opens: another file could be a program.
+                        let icon = if thumbs[i].is_some() { "" } else if names[i].is_some() { "doc" } else { "photo" }
+                        if i < there && leaving(c.draft.pictures[i]).is_some() { kit.button(mut v, "open", shown[i], kit.ButtonLook { icon, tip: "Open $name" }, t, .OpenShot { path: c.draft.pictures[i].clone() }) }
+                        else { v.row("file", ui.Box { w: .Hug, h: kit.pt(t.control()), gap: 5.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                            if i < there { kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(.TextDim)) } else { kit.spinner(mut v, "busy", .Blue, t.icon(.Meta)) }
+                            v.text("name", shown[i], t.strong(mut v, .Meta, .Text))
+                            kit.tip(mut v, if i < there { name } else { "$name is being copied" })
+                        } }
+                        kit.icon_button(mut v, "out", "Take $name out again", "xmark", kit.ButtonLook {}, t, if i < there { .Detach { ix: i } } else { .Uncopy { id: c.draft.copying[i - there].id } })
+                    }
                 }
             }
             if c.doubted() is .Some(_) { kit.button(mut v, "doubted", "Write It Again", kit.ButtonLook { icon: "arrow.uturn.down", tip: "A message may not have arrived. This puts it back into the box." }, t, .TakeBack) }

@@ -8,8 +8,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.describe(0, "Pull requests")
         v.row("header", ui.Box { h: kit.pt(t.bar(.Header)), align: .Center, gap: SIDE, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
-            v.text("summary", if s.all.is_empty() { "Pull requests" } else { s.says }, t.words(mut v, .Mono, .TextDim))
-            v.space()
+            kit.one_line(mut v, "summary", if s.all.is_empty() { "Pull requests" } else { s.says }, t.words(mut v, .Mono, .TextDim))
             let open = s.offers()
             let tip = if open == 1 { "Review the open pull request" } else { "Choose which of $open open pull requests to review" }
             if open > 0 { kit.button(mut v, "review", if open == 1 { "Review" } else { "Review $open" }, kit.ButtonLook { icon: "eye", tip }, t, .Review) }

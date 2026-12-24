@@ -256,6 +256,8 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
 /// Asks for the pixels of pictures that came near the view, and lets go of the others'.
 priv fn Screen.want_pictures(mut s: Screen) {
     let wanted = if s.hidden { [] } else { s.talks[s.now].wanted() }
+    // And those that go with the message.
+    if !s.hidden { for path in s.talks[s.now].draft.pictures { if readable(path) && !wanted.contains(path) { wanted.push(path.clone()) } } }
     let had = std.mem.replace(mut s.pixels, [])
     for p in move had { if wanted.contains(p.path) { s.pixels.push(move p) } else { s.outs.push(.DropPicture { path: p.path.clone() }) } }
     for path in move wanted {

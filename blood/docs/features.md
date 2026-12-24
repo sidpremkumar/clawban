@@ -153,12 +153,13 @@ line here is open**, that is until every line says "merged".
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | being built | 80 / 25 |
-| A: Files dropped anywhere on a chat go with the message, not only on its box, and the whole chat says so while they are over it | 8 | 3b | not begun | 60 / 40 |
-| A: The mouse's own back and forward buttons do what Back and Forward do | 8 | 3b | not begun | 25 / 15 |
-| A: Beside a pull request's page its chat takes only its own width. Now it gets half the room, with an empty strip on its right | 8 | 3b | not begun | 5 / 15 |
-| B: A file or picture that goes with a message shows what it is, opens when it is pressed, and has a button of its own that takes it out again. Now a press takes it out | 8 | 3b | not begun | 60 / 30 |
-| B: Beside a page, the counts over the list of pull requests stay on one line | 8 | 3b | not begun | 5 / 5 |
-| B: The first message of a chat beside a pull request keeps its distance from the line over it | 8 | 3b | not begun | 3 / 5 |
+| A: Files dropped anywhere on a chat go with the message, not only on its box, and the whole chat says so while they are over it | 8 | 3b | being built | 60 / 40 |
+| A: The mouse's own back and forward buttons do what Back and Forward do | 8 | 3b | being built | 25 / 15 |
+| A: Beside a pull request's page its chat takes only its own width. Now it gets half the room, with an empty strip on its right | 8 | 3b | being built | 5 / 15 |
+| B: A file or picture that goes with a message shows what it is, a picture or a video opens when it is pressed, and has a button of its own that takes it out again. Now a press takes it out | 8 | 3b | being built | 60 / 30 |
+| B: An empty comment box shows no scroll bar | 8 | 3b | being built | 2 / 5 |
+| B: Beside a page, the counts over the list of pull requests stay on one line | 8 | 3b | being built | 5 / 5 |
+| B: The first message of a chat beside a pull request keeps its distance from the line over it | 8 | 3b | being built | 3 / 5 |
 | A: QA with real windows and a real mouse: the buttons in the window's top bar answer, dragging the bar moves the window, and two presses on it do what the system's settings say | 12 | 3b | not begun | – |
 | B: QA with real windows: into full screen and back, minimized, and closed and opened again, with what was typed still there and the window's own buttons in their place | 12 | 3b | not begun | – |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
