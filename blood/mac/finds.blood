@@ -36,10 +36,11 @@ fn Finds.set_bars(mut f: Finds, bars: kit.Bars) {
 
 priv fn finds_at() -> ui.Id { ui.key("mac").child("finds") }
 
-/// Opens the search, or closes the one that is open. Under another sheet it does nothing.
+/// Opens the search, or closes the one that is open. Under another sheet it does nothing. Settings and Getting Started were told to close by
+/// now, and are gone at the end of this message.
 fn Mac.find_agent(mut a: Mac, mut cmds: ui.Cmds<Msg>, words: str = "") {
     if !a.window.finds.search.is_empty() { return a.window.ends_finds() }
-    if a.window.is_own() || a.window.is_asked() { return }
+    if a.window.making.is_open() || a.window.finds.is_open() || a.window.is_asked() { return }
     a.window.finds.search.push(screens.search.Search.new(finds_at().child("search").child("sheet"), words, a.window.side.now))
     a.to_finds(mut cmds)
 }
