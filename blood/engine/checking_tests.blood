@@ -229,7 +229,7 @@ test "the user's press gives a saved token the address they were shown, and only
         // It was entered for another one, or there is none.
         (other, GRAFANA, GRAFANA, "https://old.example", false), (taken, GRAFANA, GRAFANA, NOWHERE, false), (Map.new(), GRAFANA, GRAFANA, "", false)
     ] {
-        let (came, ring) = at_ring([.ConfirmGrafana { address: shown.clone() }], KeyRing { secrets }, saved)
+        let (came, ring) = at_ring([.ConfirmGrafana { address: shown.clone() }], KeyRing { secrets: secrets.clone() }, saved)
         assert (ring.secrets.lookup(data.GRAFANA_ADDRESS) ?? "") == noted && ring.asked.contains("keep grafana-address") == is_kept
         // Only then it goes out, to be tried.
         assert ring.asked.contains("look \"grafana\"") == came[0].is_ok() && came[0].is_ok() == noted.starts_with(GRAFANA)
