@@ -241,7 +241,7 @@ priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFil
     try {
         let path: str = folder.path_of(name)?
         let .Some(bytes) = folder.load(name, MOST_HANDOFF)? else {
-            if (try std.sys.Fs.lstat("${std.path.parent(path) ?? ""}/.$name.icloud")).is_ok() { fail data.Refused { why: "The handoff in digests/$name is only in iCloud. Download it in Finder, and try again." } }
+            if has_stand_in(path) { fail data.Refused { why: "The handoff in digests/$name is only in iCloud. Download it in Finder, and try again." } }
             return crew.LeftFile { path, text: .None, at: o.seen.at }
         }
         let at: base.Moment = if (try std.sys.Fs.lstat(path)) is .Ok(stat) { base.Moment.at(stat.modified) } else { o.seen.at }

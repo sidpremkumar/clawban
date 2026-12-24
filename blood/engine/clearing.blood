@@ -85,6 +85,10 @@ priv fn naming(home: str) -> Option<Vec<str>> needs { Keeper, std.sys.Fs, files.
     .Some(out)
 }
 
+/// Whether iCloud has the file at `path` and left another one for it here, so that it only looks as if there were none. For whoever would put
+/// a new one in its place.
+fn has_stand_in(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.lstat("${std.path.parent(path) ?? ""}/.${std.path.file_name(path) ?? ""}.icloud")).is_ok() }
+
 /// Empty when there is no such file, and none when it isn't whole or only iCloud has it.
 priv fn read_whole(folder: files.Folder, name: str) -> Option<str> needs { std.sys.Fs, files.Notes } {
     let found: Option<Vec<u8>> = folder.load_here(name, MOST_NAMING) catch { files.Failed { .. } => return .None }
