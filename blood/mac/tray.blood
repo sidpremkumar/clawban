@@ -18,7 +18,7 @@ fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
         let is_first = true
         for c in page.agents {
             if c.group(now) != .Some(group) { continue }
-            if is_first { m.item_if(false, sidebar.group_words(group), .Tray { what: .Open }) }
+            if is_first { m.item_if(false, group.label(), .Tray { what: .Open }) }
             is_first = false
             m.item(base.cut_after(c.title, TITLE), .Tray { what: .Agent { card: c.id, what: if sidebar.has_app(c) { .OpenApp } else { .Card } } })
         }

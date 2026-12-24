@@ -293,6 +293,13 @@ pub fn tidy_labels(labels: Vec<str>) -> Vec<str> {
     out
 }
 
+/// The card's own labels in place of the board's, or those of both. Each once whatever its case, as it was first spelled.
+pub fn labels_for(card: Card, board: Board) -> Vec<str> {
+    let asked: Vec<str> = card.pr_label_override ?? board.pr_labels
+    if card.pr_label_override.is_none() { for name in card.pr_labels { asked.push(name.clone()) } }
+    tidy_labels(asked)
+}
+
 /// What it is at, in a word or two. What it asks, and whose turn it is, is for whoever shows it to say.
 pub fn Agent.state(agent: Agent) -> str {
     if agent.status.is_active() { return "Running" }

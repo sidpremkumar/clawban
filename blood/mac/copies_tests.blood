@@ -65,7 +65,7 @@ test "a picture that is gone, too big or a link keeps the whole message back, an
         let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
         defer std.r#test.TempDir.close_quiet(move dir)
         std.sys.write_text(dir.join("one.png")?, "first")?
-        std.sys.write_text(dir.join("big.png")?, "x".repeat(MOST_BYTES + 1))?
+        std.sys.write_text(dir.join("big.png")?, "x".repeat(data.MOST_PICTURE + 1))?
         std.sys.Fs.symlink(dir.join("one.png")?, dir.join("link.png")?)?
         for (bad, why) in [("gone.png", "A picture isn't there any more. Nothing was sent."), ("big.png", "A picture is over 5 MB. Nothing was sent."), ("link.png", "A picture can't be read. Nothing was sent.")] {
             let (came, names, left) = sent(dir, [dir.join("one.png")?, dir.join(bad)?], .Done)?

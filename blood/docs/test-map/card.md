@@ -56,13 +56,13 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/card/labels/tests.rs` `a_cards_own_labels_replace_the_boards_until_they_are_taken_back` | later: step 8: the card's sheets |
-| `mac/src/screens/card/labels/tests.rs` `saving_in_a_dry_run_says_which_labels_github_would_have_got` | later: step 8: the card's sheets |
-| `mac/src/screens/card/labels/tests.rs` `the_names_are_typed_when_gh_is_signed_out` | later: step 8: the card's sheets |
-| `mac/src/screens/card/labels/tests.rs` `labels_that_could_not_be_read_are_asked_for_again` | later: step 8: the card's sheets |
-| `mac/src/screens/card/labels/tests.rs` `every_state_works_from_the_keyboard` | later: step 8: the card's sheets |
-| `mac/src/screens/card/labels/tests.rs` `every_state_looks_as_it_did` | later: step 8: the card's sheets |
-| `mac/src/screens/card/labels/tests.rs` `a_project_in_the_users_own_folder_has_its_labels_read` | later: step 8: the card's sheets |
+| `mac/src/screens/card/labels/tests.rs` `a_cards_own_labels_replace_the_boards_until_they_are_taken_back` | `screens/card/sheets_tests.blood` "a card's own labels replace the board's until they are taken back" |
+| `mac/src/screens/card/labels/tests.rs` `saving_in_a_dry_run_says_which_labels_github_would_have_got` | later: step 8: the app's window says what a dry run would have done |
+| `mac/src/screens/card/labels/tests.rs` `the_names_are_typed_when_gh_is_signed_out` | `screens/card/sheets_tests.blood` "a card can go without the board's labels, and one without a repository has their names typed", `screens/pick/labels_tests.blood` "names are typed where there is no list, and it is asked for again" |
+| `mac/src/screens/card/labels/tests.rs` `labels_that_could_not_be_read_are_asked_for_again` | `screens/card/sheets_tests.blood` "a card can go without the board's labels, and one without a repository has their names typed", `screens/pick/labels_tests.blood` "names are typed where there is no list, and it is asked for again" |
+| `mac/src/screens/card/labels/tests.rs` `every_state_works_from_the_keyboard` | `screens/card/sheets_tests.blood` "everything in the sheets is reached with Tab and has a name", `screens/pick/labels_tests.blood` "labels are ticked and found from the keyboard, and one that isn't in the repository can only be let go of" |
+| `mac/src/screens/card/labels/tests.rs` `every_state_looks_as_it_did` | later: step 8: a picture of the page, with those of all screens |
+| `mac/src/screens/card/labels/tests.rs` `a_project_in_the_users_own_folder_has_its_labels_read` | `engine/reads_tests.blood` "each list to choose from comes from the service that has it" |
 | `mac/src/screens/card/ticket/tests.rs` `a_ticket_is_looked_up_and_linked_with_return` | later: step 8: the card's sheets |
 | `mac/src/screens/card/ticket/tests.rs` `a_ticket_found_by_its_title_can_leave_the_cards_title_alone` | later: step 8: the card's sheets |
 | `mac/src/screens/card/ticket/tests.rs` `a_found_ticket_is_picked_and_linked_from_the_keyboard` | later: step 8: the card's sheets |
@@ -72,13 +72,13 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | `mac/src/screens/card/ticket/tests.rs` `every_state_works_from_the_keyboard` | later: step 8: the card's sheets |
 | `mac/src/screens/card/ticket/tests.rs` `every_state_looks_as_it_did` | later: step 8: the card's sheets |
 | `mac/src/screens/card/ticket/tests.rs` `keys_that_cannot_be_read_say_so_rather_than_that_linear_is_not_connected` | later: step 8: the card's sheets |
-| `mac/src/screens/card/thread/tests.rs` `a_card_follows_the_thread_that_is_picked_from_the_keyboard` | later: step 8: the card's sheets |
-| `mac/src/screens/card/thread/tests.rs` `a_dry_run_says_which_thread_it_would_have_switched_to` | later: step 8: the card's sheets |
-| `mac/src/screens/card/thread/tests.rs` `a_click_lights_a_thread_and_a_double_click_switches` | later: step 8: the card's sheets |
-| `mac/src/screens/card/thread/tests.rs` `a_switch_under_way_is_not_started_twice` | later: step 8: the card's sheets |
-| `mac/src/screens/card/thread/tests.rs` `every_state_works_from_the_keyboard` | later: step 8: the card's sheets |
-| `mac/src/screens/card/thread/tests.rs` `every_state_looks_as_it_did` | later: step 8: the card's sheets |
-| `mac/src/screens/card/thread/tests.rs` `a_redraw_or_an_arrow_key_looks_for_no_thread_again` | later: step 8: the card's sheets |
+| `mac/src/screens/card/thread/tests.rs` `a_card_follows_the_thread_that_is_picked_from_the_keyboard` | `screens/card/sheets_tests.blood` "a card follows the thread that is picked from the keyboard" |
+| `mac/src/screens/card/thread/tests.rs` `a_dry_run_says_which_thread_it_would_have_switched_to` | later: step 8: the app's window says what a dry run would have done |
+| `mac/src/screens/card/thread/tests.rs` `a_click_lights_a_thread_and_a_double_click_switches` | `screens/card/sheets_tests.blood` "a click picks a thread and a double click switches, and words find one" |
+| `mac/src/screens/card/thread/tests.rs` `a_switch_under_way_is_not_started_twice` | `screens/card/sheets_tests.blood` "a card follows the thread that is picked from the keyboard" |
+| `mac/src/screens/card/thread/tests.rs` `every_state_works_from_the_keyboard` | `screens/card/sheets_tests.blood` "everything in the sheets is reached with Tab and has a name", "a card follows the thread that is picked from the keyboard" |
+| `mac/src/screens/card/thread/tests.rs` `every_state_looks_as_it_did` | later: step 8: a picture of the page, with those of all screens |
+| `mac/src/screens/card/thread/tests.rs` `a_redraw_or_an_arrow_key_looks_for_no_thread_again` | `screens/card/sheets_tests.blood` "a card follows the thread that is picked from the keyboard". The list is made anew only when a page, an answer or a word comes, and `t3` is asked once |
 
 ## Its pictures
 
