@@ -120,6 +120,25 @@ test "a card's issue goes with it to a Linear board, and stays a reference elsew
     }
 }
 
+test "the user allows a repository's commands on each board: a card that changes boards leaves the yes behind" {
+    let repo: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", approve_clove_steps: .Some(true), auto_remove_clean_worktree: .Some(true) }
+    // The old board's place, and one that the card had already.
+    for is_own in [false, true] {
+        let w: data.Workspace = world()
+        let i: u64 = with_card(mut w, 1, GARDEN, 1, "Water")
+        let agent: data.Agent = an_agent("t-1", .Completed)
+        agent.runtime = .Some(.Rex)
+        w.cards[i].value.agent = .Some(json.keep(agent))
+        if is_own { w.cards[i].value.rex = .Some(json.keep(repo.clone())) } else { w.boards[0].value.rex = .Some(json.keep(repo.clone())) }
+        assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(HOUSE) }) == ""
+        assert w.cards[i].value.rex == .Some(json.keep(data.RexWorkspace { approve_clove_steps: .None, ..repo.clone() }))
+        assert w.boards[0].value.rex == (if is_own { .None } else { .Some(json.keep(repo.clone())) })
+        // Nor does it bring one back.
+        assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(GARDEN) }) == ""
+        assert w.cards[i].value.rex is .Some(place) && place.value.approve_clove_steps.is_none()
+    }
+}
+
 test "the agent and its project stay with a card that changes boards" {
     let place: data.T3Workspace = data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-1" }, project_title: "Garden", workspace_root: "/work/garden" }
     let repo: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden" }

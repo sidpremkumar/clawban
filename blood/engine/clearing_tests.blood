@@ -112,3 +112,106 @@ test "a copy that can't be removed stays, and the others go" {
         assert left(home)?.is_empty()
     }
 }
+
+/// Something else gets at the mark at `mark` right before clearing has it: the app makes it young again, or the engine takes the copy.
+priv layer JustThen(mark: str, is_taken: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if from == mark { if is_taken { std.sys.Fs.remove(mark)? } else { std.sys.Fs.set_times(mark, .Now, .Now)? } }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+test "a copy whose message goes out while it is being cleared stays" {
+    provide { std.sys.Host } {
+        for is_taken in [false, true] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            let own = "$home/attachments/$PASTED"
+            attach(home, PASTED, "plan.pdf")?
+            for file in ["plan.pdf", "unsent"] { aged("$own/$file", 8)? }
+            std.sys.write_text("$home/workspace.json", START)?
+            provide { JustThen("$own/unsent", is_taken) } { clears(home) }
+            assert std.sys.Fs.read_text("$own/plan.pdf")? == "x" && std.sys.Fs.exists("$own/unsent")? == !is_taken && !std.sys.Fs.exists("$own/$CLEARING")?
+        }
+    }
+}
+
+test "an engine that ended while it cleared a file loses none that a draft names, and keeps none for ever" {
+    provide { std.sys.Host, Titles } {
+        // It ended before the file went, before the mark came back because it was young, and after the file went.
+        for (what, days, is_there, is_named, sends, stays) in [
+            ("old", 8i64, true, false, false, false), ("old, in a draft", 8, true, true, false, true), ("young", 0, true, false, true, true)
+            ("young, in a draft", 0, true, true, true, true), ("without its file", 8, false, false, false, false)
+        ] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            let own = "$home/attachments/$PASTED"
+            attach(home, PASTED, "plan.pdf")?
+            for file in ["plan.pdf", "unsent"] { aged("$own/$file", days)? }
+            if !is_there { std.sys.Fs.remove("$own/plan.pdf")? }
+            std.sys.Fs.rename("$own/unsent", "$own/$CLEARING")?
+            std.sys.write_text("$home/workspace.json", START)?
+            if is_named {
+                std.sys.Fs.make_dir_all("$home/recovery")?
+                std.sys.write_text("$home/recovery/work.json", "{\"chats\":\"$PASTED/plan.pdf\"}")?
+            }
+            let now = base.Moment.at(std.sys.Clock.wall())
+            let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: now, zone_minutes: 0 })?
+            // Until the mark has its name again, a message is refused whole.
+            let ask = pasting("a", .User, ["$PASTED/plan.pdf"])
+            if is_there { assert why(try o.act(ask, now)) == "An attached file can't be read. Nothing was sent." && o.boards.value.changes.is_empty() }
+            clears(home)
+            std.test.assert_eq(what, (std.sys.Fs.exists("$own/plan.pdf")?, std.sys.Fs.exists("$own/unsent")?, std.sys.Fs.exists("$own/$CLEARING")?), (stays, stays, false))
+            // The app makes the mark young before it sends.
+            if stays { if !sends { aged("$own/unsent", 0)? }; assert o.act_all([ask], now).after.len() == 1 && !std.sys.Fs.exists("$own/unsent")? }
+        }
+    }
+}
+
+test "an attached file that no message took for a week goes with its folder, and not one that a draft still names" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        // Goes; is named in a draft; was sent; is too young; has a second file; and a name that no copy has.
+        for (digit, file, days) in [("0", "The plan.pdf", 8i64), ("1", "plan.pdf", 8), ("2", "plan.pdf", 8), ("3", "plan.pdf", 6), ("4", "plan.pdf", 8), ("5", ".plan.pdf", 8)] {
+            attach(home, named(digit), file)?
+            aged("$home/attachments/${named(digit)}/$file", days)?
+            aged("$home/attachments/${named(digit)}/unsent", days)?
+        }
+        std.sys.Fs.remove("$home/attachments/${named("2")}/unsent")?
+        std.sys.write_text("$home/attachments/${named("4")}/more.txt", "x")?
+        aged("$home/attachments/${named("4")}/more.txt", 8)?
+        std.sys.write_text("$home/workspace.json", START)?
+        std.sys.Fs.make_dir_all("$home/recovery")?
+        std.sys.write_text("$home/recovery/work.json", "{\"chats\":\"${named("1")}/plan.pdf\"}")?
+        clears(home, true)
+        assert left(home)?.len() == 6
+        clears(home)
+        std.test.assert_eq("what stays", left(home)?, [named("1"), named("2"), named("3"), named("4"), named("5")])
+    }
+}
+
+test "a copy from before this Clawban had the folder stays, a pasted picture and an attached file, and one from since goes" {
+    provide { std.sys.Host, Plain } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        // Nine days ago this Clawban first had the folder. The last one has its file from before that, and its mark from since.
+        for (digit, file, days, marked) in [("0", "plan.pdf", 10i64, 10i64), ("1", "image.png", 10, 10), ("2", "plan.pdf", 8, 8), ("3", "image.png", 8, 8), ("4", "plan.pdf", 10, 8)] {
+            attach(home, named(digit), file)?
+            aged("$home/attachments/${named(digit)}/$file", days)?
+            aged("$home/attachments/${named(digit)}/unsent", marked)?
+        }
+        std.sys.write_text("$home/workspace.json", START)?
+        let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+        clear_unsent(home, now, false, .Some(now.minus(base.Span.days(9))))
+        std.test.assert_eq("what stays", left(home)?, [named("0"), named("1"), named("4")])
+        for (digit, file) in [("0", "plan.pdf"), ("1", "image.png"), ("4", "plan.pdf")] { assert std.sys.Fs.exists("$home/attachments/${named(digit)}/$file")? && std.sys.Fs.exists("$home/attachments/${named(digit)}/unsent")? }
+        clear_unsent(home, now, false)
+        assert left(home)?.is_empty()
+    }
+}

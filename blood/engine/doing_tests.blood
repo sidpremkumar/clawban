@@ -151,6 +151,13 @@ test "only the user's own hand gives the work in a worktree up, and lets the rep
     for steps in [Option<bool>.Some(true), .Some(false), .None] {
         let by_hand: Seen = does_on(with_agent(true, .Git, steps)?, [settling(true)], outside.Known {})?
         assert by_hand.asked == ["repos.can_remove $TREE given up", "$act by the user", "passes.revoke cb_1", "agents.at_work", "repos.repo $TREE", "repos.remove $TREE given up${if steps == .Some(true) { " with steps" } else { "" }}"]
+        // A card with a place of its own follows its board's switch for the same repository, and has none for another.
+        for repo in ["/work/garden", "/work/pond"] {
+            let moved: data.Workspace = if with_agent(true, .Git, steps)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+            moved.cards[0].value.rex = .Some(json.keep(data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: repo.clone(), repo_title: "own" }))
+            let asked: Vec<str> = does_on(.Everything(moved), [settling(true)], outside.Known {})?.asked.clone()
+            assert asked[asked.len() - 1] == "repos.remove $TREE given up${if steps == .Some(true) && repo == "/work/garden" { " with steps" } else { "" }}"
+        }
         // Through MCP, by a mate or by a rule: its pull request has to be merged, and Git looks whether it is.
         let pull: data.PullPage = data.PullPage { pull: data.Pull { branch: .Some("water"), checks: .Passing, number: 7, review: .None, state: .Merged, title: "Water", url: "u/7" } }
         let by_itself: Seen = does_on(with_agent(true, .Git, steps)?, [settling(false)], outside.Known { pulls: [pull] })?
@@ -160,6 +167,22 @@ test "only the user's own hand gives the work in a worktree up, and lets the rep
     // Without GitHub nobody can say so, and nothing is closed.
     let unknown: Seen = does([settling(false)], true, failing("github.find", .Unreachable))?
     assert unknown.asked.len() == 1 && unknown.failed.len() == 1 && unknown.told.is_empty()
+}
+
+test "the user allows a repository's commands on each board: settling a card runs them only where its worktree is that repository's" {
+    // The project that git names for the worktree. The second is of an agent from before the board got its repository of today, and
+    // for the third git doesn't say.
+    for (project, runs) in [("/work/garden", " with steps"), ("/work/patch", ""), ("", "")] {
+        let known: outside.Known = outside.Known { links: [(TREE.clone(), TREE.clone(), project.clone())] }
+        let came: Seen = does_on(with_agent(true, .Clove, .Some(true))?, [settling(true)], known)?
+        assert came.failed.is_empty() && came.asked[came.asked.len() - 1] == "repos.remove $TREE given up$runs"
+    }
+    // T3 Code looks after the worktrees of its own agents, so none of them goes, whatever the board allows in Rex.
+    for project in ["/work/garden", "/work/patch"] {
+        let known: outside.Known = outside.Known { links: [(TREE.clone(), TREE.clone(), project.clone())] }
+        let came: Seen = does_on(with_agent(false, .Git, .Some(true))?, [settling(true)], known)?
+        assert came.failed.is_empty() && came.told.len() == 1 && !came.asked.any({ line => line.starts_with("repos.") })
+    }
 }
 
 test "a card that is settled, by hand or by itself, leaves its worktree to anybody else at work in it, and when it can't be told" {

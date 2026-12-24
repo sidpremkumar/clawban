@@ -133,7 +133,8 @@ where its packages' rows add up to more.
   puts a line with each path under the words. **What was sent stays**, as the agent opens it later. The app removes one that the user
   takes off a message, or gives up with it before anything was sent. An empty file `unsent` lies beside each until the engine has taken
   its message. A picture that still has it after a week, and that neither the boards nor the app's unsent text name, is cleared once the engine
-  has started, and no other ever is: `engine/clearing.blood`.
+  has started, and no other ever is: `engine/clearing.blood`. Clearing renames the mark to `.clearing` first, in one step, so a copy goes
+  either with its message or away. For an attached file in an older draft the app makes the mark young again right before it sends.
   Take back puts the paths of a waiting message's pictures into the box, and sent again the app copies them anew, under new names.
 - **What the boards need from outside first**, a project for `CreateForProject` or an icon from an `https` address
   (`BoardCommand.asks_first`): the rules check the whole command, change nothing and give it back. `engine.first` makes or fetches it
@@ -701,6 +702,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
   Two rules end by the clock: a coordinator has a card for three days at most, and a finished agent is news for twelve
   hours. So a card's row has `held_until` and `finished_at`, and a board's row has `held`. `CardRow.asks`, `.has_news` and
   `BoardRow.waiting` work out the rest for a moment. Whoever notifies the user reads there when to look again.
+- **Attached files are copied when they are attached, not when the message goes** (`mac/attach.blood`). The chat asks with `CopyFile`,
+  hears with `Screen.copied`, and from then on has the copy's path among its pictures. The engine gets the copy's name. Without the
+  mark `unsent` beside it a copy is a message's, and nobody removes it.
 - **Whoever takes a chat's `Out.Send` removes its pasted pictures** (step 8, which sends for real): their files are the app's own
   temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
   `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
@@ -877,6 +881,7 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | The Swift app's boards and preferences | Not taken over (the captain): [one rule](#a-folder-with-only-the-old-swift-data) instead |
 | The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
+| A secret while it is typed | `shell` has macOS keep the keys from other programs while a `kit.field` with `secret` has them, so a secret never goes into any other kind of field |
 | The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
 | The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |
 | Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |

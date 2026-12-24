@@ -22,8 +22,9 @@ struct Start {
 }
 
 /// A place that was picked for the card in `k`, which may be off the page by now: a project whose branch isn't known yet, or a folder
-/// that the settings take as a repository first. `had` are those they had before.
-struct Placing { k: Known, project: Option<screens.pick.Place> = .None, folder: Option<str> = .None, had: Vec<str> = [], is_done: bool = false }
+/// that the settings take as a repository first. `had` are those they had before. `led` is one of those that the folder is in: the card has
+/// that for now, and until `ends` it goes on to a new one inside it.
+struct Placing { k: Known, project: Option<screens.pick.Place> = .None, folder: Option<str> = .None, had: Vec<str> = [], is_done: bool = false, led: str = "", ends: base.Moment = base.Moment { ms: 0 } }
 
 pub enum StartIn { In { pick: kit.Pick }, Options, Worktree, Ticket, Go }
 
@@ -84,7 +85,17 @@ priv fn Screen.finds_repo(mut s: Screen) {
     let .Some(p) = s.placing.clone() else { return }
     let .Some(folder) = p.folder else { return }
     if !p.is_done { return }
-    if screens.pick.repo_of(s.around.repos, folder, p.had) is .Some(repo) { s.places(p.k, rex_at(repo)) }
+    if p.led != "" && s.now.ms > p.ends.ms { s.placing = .None; return }
+    let .Some((repo, is_last)) = screens.pick.added_repo(s.around.repos, folder, p.had) else { return }
+    if repo.path == p.led { return }
+    let k = if s.known is .Some(now) && now.card.id == p.k.card.id { now.clone() } else { p.k.clone() }
+    if p.led != "" && k.card.rex is .Some(at) && at.value.repo_path != p.led && !(p.k.card.rex is .Some(was) && was.value.repo_path == at.value.repo_path) {
+        // It is somewhere else by now.
+        s.placing = .None
+        return
+    }
+    s.places(k, rex_at(repo))
+    if !is_last { s.placing = .Some(Placing { led: repo.path.clone(), ends: s.now.plus(base.Span.minutes(2)), ..p.clone() }) }
 }
 
 priv fn rex_at(repo: data.LocalRepo) -> data.CardEdit {

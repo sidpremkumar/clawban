@@ -136,6 +136,29 @@ test "a secret typed in a chat is gone with another board, the Bridge, another t
     }
 }
 
+test "the keyboard is in a field for a secret only until its form goes away: with another board, the Bridge, another tab, an answer or a closed panel" {
+    for way in 0..6u64 {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        let asks: Vec<data.Request> = [data.Request { id: "k", kind: .Secret, text: "The key?" }]
+        r.chat(1, [], asks)
+        assert !kit.types_secret(r.w)
+        r.press("Your own answer")
+        assert kit.types_secret(r.w)
+        match way {
+            0 => r.hear(.Side { what: .Go(.Board(number(2))) })
+            1 => r.hear(.Side { what: .Go(.Bridge) })
+            2 => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            3 => r.chat(1, [], [])
+            4 => r.hear(.Captain)
+            // The field stays, without what was typed there.
+            _ => r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+        }
+        std.test.assert_eq("way $way", kit.types_secret(r.w), way == 5)
+    }
+}
+
 test "a secret stays in a chat's field while the chat goes on, and goes to the agent whole and once" {
     let r = rig()
     r.page(boards(2))
@@ -187,6 +210,51 @@ test "older entries are asked for once, above the first there is, and only they 
     assert !r.a.window.reads.contains(older) && r.a.window.chats.screen.talks[r.a.window.chats.screen.now].len() == 2 && r.says("Minion")
 }
 
+/// What the window asked of the thread that copies files.
+priv fn Rig.files(mut r: Rig) -> Vec<FileNeed> {
+    let out: Vec<FileNeed> = []
+    for one in r.a.window.orders { if one is .File(need) { out.push(need.clone()) } }
+    r.a.window.orders.retain { one => !(one is .File(_)) }
+    out
+}
+priv fn lies(n: u64, name: str) -> str { "/lab/attachments/${"0123456789abcdef".repeat(2)[1..]}$n/$name" }
+
+test "files that were picked, dropped or pasted are copied for the chat that asked, and come back with a message that was refused" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Attach })
+    assert r.a.window.chats.picks_for == "captain-1"
+    r.hear(.Files { paths: ["/home/plan.pdf"] })
+    r.hear(.Chat { it: .Typed { slot, heard: .Files { paths: ["/home/tide.csv", "/home/big.mov"] } } })
+    assert r.files() == [.Copy { id: 1, path: "/home/plan.pdf" }, .Copy { id: 2, path: "/home/tide.csv" }, .Copy { id: 3, path: "/home/big.mov" }]
+    // Return waits for all of them, and the one that is too large with the others goes at once.
+    assert r.types("Read these").is_empty() && r.says("plan.pdf") && r.says("Sends once the files are ready")
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: engine.MOST_FILES - 5 }) })
+    r.came(.Copied { id: 3, how: .Ok(Copied { path: lies(3, "big.mov"), size: 6 }) })
+    assert r.files() == [.Drop { path: lies(3, "big.mov") }] && r.says("big.mov isn't attached. The files are over 1 GB together.")
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
+    assert r.commands().is_empty()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let both: Vec<str> = [lies(1, "plan.pdf"), lies(2, "tide.csv")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { text: "Read these", pictures, .. }) && pictures == both
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "No. Nothing was sent." }) })
+    // The boards' copies are still named in what `recover` keeps, so the engine clears none of them.
+    assert r.draft() == "Read these" && r.a.work().chats.contains(lies(1, "plan.pdf")) && r.files().is_empty()
+    r.hear(.Chat { it: .Detach { ix: 1 } })
+    assert r.files() == [.Drop { path: lies(2, "tide.csv") }]
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let again = r.commands()
+    assert again.len() == 1 && again[0].1 is .Agent(.Send { pictures: one, .. }) && one == [lies(1, "plan.pdf")]
+    // One that comes after it was taken out, or for a chat that is gone, goes too.
+    r.hear(.Files { paths: ["/home/late.pdf"] })
+    r.hear(.Chat { it: .Uncopy { id: 4 } })
+    r.came(.Copied { id: 4, how: .Ok(Copied { path: lies(4, "late.pdf"), size: 1 }) })
+    assert r.files() == [.Copy { id: 4, path: "/home/late.pdf" }, .Stop { id: 4 }, .Drop { path: lies(4, "late.pdf") }] && !r.says("late.pdf")
+}
+
 test "after a crash the draft is there with its picture, a message on its way asks, and a picture that is gone is said" {
     provide { std.sys.MemFs } {
         let (kept, gone) = ("/tmp/kept.png", "/tmp/gone.png")
@@ -204,7 +272,7 @@ test "after a crash the draft is there with its picture, a message on its way as
         r.hear(.Chat { it: .Typed { slot: 2, heard: .Text { edit: 100_000, text: "Like this", links: [], from: 9, to: 9, height: 20.0 } } })
         // The app is gone here, and what `recover` has is all there is.
         let back = without_gone(recover.Start { work: r.a.work() })
-        assert back.notice == "1 pasted picture of a message that wasn't sent can't be found any more."
+        assert back.notice == "1 attachment of a message that wasn't sent can't be found any more."
         let again = rig()
         again.a.restore(move back)
         again.page(boards(1))
@@ -242,6 +310,84 @@ test "a page that an agent names has a button in the chat only at a web address"
         r.board(1)
         r.chat(1, [entry("q", .Agent, "Sign in?")], [data.Request { id: "q", kind: .Approval, text: "Sign in?", choices: [data.InboxOption { label: "Allow" }], url: .Some(url.clone()) }])
         assert r.says("Sign in?") && r.says("Open the page") == (url == "https://example.com/in")
+    }
+}
+
+test "a window that closes and opens again has the attached files, also those that were still being copied, and says which aren't there" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Files { paths: ["/home/plan.pdf", "/home/tide.csv", "/home/big.mov"] })
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: 5 }) })
+    let _ = r.files()
+    r.hear(.Closed)
+    // Nobody stops the copying, and one comes while no window is there.
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
+    r.hear(.Reopened)
+    assert r.files().is_empty() && r.says("plan.pdf") && r.says("tide.csv") && r.says("Adding the file")
+    r.hear(.Closed)
+    r.came(.Copied { id: 3, how: .Err("The file can't be read.") })
+    r.hear(.Reopened)
+    assert r.says("big.mov isn't attached. The file can't be read.") && r.files().is_empty()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let both: Vec<str> = [lies(1, "plan.pdf"), lies(2, "tide.csv")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { pictures, .. }) && pictures == both
+}
+
+test "files attached in a chat that a card's page covers stay with its words, and are there when the page closes" {
+    let r = on_board()
+    if !r.a.window.panel.left.open { r.hear(.Captain) }
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Typed { slot, heard: .Text { edit: 100_000, text: "Read these", links: [], from: 10, to: 10, height: 20.0 } } })
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Files { paths: ["/home/plan.pdf", "/home/tide.csv"] })
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: 5 }) })
+    let _ = r.files()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    assert r.says("Card panel") && !r.says("plan.pdf")
+    // One is copied under the page. What the app keeps for a crash has both.
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
+    assert r.files().is_empty() && r.a.work().chats.contains(lies(1, "plan.pdf")) && r.a.work().chats.contains(lies(2, "tide.csv"))
+    r.press("Close panel")
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    assert r.draft() == "Read these" && r.says("plan.pdf") && r.says("tide.csv") && r.files().is_empty()
+    let _ = r.commands()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let both: Vec<str> = [lies(1, "plan.pdf"), lies(2, "tide.csv")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { text: "Read these", pictures, .. }) && pictures == both
+}
+
+test "an app that starts again has the attached files that were copied, and says that the others are gone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let plan = "${dir.path()}/${"0123456789abcdef".repeat(2)}/plan.pdf"
+        std.sys.Fs.make_dir_all(std.path.parent(plan) ?? "")?
+        std.sys.write_text(plan, "plan")?
+        for has_one in [true, false] {
+            let r = rig()
+            r.page(boards(1))
+            r.board(1)
+            r.hear(.Chat { it: .Attach })
+            r.hear(.Files { paths: ["/home/plan.pdf", "/home/tide.csv"] })
+            r.came(.Copied { id: 1, how: if has_one { .Ok(Copied { path: plan.clone(), size: 4 }) } else { .Err("The file can't be read.") } })
+            let back = without_gone(recover.Start { work: r.a.work() })
+            assert back.notice == "1 attachment of a message that wasn't sent can't be found any more."
+            let again = rig()
+            again.a.restore(move back)
+            again.page(boards(1))
+            again.board(1)
+            again.chat(1, [entry("a", .Agent, "The pier is ready.")])
+            assert again.says("plan.pdf") == has_one && !again.says("tide.csv") && !again.says("Adding the")
+            assert again.a.window.chats.screen.unsent().len() == (if has_one { 1 } else { 0 })
+        }
     }
 }
 
