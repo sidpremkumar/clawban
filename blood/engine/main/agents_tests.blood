@@ -48,7 +48,7 @@ fn words(of: Vec<outside.Sight>) -> Vec<str> {
 priv fn asked_t3(b: Both) -> Vec<str> { Shared.with_mutex(b.t3) { mut k => { let all = k.asked.clone(); k.asked = []; all } } }
 
 test "each app is asked about its own threads, and the answers come in the order of the question" {
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         let known = outside.Known { agents: [agent("t-1"), agent("t-2")] }
         known.runs.insert("t-2", .Active)
         known.said.insert("t-2", .Nothing)
@@ -73,7 +73,7 @@ test "each app is asked about its own threads, and the answers come in the order
 }
 
 test "an app that isn't there says nothing about the other's agents, and only without any answer does the whole fail" {
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         for is_down in [false, true] {
             let b = Both.new(outside.Known { agents: [agent("t-1")], fails: if is_down { [("agents.", down(.TimedOut))] } else { [] } })?
             defer Both.close(move b)
@@ -91,7 +91,7 @@ test "an app that isn't there says nothing about the other's agents, and only wi
 }
 
 test "what is done to an agent goes to its own app, and a new one starts where it works" {
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         let b = Both.new(outside.Known {
             started: [agent("t-3")], names: [(.Models(.T3), [data.Named { id: "m", name: "M" }])], news: [outside.AgentNews { stamp: "7", threads: .Some([id("t-1")]) }]
         })?
@@ -123,7 +123,7 @@ test "all threads are both apps', an app that isn't set up is left out, and any 
     let one = data.Thread { id: id("t-1"), project: .Some(base.TextId<base.of.Project> { text: "p" }), runtime: .T3, status: .Running, title: "One" }
     let empty = outside.Ran { status: 0, output: "{\"sessions\":[]}", errors: "" }
     let broken = outside.Ran { status: 1, output: "", errors: "no" }
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         // What T3 fails with, what Rex says, and how many come, if any do.
         let cases: Vec<(Option<outside.Fault>, Vec<outside.Ran>, Option<u64>)> = [
             (.None, [empty.clone()], .Some(1)), (.None, [], .Some(1)), (.None, [broken], .None)
@@ -145,7 +145,7 @@ test "all threads are both apps', an app that isn't set up is left out, and any 
 test "one app's threads come from it alone, and what is wrong with it is the answer" {
     let one = data.Thread { id: id("t-1"), runtime: .T3, status: .Running, title: "One" }
     let empty = outside.Ran { status: 0, output: "{\"sessions\":[]}", errors: "" }
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         // Whether T3 is down, what Rex says, and how many come from T3 and from Rex.
         let cases: Vec<(bool, Vec<outside.Ran>, Option<u64>, Option<u64>)> = [(false, [empty.clone()], .Some(1), .Some(0)), (true, [empty], .None, .Some(0)), (false, [], .Some(1), .None)]
         for (is_down, ran, of_t3, of_rex) in cases {
@@ -169,7 +169,7 @@ test "who is at work is known of both apps or not at all: a Rex session that doe
     let two = "{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"},{\"session_id\":\"session:b\",\"label\":\"b\"}]}"
     let first = "{\"session_id\":\"session:a\",\"windows\":[{\"window_id\":\"window:1\",\"blocks\":[{\"block_id\":\"block:1\"}]}]}"
     let runs = "{\"foreground\":{\"name\":\"zsh\",\"cwd\":\"/work/hill\"}}"
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         // What T3 fails with, what Rex says, and the folders that come, if any do. Without an answer of Rex it isn't on this Mac.
         let cases: Vec<(Option<outside.Fault>, Vec<outside.Ran>, Option<Vec<str>>)> = [
             (.None, [says(two), says(first), says(runs), says("{\"session_id\":\"session:b\",\"windows\":[]}")], .Some(["/work/pond", "/work/hill"]))
@@ -193,7 +193,7 @@ test "a pane of Rex with somebody at work is named, also when only its bare id i
     let bare: str = PANE["rex:block:".len()..].clone()
     let session: str = "{\"session_id\":\"session:a\",\"windows\":[{\"window_id\":\"window:1\",\"blocks\":[{\"block_id\":\"block:$bare\"}]}]}"
     let runs: str = "{\"foreground\":{\"name\":\"claude\",\"cwd\":\"/work/hill\"}}"
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         for kind in ["handoff", "past thread", "watch", "asked"] {
             let b = Both.new(outside.Known {}, outside.System { ran: [says(sessions), says(session), says(runs)] })?
             defer Both.close(move b)
@@ -229,7 +229,7 @@ test "an app that isn't there has nobody at work only while no card and no seat 
     let mine: outside.AtWork = outside.AtWork { folder: "/work/pond", title: "Dig" }
     let home = base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }
     let empty: data.Workspace = data.Workspace { boards: [json.keep(data.Board { created_at: at, id: home, name: "Garden", sort_order: json.Order { value: 1.0 }, columns: [] })] }
-    provide { files.Fake, std.sys.Clock.Test } {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         for app in [data.Runtime.T3, .Rex] {
             let (on_card, in_seat, other): (data.Workspace, data.Workspace, data.Workspace) = (empty.clone(), empty.clone(), empty.clone())
             for (one, runtime) in [(0u64, app), (1, if app == .T3 { data.Runtime.Rex } else { .T3 })] {

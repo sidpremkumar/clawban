@@ -104,7 +104,7 @@ priv fn asks(what: str, folder: files.Folder, stage: Shared<std.sync.Mutex<Stage
 }
 
 /// Runs the server until its engine is gone, and says what somebody else heard from it meanwhile.
-priv fn heard(what: str, limits: Limits, stage: Shared<std.sync.Mutex<Stage>>) -> Vec<(str, str, str)> needs { Host } fails { std.sys.IoError, files.Failed, data.Refused } {
+priv fn heard(what: str, limits: Limits, stage: Shared<std.sync.Mutex<Stage>>) -> Vec<(str, str, str)> needs { Host, files.Notes } fails { std.sys.IoError, files.Failed, data.Refused } {
     provide { outside.AppleHashes, Played(stage), Tried(stage), Noted(stage) } {
         let hashes: Vec<str> = [std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(token))) for token in ["pane-token", "soon", "as-user", "as-clawban"]]
         Shared.with_mutex(stage) { mut s => s.hashes = hashes.clone() }
@@ -212,7 +212,7 @@ priv fn while_one_is_held(a: Address, stage: Shared<std.sync.Mutex<Stage>>) -> V
     }
 }
 
-priv fn checked(what: str, limits: Limits, is_held: bool) -> (u64, Vec<str>, Vec<str>) needs { Host, std.r#test.Asserts } fails { std.sys.IoError, files.Failed, data.Refused } {
+priv fn checked(what: str, limits: Limits, is_held: bool) -> (u64, Vec<str>, Vec<str>) needs { Host, std.r#test.Asserts, files.Notes } fails { std.sys.IoError, files.Failed, data.Refused } {
     let stage: Shared<std.sync.Mutex<Stage>> = Shared.new_mutex<Stage>(Stage { is_held })
     defer Shared.release_mutex<Stage>(move stage)
     let all: Vec<(str, str, str)> = heard(what, limits, stage)?
@@ -221,15 +221,15 @@ priv fn checked(what: str, limits: Limits, is_held: bool) -> (u64, Vec<str>, Vec
 }
 
 test "only a well-formed request from this Mac with a token gets in, and no answer has the token" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("gate", Limits { workers: 2 }, false)? == (23, [], []) }
+    provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("gate", Limits { workers: 2 }, false)? == (23, [], []) }
 }
 
 test "it answers what it is asked, and ends when another engine is there" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { let (count, denied, _): (u64, Vec<str>, Vec<str>) = checked("ends", Limits { workers: 2 }, false)?; assert count == 10 && denied.is_empty() }
+    provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { let (count, denied, _): (u64, Vec<str>, Vec<str>) = checked("ends", Limits { workers: 2 }, false)?; assert count == 10 && denied.is_empty() }
 }
 
 test "a pane's token opens its pane's part, and each refusal is noted" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
+    provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } {
         let (count, denied, ran): (u64, Vec<str>, Vec<str>) = checked("pane", Limits { workers: 2 }, false)?
         assert count == 21
         // Whoever was refused never reached a tool.
@@ -238,10 +238,10 @@ test "a pane's token opens its pane's part, and each refusal is noted" {
     }
 }
 
-test "one connection too many is told so at once" { provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("crowd", Limits { connections: 2, workers: 1 }, false)?.0 == 3 } }
+test "one connection too many is told so at once" { provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("crowd", Limits { connections: 2, workers: 1 }, false)?.0 == 3 } }
 
 test "a slow tool holds up nobody, and is still answered when the engine ends" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("held", Limits { workers: 2 }, true)?.0 == 4 }
+    provide { files.NoNotes, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("held", Limits { workers: 2 }, true)?.0 == 4 }
 }
 
 test "a request that stands still is dropped" {

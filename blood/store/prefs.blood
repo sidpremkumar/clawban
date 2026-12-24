@@ -83,18 +83,21 @@ pub fn Held.save_prefs<T: std.Json + std.Clone>(h: Held, prefs: Prefs<T>) needs 
     let _ = h.write(prefs.name, std.json.encode<json.Kept<T>>(file))?
 }
 
-/// Copies `bytes` to `<stem><time>.json`, once however often the app is opened on the same broken file.
-fn Held.keep_copy(h: Held, stem: str, bytes: Vec<u8>, now: base.Moment) needs { std.sys.Fs, std.sys.Random } fails { files.Failed } {
+/// Copies `bytes` to `<stem><time>.json`, once however often the app is opened on the same broken file. A copy that only iCloud has counts
+/// as another one, and stays.
+fn Held.keep_copy(h: Held, stem: str, bytes: Vec<u8>, now: base.Moment) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { files.Failed } {
     let first = "$stem${now.text().replace("-", "").replace(":", "").replace(".", "")}"
     let name = "$first.json"
     let n: u64 = 2
-    while h.folder.load(name, MOST)? is .Some(had) {
-        if had == bytes { return }
+    while try { h.folder.load_here(name, MOST)?.map({ move had => had == bytes }) } catch { e => if e.why is .Away { .Some(false) } else { fail e } } is .Some(is_same) {
+        if is_same { return }
         name = "$first-$n.json"
         n += 1
     }
     for entry in std.sys.Fs.list(h.place.path()) ?? [] {
-        if entry.name.starts_with(stem) && entry.kind is .File && h.folder.load(entry.name, MOST)? is .Some(had) && had == bytes { return }
+        if !entry.name.starts_with(stem) || !(entry.kind is .File) { continue }
+        let had = h.folder.load_here(entry.name, MOST) catch { e => if e.why is .Away { continue } else { fail e } }
+        if had is .Some(there) && there == bytes { return }
     }
     h.folder.save(name, bytes)?
 }

@@ -264,7 +264,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
 fn Server.sets_up(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, what: data.AppCommand) needs { Serves } {
     if ask.by != .User { return say(mut hub, id, .Refused(data.Refused { why: ONLY_THE_USER }), false) }
     // Nobody asked for that one.
-    if what is .Recheck { by_itself: .Some(true) } && s.owner.is_dry_run { return say(mut hub, id, .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }), false) }
+    if (what is .Recheck { by_itself: .Some(true) } || what is .T3 { opens: false }) && s.owner.is_dry_run { return say(mut hub, id, .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }), false) }
     // Before anything can fail over it, so that no log ever has it.
     if what is .SetSecret { value: .Some(key), .. } { Bearers.hide(key.trim()) }
     if !s.waits(mut hub, id, ask) { return }

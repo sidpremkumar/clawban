@@ -92,7 +92,7 @@ top of Apple's public functions. They are hidden, so neither name is left in the
 This only holds for the Blood it was written for, so the build stops when that changes:
 
 - `ios/app/build.sh` names the exact version, commit and standard library of Blood 0.0.20, and `build-lib.sh` wants the same.
-- `ios/app/waits.py` reads every wait call in the compiled library, 21 today, and works out which operation it asks for. An unknown
+- `ios/app/waits.sh` reads every wait call in the compiled library, 21 today, and works out which operation it asks for. An unknown
   operation, one it can't work out, no calls at all, or a wait function looked up by name each stop the build.
 
 ## The checks and their sources
@@ -125,5 +125,5 @@ Blood draws the title and the list. UIKit has the text field, the scrolling and 
 `blood/spikes/ios`. The list is made up and starts anew each time. iPad and landscape weren't tried.
 
 - `src/`: the screen, the C functions UIKit calls, and 3 tests
-- `app/`: the UIKit view and the icon. `PublicWaits.c`, `waits.py` and the privacy manifest are in `ios/app`, as the iPhone app has them too
+- `app/`: the UIKit view and the icon. `PublicWaits.c`, `waits.sh` and the privacy manifest are in `ios/app`, as the iPhone app has them too
 - `tests/proof.sh`: types and scrolls in a simulator, and takes the pictures in `proof/`

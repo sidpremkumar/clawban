@@ -8,7 +8,7 @@ namespace rex
 /// limit once. Those that were asked longest ago come first, so whatever one look had no time for is the next one's beginning.
 pub fn look(
     state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, threads: Vec<base.TextId<base.of.Thread>>
-) -> Vec<outside.Sight> needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+) -> Vec<outside.Sight> needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
     let until = std.sys.Clock.now() + LOOK_MS * MS
     // What each session answered, so that panes in the same one need a single question.
     let seen: Map<str, Result<Vec<Window>, outside.Failed>> = Map.new()
@@ -25,7 +25,7 @@ fn unread(thread: base.TextId<base.of.Thread>) -> outside.Failed { outside.Faile
 priv fn sight(
     state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, mut seen: Map<str, Result<Vec<Window>, outside.Failed>>
     thread: base.TextId<base.of.Thread>, until: u64,
-) -> outside.Sight needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+) -> outside.Sight needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
     let .Some(pane) = pane_of(state, thread) else {
         return .Unread(unread(thread))
     }
@@ -57,7 +57,7 @@ fn inspect(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, whole: 
 priv fn agent_in(
     state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane
     session: Result<Vec<Window>, outside.Failed>, until: u64,
-) -> outside.Sight needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+) -> outside.Sight needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
     let block = pane.block_id.text.clone()
     // Asked again after the look at the session: Rex may have told of the end meanwhile, and closed the pane.
     if end_of(state, block) is .Some(end) { return .Seen(ended(pane, end)) }

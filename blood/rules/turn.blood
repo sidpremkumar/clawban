@@ -17,11 +17,15 @@ priv fn is_paused(agent: data.Agent) -> bool { if agent.loop_guard is .Some(guar
     since: Option<base.Moment> = .None
 }
 
+/// Whether an agent can wait for somebody at all, wherever its card is and whoever has it.
+priv fn may_wait(agent: data.Agent) -> bool { agent.status == .Failed || is_paused(agent) || agent.needs_input() || agent.gave_back() }
+
 /// In a column where work is over nothing waits but an open question of the agent.
 priv fn turn_of(boards: data.Workspace, board: data.Board, card: data.Card) -> Turn {
     let turn: Turn = Turn {}
-    let Some(kept) = card.agent.clone() else { return turn }
-    let agent: data.Agent = kept.value
+    let Some(kept) = card.agent else { return turn }
+    let agent: view data.Agent = kept.value
+    if !may_wait(agent) { return turn }
     let is_open: bool = !is_closed(board, card.column_id)
     let finished: Option<base.Moment> = if agent.last_finished_at.is_some() { agent.last_finished_at } else { agent.updated_at }
     if is_open && ((agent.status == .Failed && !(agent.settled ?? false)) || is_paused(agent)) { turn.needs = .Some(.Failed) }

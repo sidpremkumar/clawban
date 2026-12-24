@@ -74,6 +74,37 @@ test "a file that iCloud hasn't brought has the start refused by its name, befor
     }
 }
 
+test "what iCloud takes away between the start and the older copy is named, and no copy is made without it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        deep_folder(place.path())?
+        let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move gone)
+        let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move waited)
+        provide { Elsewhere(gone), Waits(gone, waited) } {
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            let _ = held.open()
+            for (name, is_renamed) in [("ui-state.json", true), ("ui-state.json", false), ("canvases/a.html", true), ("canvases/a.html", false), ("canvases/.own", true), ("icons", false), ("canvases/sub/deep", false)] {
+                let path = "${place.path()}/$name"
+                let cut = path.len() - (std.path.file_name(path) ?? "").len()
+                let placeholder = "${path[..cut]}.${path[cut..]}.icloud"
+                if is_renamed { std.sys.Fs.rename(path, placeholder)? }
+                let was = all_of(dir.path())?
+                if !is_renamed { Shared.with_mutex(gone) { mut g => g.push(path.clone()) } }
+                let said = try { let _ = held.keep_older(now()) { _ => false }?; "a copy without it" } catch { e => e.text() }
+                Shared.with_mutex(gone) { mut g => g.clear() }
+                assert said.contains("${std.path.file_name(name) ?? name} can't be read: iCloud hasn't brought it to this Mac yet.") && all_of(dir.path())? == was
+                if is_renamed { std.sys.Fs.rename(placeholder, path)? }
+            }
+            assert Shared.with_mutex(waited, { mut w => w.is_empty() }) && held.keep_older(now()) { _ => false }?.copy.is_some()
+        }
+    }
+}
+
 test "settings that iCloud takes away while Clawban runs can't be read, nothing waits for them, and no first values go in their place" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("away")?
@@ -100,6 +131,71 @@ test "settings that iCloud takes away while Clawban runs can't be read, nothing 
             std.sys.Fs.rename(placeholder, path)?
             assert held.prefs<data.Settings>("settings", now())?.file.value.app.value.beta_updates
             assert Shared.with_mutex(waited, { mut w => w.is_empty() })
+        }
+    }
+}
+
+test "boards that go to iCloud before the first save are neither replaced nor waited for, and it says so until they are back" {
+    provide { std.sys.Host } {
+        // Whether iCloud brings what was read, or what somebody else saved there since.
+        for (is_renamed, is_changed) in [(false, false), (true, false), (false, true), (true, true)] {
+            let dir = std.r#test.TempDir.with_prefix("away")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+            defer Shared.release_mutex<Vec<str>>(move gone)
+            let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+            defer Shared.release_mutex<Vec<str>>(move waited)
+            let (path, placeholder, backup) = ("${place.path()}/workspace.json", "${place.path()}/.workspace.json.icloud", "${place.path()}/workspace.backup.json")
+            std.sys.Fs.make_dir_all(place.path())?
+            std.sys.write_text(path, FILE)?
+            std.sys.write_text(backup, "an older one")?
+            std.sys.Fs.set_times(backup, .Omit, .At(std.time.Timestamp { ns: 1_000_000_000 }))?
+            provide { Elsewhere(gone), Waits(gone, waited) } {
+                let held = Held.take(place, .Engine)?
+                defer held.release()
+                let .Boards(boards) = held.open() else { assert false; return }
+                if is_renamed { std.sys.Fs.rename(path, placeholder)? } else { Shared.with_mutex(gone) { mut g => g.push(path.clone()) } }
+                let was = all_of(dir.path())?
+                for _ in 0..2u64 { assert why(try held.save(boards)) == "workspace.json can't be saved: iCloud hasn't brought it to this Mac yet." }
+                assert all_of(dir.path())? == was && Shared.with_mutex(waited, { mut w => w.is_empty() })
+
+                if is_renamed { std.sys.Fs.rename(placeholder, path)? } else { Shared.with_mutex(gone) { mut g => g.clear() } }
+                let there = if is_changed { FILE.replace("Garden", "Elsewhere") } else { FILE.clone() }
+                if is_changed { std.sys.write_text(path, there)? }
+                held.save(boards)?
+                assert std.sys.Fs.read_text(backup)? == there
+                assert Shared.with_mutex(waited, { mut w => w.is_empty() })
+                // From then on it is this engine's own file that iCloud may take, and the next save goes on.
+                std.sys.Fs.rename(path, placeholder)?
+                held.save(json.keep(data.Workspace { minor: 9 }))?
+            }
+            assert std.sys.Fs.read_text(path)?.contains("\"minor\": 9")
+        }
+    }
+}
+
+priv fn broken(place: Place) -> Vec<str> needs { std.sys.Fs } { [n.clone() for n in left_in(place.path()) ?? [] if n.starts_with("settings.unreadable-")] }
+
+test "a broken file's copy that only iCloud has stays, and the next copy gets another name" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move gone)
+        let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move waited)
+        provide { Elsewhere(gone), Waits(gone, waited) } {
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            std.sys.write_text("${place.path()}/settings.json", "{ not json")?
+            for _ in 0..2u64 { let _ = held.prefs<data.Settings>("settings", now())? }
+            let first = broken(place)
+            assert first.len() == 1
+            Shared.with_mutex(gone) { mut g => g.push("${place.path()}/${first[0]}") }
+            let _ = held.prefs<data.Settings>("settings", now())?
+            assert broken(place).len() == 2 && broken(place).contains(first[0]) && Shared.with_mutex(waited, { mut w => w.is_empty() })
         }
     }
 }

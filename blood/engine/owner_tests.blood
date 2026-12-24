@@ -196,6 +196,19 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         try { folder_at(home, which)?.save(name, bytes)? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
         false
     }
+    fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { provide { files.NoNotes } { folder.load_here(name, most)? } }
+    fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { provide { files.NoNotes } { folder.append(name, entry, most)? } }
+    fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { provide { files.NoNotes } { folder.is_away(name)? } }
+}
+
+/// Of the files called `name` this Mac has only the names.
+layer InCloud(name: str): Keeper needs { Keeper } {
+    fn read(folder: files.Folder, file: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } {
+        if file == name { fail files.Failed { doing: .Load, name: file.clone(), why: .Away } }
+        Keeper.read(folder, file, most)?
+    }
+    fn is_away(folder: files.Folder, file: str) -> bool fails { files.Failed } { file == name || Keeper.is_away(folder, file)? }
+    ..
 }
 
 /// The Mac is two hours and five minutes ahead of UTC.

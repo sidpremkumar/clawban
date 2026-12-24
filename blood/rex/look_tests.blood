@@ -1,12 +1,12 @@
 namespace rex
 
 /// What is to be seen of the one pane of a [[World]].
-fn World.sees(w: World) -> outside.Sight needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+fn World.sees(w: World) -> outside.Sight needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
     look(w.known, w.states, w.secrets, [thread()])?[0].clone()
 }
 
 test "an agent is doing what its hook said last, as long as its program runs" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let at = r#","updated_at_epoch":1700000000"#
@@ -36,7 +36,7 @@ test "an agent is doing what its hook said last, as long as its program runs" {
 }
 
 test "a program that ended is never running, and keeps the time of its end after its pane has closed" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         for (exit, status, failure) in [
             ("0", data.AgentStatus.Completed, ""), ("3", .Failed, "Rex agent exited with status 3."), (r#"{"code":137}"#, .Failed, "Rex agent exited with status 137.")
             (r#"{"signal":"KILL"}"#, .Failed, "Rex agent exited with status -1.")
@@ -63,7 +63,7 @@ test "a program that ended is never running, and keeps the time of its end after
 }
 
 test "a pane that is gone is told from a Rex that doesn't answer" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let cases: Vec<(Vec<outside.Ran>, Option<outside.Fault>)> = [
             ([session([])], .None), ([no("Session not found")], .None), ([session([BLOCK]), no("unknown block: not found")], .None)
             ([no("could not connect to the server")], .Some(.Unreachable)), ([ok(r#"{"session_id":"#)], .Some(.Unreadable)), ([ok("{}")], .Some(.Unreadable))
@@ -94,7 +94,7 @@ test "a pane that is gone is told from a Rex that doesn't answer" {
 }
 
 test "when Rex can't say whether a program runs, neither does Clawban" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         for (file, status) in [("", data.AgentStatus.Unknown), (state("running"), .Unknown), (state("waiting"), .Waiting)] {
             let w = World.new([session([BLOCK]), no("no")])?
             defer World.close(move w)
@@ -105,7 +105,7 @@ test "when Rex can't say whether a program runs, neither does Clawban" {
 }
 
 test "panes in the same session need one look at it, and come in the order asked" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([session([BLOCK, "block:03"]), runs(), runs()])?
         defer World.close(move w)
         for block in ["block:02", "block:03"] { know(w.known, pane(block), "") }
@@ -144,7 +144,7 @@ fn in_session(number: str, block: str) -> data.RexPane {
 }
 
 test "a session that hangs or talks rubbish leaves the news of all others alone, and costs its time once" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         for rubbish in [false, true] {
             let w = World.new([])?
             defer World.close(move w)
@@ -163,7 +163,7 @@ test "a session that hangs or talks rubbish leaves the news of all others alone,
 }
 
 test "however slow Rex is, every pane has its turn within a few looks" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let asked = Shared.new_mutex<Vec<str>>([])
@@ -184,7 +184,7 @@ test "however slow Rex is, every pane has its turn within a few looks" {
 }
 
 test "a dry run looks, and Rex's words come without secrets" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([session([BLOCK]), runs(), no("bad key a-registered-secret")])?
         defer World.close(move w)
         Shared.with_mutex(w.secrets) { mut redactor => redactor.register("a-registered-secret") }

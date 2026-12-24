@@ -11,6 +11,8 @@ priv struct Far {
     quiet: str = "", left: u64 = 0
     /// How many searches in the threads began. Each waits for `may_go_on` too, and fails when it is for "no".
     far: u64 = 0
+    /// How many commands it had done when it was told to end.
+    at_end: Option<u64> = .None
 }
 
 priv fn key(value: Option<str>) -> data.Command { .App(.SetSecret { name: "linear", value: value.clone() }) }
@@ -18,8 +20,9 @@ priv fn moment() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration
 
 layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHost, ForApp needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
-        let is_held = ask.command is .Canvas(.Draw { .. }) || ask.command is .App(.SignIn) || ask.command is .Agent(.Stop { thread: base.TextId { text: "hangs" } })
+        let is_held = ask.command is .Canvas(.Draw { .. }) || ask.command is .App(.SignIn | .Dictate { .. }) || ask.command is .Agent(.Stop { thread: base.TextId { text: "hangs" } })
         while is_held && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
+        if ask.command is .App(.Set { key: "slow", .. }) { for _ in 0..50 { moment() } }
         // The first message takes its time to get to T3 Code, the first comment to GitHub, and the first key to be tried.
         if ask.command is .Agent(.Send { text: "one", .. }) || ask.command is .Pull(.Act { act: .Comment { .. }, .. }) || ask.command == key(.Some("k-one")) { for _ in 0..50 { moment() } }
         Shared.with_mutex(state) { mut f => f.asks.push(ask.command.clone()) }
@@ -85,6 +88,7 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
     }
     fn end() fails { data.Refused } {
         let is_ours = Shared.with_mutex(state) { mut f =>
+            if f.at_end.is_none() { f.at_end = .Some(f.asks.len()) }
             if f.held == 0 { f.is_up = false } else { f.held -= 1 }
             !f.is_up && f.held == 0 && f.quiet != ""
         }

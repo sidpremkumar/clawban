@@ -1,16 +1,16 @@
 namespace rex
 
 test "an entry is one line in the Rust app's words, without secrets, and a full log moves aside" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         Shared.with_mutex(w.secrets) { mut redactor => redactor.register("a-registered-secret") }
         let logs = w.places.logs.clone()
         provide { std.sys.Clock.Test } {
             let entry = Entry.of("send", pane())
-            entry.reason = .Some("a-registered-secret\nleft")
+            entry.reason = .Some("a-registered-\u{1b}[31msecret\nleft")
             entry.note(w.known, w.secrets, logs)
-            let line = "{\"agent_id\":\"$AGENT\",\"block_id\":\"$BLOCK\",\"cli\":\"claude\",\"event\":\"send\",\"reason\":\"[REDACTED]\\nleft\",\"session_id\":\"$SESSION\",\"ts\":\"1970-01-01T00:00:00Z\"}\n"
+            let line = "{\"agent_id\":\"$AGENT\",\"block_id\":\"$BLOCK\",\"cli\":\"claude\",\"event\":\"send\",\"reason\":\"[REDACTED] left\",\"session_id\":\"$SESSION\",\"ts\":\"1970-01-01T00:00:00Z\"}\n"
             std.test.assert_eq("line", w.log(), line)
             logs.save(LOG, "x".repeat(MOST_LOG - 9))?
             Entry.of("detach", pane()).note(w.known, w.secrets, logs)
@@ -26,7 +26,7 @@ test "an entry is one line in the Rust app's words, without secrets, and a full 
 }
 
 test "a refusal says who, as far as it is known, and what a caller put into it is cleaned and cut" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         Shared.with_mutex(w.secrets) { mut redactor => redactor.register("a-registered-secret") }
@@ -53,11 +53,11 @@ layer Slow: std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
     ..
 }
 
-fn note_many(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock } {
+fn note_many(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock, files.Notes } {
     for _ in 0..20 { Entry.of("send", pane()).note(known, secrets, logs) }
 }
 
-fn two_at_once(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+fn two_at_once(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, files.Notes } {
     scope {
         let other = fork { note_many(known, secrets, logs) }
         note_many(known, secrets, logs)
@@ -66,7 +66,7 @@ fn two_at_once(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mu
 }
 
 test "two that write at the same time lose no line" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { files.NoNotes, std.sys.Host, std.tasks.PoolTasks } {
         let w = World.new([])?
         defer World.close(move w)
         provide { Slow } { two_at_once(w.known, w.secrets, w.places.logs) }

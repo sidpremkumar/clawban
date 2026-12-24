@@ -643,19 +643,23 @@ pub const T3_APP: str = "t3"
 /// doesn't answer, or says no. `Unreadable`: Clawban's own file of keys can't be read.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ServiceState { Off, Unchecked, Works, NeedsSetup, Refused, Unreadable }
 
-/// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync.
-@derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None }
+/// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync. `is_closed`: T3 Code
+/// is on this Mac and doesn't run.
+@derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None, pub is_closed: bool = false }
 
 /// One that nobody asked yet counts as connected.
 pub fn ServiceRow.is_connected(row: ServiceRow) -> bool { !(row.state is .Off | .NeedsSetup) }
 /// It is used, and the user has to do something about it.
 pub fn ServiceRow.is_failing(row: ServiceRow) -> bool { row.state is .NeedsSetup | .Refused | .Unreadable }
 
+/// Whether T3 Code answers where agents run in it. `Missed`: it did, and one look got no answer, as when it starts again.
+@derive(std.Json, Copy, Eq) pub enum T3Stand { Unknown, Fine, Missed, Closed }
+
 /// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in. `only_rex`: Rex is used, and there is no T3 Code.
 /// `needs_linear`: a board syncs with it, and `sync_failed` is why the last sync of one failed.
 @derive(std.Json, Eq) pub struct Connections {
     pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false, pub only_rex: bool = false
-    pub needs_linear: bool = false, pub sync_failed: Option<str> = .None
+    pub needs_linear: bool = false, pub sync_failed: Option<str> = .None, pub t3: T3Stand = .Unknown
 }
 
 pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceRow> { all.rows.find({ r => r.service == service }) }
