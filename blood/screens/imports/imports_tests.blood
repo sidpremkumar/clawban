@@ -260,7 +260,7 @@ test "a list that couldn't be read says why and is read again, and isn't shown a
     r.settle()
     assert r.says("This board isn't a Due Today board.") && !r.says("Up to date.")
     r.press("Try Again")
-    assert r.a.s.outs == [Out.Read(read)] && r.says("Checking Linear")
+    assert r.a.s.outs == [Out.Read(read.clone())] && r.says("Checking Linear")
     r.a.s.take(read, .Ok(.Own(.Importable([]))))
     r.settle()
     assert r.says("Up to date.") && r.says("Add")
