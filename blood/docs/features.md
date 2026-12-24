@@ -58,7 +58,7 @@ line here is open**, that is until every line says "merged".
 | A: a board's name that is half typed in the sidebar is saved before the app quits | 8 | 6h | in PR #747 | 2 / 4 |
 | A: whoever leaves the Shipping Yard or a pull request while an agent's place waits isn't taken away from there: it is seen in where the window stands, not said at each way there | 8 | 6h | in PR #747 | 15 / 12 |
 | While the display is off nobody sees the window, so it asks for nothing: one place says so for the whole app | 2 | 6h | in PR #747 | 10 / 5 |
-| The button to Grafana's settings beside a chart works on a canvas inside a chat too | 8 | 6h | in PR #747 | 3 / 13 |
+| The button to Grafana's settings beside a chart works on a canvas in a card too, for when the window shows those in a chat | 8 | 6h | in PR #747 | 3 / 13 |
 | B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | Open | not begun | 25 / 20 |
 | B: the board list of Quick add shows each board's icon | 8 | 6h | in PR #747 | 10 / 5 |
 | B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | in PR #747 | 10 / 5 |
@@ -105,7 +105,7 @@ line here is open**, that is until every line says "merged".
 | Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | merged | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | in PR #NNN | – |
-| Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | merged | |
+| Canvases: a page and a canvas in a chat: the chat makes room for them, and their cards are there. The Mac's window doesn't show them yet: 3c brings that | 8 | 6h, 3c | being built | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | merged | 150 / 50 |
