@@ -114,8 +114,8 @@
 | `clawban-integrations/src/linear/import_tests.rs` `keep_card_title` | `rules/issues_tests.blood` "a linked card says what its issue says on a Linear board, and keeps its own words elsewhere" |
 | `clawban-integrations/src/linear/import_tests.rs` `a_card_that_cant_be_linked_says_why` | `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
 | `clawban-integrations/src/linear/import_tests.rs` `a_reference_on_a_personal_board_keeps_the_cards_details` | `rules/issues_tests.blood` "a linked card says what its issue says on a Linear board, and keeps its own words elsewhere" |
-| `clawban-integrations/src/linear/import_tests.rs` `syncing_board_lookup` | later: step 6: `linear` |
-| `clawban-integrations/src/linear/import_tests.rs` `search_hit_scope` | later: step 6: `linear` |
+| `clawban-integrations/src/linear/import_tests.rs` `syncing_board_lookup` | `engine/reads_tests.blood` "one issue comes with the name of its state, the card that syncs with it and the board that takes it" |
+| `clawban-integrations/src/linear/import_tests.rs` `search_hit_scope` | `screens/card/ticket_tests.blood` "a Linear board's card is offered only tickets that its board syncs" |
 | `clawban-integrations/src/linear/import_tests.rs` `a_saved_card_without_an_import_still_decodes` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
 | `clawban-integrations/src/linear/import_tests.rs` `an_imported_sub_issue_names_its_parent` | `rules/issues_tests.blood` "an issue becomes a card that syncs on its team's board and refers to it elsewhere" |
 | `clawban-integrations/src/linear/due_today_tests.rs` `new_board_copies_linear_states_and_places_cards_by_state` | `rules/due_today_tests.blood` "today's board has the states as columns, and needs to know what is due" |

@@ -42,7 +42,7 @@ linear struct Own {
     followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>>, github: Shared<std.sync.Mutex<github.Held>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>
 }
 
-fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own needs { std.sys.Fs, std.sys.Env, engine.Codes, work.Sys } fails { data.Refused } {
+fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own needs { std.sys.Fs, std.sys.Env, engine.Codes, work.Sys, files.Notes } fails { data.Refused } {
     let (is_real, home): (bool, str) = (is_real(engine.own_program() ?? "")?, std.sys.Env.var("HOME") ?? "")
     let beside: str = engine.own_folder() ?? { fail data.Refused { why: "macOS doesn't say where Clawban's engine lies." } }
     let found: Result<Vec<files.Folder>, files.Failed> = Shared.with_mutex(held) { mut h =>
@@ -53,7 +53,8 @@ fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own n
     let tokens: engine.Tokens = engine.Tokens.open(folders[4], mut redactor)
     // With a list that can't be read no agent at work could use Clawban's tools, and nobody would see why. One bad token stops nothing.
     let troubles: Vec<data.Refused> = tokens.troubles()
-    if tokens.blocks().is_empty() && !troubles.is_empty() { fail troubles[0].clone() }
+    // One that iCloud hasn't brought yet isn't broken: the user reads of it in Settings.
+    if tokens.blocks().is_empty() && troubles.find({ why => !why.why.contains(files.AWAY) }) is .Some(why) { fail why.clone() }
     let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(64)
     Own {
         is_real, bridge: bridge_of(beside, is_real), folder: folders[0].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
@@ -113,9 +114,14 @@ priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, 
     provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed) } { provide { web.Apple } {
         b.server.owner.is_dry_run = !o.is_real
         b.server.owner.bridge = o.bridge.clone() ?? ""
-        if b.server.owner.is_dry_run { provide { outside.DryRun } { serve_over(mut b, o) } } else { serve_over(mut b, o) }
+        if (Acts { is_real: o.is_real, is_quiet: b.server.owner.is_quiet }).wall() is .Some(wall) { provide { outside.DryRun(wall) } { serve_over(mut b, o) } } else { serve_over(mut b, o) }
     } } }
 }
+
+/// What stands before all that is outside. A quiet engine has one in the installed app too: whatever `Owner.hushed` didn't stop, such as noting an
+/// address or renewing a sign-in, ends there.
+fn Acts.wall(a: Acts) -> Option<outside.Wall> { if a.is_quiet { .Some(.Quiet) } else if a.is_real { .None } else { .Some(.Dry) } }
+@derive(Copy) struct Acts { is_real: bool, is_quiet: bool }
 
 bundle System = { outside.Web, outside.Sockets, outside.Programs, outside.Others, outside.Secrets, outside.Desktop, outside.Accounts }
 
@@ -128,7 +134,7 @@ priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engi
     provide { github.Gh(o.github), github.OwnGrafana(o.grafana), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live, mcp.Registered(mcp.Registration { bridge: o.bridge.clone(), home: o.home.clone() }) } {
     provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts(o.home, o.redactor, o.signing_in), engine.InStore(b.place, b.held) } {
     provide { EndsTokens(o.tokens, o.redactor, since(b.server.owner)) } { provide { engine.InKeeps(b.desk.door, b.desk.bell) } {
-    provide { Follows(o.grafana), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in) } {
+    provide { Follows(o.grafana), WithTokens(o.tokens, o.redactor), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in) } {
     provide { InCarries, engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
         run(mut b, first, engine.Homes { home: o.home.clone(), claude: o.claude.clone() }, true, o.denials, o.panes, o.redactor, o.places)
     } } } } } } }

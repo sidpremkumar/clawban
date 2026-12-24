@@ -11,7 +11,7 @@ priv fn key_now() -> Option<outside.Secret> needs { outside.Secrets } fails { ou
 
 /// Each call looks up the sign-in and the key anew, so a changed one counts at once. Provide it once for the whole engine: all who
 /// use one share the refresh of a sign-in.
-pub layer Live: outside.Linear needs { outside.Web, outside.Secrets, std.sys.Clock } {
+pub layer Live: outside.Linear needs { outside.Web, outside.Secrets, outside.Programs, std.sys.Clock } {
     let session: Shared<std.sync.Mutex<SignedIn>> = Shared.new_mutex<SignedIn>(SignedIn {})
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { if key_now()? is .Some(key) { gql_names(key, what)? } else { mcp_names(session, what)? } }
     fn issues(what: outside.IssueQuery) -> Vec<data.Issue> fails { outside.Failed } { if key_now()? is .Some(key) { gql_issues(key, what)? } else { mcp_issues(session, what)? } }
@@ -27,4 +27,5 @@ pub layer Live: outside.Linear needs { outside.Web, outside.Secrets, std.sys.Clo
         if key_now()? is .Some(key) { gql_project(key, name, text, teams)? } else { mcp_project(session, name, text, teams)? }
     }
     fn who() -> str fails { outside.Failed } { if key_now()? is .Some(key) { gql_who(key)? } else { mcp_who(session)? } }
+    fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening { opens_at(url, links, { ticket => donzo_task(home, ticket) }) }
 }

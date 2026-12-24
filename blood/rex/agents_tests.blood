@@ -369,7 +369,7 @@ test "a dry run opens, tells and closes nothing, and forgets nothing" {
     provide { std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
-        provide { outside.FakeSystem(w.system) } { provide { outside.DryRun } { provide { Rex(w.known, w.secrets, w.places) } {
+        provide { outside.FakeSystem(w.system) } { provide { outside.DryRun(.Dry) } { provide { Rex(w.known, w.secrets, w.places) } {
             w.answers([sessions_with("x"), runs(), session([BLOCK]), ok("{}")])
             assert if (try outside.Agents.start(launch())) is .Err(e) { e.fault == .DryRun } else { false }
             for what in [told("Go"), outside.AgentAct.Settle(true), .Show] { assert if (try outside.Agents.act(thread(), what, true)) is .Err(e) { e.fault == .DryRun } else { false } }

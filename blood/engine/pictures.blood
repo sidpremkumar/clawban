@@ -84,6 +84,8 @@ fn Moves.save_pages(m: Moves, home: str, next: data.Workspace) -> Vec<OldPage> n
         }
         try {
             let page: Option<Vec<u8>> = folder.load(name, MOST_BYTES)?
+            // Else it would be lost with the new one, when the boards can't be saved.
+            if page.is_none() && has_stand_in(folder.path_of(name)?) { fail files.Failed { doing: .Save, name, why: .Away } }
             let was_noted: bool = Keeper.put(home, .Canvases, name, std.bytes.of_str(html))?
             was.push(OldPage { name, page, was_noted })
         } catch { files.Failed { .. } | data.Refused { .. } => {

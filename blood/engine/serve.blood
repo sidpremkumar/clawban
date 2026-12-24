@@ -147,7 +147,7 @@ priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { 
             continue
         }
         s.guests.insert(id, Guest { peer })
-        say(mut hub, id, .Hello { build: s.build.clone(), engine: s.owner.name.clone() }, false)
+        say(mut hub, id, .Hello { build: s.build.clone(), engine: s.owner.name.clone(), is_quiet: s.owner.is_quiet }, false)
     }
 }
 
@@ -180,13 +180,15 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
         .Hello { .. } => {
             guest.has_said_hello = true
             s.guests.insert(id, guest)
-            say(mut hub, id, .Hello { build: s.build.clone(), engine: s.owner.name.clone() }, false)
+            say(mut hub, id, .Hello { build: s.build.clone(), engine: s.owner.name.clone(), is_quiet: s.owner.is_quiet }, false)
         }
         .Quit => {
             s.has_quit = true
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), true)
         }
         .Act(ask) => {
+            // Before anything outside is asked for it. What the user looks at changes nothing.
+            if !(ask.command is .App(.Look { .. })) && s.owner.hushed() is .Some(why) { return say(mut hub, id, s.owner.answer_hushed(ask, why), false) }
             if s.is_late(ask.change) {
                 let _ = s.waits(mut hub, id, ask)
                 return

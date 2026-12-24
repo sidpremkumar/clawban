@@ -41,9 +41,10 @@ pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
     errdefer let_go(move held)
     provide { engine.InStore(place, held) } {
         let seen: data.Seen = data.Seen { at: today(), zone_minutes: engine.Zone.minutes() }
-        let first: data.Workspace = first_boards(seen)?
-        let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, seen, first)?
-        engine.clear_renders(place.path(), today(), owner.since())
+        let is_quiet: bool = std.sys.Env.var(engine.QUIET).is_some()
+        let first: data.Workspace = if is_quiet { data.Workspace {} } else { first_boards(seen)? }
+        let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, seen, first, is_quiet)?
+        if !is_quiet { engine.clear_renders(place.path(), today(), owner.since()) }
         let listener: std.os.Fd = engine.listen(place, owner.folder)?
         errdefer std.sys.Net.close_quiet(move listener)
         let hub: engine.Hub = engine.Hub.open(listener) catch { _ => fail no_room() }
@@ -77,7 +78,7 @@ priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.
 priv fn let_go(move held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } { Shared.release_mutex_with<store.Held>(move held) { move h => h.release() } }
 
 /// The lock of the folder. An engine that just ended may still have it, or one whose app is gone.
-fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std.sys.Clock } fails { data.Refused } {
+fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std.sys.Clock, files.Notes } fails { data.Refused } {
     let end: u64 = std.sys.Clock.now() + wait_ms * MS
     loop {
         match move (try store.Held.take(place, .Engine)) {
@@ -89,7 +90,7 @@ fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std
 }
 
 /// What `run` does beside serving.
-pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others, engine.Looks, outside.RexStirs, engine.Keeper }
+pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others, engine.Looks, outside.RexStirs, engine.Keeper, files.Notes }
 
 /// For the watchers, on their own thread.
 pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
@@ -111,6 +112,7 @@ pub fn open_up(grafana: str) -> Opened needs { outside.Secrets } {
 }
 
 /// Watches, does what is given out, looks after the coordinators and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
+/// A quiet one watches nothing, looks after nobody and clears nothing away.
 /// `homes` is where the workers look for the user's skills. With `with_server` it keeps the MCP server running beside it. `denials` is what
 /// `engine.KnownBearers` was given to tell of refused tools, and `places` where they are written down and
 /// old things of Rex are cleared.
@@ -118,15 +120,15 @@ pub fn run(
     mut b: Begun, _first: Opened, homes: engine.Homes, with_server: bool
     denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: rex.Places
 ) needs { Runs, std.tasks.Tasks, std.os.Libc } {
-    let (place, is_dry_run, at, kept): (store.Place, bool, Option<base.Moment>, Since) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.since(), since(b.server.owner))
+    let (place, is_dry_run, is_quiet, at, kept): (store.Place, bool, bool, Option<base.Moment>, Since) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.is_quiet, b.server.owner.since(), since(b.server.owner))
     scope {
         let server = fork { if with_server { engine.keep_server(place, homes.home) } }
-        let watchers = fork { monitor.watch() }
+        let watchers = fork { if !is_quiet { monitor.watch() } }
         let workers = fork { engine.work_off(homes) }
-        let crew = fork { tend() }
+        let crew = fork { if !is_quiet { tend() } }
         let refusals = fork { write_refusals(denials, panes, secrets, places.logs) }
         // The last, and nobody waits for them.
-        let clearing = fork { engine.clear_unsent(place.path(), today(), is_dry_run, at) }
+        let clearing = fork { if !is_quiet { engine.clear_unsent(place.path(), today(), is_dry_run, at) } }
         let rex_clearing = fork { clear_rex(places, today(), is_dry_run, kept) }
         b.server.run(mut b.hub, b.listener, b.desk)
         denials.close()
