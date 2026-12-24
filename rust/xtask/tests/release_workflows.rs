@@ -285,6 +285,35 @@ fn test_a_swift_build_is_not_promoted() {
 }
 
 #[test]
+fn test_a_blood_build_is_not_promoted() {
+    let t = ScriptsTest::new();
+    let beta = setup_published(&t, &["Clawban-0.1.9.zip", "appcast.xml", "stable.json"]);
+    let releases = t.gh_dir.join("releases.json");
+    let mut all: Value = serde_json::from_str(&fs::read_to_string(&releases).unwrap()).unwrap();
+    // As GitHub gives a body back, too.
+    for (says, is_blood) in [
+        ("App: blood\n", true),
+        ("App: blood\r\n", true),
+        ("Not App: blood\n", false),
+    ] {
+        all[0]["body"] = json!(format!("- Add more\n\n{says}Built from `{beta}`."));
+        t.releases(&all);
+        let done = t.script("rune/promote-release.sh", &["--dry-run"], &[]);
+        assert_eq!(done.code, 1, "{says:?}");
+        let told = done.stderr.contains("is one of the app in blood/");
+        assert_eq!(told, is_blood, "{says:?}: {}", done.stderr);
+        let calls = t.calls();
+        let went_on = calls.iter().any(|c| c.starts_with("release download"));
+        assert_eq!(went_on, !is_blood, "{says:?}");
+    }
+    assert!(!t.calls().iter().any(|c| {
+        c.starts_with("release upload")
+            || c.starts_with("release edit")
+            || c.starts_with("release create")
+    }));
+}
+
+#[test]
 fn test_a_real_run_only_promotes_from_main() {
     let t = ScriptsTest::new();
     setup_published(

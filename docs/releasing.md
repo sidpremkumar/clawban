@@ -72,7 +72,8 @@ The run summary shows both plans and the links.
 - **Don't also run `scripts/rune/publish-update.sh` or `scripts/rune/promote-release.sh` by hand after pushing.** Check
   `gh run list --workflow rune-release.yml -L 3` first. Manual runs are for when the runner is down, on the build
   Mac and on an up-to-date `main`: `publish-update.sh`, then `promote-release.sh` to release it (`--dry-run` shows what either
-  would do).
+  would do). Both are for the app in `rust/` only: `promote-release.sh` refuses when the newest build is one of
+  [the app in `blood/`](#the-app-in-blood-and-its-switch), whose own scripts nobody runs by hand.
 
 ## Stopping releases
 
@@ -124,8 +125,8 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
 - **Run workflow** uploads nothing and makes an app for development: with an id of its own, the certificate, and an update key made for that run. It
   doesn't open the real update key or make an app with the installed one's id, so a real beta is the first that has both. `promote.sh` has no dry run.
 
-**Turning it off** publishes nothing by itself: the next change in `rust/` does. As long as the newest build is one from `blood/`, the job refuses to release it
-with the switch off, and says so. Copies of the app in `blood/` stay on what they have: they take only newer builds that their own feed offers.
+**Turning it off** publishes nothing by itself: the next change in `rust/` does. As long as the newest build is one from `blood/`, the job and
+`scripts/rune/promote-release.sh` refuse to release it with the switch off, and say so. Copies of the app in `blood/` stay on what they have: they take only newer builds that their own feed offers.
 
 **A bad build** of this app is mended by publishing a newer one ([as above](#a-bad-release)). It never goes to an older build, neither by itself nor because a
 feed offers one, so don't withdraw a release of it in favour of an earlier one.
