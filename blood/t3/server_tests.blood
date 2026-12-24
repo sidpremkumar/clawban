@@ -126,6 +126,8 @@ test "Settings says how the connection is" {
         defer Shared.release_mutex<outside.System>(move system)
         provide { outside.FakeSystem(system) } { std.test.assert_eq(what, link("/t3").label(), want.label()) }
         assert outside.asked(system) == (if asked == 1 { ["GET http://127.0.0.1:3773/api/auth/session"] } else { [] })
+        // Whether it runs is known without a token, too.
+        assert !(provide { outside.FakeSystem(system) } { answers("/t3") }) && outside.asked(system).len() == asked * 2
     }
 }
 
