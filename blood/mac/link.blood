@@ -25,7 +25,7 @@ pub enum Came {
     Copied { id: u64, how: Result<Copied, str> }
     /// The log of hangs, or why it can't be read.
     Hangs { text: str, why: str }
-    /// For `carry_out`, or for the window when it opens something: then it answers the wish by its number.
+    /// For `carry_out`, or for the window when it opens something or draws a canvas: then it answers the wish by its number.
     Wished { number: u64, wish: data.Wish }
 }
 
@@ -245,8 +245,9 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
             for event in news.events {
                 if event is .PullsLabelled { board, went } { tell(came, .Labelled { board, went: went.clone() }) }
                 let .Wished { number, wish } = event else { continue }
-                // Yes means that the window has it: whether macOS shows it nobody can tell.
-                if wish is .Show { .. } { tell(came, .Wished { number, wish: wish.clone() }) }
+                // Yes means that the window has it: whether macOS shows it nobody can tell. Only the window knows whether something opened or
+                // was drawn, so it answers that itself.
+                if wish is .Show { .. } | .Draw { .. } { tell(came, .Wished { number, wish: wish.clone() }) }
                 else if is_ours(wish) { tell(came, .Wished { number, wish: wish.clone() }); ForApp.answer(number, true, "") } else { ForApp.answer(number, false, "This Clawban can't do that yet.") }
             }
             if news.missed { tell(came, .Missed) }

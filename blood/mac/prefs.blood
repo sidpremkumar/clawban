@@ -61,6 +61,7 @@ fn Mac.new_setup(mut a: Mac, at: ui.Id) -> screens.settings.Screen {
     let s = screens.settings.Screen.new(at, PREFS_SLOT, a.theme)
     s.around.version = data.BUILD.clone()
     s.around.alerts = a.window.prefs.alerts
+    s.around.updates = a.window.updating.on_show()
     if a.window.prefs.page is .Some((page, revision)) { s.show(page, revision) }
     a.window.prefs.turn += 1
     a.window.prefs.does.push(.Look)
@@ -109,6 +110,7 @@ fn Mac.dress_prefs(mut a: Mac) {
 fn Window.takes_settings(mut w: Window, page: data.SettingsPage, revision: u64) {
     w.prefs.page = .Some((page.clone(), revision))
     w.each_setup({ mut s => s.show(page, revision) })
+    w.show_updates()
 }
 
 /// How a command ended. True when nobody else says anything about it.
@@ -131,9 +133,9 @@ fn Window.prefs_went(mut w: Window, n: u64, how: Ended) -> bool {
     !(what is .Today && is_done)
 }
 
-/// Does what the screen gave out. Whatever the app can't do yet is named.
-fn Window.heed_prefs(mut w: Window) -> str {
-    let (later, outs): (str, Vec<screens.settings.Out>) = ("", [])
+/// Does what the screen gave out.
+fn Window.heed_prefs(mut w: Window) {
+    let outs: Vec<screens.settings.Out> = []
     w.each_setup({ mut s => outs.append_move(std.mem.replace(mut s.outs, [])) })
     for out in outs {
         match out {
@@ -155,7 +157,8 @@ fn Window.heed_prefs(mut w: Window) -> str {
             .Wish(.AskAlerts) => w.prefs.does.push(.Ask)
             .Wish(.OpenAlerts) => w.prefs.does.push(.Open)
             .Wish(.TestAlert) => w.prefs.does.push(.Test)
-            .Wish(.CheckUpdates | .Restart | .LookByItself(_) | .InstallByItself(_)) => later = "Updating"
+            .Wish(.CheckUpdates | .Restart) => w.look_for_update(out == .Wish(.Restart))
+            .Wish(.LookByItself(on)) => w.update_looks(on)
             .Wish(.Tour) => {
                 w.tour.to = true
                 w.each_setup({ mut s => s.close() })
@@ -165,7 +168,6 @@ fn Window.heed_prefs(mut w: Window) -> str {
             .Wish(.CheckFiles) => w.act(.App(.SaveAgain))
         }
     }
-    later
 }
 
 fn draw_prefs(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

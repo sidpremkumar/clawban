@@ -75,6 +75,7 @@ usage="$root/build/usage"
 [ -z "${MEASURE_FAKE:-}" ] || [ "$(head -c 2 "$app/Contents/MacOS/app")" = "#!" ] || { echo "play: made-up facts are for a test's script, not for an app" >&2; exit 2; }
 why="$("$usage" may)" || { echo "play: refused $([ "$focus" = 1 ] && echo --takes-focus || echo "$case"): ${why:-usage failed}" >&2; exit 3; }
 caffeinate -d -w $$ &
+since=$SECONDS
 
 kind_of() { [ ! -f "$out/launch-$1.txt" ] || { read -r kind _ < "$out/launch-$1.txt" || true; echo "$kind"; }; }
 reopen=off
@@ -191,5 +192,7 @@ for part in "$out"/launch-*.txt; do
     esac
     [ $failed = 0 ] || [ "$reopen" = off ] || break
 done
+# So that a round's time is known, and not worked out.
+echo "play: $package $case took $((SECONDS - since)) seconds with nobody at the Mac"
 [ $failed = 0 ] && echo "play: $package $case passed, see $out" || echo "play: $package $case FAILED ($failed), see $out" >&2
 exit $failed

@@ -68,6 +68,8 @@ pub extern service Native {
     fn tray(lines: [u8], count: [u8], label: [u8]) = "shell_tray";
     fn tray_picked() -> i64 = "shell_tray_picked";
     fn to_front() = "shell_to_front";
+    /// Blood brings the app to the front with each window that it shows. Not between 1 and 0: the window comes up behind the app that is there.
+    fn stay_back(on: u64) = "shell_stay_back";
     /// The same when the user did nothing for it: once the window has the keyboard, what they type and click doesn't count for a moment.
     fn lead() = "shell_lead";
     /// Shows a window under the item, with the keyboard. It is asked to close once it loses that.
@@ -102,6 +104,13 @@ pub extern service Native {
     fn page_next(mut head: [u64]) -> u64 = "shell_page_next";
     fn pages_command(down: u64) = "shell_pages_command";
     fn page_take(mut text: [u8]) = "shell_page_take";
+    /// The next four are for the page of a picture, which `page_show` made: how large it is, `late` after so many seconds, its measures
+    /// after a while, and the picture as a new file. `shot_next` says what came of them.
+    fn shot_size(slot: u32, w: f64, h: f64) = "shell_shot_size";
+    fn shot_late(slot: u32, seconds: u64) = "shell_shot_late";
+    fn shot_measure(slot: u32, part: [u8], seconds: f64) = "shell_shot_measure";
+    fn shot_take(slot: u32, is: [f64], path: [u8]) = "shell_shot_take";
+    fn shot_next(mut is: [f64]) -> u64 = "shell_shot_next";
     fn page_passes(up: u64, down: u64, dx: f64, dy: f64) -> u64 = "shell_page_passes";
     fn page_opens(url: [u8], since: f64) -> u64 = "shell_page_opens";
 }

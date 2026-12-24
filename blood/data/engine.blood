@@ -98,10 +98,10 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
     /// A thread's page by `base.thread_page`, in the app `T3_BUNDLE` or, without one, in the browser. Or an empty `what`, which brings
     /// one of the two to the front. The app refuses anything else, and what its user didn't just press for. False: that app isn't there.
     Show { what: str, app: Option<str> }
-    /// A canvas as a PNG in the file `path`, among Clawban's own, which `engine.draw` names and empties. `part` is a CSS
-    /// selector, and the first thing it fits is drawn instead of the page. It is an agent's text, so it goes to the page as a value
+    /// That board's canvas as a PNG in the new file `path`, among Clawban's own, which `engine.draw` names and empties. The app reads
+    /// the canvas as it is by then, and refuses when it is gone. `part` is a CSS selector, and the first thing it fits is drawn instead of the page. It is an agent's text, so it goes to the page as a value
     /// and never into a script.
-    Draw { html: str, path: str, width: u32, scale: u32, theme: DrawTheme, part: Option<str> }
+    Draw { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: str, width: u32, scale: u32, theme: DrawTheme, part: Option<str> }
 }
 
 @derive(std.Json, Copy, Eq) pub enum Sound { Finished, NeedsYou, Refused }

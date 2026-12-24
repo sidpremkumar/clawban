@@ -154,17 +154,7 @@ priv fn fields_of(one: data.Importable) -> Vec<str> {
 /// What a thread is doing, or how it ended.
 fn status_of(thread: data.Thread) -> str {
     if thread.status is .Waiting { return "Needs input" }
-    if thread.status.is_active() { return "Running" }
-    let open = thread.pulls.count { pull => pull.state is .Some(.Open) }
-    if open == 0 && thread.pulls.any({ pull => pull.state is .Some(.Merged) }) { return "PR merged" }
-    if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
-    match thread.status {
-        .Completed | .Idle => "Finished"
-        .Failed => "Failed"
-        .Interrupted | .Cancelled | .RolledBack => "Stopped"
-        .Missing => if thread.runtime is .Rex { "Pane missing" } else { "Thread missing" }
-        _ => "Unknown"
-    }
+    thread.status.words([pull.state for pull in thread.pulls], thread.runtime is .Rex)
 }
 
 priv fn Import.relist(mut s: Import) {

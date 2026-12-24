@@ -52,8 +52,10 @@ test "the menu bar's item lists the agents, the most urgent first, and counts th
     let pull = data.Pull { checks: .None, number: 7, review: .None, state: .Open, title: "Paint", url: "https://github.com/acme/harbor/pull/7" }
     let news = data.CardRow { finished_at: .Some(base.Moment { ms: 0 }), ..row(36, "Done", .Completed) }
     for (c, says) in [
-        (data.CardRow { ..news.clone() }, "Finished"), (data.CardRow { agent: .Some(.Interrupted), ..news.clone() }, "Stopped"), (data.CardRow { pulls: [pull.clone()], ..news.clone() }, "PR open")
-        (data.CardRow { pulls: [pull.clone(), pull.clone()], ..news.clone() }, "2 PRs open"), (data.CardRow { pulls: [data.Pull { state: .Merged, ..pull.clone() }], ..news.clone() }, "PR merged")
+        (data.CardRow { ..news.clone() }, "Finished"), (data.CardRow { agent: .Some(.Interrupted), says: .Some("Stopped"), ..news.clone() }, "Stopped"), (data.CardRow { pulls: [pull.clone()], says: .Some("PR open"), ..news.clone() }, "PR open")
+        (data.CardRow { pulls: [pull.clone(), pull.clone()], says: .Some("2 PRs open"), ..news.clone() }, "2 PRs open"), (data.CardRow { pulls: [data.Pull { state: .Merged, ..pull.clone() }], says: .Some("PR merged"), ..news.clone() }, "PR merged")
+        // It has another one that the row leaves out, as nobody knows yet how it is.
+        (data.CardRow { pulls: [data.Pull { state: .Merged, ..pull.clone() }], says: .Some("Finished"), ..news.clone() }, "Finished")
         (data.CardRow { background: true, says: .Some("Waiting for CI"), ..news.clone() }, "Waiting for CI")
     ] { assert tray_of(data.BoardsPage { agents: [c.clone()] }, base.Moment { ms: 1 }).menu.lines().contains("\tDone · $says\n") }
 }

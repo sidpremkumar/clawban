@@ -154,18 +154,20 @@ test "an engine that dies is started again, and what is on screen is read anew" 
                 f.name = "Grove"
                 f.events.push(.Wished { number: 4, wish: .Badge(2) })
                 f.events.push(.Wished { number: 6, wish: .Show { what: "", app: .Some(data.REX_BUNDLE) } })
+                f.events.push(.Wished { number: 7, wish: .Draw { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: "", width: 1, scale: 1, theme: .App, part: .None } })
                 f.events.push(.Changed(.Boards))
             }
-            ok.push(next(l) is .Some(.Wished { wish: .Badge(2), .. }) && next(l) is .Some(.Wished { number: 6, wish: .Show { .. } }) && boards_of(next(l)) == "Grove")
-            // Only the window knows whether it opened something, so it answers that itself.
-            ok.push(Shared.with_mutex(state) { mut f => !f.answered.any({ one => one.0 == 6 }) })
+            ok.push(next(l) is .Some(.Wished { wish: .Badge(2), .. }) && next(l) is .Some(.Wished { number: 6, wish: .Show { .. } }) && next(l) is .Some(.Wished { number: 7, wish: .Draw { .. } }) && boards_of(next(l)) == "Grove")
+            // Only the window knows whether it opened or drew something, so it answers that itself.
+            ok.push(Shared.with_mutex(state) { mut f => !f.answered.any({ one => one.0 >= 6 }) })
             l.answer(6, false, "")
+            l.answer(7, true, "")
             for _ in 0..10_000 {
-                let is_answered = Shared.with_mutex(state) { mut f => f.answered.len() > 1 }
+                let is_answered = Shared.with_mutex(state) { mut f => f.answered.len() > 2 }
                 if is_answered { break }
                 moment()
             }
-            set(state) { mut f => ok.push(f.starts == 1 && f.answered.len() == 2 && f.answered.contains((4, true)) && f.answered.contains((6, false))) }
+            set(state) { mut f => ok.push(f.starts == 1 && f.answered.len() == 3 && f.answered.contains((4, true)) && f.answered.contains((6, false)) && f.answered.contains((7, true))) }
             ok
         }
         assert !held.contains(false)
@@ -495,7 +497,7 @@ priv fn given(l: Link) -> Vec<str> {
 priv fn answered() -> Msg { .Came { it: .Ended { n: 900, how: .Did(data.Answer { made: [], notes: [] }) } } }
 
 test "whatever the window asks for while it hears an answer of the engine goes out with it, seen or not, and only once" {
-    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, std.sys.Env.Test, shell.Notices } {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, std.sys.Env.Test, shell.Notices, update.Sparkle } {
         let l = Link.new()
         defer l.release()
         let times = std.sync.Channel.unbounded<ForLogs>()
@@ -535,6 +537,9 @@ test "whatever the window asks for while it hears an answer of the engine goes o
             assert hears.len() == (if told { 1 } else { 0 }) && hears.all({ one => if one is .Alerted { is_test, why } { why != "" && is_test == (what is .Test) } else { false } })
             assert a.window.prefs.does.is_empty() && a.passes_on(mut s, l, times).is_empty()
         }
+        // And what the updater is to do, which doesn't run here.
+        a.window.updating.todo = [.Look, .Fetch, .Install, .Skip, .LookByItself(true)]
+        assert a.passes_on(mut s, l, times).is_empty() && a.window.updating.todo.is_empty()
         a.window.diagnosing.reads = true
         assert a.passes_on(mut s, l, times).is_empty() && !a.window.diagnosing.reads && times.try_recv().ok() is .Some(.Hangs) && times.try_recv().is_err()
         times.close()

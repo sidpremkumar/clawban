@@ -101,7 +101,7 @@ fn read_search(held: Shared<std.sync.Mutex<Held>>, query: str) -> Vec<data.Pull>
     let words = [word.clone() for word in query.trim().split_whitespace()]
     if words.is_empty() { return [] }
     if words.all({ word => PullId.parse(word).is_some() }) { return read_named(held, words, "S", false)? }
-    if title_in(query) is .Some(slug) { return read_titled(held, slug)? }
+    if data.title_in_review(query) is .Some(slug) { return read_titled(held, slug)? }
     // Without that it would find issues as well.
     let asked = if query.contains("is:pr") || query.contains("type:pr") { query.trim().clone() } else { "is:pr ${query.trim()}" }
     let found = search(held, asked, PAGES)?
@@ -128,18 +128,6 @@ priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> Fo
         after = quoted(cursor)
     }
     found
-}
-
-/// The title in a review link of Linear's, `linear.app/<workspace>/review/<title>-<12 hex digits>`: small letters and digits, with
-/// dashes between the words.
-fn title_in(link: str) -> Option<str> {
-    let parts = path_on(link.trim(), ["linear.app", "www.linear.app"])?
-    if parts.len() < 3 || parts[1] != "review" { return .None }
-    let words = parts[2].split("-")
-    let last = words[words.len() - 1]
-    let is_id = last.len() == 12 && std.bytes.of_str(last).all({ b => std.text.is_ascii_digit(b) || (b >= 'a' && b <= 'f') })
-    let slug = if is_id && words.len() > 1 { parts[2][..parts[2].len() - 13].clone() } else { parts[2].clone() }
-    if slug.is_empty() { .None } else { .Some(slug) }
 }
 
 /// Whether a title makes the same words, or the start of them: Linear cuts long ones.

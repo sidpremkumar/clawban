@@ -292,6 +292,9 @@ pub fn CardRow.is_held(row: CardRow, at: base.Moment) -> bool { if row.held_unti
 /// What the card asks of the user at that moment. Screens use this and not `needs`.
 pub fn CardRow.asks(row: CardRow, at: base.Moment) -> Option<Needs> { if row.is_held(at) { .None } else { row.needs } }
 
+/// Whether its agent's pull requests are merged. `pulls` alone can't tell: one that nobody could read yet isn't in it.
+pub fn CardRow.is_merged(row: CardRow) -> bool { row.says == .Some(MERGED) }
+
 /// What it waits for in a few words, once it does: what its agent said, or that it is the user's turn.
 pub fn CardRow.waits_for(row: CardRow) -> str {
     match row.needs { .Some(.Answer) => row.says.clone() ?? "Agent waiting", .Some(.Failed) => row.says.clone() ?? "Agent failed", _ => "Agent finished, your turn" }

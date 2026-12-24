@@ -178,6 +178,7 @@ fn Canvases.web_html(c: Canvases, slot: u32) -> str { std.text.join([s.screen.pa
 
 /// What a page in the window does. One that went out of sight has nothing more to say, and in a window that nobody sees nobody clicks.
 fn Window.page_heard(mut w: Window, slot: u32, it: kit.WebEvent) {
+    if w.drawing_heard(slot, it) { return }
     if !w.is_open || !w.is_seen && it is .Link { .. } | .Picked(_) { return }
     if slot >= DRAWN_SLOT { let _ = w.chats.pages.cards.heard(slot, it) } else if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
 }
@@ -209,6 +210,7 @@ fn Window.show_captains_canvas(mut w: Window) {
 
 /// That canvas in the panel.
 fn Window.show_canvas(mut w: Window, canvas: base.TextId<base.of.Canvas>) {
+    w.led.went = true
     w.panel.open(.Canvas)
     // The one for the panel's first look at this board, the other for every later one.
     w.panel.left.canvas = .Some(canvas.clone())
@@ -224,6 +226,7 @@ fn Window.heed_canvases(mut w: Window) {
                 // A canvas stays until the engine's next page is without it. When the engine says no, the window says why.
                 .Do(command) => w.act(.Canvas(command.clone()))
                 .Keep(canvas) => {
+                    w.led.went = true
                     w.panel.left.canvas = .Some(canvas.clone())
                     w.keep_panel()
                 }

@@ -1,0 +1,160 @@
+/// Pictures of canvases for the engine, each drawn from a page that is in no window. The engine has looked by then whether whoever asked may
+/// have that canvas. Here it is read as it is now, and nothing else is ever drawn in its place.
+namespace mac
+
+/// The slot of the first one. Each has its own, and none is used twice.
+priv const DRAWING_SLOT: u32 = 2_000_000
+priv const GONE: str = "That canvas isn't there any more."
+
+priv struct Drawing {
+    /// The engine's number of the wish.
+    number: u64
+    slot: u32
+    board: base.Id<base.of.Board>
+    canvas: base.TextId<base.of.Canvas>
+    path: str
+    width: u32
+    scale: u32
+    theme: data.DrawTheme
+    part: str
+    page: screens.page.Holder
+    /// What it still waits for: the board and the canvas, then what the page asks.
+    reads: Vec<data.Read>
+}
+
+struct Drawings {
+    /// The app's colours.
+    look: kit.Palette = kit.Palette.plain(.Dark)
+    priv all: Vec<Drawing> = []
+    priv made: u32 = 0
+    now: base.Moment = base.Moment { ms: 0 }
+    zone: base.Span = base.Span { ms: 0 }
+    /// To be read now for the one in that slot, and by the number of the question what was asked for.
+    priv fresh: Vec<(u32, data.Read)> = []
+    priv asked: Vec<(u64, u32, data.Read)> = []
+}
+
+fn Drawings.look(mut d: Drawings, now: base.Moment, zone: base.Span) {
+    d.now = now
+    d.zone = zone
+}
+
+/// One that is dark is so in the app's own dark colours, if it has them.
+priv fn palette_for(theme: data.DrawTheme, app: kit.Palette) -> kit.Palette {
+    match theme {
+        .App => app.clone()
+        .Dark => if app.look is .Dark { app.clone() } else { kit.Palette.plain(.Dark) }
+        .Light => kit.Palette.plain(.Light)
+    }
+}
+
+/// Begins with a `Draw`. Every one that is begun is answered, once.
+priv fn Drawings.begin(mut d: Drawings, number: u64, wish: data.Wish) {
+    let .Draw { board, canvas, path, width, scale, theme, part } = wish else { return }
+    let slot = DRAWING_SLOT + d.made
+    d.made += 1
+    let page = screens.page.Holder.new(slot)
+    page.dress(palette_for(theme, d.look), 1.0)
+    let reads: Vec<data.Read> = [.Board(board), .Canvas { canvas: canvas.clone(), minutes: 0 }]
+    for one in reads { d.fresh.push((slot, one.clone())) }
+    d.all.push(Drawing { number, slot, board, canvas: canvas.clone(), path: path.clone(), width, scale, theme, part: part.clone() ?? "", page: move page, reads })
+}
+
+priv fn Drawings.at(d: Drawings, slot: u32) -> Option<u64> { d.all.view_of().find_index({ one => one.slot == slot }) }
+
+fn Drawings.reads(d: Drawings) -> Vec<data.Read> {
+    let out: Vec<data.Read> = []
+    for one in d.all { for r in one.reads { out.push(r.clone()) } }
+    out
+}
+
+/// Takes what came for a drawing. True for an answer to one's own question.
+fn Window.drawings_take(mut w: Window, what: Came) -> bool {
+    match what {
+        .Wished { number, wish } => w.drawings.begin(number, wish)
+        // The next engine counts its wishes anew, so nothing of these may be said to it.
+        .Joined | .Apart { .. } => {
+            w.drawings.all.clear()
+            w.drawings.fresh.clear()
+            w.drawings.asked.clear()
+        }
+        .Fresh { n, it } => {
+            let .Some(i) = w.drawings.asked.view_of().find_index({ one => one.0 == n }) else { return false }
+            let .Some((_, slot, read)) = w.drawings.asked.try_remove(i) else { return false }
+            let page: Result<data.Page, data.Refused> = match it { .Ok(held) => .Ok(held.page.clone()), .Err(why) => .Err(why.clone()) }
+            if w.drawings.at(slot) is .Some(at) { w.draws(at, read, page) }
+            return true
+        }
+        _ => ()
+    }
+    false
+}
+
+priv fn Drawing.has(mut d: Drawing, read: data.Read) { d.reads.retain { r => r != read } }
+
+priv fn Drawing.shot(d: Drawing, app: kit.Palette) -> shell.Shot {
+    shell.Shot { slot: d.slot, html: d.page.web_html(d.slot), width: d.width, scale: d.scale, part: d.part.clone(), back: palette_for(d.theme, app).shade(.Column), path: d.path.clone() }
+}
+
+/// The answer to a question of the drawing at `at`.
+priv fn Window.draws(mut w: Window, at: u64, read: data.Read, came: Result<data.Page, data.Refused>) {
+    w.drawings.all[at].has(read)
+    if read is .Query { query, minutes } {
+        let found: Result<data.Series, data.Refused> = match came { .Ok(.Query(found)) => .Ok(found.clone()), .Err(why) => .Err(why.clone()), _ => return }
+        w.drawings.all[at].page.now = w.drawings.now
+        w.drawings.all[at].page.answered(query, minutes, found)
+        return w.heed_drawing(at)
+    }
+    let canvas = w.drawings.all[at].canvas.clone()
+    let is_there = if came is .Ok(.Board(page)) { page.board.id == w.drawings.all[at].board && page.board.canvases.any({ c => c.value.id == canvas }) } else { false }
+    match came {
+        .Ok(.Board(page)) if is_there => w.drawings.all[at].page.on_board(.Some(page.clone()))
+        .Ok(.Canvas(page)) if page.canvas.id == canvas => w.drawings.all[at].page.came(.Page(screens.page.Source.of(page)))
+        .Err(why) => return w.drawn(at, "${why.why} ${why.quoted}".trim())
+        _ => return w.drawn(at, GONE)
+    }
+    if !w.drawings.all[at].reads.is_empty() { return }
+    w.drawings.all[at].page.now = w.drawings.now
+    w.drawings.all[at].page.zone = w.drawings.zone
+    w.chats.asks.push(.Shoot(w.drawings.all[at].shot(w.drawings.look)))
+}
+
+/// Something that the page of a drawing did. False when it is none of these.
+fn Window.drawing_heard(mut w: Window, slot: u32, it: kit.WebEvent) -> bool {
+    let .Some(at) = w.drawings.at(slot) else { return slot >= DRAWING_SLOT }
+    let _ = w.drawings.all[at].page.heard(slot, it)
+    w.heed_drawing(at)
+    true
+}
+
+/// Nobody presses anything there, so it only hears of its board and asks its own queries.
+priv fn Window.heed_drawing(mut w: Window, at: u64) {
+    for out in std.mem.replace(mut w.drawings.all[at].page.outs, []) {
+        match out {
+            .Tell { slot, name, json: said } => w.chats.asks.push(.TellApart { slot, name: name.clone(), json: said.clone() })
+            .Ask { query, minutes } => {
+                let read = data.Read.Query { query: query.clone(), minutes }
+                w.drawings.fresh.push((w.drawings.all[at].slot, read.clone()))
+                w.drawings.all[at].reads.push(read)
+            }
+            .Follow { .. } | .Quote { .. } | .Again | .Settings => ()
+        }
+    }
+}
+
+/// The shell is done with one.
+fn Window.shot(mut w: Window, slot: u32, why: str) { if w.drawings.at(slot) is .Some(at) { w.drawn(at, why) } }
+
+/// Tells the engine that the picture is there, or `why` not.
+priv fn Window.drawn(mut w: Window, at: u64, why: str) {
+    let .Some(one) = w.drawings.all.try_remove(at) else { return }
+    w.orders.push(.Answer { number: one.number, granted: why == "", why: why.clone() })
+}
+
+/// After the engine heard what is on screen.
+fn Window.ask_drawings(mut w: Window) {
+    for (slot, read) in std.mem.replace(mut w.drawings.fresh, []) {
+        let n = w.asks_anew(read)
+        w.drawings.asked.push((n, slot, read.clone()))
+    }
+}

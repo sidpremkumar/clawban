@@ -116,8 +116,8 @@ priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine } {
             if known.contains(read) { continue }
             known.push(read.clone())
             is_new = true
-            let page: Option<data.Page> = try data.Engine.read(read)
-            if page is .Some(it) { r.gives(read.clone(), it.clone()) }
+            let page: Result<data.Page, str> = try { .Ok(data.Engine.read(read)?) } catch { data.Refused { why, .. } => .Err(why), data.Gone { .. } => .Err("gone") }
+            match page { .Ok(it) => r.gives(read.clone(), it.clone()), .Err(why) => r.came(.Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: why.clone() } } }) }
         }
         for (at, command) in r.commands() {
             n += 1
@@ -129,10 +129,24 @@ priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine } {
     }
 }
 
-/// Whether a button is called just this, as `eyes press` looks for it.
+/// Whether something to press is called just this, as `eyes press` looks for it.
 priv fn Rig.has(r: Rig, name: str) -> bool {
     let wanted = hands.spoken(name)
-    r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).starts_with("$wanted, button") })
+    r.w.a11y.curr.nodes.view_of().any({ n =>
+        let words = r.w.a11y.speak(n.id)
+        words.starts_with("$wanted, button") || words.starts_with("$wanted, menu item") || words.starts_with("$wanted, tab") || words.starts_with("$wanted, radio button")
+    })
+}
+
+/// Whether these words are there, or come within five seconds, as `eyes expect` waits for them. The box to write in is AppKit's, and its
+/// words are there too.
+priv fn Rig.comes(mut r: Rig, words: str) -> bool {
+    let host = ui.FakeShell {}
+    for i in 1..50u64 {
+        if r.says(words) || (!r.a.window.chats.screen.talks.is_empty() && r.draft().contains(words)) { return true }
+        if shell.App.laid_out(mut r.a, Win.Main, r.w, i * 100_000_000) { r.w.invalidate(); let _ = r.w.step_with(r.a, mut host, ui.OutlineText {}, shown) }
+    }
+    false
 }
 
 /// The colour behind everything, as `pixel` has it.
@@ -146,7 +160,9 @@ priv fn chosen(path: str) -> Option<Command> {
     match path {
         "View/Theme/Dark" => .Some(.Look { mode: .Dark }), "View/Theme/Light" => .Some(.Look { mode: .Light }), "View/Toggle Sidebar" => .Some(.ToggleSidebar)
         "File/New T3 Session or Board…" => .Some(.NewTask), "File/New Board…" => .Some(.NewBoard), "Board/Shipping Yard" => .Some(.ToggleShippingYard)
-        "Clawban/Settings…" => .Some(.Settings), _ => .None
+        "Clawban/Settings…" => .Some(.Settings), "Board/Board Settings…" => .Some(.BoardSettings), "Board/The Bridge" => .Some(.ToggleBridge)
+        "Board/Pull Requests" => .Some(.PullRequests), "Board/Find Agent…" => .Some(.FindAgent), "Help/Diagnostics" => .Some(.Diagnostics)
+        "Help/Getting Started" => .Some(.GettingStarted), _ => .None
     }
 }
 
@@ -163,22 +179,25 @@ priv fn has_item(bar: str, path: str) -> bool {
     false
 }
 
-test "each item, button and word that a window case asks for is there with the made-up engine" {
+/// What these window cases ask for that isn't there with the made-up engine: an item, a button or a word.
+priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, files.Failed, data.Refused } {
     let missing: Vec<str> = []
-    // What a case does by its place in the window, or in a box, only a real window can play: there its reading ends.
-    for case in ["settings", "card", "making", "yard", "canvases", "inbox", "board", "board-acts", "missions", "menus", "write", "text", "frames", "press"] {
-        provide { std.sys.Host, engine.Codes, files.NoNotes } {
+    // What a case does by its place in the window, or in a box, only a real window can play, unless it has the size of the test's: there its
+    // reading ends.
+    for case in cases {
+        provide { files.NoNotes } {
             let file = "scripts/drive/cases/mac/$case.txt"
-            if !std.sys.Fs.exists(file)? { continue }
             let script = std.sys.Fs.read_text(file)?
             let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let socket = dir.join(engine.SOCKET)?
             if script.contains("\nengine full\n") { std.sys.write_text(dir.join("missions.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/missions.json")?)? }
+            if script.contains("\nengine pulls\n") { std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))? }
             let own = Shared.new_mutex<Own>(Own {})
             defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
             let starts = Shared.new_mutex<Starts>(Starts {})
             defer Shared.release_mutex<Starts>(move starts)
+            let is_sized = script.contains("\nsize 1280 800\n")
             provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
                 data.EngineHost.start()?
                 let (r, n) = (rig(), 0u64)
@@ -188,13 +207,14 @@ test "each item, button and word that a window case asks for is there with the m
                 let played: Vec<str> = []
                 for line in script.split("\n") {
                     // `frames` goes back and forth twenty times.
-                    if played.contains(line) { continue }
+                    if case == "frames" && played.contains(line) { continue }
                     played.push(line.clone())
                     let what = line.split(" ")[0].clone()
                     let words = line.strip_prefix("$what ") ?? ""
                     let is_there = match what {
-                        "menu" => has_item(shell.App.menus(r.a).lines(), words), "press" => r.has(words), "expect" => r.says(words), "gone" => !r.says(words), "pixel" => words.ends_with(r.canvas())
-                        "down" | "click" | "type" | "quit" => { if what != "click" || !script.contains("\nsize 1280 800\n") { break }; true }
+                        "menu" => has_item(shell.App.menus(r.a).lines(), words), "press" => r.has(words), "expect" => r.comes(words), "gone" => !r.says(words), "pixel" => words.ends_with(r.canvas())
+                        "down" | "quit" => break
+                        "click" | "type" => { if !is_sized { break }; true }
                         _ => true
                     }
                     if !is_there { missing.push("$case: $line") }
@@ -205,12 +225,44 @@ test "each item, button and word that a window case asks for is there with the m
                         let at: Vec<f32> = [(std.num.parse_u64(one) ?? 0).to_f32() for one in words.split(" ")]
                         r.click_at(at[0], at[1])
                     }
+                    if what == "type" { r.writes(words) }
+                    if what == "wheel" && is_sized {
+                        let at: Vec<f32> = [(std.num.parse_i64(one) ?? 0).to_f32() for one in words.split(" ")]
+                        // Down is less than 0 for a mouse.
+                        for _ in 0..(if at.len() > 3 { at[3].to_u64() } else { 1 }) { r.w.input_with(mut r.a, .Wheel { x: at[0], y: at[1], dy: 0.0 - at[2] }, shown, heard) }
+                        r.hear(.Front { is: true })
+                    }
                     if line == "key 53" { r.presses_key(.Escape) }
-                    if what == "menu" || what == "press" || what == "key" || what == "click" { r.settles(mut n) }
+                    if what == "menu" || what == "press" || what == "key" || what == "click" || what == "wheel" { r.settles(mut n) }
                 }
                 data.EngineHost.end()?
             }
         }
     }
-    assert std.text.join(missing, "\n") == ""
+    std.text.join(missing, "\n")
+}
+
+test "each item, button and word that the window cases of the review board, the chats and the seats ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["queue", "drawn", "seat", "claw", "write", "text"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of deleting and light ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["delete-card", "light"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of the settings and of no board ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["no-board", "board-settings", "settings"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of the board, its cards and its missions ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["card", "making", "yard", "canvases", "inbox", "board", "board-acts", "missions"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of the menus and the frames ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["menus", "frames", "press"])? }
+    assert gone == ""
 }
