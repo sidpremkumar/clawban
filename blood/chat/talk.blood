@@ -8,6 +8,10 @@ pub struct Talk {
     pub who: str
     /// The board it is on, for links that lead back here.
     pub board: str = ""
+    /// Which seat or card it is the chat of, for what is half written there when somebody else has that.
+    pub place: str = ""
+    /// Why it can't be read, until a page of it comes.
+    pub unread: str = ""
     /// Something else for the line over the box, such as "Interrupted".
     pub note: str = ""
     pub running: bool = false
@@ -369,6 +373,8 @@ pub fn Talk.is_stopping(c: Talk) -> bool { c.stopping }
 pub fn Talk.is_sending(c: Talk) -> bool { c.sent.any({ one => !one.is_unsure }) }
 pub fn Talk.is_written(c: Talk) -> bool { !c.draft.is_empty() }
 pub fn Talk.waits_for_user(c: Talk) -> bool { c.waiting().is_some() }
+/// Whether what it waits for is, or was just now, answered here. Before its first page nobody knows better.
+pub fn Talk.is_answered_here(c: Talk) -> bool { c.opening || c.waiting().is_some() || !c.answers.is_empty() }
 /// The start of the newest message, in one line without its marks.
 pub fn Talk.latest(c: Talk) -> str {
     for i in 0..c.items.len() { if c.items[c.items.len() - 1 - i].body is .Words { text, .. } {

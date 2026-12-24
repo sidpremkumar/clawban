@@ -155,6 +155,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.pulls.takes(it)
         w.queue.screen.take(it.read, it.page)
     }
+    let was_drawn: bool = match what { .Page { it } => w.chats.pages.takes(it.read, .Ok(it.page.clone())), .Unread { it } => w.chats.pages.takes(it.read, .Err(it.why.clone())), _ => false }
     if w.canvases_take(what) || w.finds_take(what) { return .None }
     if what is .Unread { it } {
         if w.making.misses(it) {
@@ -208,11 +209,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             } else { w.chats.skills_came(it.read, .Some(all.clone())) }
             .Own(.Names(page)) => w.chats.names_came(it.read, .Some(page.clone()))
             .Threads(threads) => w.found(it.read, .Ok(threads.clone()))
-            .Chat(page) => {
-                w.chats.page(it.read, page)
-                w.panel.filled.retain { one => one.0 != page.thread.id }
-                if page.filled is .Some(how) { w.panel.filled.push((page.thread.id.clone(), how)) }
-            }
+            .Chat(page) => w.chat_came(it.read, page)
             .Own(.Before(page)) => {
                 w.before = page.clone()
                 for s in mut w.prefs.open { s.show_before(page) }
@@ -247,13 +244,21 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             // The page or the sheet that asked says it.
             if w.card.asks.contains(it.read) || (w.on_queue() && w.queue.screen.refused(it.read, in_one(refusal(it.why)))) || w.pulls.misses(it) { return .None }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
+            if was_drawn || w.chats.misses(it.read, in_one(refusal(it.why))) { return .None }
             // Whatever shows one says it in its place, and nobody waits any more for one that comes late.
             if it.read is .Canvas { .. } | .Query { .. } { return .None }
             return .Some(refusal(it.why))
         }
         .Fresh { n, it } => {
-            if it is .Ok(held) { w.queue.screen.take(held.read, held.page) }
-            if w.pulls.is_fresh(n, it) is .Some(read) && it is .Err(why) { let _ = w.queue.screen.refused(read, in_one(refusal(why))) }
+            if it is .Ok(held) {
+                w.queue.screen.take(held.read, held.page)
+                let _ = w.chats.pages.takes(held.read, .Ok(held.page.clone()))
+                if held.page is .Chat(page) { w.chat_came(held.read, page) }
+            }
+            if w.pulls.is_fresh(n, it) is .Some(read) && it is .Err(why) {
+                let said = in_one(refusal(why))
+                if !w.queue.screen.refused(read, said) && !w.chats.pages.takes(read, .Err(why.clone())) { let _ = w.chats.misses(read, said) }
+            }
         }
         .Ended { how: .Did(answer), .. } => {
             // An import makes a board for Rex's panes on its way, and leaves the user where they are.
@@ -266,6 +271,12 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         .Ended { how: .Gone(gone), .. } => return .Some(no_answer(gone))
     }
     .None
+}
+
+priv fn Window.chat_came(mut w: Window, read: data.Read, page: data.ChatPage) {
+    w.chats.page(read, page)
+    w.panel.filled.retain { one => one.0 != page.thread.id }
+    if page.filled is .Some(how) { w.panel.filled.push((page.thread.id.clone(), how)) }
 }
 
 /// Without an engine nobody can take a secret, and it may be long until one is there. So one that is half typed doesn't wait for it. Nor
@@ -291,6 +302,7 @@ fn Window.read(mut w: Window) {
     w.show_panel()
     w.show_inbox()
     w.show_canvases()
+    w.heed_drawn()
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }

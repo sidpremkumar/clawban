@@ -67,6 +67,8 @@ fn Scenes.heed(mut s: Scenes) -> bool {
             }
             // No made-up message drew anything.
             .Drew { .. } | .Pressed { .. } => ()
+            // Every made-up chat is there.
+            .Again { .. } => ()
             .Older { chat: key } => {
                 let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { continue }
                 s.pages += 1

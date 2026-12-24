@@ -118,3 +118,174 @@ test "beside the widest panel the board scrolls until its last column is whole" 
     let .Some(last) = r.w.rect_of(strip.child(number<base.of.Column>(75).text()).child("column")) else { assert false; return }
     assert edge.w > 700.0 && last.w > 200.0 && last.x + last.w <= edge.x
 }
+
+/// Board 1 with the chat of its card's agent on show, whose row is as `change` makes it.
+priv fn at_agent(change: |mut data.CardRow|) -> Rig {
+    let r = crewed()
+    r.presses(.Switch { card: .Some(number(9)) })
+    r.agent_is(change)
+    r
+}
+priv fn Rig.agent_is(mut r: Rig, change: |mut data.CardRow|) {
+    let p = board_page(1, true)
+    change(mut p.cards[0])
+    r.shows(move p)
+}
+
+test "whoever comes to a seat or a card has in the box what was half written to the one before, and nothing goes out by itself" {
+    for way in ["captain", "minion", "agent"] {
+        let r = if way == "agent" { at_agent({ _ => }) } else { crewed() }
+        if way == "minion" { r.presses(.Tab { tab: .Minion, focus: .None }) }
+        r.writes("Light the lamp")
+        let _ = r.commands()
+        let p = board_page(1, true)
+        match way { "captain" => p.board.captain = seated("next"), "minion" => p.board.minion = seated("next"), _ => p.cards[0].thread = .Some(chat_of("next")) }
+        r.shows(move p)
+        std.test.assert_eq("$way: whose chat, its box, and what went out", (r.a.window.chats.thread == .Some(chat_of("next")), r.draft(), r.commands().len()), (true, "Light the lamp", 0u64))
+        // Only once, and not to somebody in another place.
+        r.box(.Text { edit: 100_001, text: "", links: [], from: 0, to: 0, height: 20.0 })
+        r.presses(if way == "captain" { .Tab { tab: .Minion, focus: .None } } else { .Switch { card: .None } })
+        r.presses(.Tab { tab: .Chat, focus: .None })
+        assert r.draft() == ""
+    }
+}
+
+test "after a restart, too, what was written to a captain goes along to the next one" {
+    let r = crewed()
+    r.writes("Light the lamp")
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    next.page(boards(2))
+    let p = board_page(1, true)
+    p.board.captain = seated("next")
+    next.shows(move p)
+    if !next.a.window.panel.left.open { next.hear(.Captain) }
+    assert next.a.window.chats.thread == .Some(chat_of("next")) && next.draft() == "Light the lamp"
+}
+
+test "an agent whose thread is gone is replaced from its chat, and the new one hears what the box had" {
+    for lost in ["thread", "worktree"] {
+        let r = at_agent({ mut c => if lost == "thread" { c.agent = .Some(.Missing) } })
+        r.writes("Use the red paint")
+        if lost == "worktree" {
+            assert !r.says("Start a new agent")
+            let sent = r.sends()
+            r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "T3 Code didn't take the message.", quoted: "Could not recreate the missing workspace of thread agent" }) })
+        }
+        assert r.says("Start a new agent") && r.draft() == "Use the red paint"
+        r.press("Start a new agent")
+        let all = r.commands()
+        std.test.assert_eq("$lost: how many", all.len(), 1u64)
+        assert all[0].1 == .Agent(.Start { card: number(9), how: data.Start { prompt: .Some("Use the red paint") } })
+        // Until it is answered, a second press does nothing.
+        r.presses(.Agent { what: .New })
+        assert r.commands().is_empty() && r.says("Starting")
+        // What is written meanwhile isn't lost, and what was heard isn't said again, whichever of the two comes first.
+        r.writes("Use the red paint\nand two coats")
+        if lost == "thread" {
+            r.came(.Ended { n: all[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+            assert r.draft() == "and two coats"
+        }
+        r.agent_is { mut c => c.thread = .Some(chat_of("next")) }
+        assert r.a.window.chats.thread == .Some(chat_of("next")) && r.draft() == "and two coats" && !r.says("Start a new agent")
+        if lost == "worktree" { r.came(.Ended { n: all[0].0, how: .Did(data.Answer { made: [], notes: [] }) }) }
+        assert r.draft() == "and two coats" && r.commands().is_empty()
+    }
+}
+
+test "a second press after an agent was started has no words to send again" {
+    let r = at_agent({ mut c => c.agent = .Some(.Missing) })
+    r.writes("Use the red paint")
+    r.press("Start a new agent")
+    r.came(.Ended { n: r.commands()[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    // The board's page with the new one isn't here yet. The engine refuses this one, as an agent is there.
+    r.presses(.Agent { what: .New })
+    let again = r.commands()
+    assert again.len() == 1 && again[0].1 == .Agent(.Start { card: number(9), how: data.Start {} })
+}
+
+test "a secret that is half typed for a captain never goes along to the next one" {
+    let r = crewed()
+    r.gets_chat("captain-1", [], [data.Request { id: "q", kind: .Secret, text: "The key?" }])
+    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "tarred-twine" } } } })
+    let p = board_page(1, true)
+    p.board.captain = seated("next")
+    r.shows(move p)
+    r.gets_chat("next", [], [data.Request { id: "q", kind: .Secret, text: "The key?" }])
+    assert r.a.window.chats.thread == .Some(chat_of("next")) && r.draft() == "" && !std.json.encode(r.a.work()).contains("tarred-twine")
+    r.hear(.Chat { it: .Reply })
+    assert r.commands().is_empty()
+}
+
+test "a new agent that wasn't started leaves the words where they are" {
+    let r = at_agent({ mut c => c.agent = .Some(.Missing) })
+    r.writes("Use the red paint")
+    r.press("Start a new agent")
+    r.came(.Ended { n: r.commands()[0].0, how: .Refused(data.Refused { why: "Rex is turned off." }) })
+    assert r.draft() == "Use the red paint" && r.says("Rex is turned off.") && r.says("Start a new agent")
+    // Somebody else started one. It has heard nothing of them.
+    r.agent_is { mut c => c.thread = .Some(chat_of("next")) }
+    assert r.draft() == "Use the red paint"
+}
+
+test "over an agent's chat stands that it is stuck, and the user's button lets it go on" {
+    let r = at_agent({ mut c => c.stuck = .Some(data.LoopGuard { kind: .CiLoop, bounce_count: 4, paused_at: .Some(base.Moment { ms: 0 }), summary: .Some("The lint check fails.") }) })
+    assert r.says("Loop paused") && r.says("The lint check fails.")
+    r.press("Reset Loop & Resume")
+    r.presses(.Agent { what: .ResetLoop })
+    let all = r.commands()
+    assert all.len() == 1 && all[0].1 == .Agent(.ResetLoop { card: number(9) })
+    r.came(.Ended { n: all[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    r.agent_is { _ => }
+    assert !r.says("Reset Loop & Resume")
+    // Without an agent's chat on show there is nobody to do it for.
+    r.presses(.Back)
+    r.presses(.Agent { what: .New })
+    assert r.commands().is_empty()
+}
+
+test "a question that its chat can't take is said there, with the way to the app that can" {
+    let r = at_agent({ mut c => c.agent = .Some(.Waiting); c.needs = .Some(.Answer); c.runtime = .Some(.Rex) })
+    // Until the chat came nobody knows.
+    assert !r.says("Answer in Rex")
+    r.gets_chat("agent", [], [])
+    assert r.says("Answer in Rex") && r.says("which only Rex can take")
+    r.gets_chat("agent", [], [data.Request { id: "q", kind: .Question, text: "Which rope?" }])
+    assert !r.says("Answer in Rex") && r.says("Which rope?")
+}
+
+priv fn Rig.gets_chat(mut r: Rig, thread: str, items: Vec<data.ChatItem>, requests: Vec<data.Request>) {
+    let page = data.ChatPage { items: items.clone(), requests: requests.clone(), thread: data.Thread { id: chat_of(thread), runtime: .T3, status: .Waiting, title: "Agent" } }
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: newest(chat_of(thread)), revision: r.revision, page: .Chat(page) } })
+}
+
+test "the pull requests of an agent are over its chat, one as a button and more as a menu" {
+    let pull: fn(u64) -> data.Pull = { n => data.Pull { url: "https://github.com/acme/pier/pull/$n", number: n, title: "Mend plank $n", state: .Open, checks: .None, review: .Approved } }
+    let r = at_agent({ mut c => c.pulls = [pull(4)] })
+    let _ = shell.App.asks(mut r.a)
+    r.press("#4")
+    assert shell.App.asks(mut r.a).any({ one => one is .OpenWeb { url } && url == "https://github.com/acme/pier/pull/4" })
+    r.agent_is { mut c => c.pulls = [pull(4), pull(5)] }
+    r.press("2 PRs")
+    assert shell.App.asks(mut r.a).any({ one => one is .Menu { .. } })
+    std.test.assert_eq("the menu", r.a.window.panel.menu(.Pulls, { move what => Msg.Panel { what: move what } }).lines(), "0\te\t\t#4 Mend plank 4\n0\te\t\t#5 Mend plank 5\n")
+}
+
+test "a chat that can't be read says why, and is read again when the user asks" {
+    let r = crewed()
+    let read = newest(chat_of("captain-1"))
+    r.came(.Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: "T3 Code's file is locked." } } })
+    assert r.says("The chat can't be read") && r.says("T3 Code's file is locked.") && r.a.toasts.is_empty()
+    let _ = std.mem.replace(mut r.a.window.orders, [])
+    r.press("Try Again")
+    let asked = [n for one in r.a.window.orders if one is .Fresh { n, read: what } && what == read]
+    assert asked.len() == 1
+    r.came(.Fresh { n: asked[0], it: .Err(data.Refused { why: "Still locked." }) })
+    assert r.says("Still locked.") && r.a.toasts.is_empty()
+    r.gets_chat("captain-1", [entry("a", .Agent, "The pier is ready.")], [])
+    assert !r.says("The chat can't be read")
+    // With something to read there, only a word says that it may be old.
+    r.came(.Unread { it: data.Unread { read, why: data.Refused { why: "Locked again." } } })
+    assert !r.says("The chat can't be read") && !r.a.toasts.is_empty()
+}

@@ -95,7 +95,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .Crew(.Replace { seat, without_handoff, .. }) => "another ${seat.name()}${if without_handoff { " without notes" } else { "" }}"
             .Crew(.SendAgain { .. }) => "again", .Crew(.SendInbox { .. }) => "inbox", _ => "?"
         }}"
-        .Keep => "keep", .Settings(_) => "settings", .Threads { project, .. } => "threads of ${project.text}", .Menu { .. } => "menu", .OpenChat(them) => "open ${them.text}", .CopyLink(_) => "link", .ShowCard(_) => "card", .OpenApp(app) => app_name(app), .Say { text } => text.clone()
+        .Keep => "keep", .Settings(_) => "settings", .Threads { project, .. } => "threads of ${project.text}", .Menu { .. } => "menu", .OpenChat(them) => "open ${them.text}", .Pull { url } => "pull $url", .CopyLink(_) => "link", .ShowCard(_) => "card", .OpenApp(app) => app_name(app), .Say { text } => text.clone()
     } for one in std.mem.replace(mut r.a.s.outs, [])], "; ")
 }
 

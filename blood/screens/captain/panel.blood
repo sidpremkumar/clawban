@@ -44,6 +44,8 @@ pub enum Out {
     /// Shows the thread in the app it runs in.
     OpenChat(base.TextId<base.of.Thread>)
     CopyLink(base.Id<base.of.Board>)
+    /// A pull request of the card's agent.
+    Pull { url: str }
     ShowCard(base.Id<base.of.Card>)
     /// The user looks there for what may have been started.
     OpenApp(data.Runtime)
@@ -67,11 +69,17 @@ pub enum In {
     /// The app with the chat of a seat, and `ShowAgent` with the one of the card's agent.
     OpenChat { seat: data.Seat }
     ShowAgent
+    /// For the card's agent that is on show.
+    Agent { what: ForAgent }
+    Pull { url: str }
     CopyLink
     /// Takes away what didn't work.
     Dismiss
     Pick { what: PickIn }
 }
+
+/// `New` is one in the place of an agent that can't go on. Whoever carries out its command puts in what the user wrote to that one.
+@derive(Copy, Eq) pub enum ForAgent { New, ResetLoop }
 
 /// How a coordinator or an agent is doing.
 @derive(Copy, Eq) pub enum Standing { Unseen, Ready, Starting, Working, NeedsUser, Failed, Interrupted, Gone }
@@ -139,6 +147,10 @@ pub struct Panel {
     pub mates: Vec<(base.Id<base.of.Mission>, base.TextId<base.of.Thread>)> = []
     /// How full the chats are that the window has read, from `ChatPage.filled`.
     pub filled: Vec<(base.TextId<base.of.Thread>, data.Filled)> = []
+    /// The threads that a message couldn't go to because what they work in is gone.
+    pub lost: Vec<base.TextId<base.of.Thread>> = []
+    /// Whether what the chat on show waits for is answered in it. Else it is only in the app that the agent runs in.
+    pub is_answered_here: bool = true
     pub outs: Vec<Out> = []
     /// Something else stands in its place: until that is gone the panel is as if it were closed, and `left` stays as it is.
     pub covered: bool = false
@@ -149,15 +161,17 @@ pub struct Panel {
     asked: Vec<Asked> = []
     count: u64 = 0
     trouble: Option<Trouble> = .None
+    /// What the user asked for a card's agent, and that nobody answered yet: the command's number, and the card.
+    doing: Option<(u64, base.Id<base.of.Card>)> = .None
     /// It goes up when somebody else has one of the seats.
     turn: u64 = 0
     under: Option<(Under, kit.Layer)> = .None
     picker: Option<Picker> = .None
-    /// Where the two buttons with menus are.
-    spots: (ui.Rect, ui.Rect)
+    /// Where the buttons with menus are, as `Listed` has them.
+    spots: (ui.Rect, ui.Rect, ui.Rect)
 }
 
-pub fn Panel.new(at: ui.Id, over: ui.Id) -> Panel { Panel { at, over, spots: (ui.Rect.zero(), ui.Rect.zero()) } }
+pub fn Panel.new(at: ui.Id, over: ui.Id) -> Panel { Panel { at, over, spots: (ui.Rect.zero(), ui.Rect.zero(), ui.Rect.zero()) } }
 
 /// Whether the user is in the Shipping Yard, where the captain has the window. A board without a captain has none, whatever was left. While
 /// a card's page covers it, the board shows, and the user is still in the yard.
@@ -335,6 +349,7 @@ priv fn Panel.close(mut s: Panel) {
 
 /// How a command of this screen ended. True when the panel says what there is to say: then the window needn't.
 pub fn Panel.went(mut s: Panel, n: u64, how: data.How) -> bool {
+    if s.doing is .Some((own, _)) && own == n { s.doing = .None }
     let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
     let (board, wish, seat, was) = (s.asked[i].board, s.asked[i].wish, s.asked[i].seat, s.asked[i].was.clone())
     if how is .Done && std.mem.replace(mut s.asked[i].is_alone, false) { s.joined(board) }
@@ -370,7 +385,7 @@ fn Trouble.unsure_words(t: Trouble, app: data.Runtime) -> str {
 
 /// After a layout: true draws it again.
 pub fn Panel.measured<Msg>(mut s: Panel, w: ui.Scene<Msg>) -> bool {
-    s.spots = (w.rect_of(s.options_id()) ?? s.spots.0, w.rect_of(s.switch_id()) ?? s.spots.1)
+    s.spots = (w.rect_of(s.options_id()) ?? s.spots.0, w.rect_of(s.switch_id()) ?? s.spots.1, w.rect_of(s.pulls_id()) ?? s.spots.2)
     let again = false
     if s.under is .Some((what, layer)) {
         // It goes with its button, or it would come back with the next warning.
@@ -420,7 +435,7 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
         .PickThread => s.picks(k, mut cmds)
         .Pick { what } => s.pick_on(k, what, mut cmds)
         .Menu { which } => {
-            let at = match which { .Options => s.spots.0, .Chats => s.spots.1 }
+            let at = match which { .Options => s.spots.0, .Chats => s.spots.1, .Pulls => s.spots.2 }
             s.outs.push(.Menu { which, x: at.x, y: at.y + at.h + 4.0 })
         }
         .Open { what } => {
@@ -434,6 +449,12 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
         }
         .OpenChat { seat } => if k.holder(seat) is .Some(thread) { s.outs.push(.OpenChat(thread)) }
         .ShowAgent => if k.agent is .Some((_, who)) { s.outs.push(.OpenChat(who.thread.clone())) }
+        .Agent { what } => if s.row_on_show(k) is .Some(row) && !s.is_busy_with(k, row.id) {
+            s.count += 1
+            s.doing = .Some((s.count, row.id))
+            s.outs.push(.Do { n: s.count, command: .Agent(match what { .New => .Start { card: row.id, how: data.Start {} }, .ResetLoop => .ResetLoop { card: row.id } }) })
+        }
+        .Pull { url } => s.outs.push(.Pull { url: url.clone() })
         .CopyLink => s.outs.push(.CopyLink(k.id))
         .Dismiss => s.trouble = .None
         .Settings => s.outs.push(.Settings(k.id))

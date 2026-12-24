@@ -18,7 +18,7 @@ pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |m
             let nobody = s.inside() is .Nobody
             v.scope("own", { move what => wrap(what) }) { mut v =>
                 if in_yard && k.agent.is_none() { draw_yard_bar(mut v, s, t) } else { draw_bar(mut v, s, k, t) }
-                if k.captain.is_some() { draw_strips(mut v, s, k, t) }
+                if k.captain.is_some() || k.agent.is_some() { draw_strips(mut v, s, k, t) }
                 if nobody { draw_nobody(mut v, s, k, t) }
             }
             if !nobody { v.col("room", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(s.room_margin(), 0.0) }) { mut v => room(mut v) } }
@@ -82,7 +82,8 @@ fn tab_words(tab: Tab, waits: u64) -> str {
 priv fn draw_bar(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
     let look = if k.agent is .None && k.captain is .None { kit.HeadLook { icon: "sailboat", title: "Captain" } } else { kit.HeadLook {} }
     kit.head(mut v, "bar", look, t) { mut v =>
-        if k.agent is .Some((title, who)) { draw_agent(mut v, title, who, k.captain is .Some(_), s.chats().len() > 0, t) }
+        let pulls: Vec<data.Pull> = if s.row_on_show(k) is .Some(row) { row.pulls.clone() } else { [] }
+        if k.agent is .Some((title, who)) { draw_agent(mut v, title, who, k.captain is .Some(_), s.chats().len() > 0, pulls, t) }
         else if k.captain is .Some(captain) {
             let (alone, bare) = (k.minion is .None, !s.has_line(k))
             // Where there is little room the menu alone has it.
@@ -114,11 +115,13 @@ priv fn draw_yard_bar(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
 }
 
 /// The bar over the chat of a card's agent.
-priv fn draw_agent(mut v: ui.View<In>, title: str, who: Sitter, has_captain: bool, has_more: bool, t: kit.Theme) {
+priv fn draw_agent(mut v: ui.View<In>, title: str, who: Sitter, has_captain: bool, has_more: bool, pulls: [data.Pull], t: kit.Theme) {
     if has_captain { kit.icon_button(mut v, "back", "Back to the captain", "chevron.left", kit.ButtonLook {}, t, .Back) }
     draw_state(mut v, "state", title, who.is, false, t)
     // It takes what the buttons leave, and is cut off there.
     v.row("title", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("name", title, t.words(mut v, .Title, .Text)) }
+    if pulls.len() == 1 { kit.button(mut v, "pulls", "#${pulls[0].number}", kit.ButtonLook { tip: "Open ${pulls[0].title}" }, t, .Pull { url: pulls[0].url.clone() }) }
+    if pulls.len() > 1 { kit.button(mut v, "pulls", "${pulls.len()} PRs", kit.ButtonLook { tip: "The pull requests of this agent" }, t, .Menu { which: .Pulls }) }
     if has_more { kit.icon_button(mut v, "switch", "Switch to the captain or an agent's chat", "chevron.down", kit.ButtonLook {}, t, .Menu { which: .Chats }) }
     kit.icon_button(mut v, "app", "Open in ${short_name(who.app)}", "arrow.up.right.square", kit.ButtonLook {}, t, .ShowAgent)
     kit.icon_button(mut v, "card", "Show the card", "square.stack", kit.ButtonLook {}, t, .ShowCard)

@@ -1,0 +1,119 @@
+/// The pages and canvases that agents draw in the chat on show: each stands in a frame under its call, and has its page read only while it is
+/// in view.
+namespace mac
+
+/// The first slot of their web pages, which go up from here. So nothing else has a slot over it.
+const DRAWN_SLOT: u32 = 1_300_000
+
+struct ChatPages {
+    cards: screens.page.Cards = screens.page.Cards.new(DRAWN_SLOT)
+    /// Those in view.
+    all: Vec<chat.Drawing> = []
+    /// What the canvases are called that were read.
+    names: Map<str, str> = Map.new()
+}
+
+priv fn read_of(what: chat.Drew) -> data.Read {
+    match what { .Page { path, .. } => .Drawn { path: path.clone() }, .Canvas { id } => .Canvas { canvas: base.TextId { text: id.clone() }, minutes: 0 } }
+}
+
+/// What a call drew, for the chat.
+fn drew_of(drawn: Option<data.ChatDrawn>) -> Option<chat.Drew> {
+    match drawn? { .Page { height, path, title } => .Some(.Page { path: path.clone(), title: title.clone(), height: height.to_f32() }), .Canvas { canvas } => .Some(.Canvas { id: canvas.text.clone() }) }
+}
+
+/// These are in view now.
+fn ChatPages.shows(mut p: ChatPages, all: Vec<chat.Drawing>) {
+    p.all = all.clone()
+    let wanted: Vec<screens.page.Wanted> = []
+    for one in p.all {
+        wanted.push(match one.what {
+            .Page { title, .. } => screens.page.Wanted { key: one.item.clone(), kind: .Drawn, title: title.clone() }
+            .Canvas { id } => screens.page.Wanted { key: one.item.clone(), kind: .Canvas, title: p.names.get_cloned(id) ?? "Canvas" }
+        })
+    }
+    p.cards.shows(wanted)
+}
+
+/// Another chat is on show: nothing of the last one's is needed any more.
+fn ChatPages.leave(mut p: ChatPages) {
+    p.shows([])
+    p.cards.keep { _ => false }
+}
+
+/// A canvas is read as long as it is in view, so that a new version shows, and a page until it is there.
+fn ChatPages.reads(p: ChatPages) -> Vec<data.Read> {
+    let missing = p.cards.missing()
+    [read_of(one.what) for one in p.all if one.what is .Canvas { .. } || missing.contains(one.item)]
+}
+
+/// Takes what came of a read. False when none of these is in view for it.
+fn ChatPages.takes(mut p: ChatPages, read: data.Read, came: Result<data.Page, data.Refused>) -> bool {
+    if read is .Query { query, minutes } {
+        match came { .Ok(.Query(found)) => p.cards.answered(query, minutes, .Ok(found.clone())), .Err(why) => p.cards.answered(query, minutes, .Err(why.clone())), _ => () }
+        return false
+    }
+    let (is_one, named) = (false, false)
+    for one in p.all.clone() {
+        if read_of(one.what) != read { continue }
+        is_one = true
+        match came {
+            .Ok(.Own(.Drawn(html))) => p.cards.came(one.item, .Page(screens.page.Source.of_drawn(html, if one.what is .Page { title, .. } { title } else { "" })))
+            .Ok(.Canvas(page)) => {
+                if p.names.get_cloned(page.canvas.id.text) != Option<str>.Some(page.canvas.title.clone()) {
+                    p.names.insert(page.canvas.id.text.clone(), page.canvas.title.clone())
+                    named = true
+                }
+                p.cards.came(one.item, .Page(screens.page.Source.of(page)))
+            }
+            .Err(why) => p.cards.came(one.item, .Failed { why: "${why.why} ${why.quoted}".trim().clone() })
+            _ => ()
+        }
+    }
+    if named { p.shows(p.all.clone()) }
+    is_one
+}
+
+/// Before each layout: the chat makes the room that each needs, once that is known.
+fn Window.lay_drawn(mut w: Window, t: kit.Theme) {
+    w.chats.pages.cards.dress(kit.Palette.plain(t.look), t.scaled(1.0))
+    let now = w.chats.screen.now
+    for one in w.chats.pages.all.clone() {
+        let high = w.chats.pages.cards.height(one.item, t)
+        if high > 0.0 { w.chats.screen.talks[now].size_drawn(one.item, high) }
+    }
+}
+
+/// Whether the chat is in sight. A workbench folds it away and leaves it as it is.
+fn Window.shows_drawn(w: Window) -> bool { w.chats.thread.is_some() && (w.pull_talk().is_some() || !w.missions.screen.hides_chat()) }
+
+/// The user pressed something on the frame of what `item` drew.
+fn Window.press_drawn(mut w: Window, item: str, what: kit.WebPress) {
+    let .Some(one) = w.chats.pages.all.find({ one => one.item == item }) else { return }
+    if what is .Open && one.what is .Canvas { id } { return w.show_canvas(base.TextId { text: id.clone() }) }
+    w.chats.pages.cards.on(screens.page.CardIn { key: item.clone(), what })
+    if what is .Again && w.chats.pages.cards.missing().contains(item) { w.pulls.fresh.push(read_of(one.what)) }
+}
+
+/// Does what the pages gave out, and tells them of the board that the chat is on.
+fn Window.heed_drawn(mut w: Window) {
+    if w.chats.pages.all.is_empty() { return }
+    let board: Option<data.BoardPage> = if w.page is .Some((page, _)) && w.pull_talk().is_none() { .Some(page.clone()) } else { .None }
+    w.chats.pages.cards.on_board(board, w.side.now, w.cards.zone)
+    for out in std.mem.replace(mut w.chats.pages.cards.outs, []) {
+        match out {
+            .Follow { url } => w.press_link(url)
+            .Quote { text } => w.chats.quote(text)
+            .Tell { slot, name, json: said } => w.chats.asks.push(.Tell { win: .Main, slot, name: name.clone(), json: said.clone() })
+            // Once somebody sees the window.
+            .Ask { .. } if !w.is_seen => w.chats.pages.cards.outs.push(out.clone())
+            .Ask { query, minutes } => w.pulls.fresh.push(.Query { query: query.clone(), minutes })
+            .Again => ()
+        }
+    }
+}
+
+/// What `item` drew, in the chat's own view.
+fn draw_drawn(w: Window, item: str, t: kit.Theme, mut v: ui.View<chat.In>) {
+    v.scope("page", { move it: screens.page.CardIn => chat.In.Drawn { item: it.key.clone(), what: it.what } }) { mut v => screens.page.draw_card(mut v, "all", w.chats.pages.cards, item, t) }
+}

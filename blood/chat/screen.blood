@@ -39,6 +39,8 @@ pub enum Out {
     Drew { chat: str, all: Vec<Drawing> }
     /// Something was pressed on the frame of one.
     Pressed { chat: str, item: str, what: kit.WebPress }
+    /// The chat couldn't be read, and the user wants it read once more.
+    Again { chat: str }
 }
 
 /// Places are points in the window.
@@ -94,6 +96,7 @@ pub enum In {
     Set { key: str }
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     Seen { seen: bool }
+    ReadAgain
     Drawn { item: str, what: kit.WebPress }
 }
 
@@ -426,6 +429,10 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             }
         }
         .Drawn { item, what } => s.outs.push(.Pressed { chat: s.talks[now].key.clone(), item, what })
+        .ReadAgain => {
+            s.talks[now].opening = true
+            s.outs.push(.Again { chat: s.talks[now].key.clone() })
+        }
         .Seen { seen } => {
             s.hidden = !seen
             // Nobody sees it: only the words themselves stay in memory.
