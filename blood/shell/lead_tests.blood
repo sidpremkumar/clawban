@@ -6,6 +6,7 @@ priv extern service Leads {
     fn led() = "shell_led";
     fn led_front() = "shell_led_front";
     fn rest(from: f64) = "shell_rest";
+    fn rest_ends() = "shell_rest_ends";
     fn up_for(object: u64, selector: u64) -> f64 = "objc_msgSend";
     fn next(app: u64, selector: u64, mask: u64, until: u64, mode: u64, dequeue: u8) -> u64 = "objc_msgSend";
     fn post(app: u64, selector: u64, event: u64, at_start: u8) = "objc_msgSend";
@@ -140,32 +141,25 @@ priv fn Loop.hears(mut l: Loop<Desk, Side, Wrote>, code: u16, at: f64, flags: u6
     l.seat.app.keys.len() > before
 }
 
-test "words, their field goes, and after a second a 1: it answers nothing, and does after a click, Tab, an arrow or a long pause" {
+test "words, their field goes, and after a second a 1: it answers nothing, and does after a click, Tab or a long pause, or in the field once it is back" {
     provide { ui.WindowHost, Native, Composers, files.Fake, Objects, RunLoop, Leads } {
-        for way in ["a click", "Tab", "an arrow", "a pause"] {
-            let l = desk()
-            l.seat.app.has_field = true
-            l.panes[0].scene.invalidate()
-            l.outline(0)
-            l.panes[0].scene.input(mut l.seat, .Focus { id: ui.key("page").child("field") })
-            l.show(0)
+        for way in ["a click", "Tab", "it is back", "a pause"] {
             // The window came long ago.
             let gone = came() + 20.0
-            assert !l.hears(ONE, gone - 0.2)
-            l.seat.app.has_field = false
-            l.panes[0].scene.invalidate()
-            l.show(0)
+            // A "1" comes in the very frame in which the field goes, and the keyboard is at a button then.
+            let l = field_goes(one_key(ui.engine.EV_KEY, 0, 49), .None, next_id())
             assert l.panes[0].lost
             // The window of a test never has the keyboard, so it says here what `typing_gone` would.
             Leads.rest(gone)
+            l.seat.app.keys.clear()
             assert !l.hears(V, gone + 0.1) && !l.hears(ONE, gone + 1.1)
-            // Each key starts the pause anew, and Return is no better.
-            assert !l.hears(RETURN, gone + 3.0) && !l.hears(ONE, gone + 4.9) && !l.hears(RETURN, gone + 6.0, COMMAND)
+            // Each key starts the pause anew, and Return is no better, nor an arrow, which goes back to a typo.
+            assert !l.hears(RETURN, gone + 3.0) && !l.hears(ARROW, gone + 3.2) && !l.hears(ONE, gone + 3.3) && !l.hears(ONE, gone + 4.9) && !l.hears(RETURN, gone + 6.0, COMMAND)
             let then = gone + 7.0
             match way {
                 "a click" => for kind in [1u64, 2] { assert passed(mouse(kind, then)) != 0 }
                 "Tab" => for kind in [DOWN, UP] { assert passed(key(kind, TAB, then)) != 0 }
-                "an arrow" => for kind in [DOWN, UP] { assert passed(key(kind, ARROW, then)) != 0 }
+                "it is back" => Leads.rest_ends()
                 _ => then = gone + 8.0
             }
             assert l.hears(ONE, then + 0.1)
@@ -174,11 +168,11 @@ test "words, their field goes, and after a second a 1: it answers nothing, and d
     }
 }
 
-test "once what the user types in is gone a shortcut waits for the short pause only, and a held arrow ends none" {
+test "once what the user types in is gone a shortcut waits for the short pause only, and a held Tab ends none" {
     provide { Native, Objects, RunLoop, Leads } {
         let gone = came() + 20.0
         Leads.rest(gone)
-        assert passed(key(DOWN, ARROW, gone + 0.1, 1)) == 0 && passed(key(DOWN, V, gone + 0.3, 0, COMMAND)) == 0
+        assert passed(key(DOWN, TAB, gone + 0.1, 1)) == 0 && passed(key(DOWN, V, gone + 0.3, 0, COMMAND)) == 0
         for (flags, counts) in [(COMMAND, true), (0u64, false)] { assert (passed(key(DOWN, V, gone + 0.9, 0, flags)) != 0) == counts }
         // A window that comes by itself keeps its own time.
         let front = came()

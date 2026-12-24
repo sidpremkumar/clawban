@@ -7,7 +7,7 @@ enum Side { Left, Right }
 enum Wrote { In { win: Side, ends: bool }, Key { key: ui.KeyIn, down: bool }, Send, To { at: ui.Id } }
 
 /// Two windows with a box each. Writing moves the keyboard to the box's window, and Escape ends that window.
-struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], keys: Vec<(ui.KeyIn, bool)> = [], has_field: bool = false, has_secret: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
+struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], keys: Vec<(ui.KeyIn, bool)> = [], has_field: bool = false, has_other: bool = false, has_secret: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
 
 impl App<Side, Wrote> for Desk {
     fn theme(a: Self) -> view kit.Theme { a.theme }
@@ -18,6 +18,7 @@ impl App<Side, Wrote> for Desk {
             v.button("write", "Write", .Send)
             v.button("next", "Next", .Send)
             if a.has_field { v.text_field("field", "Name", ui.TextField {}, ui.FieldSpec {}, { move _ => .Send }) }
+            if a.has_other { v.text_field("other", "Place", ui.TextField {}, ui.FieldSpec {}, { move _ => .Send }) }
             if a.has_secret { kit.field(mut v, "secret", "Key", typed_before(), kit.FieldLook { secret: true }, a.theme, { move _ => Wrote.Send }) }
         }
     }
@@ -237,26 +238,92 @@ test "a window keeps its keys from other programs while a field for a secret has
     }
 }
 
+priv fn field_id() -> ui.Id { ui.key("page").child("field") }
+priv fn other_id() -> ui.Id { ui.key("page").child("other") }
+
+/// The app has the field in the left window or not, and the keyboard goes to `to` there.
+fn Loop.fields(mut l: Loop<Desk, Side, Wrote>, on: bool, to: ui.Id) {
+    l.seat.app.has_field = on
+    l.panes[0].scene.invalidate()
+    l.panes[0].scene.input(mut l.seat, .Focus { id: to })
+}
+
+/// The left window with the keyboard in its field, and then in one turn: what is done, and the field goes, `before` that or after it, with
+/// the keyboard at `to` then.
+fn field_goes(done: [ui.engine.HostEvent], heard: Option<kit.composer.Heard>, to: ui.Id, before: bool = false) -> Loop<Desk, Side, Wrote> needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.test.Asserts } {
+    let l = desk()
+    l.seat.app.has_other = to == other_id()
+    l.panes[0].seen = true
+    l.fields(true, ui.Id.none())
+    l.outline(0)
+    l.fields(true, field_id())
+    l.show(0)
+    assert l.panes[0].typing && !l.panes[0].lost
+    if before { l.fields(false, to) }
+    l.answer(0, if heard is .Some(what) { [(1, what.clone())] } else { [] }, done)
+    if !before { l.fields(false, to) }
+    l.show(0)
+    l
+}
+
+/// Whether the keys were told to rest. `lost` is only for the one frame.
+fn Loop.rests(l: Loop<Desk, Side, Wrote>) -> bool { l.panes[0].missing == field_id() }
+
 test "a field that goes while the user types has the keys rest, and one they leave themselves has not" {
     provide { ui.WindowHost, Native, Composers, files.Fake } {
-        for (way, rests) in [("it goes", true), ("it goes behind a key", true), ("it goes with a press", false), ("a click", false), ("a key", false), ("it stays", false)] {
-            let l = desk()
-            l.seat.app.has_field = true
-            l.panes[0].scene.invalidate()
-            l.outline(0)
-            l.panes[0].scene.input(mut l.seat, .Focus { id: ui.key("page").child("field") })
-            l.show(0)
-            assert l.panes[0].typing && !l.panes[0].lost
-            if way.starts_with("it goes") { l.seat.app.has_field = false }
-            if way == "a click" || way == "a key" { l.panes[0].scene.input(mut l.seat, .Focus { id: write_id() }) }
-            l.panes[0].pressed = way == "it goes with a press" || way == "a click"
-            l.panes[0].keyed = way == "it goes behind a key" || way == "a key"
-            l.panes[0].scene.invalidate()
-            l.show(0)
-            assert "$way ${l.panes[0].lost}" == "$way $rests"
-            // Said once.
-            l.show(0)
-            assert !l.panes[0].lost
+        // Whether the keys rest: with the keyboard at a button or in another field then, and nowhere.
+        for (what, code, elsewhere, nowhere) in [
+            ("nothing", 0i32, true, true), ("a digit", 49, true, true), ("a letter", 97, true, true), ("Backspace", ui.engine.HOST_KEY_BACKSPACE, true, true)
+            ("an arrow", ui.engine.HOST_KEY_DOWN, true, true), ("Tab", ui.engine.HOST_KEY_TAB, false, true), ("Return", ui.engine.HOST_KEY_ENTER, false, true)
+            ("Escape", ui.engine.HOST_KEY_ESCAPE, false, false)
+        ] {
+            let key = if code == 0 { [] } else { one_key(ui.engine.EV_KEY, 0, code) }
+            for (to, rests) in [(next_id(), elsewhere), (other_id(), elsewhere), (ui.Id.none(), nowhere)] {
+                assert "$what ${field_goes(key, .None, to).rests()}" == "$what $rests"
+                // The field went before the key: that was meant for the field and does nothing, whichever it is.
+                let l = field_goes(key, .None, to, true)
+                assert "$what ${l.rests()} ${l.seat.app.keys.len()} ${l.seat.app.sent_after.len()}" == "$what true 0 0"
+            }
         }
+        // The same from a box, in both orders. Its text is no key that brings somebody on.
+        for before in [true, false] {
+            let text = kit.composer.Heard.Text { edit: 1, text: "1", links: [], from: 1, to: 1, height: 16.0 }
+            for (heard, rests) in [(move text, true), (.Paste { text: "1" }, true), (.Up, true), (.Down, true), (.Tab, false), (.Return, false), (.Escape, false)] {
+                assert field_goes([], .Some(heard.clone()), next_id(), before).rests() == rests
+            }
+        }
+        let click = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: 160, b: 160, t_ns: 0 }
+        assert !field_goes([click], .None, ui.Id.none()).rests()
+    }
+}
+
+test "a pick from a menu that takes the field along is the user's own step, and so is the way out of a field that stays" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        for picks in [true, false] {
+            let l = field_goes([], .None, next_id())
+            l.fields(true, field_id())
+            l.show(0)
+            if picks { l.hear_pick(.To { at: next_id() }) }
+            l.fields(!picks, next_id())
+            l.show(0)
+            assert !l.panes[0].typing && !l.rests()
+        }
+    }
+}
+
+test "the keys rest when another field has the keyboard by itself, and count once the one that went is back" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = field_goes([], .None, other_id())
+        assert l.panes[0].typing && l.panes[0].lost && l.rests()
+        // Said once, and the other one is where they type once they go on.
+        l.show(0)
+        assert l.panes[0].typing && !l.panes[0].lost && l.rests()
+        // The field is back but hasn't the keyboard yet.
+        l.fields(true, ui.Id.none())
+        l.show(0)
+        assert l.rests()
+        l.fields(true, field_id())
+        l.show(0)
+        assert l.panes[0].typing && !l.panes[0].lost && !l.rests()
     }
 }
