@@ -13,6 +13,8 @@ pub enum Msg {
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
     Bridge { what: screens.bridge.In }
+    /// What a web page in the window says.
+    Page { slot: u32, it: kit.WebEvent }
     Missions { what: screens.missions.In }
     /// A number key, which answers the question on show.
     MissionKey { key: ui.KeyIn, mods: ui.Mods, down: bool }
@@ -166,6 +168,7 @@ impl shell.App<Win, Msg> for Mac {
         if win is .Quick { return }
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.bridge.width = a.window.panel.room
+        a.window.bridge.pages.dress(kit.Palette.plain(a.theme.look), a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
     }
@@ -177,6 +180,10 @@ impl shell.App<Win, Msg> for Mac {
             kit.toasts(mut v, a.toasts, a.theme, { what => .Toasts { what } })
         }
     }
+
+    fn pages(a: Self, win: Win) -> Vec<kit.WebPage> { if win is .Main && a.window.side.on is .Bridge { a.window.bridge.pages.web() } else { [] } }
+
+    fn page_html(a: Self, _win: Win, slot: u32) -> str { a.window.bridge.pages.web_html(slot) }
 
     fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
 
@@ -207,6 +214,7 @@ impl shell.App<Win, Msg> for Mac {
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
+            .Page { slot, it } => { let _ = a.window.bridge.pages.heard(slot, it) }
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
@@ -277,10 +285,11 @@ impl shell.App<Win, Msg> for Mac {
             .Reopened => .Some(.Reopened)
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
+            .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
             // A key that is let go counts wherever it went down.
             .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || a.window.has_missions()) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
-            .Page { .. } | .Folder { .. } => .None
+            .Folder { .. } => .None
             .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
             .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)
@@ -383,7 +392,7 @@ fn run_beside(
     scope {
         let threads = fork { run_link(build, wants, orders, said, keys, long, came, tries) }
         shell.Watch.begin()
-        let watching = fork { if logs is .Some(folder) { keep_logs(folder, build, times) } }
+        let watching = fork { keep_logs(logs, build, times) }
         run_window(mut l, mut s, link, held, prefs, times, trouble)
         // From here on nobody opens the app again.
         s.kept.end()
