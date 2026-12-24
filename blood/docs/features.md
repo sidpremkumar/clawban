@@ -48,7 +48,7 @@ line here is open**, that is until every line says "merged".
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
-| The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
+| The Shipping Yard | 8 | 6e | its list in PR #673; in the window not begun | 620 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
